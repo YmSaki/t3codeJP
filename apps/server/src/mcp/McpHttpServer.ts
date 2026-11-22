@@ -16,9 +16,10 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   type ComputerUseToolResult,
+  AuthSessionId,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -31,12 +32,14 @@ import {
 
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopComputerChannel from "../computerUse/DesktopComputerChannel.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as Control from "../device/ConnectDeviceControl.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
+import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -313,6 +316,27 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const computer = yield* Effect.serviceOption(DesktopComputerChannel.DesktopComputerChannel);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  // Auth runs once per request, so a response that streams on, such as `events/stream`, ends
+  // when the outside client's session is revoked or expires.
+  const endWithSession = (
+    response: HttpServerResponse.HttpServerResponse,
+    client: McpInvocationContext.McpClientCaller | undefined,
+  ) => {
+    const body = response.body;
+    if (client === undefined || Option.isNone(sessions) || body._tag !== "Stream") return response;
+    const invalidated = sessions.value
+      .awaitInvalidation(AuthSessionId.make(client.sessionId))
+      .pipe(Effect.ignore);
+    return HttpServerResponse.setBody(
+      response,
+      HttpBody.stream(
+        Stream.interruptWhen(body.stream, invalidated),
+        body.contentType,
+        body.contentLength,
+      ),
+    );
+  };
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
@@ -397,6 +421,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           : Effect.void;
       }),
       Effect.map(normalizeMcpHttpResponse),
+      Effect.map((response) => endWithSession(response, admitted.client)),
       Effect.map((response) =>
         linkExpiresAt === undefined
           ? response
@@ -1684,6 +1709,19 @@ const layerWindowCapture = Layer.effectDiscard(
   }),
 );
 
+/**
+ * Milestones as MCP events (SEP-3415) for outside clients to poll or stream. Protocol-level, so no
+ * thread lists them.
+ */
+export const layerMilestoneEvents = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const annotations = Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+    for (const options of yield* MilestoneEvents.make) {
+      yield* McpServer.registerEvent({ ...options, annotations });
+    }
+  }),
+);
+
 export const layerExternalWindowCapture = Layer.mergeAll(
   layerWindowCapture,
   layerWindowCaptureVisibility,
@@ -1740,5 +1778,11 @@ export const layerManagedMcp = ManagedMcpGateway.layer.pipe(
 
 /** Managed servers sit outside layerTools: their tools are the user's, not T3's budget. */
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerExternalWindowCapture, layerManagedMcp),
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerExternalWindowCapture,
+    layerManagedMcp,
+    layerMilestoneEvents,
+  ),
 );
