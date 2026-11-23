@@ -74,6 +74,8 @@ import {
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const MODEL = "claude-haiku-4-5";
 const SLOW_MARKER = "[[stream-slowly]]";
+/** Sequential turns in the pipeline scenario. */
+const PIPELINE_TURNS = 50;
 /** Clients that drop and reconnect at once in the clients scenario. */
 const STORM_CLIENTS = 20;
 /** Event-loop delay sampling interval; each sample wakes the loop once. */
@@ -116,6 +118,8 @@ interface ApiRequest {
   readonly agent: boolean;
   readonly stream: boolean;
   readonly marker: string | undefined;
+  /** When the reply's last event was produced; streamed replies only. */
+  endedAt?: number;
 }
 
 const MessagesRequest = Schema.Struct({
@@ -143,13 +147,15 @@ const serveFakeAnthropic = Effect.fn("serverMetrics.serveFakeAnthropic")(functio
       Effect.orElseSucceed((): typeof MessagesRequest.Type => ({})),
     );
     const streamed = body.stream === true;
-    requests.push({
+    const entry: ApiRequest = {
       at: yield* nowMs,
       stream: streamed,
       // Title and branch-name jobs carry only their structured-output tool; the agent carries many.
       agent: streamed && (body.tools?.length ?? 0) > 1,
-      marker: /bench-run-(\d+)/.exec(raw)?.[0],
-    });
+      // A follow-up carries the thread's earlier prompts too, so the newest marker is the turn's.
+      marker: [...raw.matchAll(/bench-run-\d+/g)].at(-1)?.[0],
+    };
+    requests.push(entry);
     const model = body.model ?? MODEL;
     const id = `msg_bench_${requests.length}`;
     if (!streamed) {
@@ -203,7 +209,15 @@ const serveFakeAnthropic = Effect.fn("serverMetrics.serveFakeAnthropic")(functio
             delta: { stop_reason: "end_turn", stop_sequence: null },
             usage: { output_tokens: words },
           }),
-          event("message_stop", {}),
+        ),
+      ),
+      // Stamped as the last event is produced, so it is set before any client can see the end.
+      Stream.concat(
+        Stream.fromEffect(
+          Effect.map(nowMs, (now) => {
+            entry.endedAt = now;
+            return event("message_stop", {});
+          }),
         ),
       ),
       Stream.encodeText,
@@ -700,7 +714,6 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
         message,
       ]),
     threadSend: (threadId: string, message: string) =>
-    threadStart: (message: string, extra: ReadonlyArray<string> = []) =>
       cli(["thread", "send", "--wait", threadId, message]),
   };
 });
@@ -908,6 +921,53 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
   };
 });
 
+/**
+ * Short turns back to back on one thread: how long a send takes to reach the API, how long the
+ * end of the reply takes to become a finished run the CLI sees (turn end and checkpoint), the time
+ * per turn, and the event-loop delay across all of them.
+ */
+const pipelineTurns = Effect.fn("serverMetrics.pipelineTurns")(function* (
+  environment: Environment,
+  server: Server,
+  turns: number,
+) {
+  const [threadId] = yield* openThreads(server, 0, 1);
+  if (threadId === undefined) return yield* new MetricsError({ message: "no pipeline thread" });
+  const toRequest: number[] = [];
+  const turnEnd: number[] = [];
+  yield* server.loopStart;
+  const first = yield* nowMs;
+  for (let turn = 0; turn < turns; turn++) {
+    const marker = `bench-run-${20_000 + turn}`;
+    const started = yield* nowMs;
+    const sent = yield* server.threadSend(threadId, `Short reply. ${marker}`);
+    const done = yield* nowMs;
+    if (sent.exitCode !== 0) {
+      return yield* new MetricsError({
+        message: `pipeline turn ${turn} failed: ${sent.stderr.trim() || sent.stdout.trim()}`,
+      });
+    }
+    const request = environment.requests.find(
+      (entry) => entry.agent && entry.marker === marker && entry.at >= started,
+    );
+    if (request?.endedAt === undefined) {
+      return yield* new MetricsError({ message: `the agent request for ${marker} never ended` });
+    }
+    toRequest.push(request.at - started);
+    turnEnd.push(done - request.endedAt);
+  }
+  const elapsed = (yield* nowMs) - first;
+  const loop = yield* server.loopRead;
+  return {
+    toRequestMs: spread(toRequest),
+    turnEndMs: spread(turnEnd),
+    msPerTurn: Math.round(elapsed / turns),
+    loopDelayP99Ms: round(loop.p99),
+    loopDelayMaxMs: round(loop.max),
+    gcPauseMs: round(loop.gcMs),
+  };
+});
+
 const SCENARIOS = [
   "startup",
   "rest",
@@ -915,6 +975,7 @@ const SCENARIOS = [
   "quiet",
   "streaming",
   "clients",
+  "pipeline",
 ] as const;
 
 interface RunOptions {
@@ -1077,6 +1138,13 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
             loopDelayMaxMs: round(loop.max),
           },
         };
+      }),
+    );
+  }
+  if (wanted("pipeline")) {
+    yield* withServer("pipeline", (server) =>
+      Effect.gen(function* () {
+        measured.pipeline = yield* pipelineTurns(environment, server, PIPELINE_TURNS);
       }),
     );
   }

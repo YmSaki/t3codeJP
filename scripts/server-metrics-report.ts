@@ -62,6 +62,20 @@ export const Measured = Schema.Struct({
       }),
     }),
   ),
+  /** 50 short turns back to back on one thread. */
+  pipeline: Schema.optional(
+    Schema.Struct({
+      /** Send to the agent's API request. */
+      toRequestMs: Spread,
+      /** The reply's last byte to the CLI seeing a finished run: turn end and checkpoint. */
+      turnEndMs: Spread,
+      /** Wall time per turn, the CLI's own start included. */
+      msPerTurn: Schema.Number,
+      loopDelayP99Ms: Schema.Number,
+      loopDelayMaxMs: Schema.Number,
+      gcPauseMs: Schema.Number,
+    }),
+  ),
 });
 export type Measured = typeof Measured.Type;
 
