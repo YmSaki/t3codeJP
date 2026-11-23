@@ -13480,5 +13480,9 @@
   ],
   "f38cfff76578bff1": "Meine Projekte finden",
   "0ca6fd2b8fcab2c3": "Nutzung: Umschalten",
-  "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen."
+  "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
+  "99d51127f573296b": "Weiteres Konto",
+  "8ec2c57414669b79": "Verbinde einen zweiten {tracker}-Workspace oder -Nutzer.",
+  "99963c0142e17f00": "Für das neue {tracker}-Konto.",
+  "6d8e4ebc889bace9": "Konto hinzufügen"
 }

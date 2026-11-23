@@ -13489,5 +13489,9 @@
   ],
   "f38cfff76578bff1": "Find my projects",
   "0ca6fd2b8fcab2c3": "Usage: Toggle",
-  "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits."
+  "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
+  "99d51127f573296b": "Another account",
+  "8ec2c57414669b79": "Connect a second {tracker} workspace or user.",
+  "99963c0142e17f00": "For the new {tracker} account.",
+  "6d8e4ebc889bace9": "Add account"
 }

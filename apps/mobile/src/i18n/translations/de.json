@@ -5588,5 +5588,7 @@
   "d0d366d02d9fd98e": "Segment {index}, {account}, {remaining} % übrig, {credits, plural, one {{credits} Reset-Guthaben angespart} other {{credits} Reset-Guthaben angespart}}",
   "04ce6b74fccf8b83": "Agenten-Nutzung anzeigen?",
   "e374560884a7e12b": "{environment} · {detail}",
-  "bb9866823586b67a": "Nutzungsdatenbank und Go-Schlüssel"
+  "bb9866823586b67a": "Nutzungsdatenbank und Go-Schlüssel",
+  "99d51127f573296b": "Weiteres Konto",
+  "8ec2c57414669b79": "Verbinde einen zweiten {tracker}-Workspace oder -Nutzer."
 }

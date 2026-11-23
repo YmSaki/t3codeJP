@@ -13487,5 +13487,9 @@
   ],
   "f38cfff76578bff1": "Hitta mina projekt",
   "0ca6fd2b8fcab2c3": "Användning: Visa eller dölj",
-  "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser."
+  "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
+  "99d51127f573296b": "Ett konto till",
+  "8ec2c57414669b79": "Anslut en andra {tracker}-arbetsyta eller användare.",
+  "99963c0142e17f00": "För det nya {tracker}-kontot.",
+  "6d8e4ebc889bace9": "Lägg till konto"
 }

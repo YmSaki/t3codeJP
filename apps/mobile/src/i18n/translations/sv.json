@@ -5588,5 +5588,7 @@
   "d0d366d02d9fd98e": "Segment {index}, {account}, {remaining} % kvar, {credits, plural, one {{credits} återställningskredit sparad} other {{credits} återställningskrediter sparade}}",
   "04ce6b74fccf8b83": "Visa agenternas användning?",
   "e374560884a7e12b": "{environment} · {detail}",
-  "bb9866823586b67a": "Användningsdatabas och Go-nyckel"
+  "bb9866823586b67a": "Användningsdatabas och Go-nyckel",
+  "99d51127f573296b": "Ett konto till",
+  "8ec2c57414669b79": "Anslut en andra {tracker}-arbetsyta eller användare."
 }

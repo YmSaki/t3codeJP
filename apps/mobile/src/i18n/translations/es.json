@@ -5582,5 +5582,7 @@
   "d0d366d02d9fd98e": "Segmento {index}, {account}, queda un {remaining}%, {credits, plural, one {{credits} crédito de restablecimiento acumulado} other {{credits} créditos de restablecimiento acumulados}}",
   "04ce6b74fccf8b83": "¿Mostrar el uso de los agentes?",
   "e374560884a7e12b": "{environment} · {detail}",
-  "bb9866823586b67a": "Base de datos de uso y clave de Go"
+  "bb9866823586b67a": "Base de datos de uso y clave de Go",
+  "99d51127f573296b": "Otra cuenta",
+  "8ec2c57414669b79": "Conecta un segundo espacio de trabajo o usuario de {tracker}."
 }

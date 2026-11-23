@@ -5590,5 +5590,7 @@
   "d0d366d02d9fd98e": "Segment {index}, {account}, {remaining}% left, {credits, plural, one {{credits} reset credit banked} other {{credits} reset credits banked}}",
   "04ce6b74fccf8b83": "Show agent usage?",
   "e374560884a7e12b": "{environment} · {detail}",
-  "bb9866823586b67a": "Usage database and Go key"
+  "bb9866823586b67a": "Usage database and Go key",
+  "99d51127f573296b": "Another account",
+  "8ec2c57414669b79": "Connect a second {tracker} workspace or user."
 }

@@ -5571,5 +5571,7 @@
   "d0d366d02d9fd98e": "分段 {index}，{account}，剩余 {remaining}%，{credits, plural, other {已存有 {credits} 个重置额度}}",
   "04ce6b74fccf8b83": "显示智能体用量吗？",
   "e374560884a7e12b": "{environment} · {detail}",
-  "bb9866823586b67a": "用量数据库和 Go 密钥"
+  "bb9866823586b67a": "用量数据库和 Go 密钥",
+  "99d51127f573296b": "其他账号",
+  "8ec2c57414669b79": "连接第二个 {tracker} 工作区或用户。"
 }
