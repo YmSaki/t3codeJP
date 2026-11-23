@@ -12,6 +12,7 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -57,6 +58,7 @@ import { run } from "./scenarios/shell.ts";
 import {
   compareMetrics,
   CpuProfile,
+  describeFailure,
   HeapProfile,
   HeapSnapshot,
   heapByConstructor,
@@ -65,6 +67,7 @@ import {
   loadWarnings,
   noiseReport,
   noisePairProblem,
+  profileMismatch,
   round,
   ServerMetrics,
   slope,
@@ -87,10 +90,41 @@ const MODEL = "claude-haiku-4-5";
 const SLOW_MARKER = "[[stream-slowly]]";
 /** A prompt holding this streams a reply that ends in a Write tool call, then a short answer. */
 const EDIT_MARKER = "[[edit-files]]";
-/** Sequential turns in the pipeline scenario. */
-const PIPELINE_TURNS = 50;
-/** Threads working at once in each window of the working scenario. */
-const WORKING_THREADS = [5, 10, 20];
+/**
+ * How long each scenario measures. `quick` keeps every scenario but shortens its windows, for a
+ * per-PR or nightly check; its numbers compare only with other quick runs.
+ */
+const PROFILES = {
+  full: {
+    /** Idle time before a quiet window, so startup and thread setup work has drained. */
+    settleSeconds: 15,
+    windowSeconds: 30,
+    streamingSeconds: 60,
+    profileSeconds: 20,
+    /** Sequential turns in the pipeline scenario. */
+    pipelineTurns: 50,
+    /** Threads working at once in each window of the working scenario. */
+    workingThreads: [5, 10, 20],
+    workingWarmupSeconds: 10,
+    /** Long enough that most threads finish a turn inside it even at 20 working. */
+    workingSeconds: 30,
+    threads: "0,5,10,20",
+    runs: 5,
+  },
+  quick: {
+    settleSeconds: 5,
+    windowSeconds: 10,
+    streamingSeconds: 20,
+    profileSeconds: 5,
+    pipelineTurns: 15,
+    workingThreads: [5, 20],
+    workingWarmupSeconds: 5,
+    workingSeconds: 20,
+    threads: "0,10",
+    runs: 3,
+  },
+} as const;
+type Profile = (typeof PROFILES)[keyof typeof PROFILES];
 /** A user's devices: clients that drop and reconnect at once, each holding this many threads. */
 const RECONNECT_CLIENTS = 3;
 const RECONNECT_THREADS = 10;
@@ -593,7 +627,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
   for (const args of [
     ["init", "-q", "-b", "main"],
     ["add", "."],
-    ["-c", "user.email=bench@t3.codes", "-c", "user.name=bench", "commit", "-qm", "init"],
+    ["-c", "user.email=bench@example.invalid", "-c", "user.name=bench", "commit", "-qm", "init"],
   ]) {
     yield* run("git", args, { cwd: project });
   }
@@ -681,7 +715,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
 
   const readyMs = yield* http.get(`http://127.0.0.1:${port}/`).pipe(
     Effect.timeout(Duration.seconds(1)),
-    // A seeded database or a loaded machine can keep startup past a minute.
+    // A loaded machine can keep startup past a minute.
     Effect.retry({ schedule: Schedule.spaced(Duration.millis(100)), times: 3_000 }),
     Effect.andThen(nowMs),
     Effect.map((now) => Math.round(now - started)),
@@ -1244,6 +1278,7 @@ interface RunOptions {
   readonly soakMinutes: number;
   /** Also runs the upper-bound stress cases, such as the 20-client reconnect storm. */
   readonly stress: boolean;
+  readonly profile: Profile;
   /** Where full CPU and allocation profiles go; none are written without it. */
   readonly profileDir: string | undefined;
 }
@@ -1266,10 +1301,24 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   const measured: { -readonly [K in keyof Measured]: Measured[K] } = {};
   const profiles: Record<string, ProfileSummary> = {};
   let soakHeapGrowth: ReturnType<typeof heapGrowth> | undefined;
-  const withServer = <A, E, R>(name: string, body: (server: Server) => Effect.Effect<A, E, R>) =>
-    Effect.scoped(Effect.flatMap(startServer(environment, name), body));
+  const withServer = <A, E, R>(
+    name: string,
+    body: (server: Server) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.scoped(Effect.flatMap(startServer(environment, name), body)).pipe(
+      // Names the scenario and its cause in one line, instead of a stack from deep in the RPC client.
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.fail(
+            new MetricsError({
+              message: `the ${name} scenario failed: ${describeFailure(Cause.squash(cause))}`,
+            }),
+          ),
+      ),
+    );
   const profile = Effect.fn("serverMetrics.saveProfile")(function* (server: Server, name: string) {
-    const { summary, raw } = yield* server.profile(20);
+    const { summary, raw } = yield* server.profile(options.profile.profileSeconds);
     profiles[name] = summary;
     if (options.profileDir === undefined) return;
     yield* fs.makeDirectory(options.profileDir, { recursive: true });
@@ -1288,8 +1337,8 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
       Effect.gen(function* () {
         measured.startup = { readyMs: server.readyMs };
         if (wanted("rest")) {
-          yield* Effect.sleep(Duration.seconds(15));
-          measured.rest = yield* server.measure(30);
+          yield* Effect.sleep(Duration.seconds(options.profile.settleSeconds));
+          measured.rest = yield* server.measure(options.profile.windowSeconds);
         }
         if (wanted("firstWord")) {
           measured.firstWord = {
@@ -1308,8 +1357,8 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
         for (const threads of options.threads) {
           if (threads > open) yield* openThreads(server, open, threads - open);
           open = Math.max(open, threads);
-          yield* Effect.sleep(Duration.seconds(15));
-          points.push({ threads, window: yield* server.measure(30) });
+          yield* Effect.sleep(Duration.seconds(options.profile.settleSeconds));
+          points.push({ threads, window: yield* server.measure(options.profile.windowSeconds) });
         }
         const last = points.at(-1);
         if (last) measured.quiet = last.window;
@@ -1352,8 +1401,8 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
           yield* Effect.scoped(
             Effect.gen(function* () {
               const client = yield* attachClient(server, token, threads.slice(0, count));
-              yield* Effect.sleep(Duration.seconds(10));
-              attached[`${count}`] = yield* server.measure(30);
+              yield* Effect.sleep(Duration.seconds(options.profile.settleSeconds));
+              attached[`${count}`] = yield* server.measure(options.profile.windowSeconds);
               yield* client.healthy;
             }),
           );
@@ -1387,7 +1436,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
     yield* withServer("working", (server) =>
       Effect.gen(function* () {
         const token = yield* server.issueToken;
-        const counts = WORKING_THREADS;
+        const counts = options.profile.workingThreads;
         const threads = yield* openWorktreeThreads(server, Math.max(...counts));
         const active: Record<string, WorkingPoint> = {};
         for (const [index, count] of counts.entries()) {
@@ -1396,7 +1445,10 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
             server,
             token,
             threads.slice(0, count),
-            { warmupSeconds: 10, windowSeconds: 30 },
+            {
+              warmupSeconds: options.profile.workingWarmupSeconds,
+              windowSeconds: options.profile.workingSeconds,
+            },
             30_000 + index * 10_000,
           );
         }
@@ -1415,7 +1467,11 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   if (wanted("pipeline")) {
     yield* withServer("pipeline", (server) =>
       Effect.gen(function* () {
-        measured.pipeline = yield* pipelineTurns(environment, server, PIPELINE_TURNS);
+        measured.pipeline = yield* pipelineTurns(
+          environment,
+          server,
+          options.profile.pipelineTurns,
+        );
       }),
     );
   }
@@ -1447,7 +1503,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
           return yield* new MetricsError({ message: "fewer than 5 replies started streaming" });
         }
         yield* Effect.sleep(Duration.seconds(5));
-        measured.streaming = yield* server.measure(60);
+        measured.streaming = yield* server.measure(options.profile.streamingSeconds);
         yield* profile(server, "streaming");
       }),
     );
@@ -1471,8 +1527,8 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
             yield* takeSample;
             nextSample += 120_000;
           }
-          const threadId =
-            threads[yield* Random.nextIntBetween(0, threads.length, { halfOpen: true })];
+          // Round robin, so two soaks send the same turns to the same threads.
+          const threadId = threads[turn % threads.length];
           if (threadId === undefined)
             return yield* new MetricsError({ message: "no soak threads" });
           const sent = yield* server.threadSend(threadId, `Short reply ${turn}.`);
@@ -1649,6 +1705,7 @@ const metaFor = Effect.fn("serverMetrics.metaFor")(function* (options: RunOption
       yield* output("git", ["rev-parse", "--short=12", "HEAD"], options.checkout),
     ),
     noAgentScope: options.noAgentScope,
+    profile: options.profile === PROFILES.quick ? "quick" : "full",
     agentScope:
       platform === "linux" &&
       !options.noAgentScope &&
@@ -1675,6 +1732,8 @@ const report = Effect.fn("serverMetrics.report")(function* (
   after: ServerMetrics,
   threshold: number,
 ) {
+  const mismatch = profileMismatch(before, after);
+  if (mismatch !== undefined) return yield* new MetricsError({ message: mismatch });
   const { table, regressed, improved, informational, compared, warnings } = compareMetrics(
     before,
     after,
@@ -1712,12 +1771,20 @@ const runFlags = {
   ),
   runs: Flag.Int("runs").pipe(
     Flag.withSchema(PositiveInt),
-    Flag.withDescription("firstWord runs in each variant."),
-    Flag.withDefault(5),
+    Flag.withDescription("firstWord runs in each variant. Default 5, 3 with --quick."),
+    Flag.optional,
   ),
   threads: Flag.String("threads").pipe(
-    Flag.withDescription("Open thread counts the quiet scenario measures."),
-    Flag.withDefault("0,5,10,20"),
+    Flag.withDescription(
+      "Open thread counts the quiet and clients scenarios measure. Default 0,5,10,20; 0,10 with --quick.",
+    ),
+    Flag.optional,
+  ),
+  quick: Flag.Boolean("quick").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription(
+      "Shorter windows, fewer turns and fewer points (about a third of the time), for a per-PR or nightly check. Compare quick runs only with quick runs.",
+    ),
   ),
   only: Flag.String("only").pipe(
     Flag.withDescription(`Scenarios to run, comma separated: ${SCENARIOS.join(", ")}.`),
@@ -1739,8 +1806,9 @@ const runFlags = {
 };
 interface RunFlags {
   readonly noAgentScope: boolean;
-  readonly runs: number;
-  readonly threads: string;
+  readonly runs: Option.Option<number>;
+  readonly threads: Option.Option<string>;
+  readonly quick: boolean;
   readonly only: Option.Option<string>;
   readonly soak: number;
   readonly stress: boolean;
@@ -1752,9 +1820,10 @@ const toRunOptions = Effect.fn("serverMetrics.toRunOptions")(function* (
   profileDir: string | undefined,
 ) {
   const path = yield* Path.Path;
+  const profile = flags.quick ? PROFILES.quick : PROFILES.full;
   const selection = parseRunSelection({
     only: Option.getOrElse(flags.only, () => ""),
-    threads: flags.threads,
+    threads: Option.getOrElse(flags.threads, () => profile.threads),
     soak: flags.soak,
     scenarios: SCENARIOS,
   });
@@ -1763,12 +1832,13 @@ const toRunOptions = Effect.fn("serverMetrics.toRunOptions")(function* (
   const options: RunOptions = {
     checkout: path.resolve(checkout),
     noAgentScope: flags.noAgentScope,
-    runs: flags.runs,
+    runs: Option.getOrElse(flags.runs, () => profile.runs),
     threads,
     only,
     soakMinutes: flags.soak,
     profileDir,
     stress: flags.stress,
+    profile,
   };
   return options;
 });
@@ -1815,7 +1885,7 @@ const runCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Measure a checkout's server: startup, rest and first word on one server, then quiet threads (with their cost per thread), streaming and an optional soak on servers of their own. Needs the real claude CLI on PATH; on Windows the native claude.exe from claude.ai/install.ps1, since an npm claude.cmd shim cannot be started without a shell.",
+    "Measure a checkout's server: startup, rest and first word on one server, then quiet threads (with their cost per thread), clients, many threads working, the turn pipeline, streaming and an optional soak on servers of their own. Needs the real claude CLI on PATH; on Windows the native claude.exe from claude.ai/install.ps1, since an npm claude.cmd shim cannot be started without a shell.",
   ),
 );
 
@@ -1934,7 +2004,17 @@ const noiseCommand = Command.make(
 
 const serverMetricsCommand = Command.make("server-metrics").pipe(
   Command.withDescription(
-    "Measure the server process against a fake Anthropic API and the real claude CLI, on Linux, macOS and Windows.",
+    `Measure the server process against a fake Anthropic API and the real claude CLI, on Linux, macOS and Windows.
+
+Which scenario answers what:
+  working     Many threads editing files at once, one client watching all: steer performance work by its loop delay, turn end and turns per minute.
+  pipeline    One thread's overhead per turn: send to API request, reply end to run end.
+  clients     What an attached client costs, and a user's 3 devices reconnecting. --stress adds the 20-client storm, an upper bound.
+  quiet       Idle cost per open thread (the scaling fit); rest is an idle server.
+  streaming   CPU and loop delay while 5 replies stream.
+  firstWord   A new thread's time to the API; startup is time to the first answer. Latency on a shared machine is noisy.
+
+Trust a change only from \`ab\` on one machine. compare gates on floors measured from A/A runs (\`noise\`), shows metrics too noisy to gate on without counting them, and warns when other processes loaded the machine; rerun then. --quick suits a per-PR or nightly check; decide on full runs.`,
   ),
   Command.withSubcommands([runCommand, abCommand, compareCommand, noiseCommand]),
 );
@@ -1948,6 +2028,16 @@ if (import.meta.main) {
         NodeSocket.layerWebSocketConstructor,
       ),
     ),
+    Effect.catchTags({
+      MetricsError: (error) =>
+        Console.error(`server-metrics: ${error.message}`).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              process.exitCode = 1;
+            }),
+          ),
+        ),
+    }),
     NodeRuntime.runMain,
   );
 }
