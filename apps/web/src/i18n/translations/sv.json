@@ -13487,5 +13487,11 @@
   ],
   "f38cfff76578bff1": "Hitta mina projekt",
   "0ca6fd2b8fcab2c3": "Användning: Visa eller dölj",
-  "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser."
+  "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
+  "7d7f65967cc821e3": "Bredd för HTML-förhandsvisning",
+  "70ce0af7f78d5957": "Låter HTML-förhandsvisningar i en chatt bli bredare än meddelandena, som förblir centrerade.",
+  "f2b119bf02ae2558": "Återställ bredd för HTML-förhandsvisning till standard",
+  "6287212fed0deec6": "Samma som chatten",
+  "dc8e85ea0364649c": "Samma som chatten (standard)",
+  "9d5c7430a7ff76cf": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad"
 }

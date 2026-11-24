@@ -13480,5 +13480,11 @@
   ],
   "f38cfff76578bff1": "Trouver mes projets",
   "0ca6fd2b8fcab2c3": "Utilisation : Afficher ou masquer",
-  "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go."
+  "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
+  "7d7f65967cc821e3": "Largeur des aperçus HTML",
+  "70ce0af7f78d5957": "Permet aux aperçus HTML d’une discussion d’être plus larges que ses messages, qui restent centrés.",
+  "f2b119bf02ae2558": "Réinitialiser la largeur des aperçus HTML à la valeur par défaut",
+  "6287212fed0deec6": "Comme la discussion",
+  "dc8e85ea0364649c": "Comme la discussion (par défaut)",
+  "9d5c7430a7ff76cf": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré"
 }

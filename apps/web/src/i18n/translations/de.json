@@ -13480,5 +13480,11 @@
   ],
   "f38cfff76578bff1": "Meine Projekte finden",
   "0ca6fd2b8fcab2c3": "Nutzung: Umschalten",
-  "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen."
+  "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
+  "7d7f65967cc821e3": "Breite der HTML-Vorschau",
+  "70ce0af7f78d5957": "Lässt HTML-Vorschauen in einem Chat breiter werden als die Nachrichten, die zentriert bleiben.",
+  "f2b119bf02ae2558": "Breite der HTML-Vorschau auf Standard zurücksetzen",
+  "6287212fed0deec6": "Wie Chat",
+  "dc8e85ea0364649c": "Wie Chat (Standard)",
+  "9d5c7430a7ff76cf": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert"
 }

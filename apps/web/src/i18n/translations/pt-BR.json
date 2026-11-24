@@ -13480,5 +13480,11 @@
   ],
   "f38cfff76578bff1": "Encontrar meus projetos",
   "0ca6fd2b8fcab2c3": "Uso: Mostrar ou ocultar",
-  "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go."
+  "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go.",
+  "7d7f65967cc821e3": "Largura da pré-visualização HTML",
+  "70ce0af7f78d5957": "Permite que as pré-visualizações HTML de um chat fiquem mais largas que as mensagens, que continuam centralizadas.",
+  "f2b119bf02ae2558": "Redefinir a largura da pré-visualização HTML para o padrão",
+  "6287212fed0deec6": "Igual ao chat",
+  "dc8e85ea0364649c": "Igual ao chat (padrão)",
+  "9d5c7430a7ff76cf": "largo largura total em linha página renderizar gráfico painel artefato centralizado"
 }

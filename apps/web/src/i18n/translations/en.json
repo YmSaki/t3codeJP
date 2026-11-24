@@ -13489,5 +13489,11 @@
   ],
   "f38cfff76578bff1": "Find my projects",
   "0ca6fd2b8fcab2c3": "Usage: Toggle",
-  "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits."
+  "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
+  "7d7f65967cc821e3": "HTML preview width",
+  "70ce0af7f78d5957": "Let HTML previews in a chat grow wider than its messages, which stay centered.",
+  "f2b119bf02ae2558": "Reset HTML preview width to default",
+  "6287212fed0deec6": "Match chat",
+  "dc8e85ea0364649c": "Match chat (default)",
+  "9d5c7430a7ff76cf": "wide full width inline page render chart dashboard artifact centered"
 }

@@ -13475,5 +13475,11 @@
   ],
   "f38cfff76578bff1": "Buscar mis proyectos",
   "0ca6fd2b8fcab2c3": "Uso: Mostrar u ocultar",
-  "693a46777fff9c2c": "Lee su base de datos de uso y su clave de Go para consultar a OpenCode tus límites de Go."
+  "693a46777fff9c2c": "Lee su base de datos de uso y su clave de Go para consultar a OpenCode tus límites de Go.",
+  "7d7f65967cc821e3": "Ancho de la vista previa HTML",
+  "70ce0af7f78d5957": "Permite que las vistas previas HTML de un chat sean más anchas que sus mensajes, que siguen centrados.",
+  "f2b119bf02ae2558": "Restablecer el ancho de la vista previa HTML al valor predeterminado",
+  "6287212fed0deec6": "Igual que el chat",
+  "dc8e85ea0364649c": "Igual que el chat (predeterminado)",
+  "9d5c7430a7ff76cf": "ancho ancho completo en línea página renderizar gráfico panel artefacto centrado"
 }
