@@ -12398,10 +12398,7 @@
       "v": "v"
     }
   ],
-  "f54364b854a07918": "Inga hubbar konfigurerade.",
   "4cf6a373a7535324": "{name} · Inaktiverad",
-  "1d1e9cda847bd398": "Hubbens hanteringsnyckel tas bort från den här servern. Dess konton försvinner från vyn Gränser; själva hubben påverkas inte. Lägg till den igen med URL och nyckel för att få tillbaka dem.",
-  "c9bee4f93481b77a": "Ta bort hubb",
   "b3659c3917b3c6b0": "Den här anslutningen kan inte testa enhetsvärdar.",
   "89ef4eae0e856d40": "Kunde inte spara projektåtgärder",
   "0e4cd25642a2df00": "Ingen tillgänglig dator, eller en annan åtgärdsändring håller på att sparas.",
@@ -12830,10 +12827,26 @@
   "a16b48709357a5a7": "Hantera användning",
   "a00e74aaa421c524": "kvar",
   "0e34c3076c08feb2": [
-    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "k": "_gt_value_2", "v": "v" }, "%"] },
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "k": "_gt_value_2",
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " ",
     "om ",
-    { "i": 3, "k": "_gt_value_3", "v": "v" }
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
   ],
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "87f5d0c61b335f38": "Visa användning i ChatGPT med ditt anslutna konto.",
@@ -13196,5 +13209,22 @@
   "4cd23223fba652a3": "På en annan dator i samma Tailscale-nätverk öppnar du engångslänken eller klistrar in den i Lägg till miljö för att visa och styra trådar.",
   "880ae6fdaeccb857": "Försök konfigurera igen",
   "a873207f8485c1f7": "Starta om och försök igen",
-  "b1f0c247105f19b6": "Den valda datorn kan inte hitta den här PM-arbetsytan. Välj en dator där arbetsytan har projekt. Ditt utkast har sparats."
+  "b1f0c247105f19b6": "Den valda datorn kan inte hitta den här PM-arbetsytan. Välj en dator där arbetsytan har projekt. Ditt utkast har sparats.",
+  "65300794c1edb929": "Bearer-token (valfritt)",
+  "0c026221dcd2820b": "Lägg till en HTTP-källa för kvoter",
+  "d185c750156b2121": [
+    "Hämta kvoter från en slutpunkt på ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "2324770ba91371ac": "Slutpunktens URL",
+  "e4e5b75bba51396c": "Bearer-token (valfritt)",
+  "39f64d971ba424b5": "Inga användningskällor har konfigurerats.",
+  "dbd877abdc2c7c81": "HTTP-källa för kvoter",
+  "c792e744936dbe1b": "Lägg till HTTP-källa",
+  "4032a03ee5301037": "Den sparade anslutningen och dess autentiseringsuppgifter tas bort från den här miljön."
 }

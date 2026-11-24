@@ -12400,10 +12400,7 @@
       "v": "v"
     }
   ],
-  "f54364b854a07918": "No hubs configured.",
   "4cf6a373a7535324": "{name} · Disabled",
-  "1d1e9cda847bd398": "The hub's management key is deleted from this server. Its accounts leave the Limits view; the hub itself is untouched. Add it again with the URL and key to bring them back.",
-  "c9bee4f93481b77a": "Remove hub",
   "b3659c3917b3c6b0": "This connection cannot test device hosts.",
   "89ef4eae0e856d40": "Failed to save project actions",
   "0e4cd25642a2df00": "No available machine, or another action change is saving.",
@@ -12832,10 +12829,26 @@
   "a16b48709357a5a7": "Manage usage",
   "a00e74aaa421c524": "left",
   "0e34c3076c08feb2": [
-    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "k": "_gt_value_2", "v": "v" }, "%"] },
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "k": "_gt_value_2",
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " ",
     "in ",
-    { "i": 3, "k": "_gt_value_3", "v": "v" }
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
   ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
@@ -13198,5 +13211,22 @@
   "4cd23223fba652a3": "On another PC on the same Tailscale network, open this one-time link or paste it into Add environment to view and operate threads.",
   "880ae6fdaeccb857": "Retry setup",
   "a873207f8485c1f7": "Restart and retry",
-  "b1f0c247105f19b6": "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept."
+  "b1f0c247105f19b6": "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept.",
+  "65300794c1edb929": "Bearer token (optional)",
+  "0c026221dcd2820b": "Add an HTTP quota source",
+  "d185c750156b2121": [
+    "Read quotas from an endpoint on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "2324770ba91371ac": "Endpoint URL",
+  "e4e5b75bba51396c": "Bearer token (optional)",
+  "39f64d971ba424b5": "No usage sources configured.",
+  "dbd877abdc2c7c81": "HTTP quota source",
+  "c792e744936dbe1b": "Add HTTP source",
+  "4032a03ee5301037": "The saved connection and its credentials are removed from this environment."
 }

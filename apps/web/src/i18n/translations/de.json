@@ -12391,10 +12391,7 @@
     },
     " wechseln"
   ],
-  "f54364b854a07918": "Keine Hubs konfiguriert.",
   "4cf6a373a7535324": "{name} · Deaktiviert",
-  "1d1e9cda847bd398": "Der Verwaltungsschlüssel des Hubs wird von diesem Server gelöscht. Seine Konten verschwinden aus der Limits-Ansicht; der Hub selbst bleibt unberührt. Füge ihn mit URL und Schlüssel erneut hinzu, um sie zurückzuholen.",
-  "c9bee4f93481b77a": "Hub entfernen",
   "b3659c3917b3c6b0": "Diese Verbindung kann keine Geräte-Hosts testen.",
   "89ef4eae0e856d40": "Projektaktionen konnten nicht gespeichert werden",
   "0e4cd25642a2df00": "Kein Rechner verfügbar, oder eine andere Aktionsänderung wird gerade gespeichert.",
@@ -12824,10 +12821,26 @@
   "a16b48709357a5a7": "Nutzung verwalten",
   "a00e74aaa421c524": "übrig",
   "0e34c3076c08feb2": [
-    { "t": "span", "i": 1, "c": ["↻ +", { "i": 2, "k": "_gt_value_2", "v": "v" }, "%"] },
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "k": "_gt_value_2",
+          "v": "v"
+        },
+        "%"
+      ]
+    },
     " ",
     "in ",
-    { "i": 3, "k": "_gt_value_3", "v": "v" }
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
   ],
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "87f5d0c61b335f38": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
@@ -13189,5 +13202,22 @@
   "4cd23223fba652a3": "Öffne diesen einmalig nutzbaren Link auf einem anderen PC im selben Tailscale-Netzwerk oder füge ihn unter „Umgebung hinzufügen“ ein, um Threads anzusehen und zu steuern.",
   "880ae6fdaeccb857": "Einrichtung erneut versuchen",
   "a873207f8485c1f7": "Neu starten und erneut versuchen",
-  "b1f0c247105f19b6": "Der ausgewählte Rechner kann diesen PM-Arbeitsbereich nicht auflösen. Wähle einen Rechner, auf dem der Arbeitsbereich Projekte enthält. Dein Entwurf wurde beibehalten."
+  "b1f0c247105f19b6": "Der ausgewählte Rechner kann diesen PM-Arbeitsbereich nicht auflösen. Wähle einen Rechner, auf dem der Arbeitsbereich Projekte enthält. Dein Entwurf wurde beibehalten.",
+  "65300794c1edb929": "Bearer-Token (optional)",
+  "0c026221dcd2820b": "HTTP-Kontingentquelle hinzufügen",
+  "d185c750156b2121": [
+    "Kontingente von einem Endpunkt auf ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " abrufen."
+  ],
+  "2324770ba91371ac": "Endpunkt-URL",
+  "e4e5b75bba51396c": "Bearer-Token (optional)",
+  "39f64d971ba424b5": "Keine Nutzungsquellen konfiguriert.",
+  "dbd877abdc2c7c81": "HTTP-Kontingentquelle",
+  "c792e744936dbe1b": "HTTP-Quelle hinzufügen",
+  "4032a03ee5301037": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt."
 }
