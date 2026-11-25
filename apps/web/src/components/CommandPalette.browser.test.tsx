@@ -132,6 +132,38 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
   });
 
+  it("updates a retained thread's PR number as the query changes and opens the selected environment", async () => {
+    setup({
+      threads: [
+        makeThreadFixture({
+          environmentId: EnvironmentId.make("remote"),
+          id: ThreadId.make("retained"),
+          title: "Palette retention 42",
+          linkedPullRequest: {
+            projectId: ProjectId.make("project"),
+            repository: "example/repo",
+            number: 42,
+            url: "https://github.com/example/repo/pull/42",
+          },
+        }),
+      ],
+    });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "Palette" });
+    const input = page.getByRole("combobox");
+    const row = page.getByRole("option", { name: /Palette retention 42/ });
+    await expect.element(row).toBeVisible();
+    const number = row.getByText("42", { exact: true });
+    await expect.element(number).not.toBeInTheDocument();
+    await input.fill("42");
+    await expect.element(number).toBeVisible();
+    await input.fill("Palette");
+    await expect.element(number).not.toBeInTheDocument();
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/remote/retained"));
+  });
+
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");
