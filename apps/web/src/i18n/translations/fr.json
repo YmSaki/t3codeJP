@@ -3274,7 +3274,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3286,7 +3289,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -13490,5 +13496,8 @@
   ],
   "f38cfff76578bff1": "Trouver mes projets",
   "0ca6fd2b8fcab2c3": "Utilisation : Afficher ou masquer",
-  "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go."
+  "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
+  "381ceed77cb8b2b3": "Arrêter {name}",
+  "5b9fda36b610d25c": "Arrêter",
+  "1d372f6d555dde3c": "Arrêter tous les appareils"
 }

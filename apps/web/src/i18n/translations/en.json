@@ -3274,7 +3274,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3286,7 +3289,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -13499,5 +13505,8 @@
   ],
   "f38cfff76578bff1": "Find my projects",
   "0ca6fd2b8fcab2c3": "Usage: Toggle",
-  "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits."
+  "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
+  "381ceed77cb8b2b3": "Stop {name}",
+  "5b9fda36b610d25c": "Stop",
+  "1d372f6d555dde3c": "Stop all devices"
 }
