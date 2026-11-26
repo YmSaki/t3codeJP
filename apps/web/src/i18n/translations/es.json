@@ -8025,16 +8025,6 @@
   "84eb2878dc17d3eb": "Clave de gestión",
   "7ac196c1e8175928": "Por defecto, el nombre de host del hub",
   "e3548407052e9e12": "Añadir un hub de CLIProxyAPI",
-  "432e85a50e2e7964": [
-    "Muestra la cuota de cada cuenta que agrupa el hub, junto a los proveedores en",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ". La clave se queda en ese servidor."
-  ],
   "556a695b117565ac": "URL del hub",
   "e62cedcbcdbafc75": "Clave de gestión",
   "f1b3d0634ec035cb": "Etiqueta (opcional)",
@@ -13214,5 +13204,16 @@
   "39f64d971ba424b5": "No hay fuentes de uso configuradas.",
   "dbd877abdc2c7c81": "Fuente de cuotas HTTP",
   "c792e744936dbe1b": "Añadir fuente HTTP",
-  "4032a03ee5301037": "La conexión guardada y sus credenciales se eliminan de este entorno."
+  "4032a03ee5301037": "La conexión guardada y sus credenciales se eliminan de este entorno.",
+  "161135f0aea4d1ca": "{source}: no hay cuentas de Codex, Claude ni Grok. Se omitieron: {providers}.",
+  "28988b067c83383c": [
+    "Muestra la cuota de cada cuenta de Codex, Claude y Grok que agrupa el hub, junto a los proveedores en",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". La clave se queda en ese servidor."
+  ]
 }

@@ -1267,6 +1267,7 @@
   "2c95a559f2b35e51": "Für diesen benutzerdefinierten Endpunkt sind keine Nutzungslimits verfügbar.",
   "2d10e245575079e7": "Limits des ChatGPT-Kontos (zur Orientierung)",
   "e27d2cb964df5dd5": "{source}: Keine Konten gemeldet.",
+  "161135f0aea4d1ca": "{source}: Keine Codex-, Claude- oder Grok-Konten. Übersprungen: {providers}.",
   "1b503134018285f4": "{days} T. {hours} Std.",
   "164c674cf062933a": "{label} · noch {count} · läuft ab in {expires}",
   "9c82c39589c23938": "{label} · noch {count}",

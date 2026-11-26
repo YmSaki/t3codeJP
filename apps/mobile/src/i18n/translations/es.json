@@ -1267,6 +1267,7 @@
   "2c95a559f2b35e51": "No hay límites de uso disponibles para este endpoint personalizado.",
   "2d10e245575079e7": "Límites de la cuenta de ChatGPT (referencia)",
   "e27d2cb964df5dd5": "{source}: no se informaron cuentas.",
+  "161135f0aea4d1ca": "{source}: no hay cuentas de Codex, Claude ni Grok. Se omitieron: {providers}.",
   "1b503134018285f4": "{days} d {hours} h",
   "164c674cf062933a": "{label} · quedan {count} · caduca en {expires}",
   "9c82c39589c23938": "{label} · quedan {count}",

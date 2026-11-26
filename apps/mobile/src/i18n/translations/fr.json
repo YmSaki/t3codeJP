@@ -1267,6 +1267,7 @@
   "2c95a559f2b35e51": "Aucune limite d’utilisation n’est disponible pour ce point de terminaison personnalisé.",
   "2d10e245575079e7": "Limites du compte ChatGPT (à titre indicatif)",
   "e27d2cb964df5dd5": "{source} : aucun compte signalé.",
+  "161135f0aea4d1ca": "{source} : aucun compte Codex, Claude ou Grok. Ignorés : {providers}.",
   "1b503134018285f4": "{days} j {hours} h",
   "164c674cf062933a": "{label} · {count} restants · expire dans {expires}",
   "9c82c39589c23938": "{label} · {count} restants",

@@ -8024,16 +8024,6 @@
   "84eb2878dc17d3eb": "Verwaltungsschlüssel",
   "7ac196c1e8175928": "Standardmäßig der Hostname des Hubs",
   "e3548407052e9e12": "CLIProxyAPI-Hub hinzufügen",
-  "432e85a50e2e7964": [
-    "Zeige das Kontingent jedes Kontos, das der Hub bündelt, neben den Anbietern auf",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ". Der Schlüssel bleibt auf diesem Server."
-  ],
   "556a695b117565ac": "Hub-URL",
   "e62cedcbcdbafc75": "Verwaltungsschlüssel",
   "f1b3d0634ec035cb": "Bezeichnung (optional)",
@@ -13219,5 +13209,16 @@
   "39f64d971ba424b5": "Keine Nutzungsquellen konfiguriert.",
   "dbd877abdc2c7c81": "HTTP-Kontingentquelle",
   "c792e744936dbe1b": "HTTP-Quelle hinzufügen",
-  "4032a03ee5301037": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt."
+  "4032a03ee5301037": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt.",
+  "161135f0aea4d1ca": "{source}: Keine Codex-, Claude- oder Grok-Konten. Übersprungen: {providers}.",
+  "28988b067c83383c": [
+    "Zeige das Kontingent jedes Codex-, Claude- und Grok-Kontos, das der Hub bündelt, neben den Anbietern auf",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Der Schlüssel bleibt auf diesem Server."
+  ]
 }
