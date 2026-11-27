@@ -3264,7 +3264,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3276,7 +3279,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -13494,5 +13500,7 @@
   "f2b119bf02ae2558": "Återställ bredd för HTML-förhandsvisning till standard",
   "6287212fed0deec6": "Samma som chatten",
   "dc8e85ea0364649c": "Samma som chatten (standard)",
-  "9d5c7430a7ff76cf": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad"
+  "9d5c7430a7ff76cf": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad",
+  "5807c08e225c6b3d": "Ladda ned",
+  "0d50b5bfe7151ece": "Det gick inte att ladda ned filen"
 }

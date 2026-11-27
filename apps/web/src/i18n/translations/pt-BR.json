@@ -3264,7 +3264,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "no computador que abriu esta página"]
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3276,7 +3279,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quem executar recebe este acesso"]
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -13487,5 +13493,7 @@
   "f2b119bf02ae2558": "Redefinir a largura da pré-visualização HTML para o padrão",
   "6287212fed0deec6": "Igual ao chat",
   "dc8e85ea0364649c": "Igual ao chat (padrão)",
-  "9d5c7430a7ff76cf": "largo largura total em linha página renderizar gráfico painel artefato centralizado"
+  "9d5c7430a7ff76cf": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
+  "5807c08e225c6b3d": "Baixar",
+  "0d50b5bfe7151ece": "Não foi possível baixar o arquivo"
 }

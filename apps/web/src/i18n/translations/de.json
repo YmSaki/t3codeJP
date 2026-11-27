@@ -3265,7 +3265,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3277,7 +3280,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -13487,5 +13493,7 @@
   "f2b119bf02ae2558": "Breite der HTML-Vorschau auf Standard zurücksetzen",
   "6287212fed0deec6": "Wie Chat",
   "dc8e85ea0364649c": "Wie Chat (Standard)",
-  "9d5c7430a7ff76cf": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert"
+  "9d5c7430a7ff76cf": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert",
+  "5807c08e225c6b3d": "Herunterladen",
+  "0d50b5bfe7151ece": "Datei konnte nicht heruntergeladen werden"
 }

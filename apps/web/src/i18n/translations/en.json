@@ -3264,7 +3264,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3276,7 +3279,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -13496,5 +13502,7 @@
   "f2b119bf02ae2558": "Reset HTML preview width to default",
   "6287212fed0deec6": "Match chat",
   "dc8e85ea0364649c": "Match chat (default)",
-  "9d5c7430a7ff76cf": "wide full width inline page render chart dashboard artifact centered"
+  "9d5c7430a7ff76cf": "wide full width inline page render chart dashboard artifact centered",
+  "5807c08e225c6b3d": "Download",
+  "0d50b5bfe7151ece": "Could not download file"
 }
