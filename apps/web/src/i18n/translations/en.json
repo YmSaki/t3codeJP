@@ -13508,5 +13508,7 @@
   "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
   "381ceed77cb8b2b3": "Stop {name}",
   "5b9fda36b610d25c": "Stop",
-  "1d372f6d555dde3c": "Stop all devices"
+  "1d372f6d555dde3c": "Stop all devices",
+  "1bd21d5284dc2d8e": "iOS Devices",
+  "f28d1d2b5f30a8cd": "Physical"
 }

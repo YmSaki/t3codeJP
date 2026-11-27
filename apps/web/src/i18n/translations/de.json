@@ -13499,5 +13499,7 @@
   "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
   "381ceed77cb8b2b3": "{name} stoppen",
   "5b9fda36b610d25c": "Stoppen",
-  "1d372f6d555dde3c": "Alle Geräte stoppen"
+  "1d372f6d555dde3c": "Alle Geräte stoppen",
+  "1bd21d5284dc2d8e": "iOS-Geräte",
+  "f28d1d2b5f30a8cd": "Physisch"
 }

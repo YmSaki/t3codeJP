@@ -13506,5 +13506,7 @@
   "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
   "381ceed77cb8b2b3": "Stoppa {name}",
   "5b9fda36b610d25c": "Stoppa",
-  "1d372f6d555dde3c": "Stoppa alla enheter"
+  "1d372f6d555dde3c": "Stoppa alla enheter",
+  "1bd21d5284dc2d8e": "iOS-enheter",
+  "f28d1d2b5f30a8cd": "Fysisk"
 }
