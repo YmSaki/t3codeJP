@@ -354,7 +354,7 @@ function createCanvas(
   return { canvas, context };
 }
 
-async function encodeCanvas(
+export async function encodeCanvas(
   canvas: OffscreenCanvas | HTMLCanvasElement,
   quality: number,
   mimeType: string,
