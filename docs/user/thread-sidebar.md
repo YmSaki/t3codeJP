@@ -457,3 +457,5 @@ A snoozed thread keeps working and stays hidden until its wake time, even while
 its agent wakes itself for background work. It comes back early for an approval,
 a new question, a failed run, or a message or answer you send. You can snooze an existing
 question and answer when the thread wakes; the question stays unanswered.
+
+**Snooze → Indefinitely** keeps a thread snoozed until you wake it or an approval, question, error, or new message wakes it.
