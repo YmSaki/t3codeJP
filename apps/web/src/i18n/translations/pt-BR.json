@@ -3265,7 +3265,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "no computador que abriu esta página"]
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3277,7 +3280,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quem executar recebe este acesso"]
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -13476,5 +13482,10 @@
   ],
   "f38cfff76578bff1": "Encontrar meus projetos",
   "0ca6fd2b8fcab2c3": "Uso: Mostrar ou ocultar",
-  "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go."
+  "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go.",
+  "fae3639874428042": "Tasks",
+  "291bc7eb04e08b2e": "All done",
+  "b7c07326bcac9d32": "Collapse tasks, {done} of {total} completed",
+  "137bf11a29363d75": "Expand tasks, {done} of {total} completed",
+  "09735b0e3ab4e5b2": "Agent tasks"
 }

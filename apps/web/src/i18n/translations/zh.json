@@ -3269,7 +3269,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "位于打开此页面的计算机上"]
+      "c": [
+        " ",
+        "位于打开此页面的计算机上"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3281,7 +3284,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· 运行它的任何人都会获得此访问权限"]
+      "c": [
+        " ",
+        "· 运行它的任何人都会获得此访问权限"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "请只批准你刚刚发起的登录。",
@@ -13500,5 +13506,10 @@
   ],
   "f38cfff76578bff1": "查找我的项目",
   "0ca6fd2b8fcab2c3": "用量：显示或隐藏",
-  "693a46777fff9c2c": "读取其用量数据库，以及其 Go 密钥，用于向 OpenCode 查询你的 Go 限额。"
+  "693a46777fff9c2c": "读取其用量数据库，以及其 Go 密钥，用于向 OpenCode 查询你的 Go 限额。",
+  "fae3639874428042": "Tasks",
+  "291bc7eb04e08b2e": "All done",
+  "b7c07326bcac9d32": "Collapse tasks, {done} of {total} completed",
+  "137bf11a29363d75": "Expand tasks, {done} of {total} completed",
+  "09735b0e3ab4e5b2": "Agent tasks"
 }
