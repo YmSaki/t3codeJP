@@ -13511,5 +13511,7 @@
   "291bc7eb04e08b2e": "All done",
   "b7c07326bcac9d32": "Collapse tasks, {done} of {total} completed",
   "137bf11a29363d75": "Expand tasks, {done} of {total} completed",
-  "09735b0e3ab4e5b2": "Agent tasks"
+  "09735b0e3ab4e5b2": "Agent tasks",
+  "8363b914aade0bdc": "最大化面板 ({shortcut})",
+  "6f9f7ac334779864": "恢复面板大小 ({shortcut})"
 }
