@@ -20,6 +20,12 @@ record are missing from the totals.
 Text generation (thread titles, commit messages, PR text, branch names and review guides) is not in
 the totals for Codex or Claude Code 2.0.63 and newer, because those runs save no session history.
 
+T3 Code reads an agent's local history only for agents you have turned on and allowed. The first
+time you open Usage, it asks which agents to include. Change your answer per agent in
+**Settings → Providers → Usage access** on web or desktop. Grok and OpenCode Go limits, Claude
+reset credits, and matching Claude limits to your account read the agent's sign-in, so they also
+wait for this permission.
+
 The server keeps scanned usage history for 92 days by default. Claude Code deletes its own
 transcripts after 30 days, so for older Claude usage this history is the only record left. To keep
 it longer, set `usageHistoryRetentionDays` in `<T3 home>/userdata/settings.json` to a number of days
