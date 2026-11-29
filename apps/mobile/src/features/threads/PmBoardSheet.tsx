@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { countActivePmWorkers } from "@t3tools/client-runtime/state/pmBoard";
+import { countActivePmWorkers, pmBoardDelegations } from "@t3tools/client-runtime/state/pmBoard";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -8,6 +8,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type PmBoardDelegatedTask,
   type PmWorkerStatus,
   type ProviderApprovalDecision,
   type ThreadId,
@@ -27,6 +28,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { pmBoardEnvironment, usePmWorkerApprovals } from "../../state/pmBoard";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -44,6 +46,17 @@ const STATUS_LABELS = {
   interrupted: msg("Interrupted"),
   cancelled: msg("Cancelled"),
 } satisfies Record<PmWorkerStatus, string>;
+
+const TASK_STATUS_LABELS = {
+  idle: msg("Paused"),
+  pending: msg("Queued"),
+  running: msg("Running"),
+  waiting: msg("Waiting"),
+  completed: msg("Completed"),
+  failed: msg("Failed"),
+  interrupted: msg("Interrupted"),
+  cancelled: msg("Cancelled"),
+} satisfies Record<PmBoardDelegatedTask["status"], string>;
 
 function Stat(props: { readonly label: string; readonly value: string }) {
   return (
@@ -92,6 +105,8 @@ export function PmBoardSheet({
     pmBoardEnvironment.board({ environmentId, input: { pmThreadId } }),
   );
   const workers = board.data?.workers ?? [];
+  const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
+  const delegations = board.data ? pmBoardDelegations(board.data, capabilities) : null;
   const approvals = usePmWorkerApprovals(
     workers
       .filter((worker) => worker.status === "waiting_approval")
@@ -263,6 +278,40 @@ export function PmBoardSheet({
                   ))
                 )}
               </ListSection>
+              {delegations !== null && delegations.tasks.length > 0 ? (
+                <ListSection
+                  title={gt("Delegated tasks ({count})", {
+                    count: delegations.tasks.length + delegations.omittedCount,
+                  })}
+                >
+                  {delegations.tasks.map((task) => {
+                    const threadId = task.threadId;
+                    return (
+                      <ListRow
+                        key={task.taskId}
+                        icon="arrow.triangle.branch"
+                        label={task.title ?? threadId ?? task.taskId}
+                        description={task.label ?? undefined}
+                        detail={m(TASK_STATUS_LABELS[task.status])}
+                        disabled={threadId === null}
+                        onPress={() => threadId && openThread(task.environmentId, threadId)}
+                      />
+                    );
+                  })}
+                </ListSection>
+              ) : null}
+              {delegations !== null ? (
+                <Text className="px-1 text-xs text-foreground-muted">
+                  {delegations.omittedCount > 0
+                    ? gt(
+                        "{count} older finished tasks, nested delegations, and provider subagents are not listed; see them in each thread's chat.",
+                        { count: delegations.omittedCount },
+                      )
+                    : gt(
+                        "Nested delegations and provider subagents are not listed; see them in each thread's chat.",
+                      )}
+                </Text>
+              ) : null}
             </>
           )}
         </ScrollView>

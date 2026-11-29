@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   ContextTransferId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -1304,6 +1305,126 @@ it.effect("a delegated task that cannot be stopped fails the walk after its sibl
     );
     assert.isTrue(Exit.isFailure(walked));
     assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("the board's stop of chosen tasks disposes delivery first and drops a queued turn", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const parentThreadId = ThreadId.make("thread:board-stop");
+    yield* createWatchingThread(parentThreadId, 21);
+    yield* send(parentThreadId, "work", "start_immediately");
+    const runningChild = yield* delegate(parentThreadId, "board running task");
+    const queuedChild = yield* delegate(parentThreadId, "board queued task");
+    const now = yield* DateTime.now;
+    // A fresh task whose only run waits in the queue carries no delegatedTaskId.
+    const queuedRun = (yield* orchestrator.getThreadProjection(queuedChild)).runs[0]!;
+    yield* projections.apply({
+      id: EventId.make("event:board-stop:queued"),
+      type: "run.updated",
+      threadId: queuedChild,
+      runId: queuedRun.id,
+      occurredAt: now,
+      payload: { ...queuedRun, status: "queued" },
+    });
+    const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+    const byChild = (threadId: ThreadId) => tasks.find((task) => task.childThreadId === threadId)!;
+    yield* projections.apply({
+      id: EventId.make("event:board-stop:gone"),
+      type: "subagent.updated",
+      threadId: parentThreadId,
+      runId: byChild(runningChild).runId!,
+      nodeId: NodeId.make("node:board-stop:gone"),
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: {
+        ...byChild(runningChild),
+        id: NodeId.make("node:board-stop:gone"),
+        childThreadId: ThreadId.make("thread:board-stop:gone"),
+      },
+    });
+    // A provider's own subagent is not a delegation the board lists.
+    yield* projections.apply({
+      id: EventId.make("event:board-stop:native"),
+      type: "subagent.updated",
+      threadId: parentThreadId,
+      runId: byChild(runningChild).runId!,
+      nodeId: NodeId.make("node:board-stop:native"),
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: {
+        ...byChild(runningChild),
+        id: NodeId.make("node:board-stop:native"),
+        origin: "provider_native",
+        childThreadId: null,
+      },
+    });
+    const listed = yield* threads.listDirectAppOwnedTasks(parentThreadId, { finishedLimit: 10 });
+    assert.deepEqual(
+      listed.tasks.map((task) => [task.id, task.childThreadLive]),
+      [
+        ["node:board-stop:gone", false],
+        [byChild(queuedChild).id, true],
+        [byChild(runningChild).id, true],
+      ],
+    );
+    const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.remote.request",
+      commandId: CommandId.make("board-stop:remote"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "board remote task",
+      driver: ProviderDriverKind.make("codex"),
+      modelSelection,
+      remoteChild: {
+        environmentId: EnvironmentId.make("environment:board-stop-remote"),
+        threadId: ThreadId.make("thread:board-stop-remote"),
+        label: "Remote",
+      },
+    });
+    const remoteTask = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+      (task) => task.remoteChild !== undefined,
+    )!;
+    const parentRunsBefore = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.length;
+
+    const stopped = yield* threads.cancelDelegatedTasks({
+      parentThreadId,
+      taskIds: [byChild(runningChild).id, byChild(queuedChild).id, remoteTask.id],
+      commandId: CommandId.make("board-stop"),
+      reason: "Stopped from the PM board.",
+    });
+    assert.deepEqual(stopped, {
+      cancelled: [byChild(runningChild).id, byChild(queuedChild).id, remoteTask.id],
+      failed: [],
+    });
+    // The task there ends here as interrupted; its follower then stops the thread there.
+    const remoteAfter = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+      (task) => task.id === remoteTask.id,
+    );
+    assert.equal(remoteAfter?.status, "interrupted");
+    assert.equal(remoteAfter?.completionDelivery?.state, "disposed");
+    assert.deepEqual((yield* threadState(runningChild)).runs, ["interrupted"]);
+    // Stop held the queued turn; cancelling the task then removed it.
+    assert.deepEqual((yield* threadState(queuedChild)).runs, ["cancelled:held"]);
+    const after = yield* orchestrator.getThreadProjection(parentThreadId);
+    for (const child of [runningChild, queuedChild]) {
+      const task = after.subagents.find((candidate) => candidate.childThreadId === child)!;
+      assert.equal(task.completionDelivery?.state, "disposed");
+    }
+    // The stopped children finished without waking their parent.
+    assert.equal(after.runs.length, parentRunsBefore);
+    // Stopping again commits nothing new and reports nothing stopped.
+    const again = yield* threads.cancelDelegatedTasks({
+      parentThreadId,
+      taskIds: [byChild(runningChild).id],
+      commandId: CommandId.make("board-stop-again"),
+      reason: "Stopped from the PM board.",
+    });
+    assert.deepEqual(again.cancelled, []);
   }).pipe(Effect.provide(layerTest)),
 );
 

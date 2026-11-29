@@ -1,14 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  buildPmStopAllInput,
+  pmBoardDelegations,
+  stoppedDelegatedTaskCount,
+} from "@t3tools/client-runtime/state/pmBoard";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  PmBoardWorkerSummary,
-  PmWorkerPolicy,
-  PmWorkerStatus,
-  ThreadId,
+import {
+  type EnvironmentId,
+  isOrchestrationV2WorkActive,
+  type PmBoardDelegatedTask,
+  type PmBoardWorkerSummary,
+  type PmWorkerPolicy,
+  type PmWorkerStatus,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -35,6 +42,7 @@ import {
   type PmPendingInboxItem,
   type PmWorkerBucket,
 } from "~/pmBoard.logic";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentIdentities } from "~/state/environments";
 import { pmBoardEnvironment, usePmBoard, usePmBoardActions } from "~/state/pmBoard";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
@@ -50,6 +58,37 @@ export interface PmControlPanelProps {
   readonly pmThreadId: ThreadId;
   readonly onOpenWorkerThread?: ((worker: PmBoardWorkerSummary) => void) | undefined;
   readonly onAnswerPendingWorker?: ((item: PmPendingInboxItem) => void) | undefined;
+  readonly onOpenDelegatedTask?: ((task: PmBoardDelegatedTask) => void) | undefined;
+}
+
+const TASK_STATUS_BADGE_VARIANT: Record<
+  PmBoardDelegatedTask["status"],
+  "info" | "warning" | "success" | "error" | "secondary"
+> = {
+  idle: "secondary",
+  pending: "secondary",
+  running: "info",
+  waiting: "warning",
+  completed: "success",
+  failed: "error",
+  interrupted: "error",
+  cancelled: "secondary",
+};
+
+function taskStatusLabel(
+  status: PmBoardDelegatedTask["status"],
+  gt: ReturnType<typeof useGT>,
+): string {
+  switch (status) {
+    case "idle":
+      return gt("Paused");
+    case "pending":
+      return statusLabel("queued", gt);
+    case "waiting":
+      return gt("Waiting");
+    default:
+      return statusLabel(status, gt);
+  }
 }
 
 const STATUS_BADGE_VARIANT: Record<
@@ -121,24 +160,37 @@ export function PmControlPanel(props: PmControlPanelProps) {
     );
   };
 
+  const capabilities = useServerConfigs().get(props.environmentId)?.environment.capabilities;
+  const delegations = board === null ? null : pmBoardDelegations(board, capabilities);
+
   const handleStopAll = async () => {
     if (busyAction !== null) return;
     setBusyAction("stop-all");
-    const result = await actions.stopAll({
-      environmentId: props.environmentId,
-      pmThreadId: props.pmThreadId,
-      activateKillSwitch: true,
-    });
+    const result = await actions.stopAll(
+      props.environmentId,
+      buildPmStopAllInput({
+        pmThreadId: props.pmThreadId,
+        activateKillSwitch: true,
+        delegations,
+      }),
+    );
     setBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       notifyFailure(gt("Could not stop active workers"), squashAtomCommandFailure(result));
     } else if (result._tag === "Success") {
+      const stoppedTasks = stoppedDelegatedTaskCount(result.value, delegations !== null);
       toastManager.add({
         type: "warning",
         title: gt("PM workers stopped"),
-        description: gt("Stopped {count} active workers and activated the kill switch.", {
-          count: result.value.stoppedWorkerThreadIds.length,
-        }),
+        description:
+          stoppedTasks === null
+            ? gt("Stopped {count} active workers and activated the kill switch.", {
+                count: result.value.stoppedWorkerThreadIds.length,
+              })
+            : gt(
+                "Stopped {workers} active workers and {tasks} delegated tasks, and activated the kill switch.",
+                { workers: result.value.stoppedWorkerThreadIds.length, tasks: stoppedTasks },
+              ),
       });
     }
   };
@@ -254,6 +306,14 @@ export function PmControlPanel(props: PmControlPanelProps) {
                   <Var>{board.delegatedTurnCount}</Var>/<Var>{board.policy.maxDelegatedTurns}</Var>{" "}
                   turns
                 </T>
+                {delegations !== null ? (
+                  <>
+                    {" · "}
+                    <T>
+                      <Var>{delegations.activeCount}</Var> delegated tasks active
+                    </T>
+                  </>
+                ) : null}
               </p>
             ) : null}
           </div>
@@ -471,11 +531,12 @@ export function PmControlPanel(props: PmControlPanelProps) {
             </section>
           ) : null}
 
-          {board !== null && workers.length === 0 ? (
+          {board !== null && workers.length === 0 && (delegations?.tasks.length ?? 0) === 0 ? (
             <div className="flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-border p-6 text-center">
               <CheckCircle2Icon className="size-5 text-muted-foreground" aria-hidden />
               <p className="text-sm font-medium text-foreground">
-                <T>No delegated workers yet</T>
+                {/* Without the capability, delegated tasks are unknown, not absent. */}
+                {delegations === null ? <T>No PM workers yet</T> : <T>No delegated workers yet</T>}
               </p>
               <p className="text-xs text-muted-foreground">
                 <T>
@@ -561,6 +622,71 @@ export function PmControlPanel(props: PmControlPanelProps) {
               </section>
             );
           })}
+
+          {delegations !== null && delegations.tasks.length > 0 ? (
+            <section className="space-y-1.5">
+              <h3 className="text-xs font-semibold text-muted-foreground">
+                {gt("Delegated tasks ({count})", {
+                  count: delegations.tasks.length + delegations.omittedCount,
+                })}
+              </h3>
+              <div className="flex flex-col gap-2">
+                {delegations.tasks.map((task) => {
+                  const threadId = task.threadId;
+                  return (
+                    <button
+                      key={task.taskId}
+                      type="button"
+                      disabled={threadId === null || props.onOpenDelegatedTask === undefined}
+                      onClick={() => props.onOpenDelegatedTask?.(task)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-card"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-medium text-foreground">
+                          {task.title ?? threadId ?? task.taskId}
+                        </span>
+                        <Badge variant={TASK_STATUS_BADGE_VARIANT[task.status]} size="sm">
+                          {taskStatusLabel(task.status, gt)}
+                        </Badge>
+                        {task.label !== null ? (
+                          <Badge variant="outline" size="sm">
+                            {task.label}
+                          </Badge>
+                        ) : null}
+                        {!task.stoppable && isOrchestrationV2WorkActive(task.status) ? (
+                          <Badge variant="warning" size="sm">
+                            <T>Stop all cannot reach it</T>
+                          </Badge>
+                        ) : null}
+                      </div>
+                      {threadId !== null && props.onOpenDelegatedTask !== undefined ? (
+                        <ChevronRightIcon
+                          className="size-4 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
+          {delegations !== null ? (
+            <p className="text-xs text-muted-foreground">
+              {delegations.omittedCount > 0 ? (
+                <T>
+                  <Var>{delegations.omittedCount}</Var> older finished tasks, nested delegations,
+                  and provider subagents are not listed; see them in each thread's chat.
+                </T>
+              ) : (
+                <T>
+                  Nested delegations and provider subagents are not listed; see them in each
+                  thread's chat.
+                </T>
+              )}
+            </p>
+          ) : null}
         </div>
       </ScrollArea>
     </div>
