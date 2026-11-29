@@ -292,6 +292,53 @@ export function mergeEnvironmentWorklogs(input: {
   };
 }
 
+/** Selected providers stay listed so a filter can always be cleared; matching is exact. */
+export function deriveWorklogProviderOptions(input: {
+  readonly configuredProviders: ReadonlyArray<string>;
+  readonly entries: ReadonlyArray<{ readonly provider: string }>;
+  readonly selectedProviders: ReadonlyArray<string>;
+}): ReadonlyArray<string> {
+  const providers = new Set<string>();
+  for (const provider of [
+    ...input.configuredProviders,
+    ...input.entries.map((entry) => entry.provider),
+    ...input.selectedProviders,
+  ]) {
+    const trimmed = provider.trim();
+    if (trimmed.length > 0) {
+      providers.add(trimmed);
+    }
+  }
+  return [...providers].sort((a, b) => {
+    const lowerA = a.toLowerCase();
+    const lowerB = b.toLowerCase();
+    if (lowerA !== lowerB) return lowerA < lowerB ? -1 : 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
+export function resolveWorklogBackfillEnvironmentIds(
+  statuses: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly isConnected: boolean;
+    readonly canOperate: boolean;
+  }>,
+  selectedEnvironmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<EnvironmentId> {
+  const targets = new Set<EnvironmentId>();
+  for (const status of statuses) {
+    if (!status.isConnected || !status.canOperate) continue;
+    if (
+      selectedEnvironmentIds.length > 0 &&
+      !selectedEnvironmentIds.includes(status.environmentId)
+    ) {
+      continue;
+    }
+    targets.add(status.environmentId);
+  }
+  return [...targets];
+}
+
 export function buildWorklogWindowRange(input: {
   readonly anchorMs: number;
   readonly viewMode: "week" | "day";

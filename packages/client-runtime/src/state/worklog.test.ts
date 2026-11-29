@@ -52,7 +52,9 @@ vi.mock("./session.ts", () => ({
 import {
   buildWorklogWindowRange,
   createWorklogEnvironmentAtoms,
+  deriveWorklogProviderOptions,
   mergeEnvironmentWorklogs,
+  resolveWorklogBackfillEnvironmentIds,
   shiftWorklogAnchorMs,
 } from "./worklog.ts";
 
@@ -158,6 +160,43 @@ describe("client-runtime worklog state", () => {
     });
     expect(dayOnly.days).toHaveLength(1);
     expect(dayOnly.days[0]?.dayKey).toBe("2026-11-21");
+  });
+
+  it("lists configured, logged, and selected providers once each in a stable order", () => {
+    const options = deriveWorklogProviderOptions({
+      configuredProviders: ["grok", "codex", "muse", "codex", " fx "],
+      entries: [{ provider: "claudeAgent" }, { provider: "grok" }],
+      selectedProviders: ["retiredDriver", "  ", ""],
+    });
+
+    expect(options).toEqual(["claudeAgent", "codex", "fx", "grok", "muse", "retiredDriver"]);
+    expect(
+      deriveWorklogProviderOptions({
+        configuredProviders: ["muse", "fx", "grok", "codex"],
+        entries: [{ provider: "claudeAgent" }],
+        selectedProviders: ["retiredDriver"],
+      }),
+    ).toEqual(options);
+  });
+
+  it("backfills only connected environments the session may operate, honoring the selection", () => {
+    const hub = EnvironmentId.make("env-hub");
+    const laptop = EnvironmentId.make("env-laptop");
+    const readOnly = EnvironmentId.make("env-read-only");
+    const offline = EnvironmentId.make("env-offline");
+    const statuses = [
+      { environmentId: hub, isConnected: true, canOperate: true },
+      { environmentId: laptop, isConnected: true, canOperate: true },
+      { environmentId: hub, isConnected: true, canOperate: true },
+      { environmentId: readOnly, isConnected: true, canOperate: false },
+      { environmentId: offline, isConnected: false, canOperate: true },
+    ];
+
+    expect(resolveWorklogBackfillEnvironmentIds(statuses, [])).toEqual([hub, laptop]);
+    expect(resolveWorklogBackfillEnvironmentIds(statuses, [laptop, readOnly, offline])).toEqual([
+      laptop,
+    ]);
+    expect(resolveWorklogBackfillEnvironmentIds(statuses, [readOnly])).toEqual([]);
   });
 
   it.effect(

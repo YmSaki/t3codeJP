@@ -29,6 +29,7 @@ export interface EnvironmentWorklogStatus {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly isConnected: boolean;
+  readonly canOperate: boolean;
   readonly isPending: boolean;
   readonly error: string | null;
   readonly entries: ReadonlyArray<AgentWorklogEntry>;
@@ -50,12 +51,14 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
       const canRead = sessionHasScope(sessionResult, AuthOrchestrationReadScope);
+      const canOperate = sessionHasScope(sessionResult, AuthOrchestrationOperateScope);
 
       if (!isConnected || !canRead) {
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
           isConnected,
+          canOperate,
           isPending: false,
           error: null,
           entries: [],
@@ -83,6 +86,7 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
         environmentId,
         label: presentation.entry.target.label,
         isConnected,
+        canOperate,
         isPending: result.waiting,
         error:
           result._tag === "Failure" ? m(msg("Failed to load worklog from environment.")) : null,
