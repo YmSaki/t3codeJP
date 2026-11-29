@@ -6,7 +6,7 @@ import {
   placeholderMismatches,
   staleKeepEnglish,
   untranslated,
-} from "./i18n-catalog.ts";
+} from "./i18n-catalog.core.ts";
 
 const variable = (i: number) => ({ i, k: `_gt_value_${i}`, v: "v" });
 
@@ -23,12 +23,19 @@ describe("icuArguments", () => {
       ["Print ''{name}'' and a literal '{'brace'}'", ["name"]],
       ["don't stop", []],
       ["the users'", []],
+      ["count}", []],
+      ["'{never closed", []],
     ];
     for (const [message, names] of cases) assert.deepStrictEqual(icuArguments(message), names);
   });
 
   it("rejects malformed messages", () => {
-    for (const message of ["{count", "count}", "{count, plural, one {x}", "'{never closed"]) {
+    for (const message of [
+      "{count, plural, one {スレッド}}",
+      "{mode, invalid}",
+      "{count",
+      "{count, plural, one {x}",
+    ]) {
       assert.throws(() => icuArguments(message));
     }
   });
@@ -90,16 +97,73 @@ describe("catalog checks", () => {
 
   it("flags kept entries no catalog uses or whose English changed", () => {
     assert.deepStrictEqual(
-      staleKeepEnglish([source, { mobile_only: "Dev" }], {
-        brand: ["Codex", "Provider name."],
-        mobile_only: ["Dev", "Release stage."],
-        unit: ["{size} KB", "Unit symbol."],
-        gone: ["Gone", "Removed."],
-      }),
+      staleKeepEnglish(
+        [
+          { source, catalog: source },
+          { source: { mobile_only: "Dev" }, catalog: { mobile_only: "Dev" } },
+        ],
+        {
+          brand: ["Codex", "Provider name."],
+          mobile_only: ["Dev", "Release stage."],
+          unit: ["{size} KB", "Unit symbol."],
+          gone: ["Gone", "Removed."],
+        },
+      ),
       [
         'unit is listed as "{size} KB" but the source says "{size} MB"',
         'gone "Gone" is in no catalog',
       ],
     );
   });
+});
+
+it("detects reordered untranslated JSX and ignores non-literal ICU syntax", () => {
+  assert.deepStrictEqual(
+    untranslated({ key: { t: "b", i: 1, c: "Open" } }, { key: { c: "Open", i: 1, t: "b" } }, {}),
+    ["key"],
+  );
+  const source = {
+    number: "{n, number}",
+    date: "{d, date, short}",
+    plural: "{n, plural, other {#}}",
+  };
+  assert.deepStrictEqual(untranslated(source, source, {}), []);
+  const text = { key: "{n, plural, other {# threads}}" };
+  assert.deepStrictEqual(untranslated(text, text, {}), ["key"]);
+});
+
+it("preserves each Branch case and parent element while allowing sibling reordering", () => {
+  const branch = (mr: unknown, cr: unknown) => ({
+    t: "Branch",
+    i: 1,
+    d: { t: "b", b: { mr, cr } },
+    c: "PR",
+  });
+  const element = (c: unknown) => ({ t: "strong", i: 2, c });
+  for (const [english, ja] of [
+    [branch(variable(1), variable(2)), branch(variable(2), variable(1))],
+    [
+      [element(variable(1)), variable(2)],
+      [element(variable(2)), variable(1)],
+    ],
+    [branch(element("MR"), "CR"), branch("MR", element("CR"))],
+  ])
+    assert.strictEqual(placeholderMismatches({ key: english }, { key: ja }).length, 1);
+  assert.deepStrictEqual(
+    placeholderMismatches(
+      { key: branch([variable(1), variable(2)], "CR") },
+      { key: branch([variable(2), variable(1)], "CR") },
+    ),
+    [],
+  );
+});
+
+it("rejects exceptions only once all referencing apps have translated", () => {
+  const keep = { title: ["Open", "Term."] } as const;
+  const translated = { source: { title: "Open" }, catalog: { title: "開く" } };
+  const english = { source: { title: "Open" }, catalog: { title: "Open" } };
+  assert.deepStrictEqual(staleKeepEnglish([translated, english], keep), []);
+  assert.deepStrictEqual(staleKeepEnglish([translated, translated], keep), [
+    "title no longer needs a keep-English exception",
+  ]);
 });

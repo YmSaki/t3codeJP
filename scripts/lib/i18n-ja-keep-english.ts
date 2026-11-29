@@ -1,4 +1,4 @@
-import type { KeepEnglish } from "./i18n-catalog.ts";
+import type { KeepEnglish } from "./i18n-catalog.core.ts";
 
 // ja.json values that correctly stay the English text. `vp run i18n:check` rejects any other
 // ja value equal to en.json. Add an entry only with a reason; never to silence a missing translation.

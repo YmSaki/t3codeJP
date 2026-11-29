@@ -3,7 +3,6 @@
 // Fails when a committed GT catalog drifts from the source: `gt generate` would write a different
 // en.json or rewrite a translation, a locale catalog's keys or placeholders differ from en.json,
 // or a ja value is still the English text. Needs no GT credentials or network.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -14,18 +13,19 @@ import {
   placeholderMismatches,
   staleKeepEnglish,
   untranslated,
-} from "./lib/i18n-catalog.ts";
+} from "./lib/i18n-catalog.core.ts";
+import { generateCatalog } from "./lib/i18n-generate.ts";
 import { JA_KEEP_ENGLISH } from "./lib/i18n-ja-keep-english.ts";
 
-// Desktop only depends on gt-i18n, so the gt CLI hides `generate` there; its script adds it back.
-// oxlint-disable-next-line t3code/no-global-process-runtime -- one-shot Node CLI script
-const isWin32 = NodeOS.platform() === "win32";
-const gtBin = NodePath.join("node_modules", ".bin", isWin32 ? "gt.cmd" : "gt");
-const GENERATE: Record<string, readonly [string, ...string[]]> = {
-  "apps/web": [gtBin, "generate"],
-  "apps/mobile": [gtBin, "generate"],
-  "apps/desktop": [process.execPath, "scripts/i18n-generate.mjs"],
-};
+const GENERATE: Record<string, readonly [string, ...string[]]> = Object.fromEntries(
+  ["apps/web", "apps/mobile", "apps/desktop"].map((app) => {
+    const entry =
+      app === "apps/desktop"
+        ? "scripts/i18n-generate.mjs"
+        : NodePath.resolve(import.meta.dirname, "..", app, "node_modules/gt/bin/main.js");
+    return [app, [entry, ...(app === "apps/desktop" ? [] : ["generate", "--skip-version-check"])]];
+  }),
+);
 const APPS = Object.keys(GENERATE);
 // T3CodeJP ships Japanese as a supported language; other locales may still fall back to English.
 const REQUIRED_TRANSLATIONS = "ja";
@@ -36,14 +36,13 @@ const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.st
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const problems: string[] = [];
-const sources: Catalog[] = [];
+const requiredCatalogs: Array<{ source: Catalog; catalog: Catalog }> = [];
 
-for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
+for (const [app, [entry, ...args]] of Object.entries(GENERATE)) {
   const appDir = NodePath.join(root, app);
   const config = readJson(NodePath.join(appDir, "gt.config.json"));
   const catalogDir = NodePath.join(appDir, NodePath.dirname(config.files.gt.output));
   const source: Catalog = readJson(NodePath.join(catalogDir, `${config.defaultLocale}.json`));
-  sources.push(source);
   const catalogs = new Map<string, Catalog>(
     config.locales.map((locale: string) => [
       locale,
@@ -65,13 +64,9 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
       tmpConfig,
       JSON.stringify({ ...config, files: { gt: { output: `${tmp}/[locale].json` } } }),
     );
-    const gt = NodeChildProcess.spawnSync(command, [...args, "--config", tmpConfig], {
-      cwd: appDir,
-      encoding: "utf8",
-      shell: isWin32 && command.endsWith(".cmd"),
-    });
+    const gt = generateCatalog(appDir, entry, args, tmpConfig);
     if (gt.status !== 0) {
-      problems.push(`${app}: gt generate failed\n${gt.stdout}${gt.stderr}`);
+      problems.push(`${app}: gt generate failed\n${gt.error ?? ""}${gt.stdout}${gt.stderr}`);
       continue;
     }
     const generated: Catalog = readJson(NodePath.join(tmp, `${config.defaultLocale}.json`));
@@ -112,6 +107,7 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
       );
     }
     if (locale !== REQUIRED_TRANSLATIONS) continue;
+    requiredCatalogs.push({ source, catalog });
     for (const key of untranslated(source, catalog, JA_KEEP_ENGLISH)) {
       problems.push(
         `${app}: ${locale}.json ${key} is still English: ${JSON.stringify(source[key])}`,
@@ -120,7 +116,7 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
   }
 }
 
-for (const problem of staleKeepEnglish(sources, JA_KEEP_ENGLISH)) {
+for (const problem of staleKeepEnglish(requiredCatalogs, JA_KEEP_ENGLISH)) {
   problems.push(`scripts/lib/i18n-ja-keep-english.ts: ${problem}`);
 }
 
