@@ -1,7 +1,12 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadProviderMark } from "./threadProviderMark.logic";
+import { resolveThreadProviderMark } from "./threadProviderMark.core";
 
 const codex = ProviderInstanceId.make("codex");
 const claude = ProviderInstanceId.make("claude");
@@ -38,22 +43,22 @@ function runtime(providerInstanceId: ProviderInstanceId, providerName: string | 
 describe("resolveThreadProviderMark", () => {
   it.each([
     {
-      name: "names the catalog model the provider ran",
+      name: "does not treat the current catalog selection as execution evidence",
       thread: {
         providerInstanceHistory: [],
         runtime: runtime(codex),
         modelSelection: { instanceId: codex, model: "gpt-5.4" },
       },
-      expected: { instanceId: codex, providerName: "Codex", modelName: "GPT-5.4" },
+      expected: { instanceId: codex, providerName: "Codex", modelName: null },
     },
     {
-      name: "keeps a recorded slug the catalog no longer lists",
+      name: "does not treat an unlisted selection as execution evidence",
       thread: {
         providerInstanceHistory: [],
         runtime: null,
         modelSelection: { instanceId: codex, model: "gpt-4-legacy" },
       },
-      expected: { instanceId: codex, providerName: "Codex", modelName: "gpt-4-legacy" },
+      expected: { instanceId: codex, providerName: "Codex", modelName: null },
     },
     {
       name: "does not credit the last provider with a model picked on another one",
@@ -69,9 +74,12 @@ describe("resolveThreadProviderMark", () => {
       thread: {
         providerInstanceHistory: [],
         runtime: null,
-        modelSelection: { instanceId: claude, model: " " },
+        modelSelection: {
+          instanceId: codex,
+          model: DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")] ?? DEFAULT_MODEL,
+        },
       },
-      expected: { instanceId: claude, providerName: "Claude", modelName: null },
+      expected: { instanceId: codex, providerName: "Codex", modelName: null },
     },
     {
       name: "falls back to the runtime's provider name for an unconfigured instance",
@@ -83,10 +91,25 @@ describe("resolveThreadProviderMark", () => {
       expected: {
         instanceId: ProviderInstanceId.make("removed"),
         providerName: "Old agent",
-        modelName: "m1",
+        modelName: null,
       },
     },
   ])("$name", ({ thread, expected }) => {
     expect(resolveThreadProviderMark(thread, entries)).toMatchObject(expected);
+  });
+
+  it("does not change executed-model history after a same-provider next-turn pick", () => {
+    const thread = {
+      providerInstanceHistory: [],
+      runtime: runtime(codex),
+      modelSelection: { instanceId: codex, model: "gpt-5.4" },
+    };
+    const before = resolveThreadProviderMark(thread, entries);
+    const after = resolveThreadProviderMark(
+      { ...thread, modelSelection: { instanceId: codex, model: "gpt-next" } },
+      entries,
+    );
+    expect(after).toEqual(before);
+    expect(after.modelName).toBeNull();
   });
 });

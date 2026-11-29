@@ -6,7 +6,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
+  ProjectId,
+  ProviderDriverKind,
+} from "@t3tools/contracts";
 
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
@@ -183,10 +188,6 @@ describe("UnifiedImportService (6-source integration)", () => {
               payload: { id: "codex-ses-1", cwd: `${workspaceRoot}/` },
             }),
             JSON.stringify({
-              type: "turn_context",
-              payload: { model: "gpt-5-codex" },
-            }),
-            JSON.stringify({
               type: "event_msg",
               timestamp: "2025-01-02T00:01:00.000Z",
               payload: { type: "user_message", message: "Implement Oxlint no-io rule" },
@@ -356,6 +357,14 @@ describe("UnifiedImportService (6-source integration)", () => {
           ]);
           expect(persisted.thread.projectId).toBe(projectId);
           expect(persisted.thread.historyOrigin).toBe("v1_import");
+          if (thread.source === "codex") {
+            expect(thread.model).toBeNull();
+            expect(persisted.thread.modelSelection.model).toBe(
+              DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")] ?? DEFAULT_MODEL,
+            );
+            const shell = yield* projections.getThreadShell(thread.threadId);
+            expect(shell?.latestRunId).toBeNull();
+          }
           expect(persisted.messages.map((m) => `${m.role}:${m.text}`)).toEqual(
             thread.messages.map((m) => `${m.role}:${m.text}`),
           );
