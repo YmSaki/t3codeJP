@@ -12,6 +12,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   WorklogEntryId,
+  WorklogError,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -55,6 +56,7 @@ import {
   deriveWorklogProviderOptions,
   mergeEnvironmentWorklogs,
   resolveWorklogBackfillEnvironmentIds,
+  runWorklogBackfill,
   shiftWorklogAnchorMs,
 } from "./worklog.ts";
 
@@ -206,15 +208,24 @@ describe("client-runtime worklog state", () => {
         const envId = EnvironmentId.make("env-hub");
         const sampleEntry = makeWorklogEntry({ id: WorklogEntryId.make("wl-rpc-1") });
         let feedCount = 0;
+        let backfillCount = 0;
+        const failedEnvId = EnvironmentId.make("env-laptop");
 
         const client = {
           [WS_METHODS.worklogQuery]: () =>
             Effect.succeed({
-              entries: [sampleEntry],
+              entries: Array.from({ length: 1 + backfillCount }, () => sampleEntry),
               blocks: [],
               dailySummaries: [],
               dayLayouts: {},
             }),
+          [WS_METHODS.worklogBackfill]: ({ environmentId }: { environmentId: EnvironmentId }) =>
+            environmentId === failedEnvId
+              ? Effect.fail(new WorklogError({ reason: "queryFailed", message: "RPC unavailable" }))
+              : Effect.sync(() => {
+                  backfillCount += 1;
+                  return { backfilledCount: 1, entries: [sampleEntry] };
+                }),
           [WS_METHODS.worklogListIcalFeeds]: () =>
             Effect.succeed({
               feeds: Array.from({ length: feedCount }, (_, index) => ({
@@ -344,6 +355,45 @@ describe("client-runtime worklog state", () => {
           });
           expect(feedsAfter.feeds).toHaveLength(1);
           expect(feedsAfter.feeds[0]?.name).toBe("Feed 1");
+
+          for (const rejectPromise of [false, true]) {
+            let backfilling = false;
+            const failures: string[][] = [];
+            const refresh = vi.fn();
+            yield* Effect.promise(() =>
+              runWorklogBackfill({
+                targets: [
+                  { environmentId: envId, label: "Hub" },
+                  { environmentId: failedEnvId, label: "Laptop" },
+                ],
+                backfill: (environmentId) => {
+                  expect(backfilling).toBe(true);
+                  if (rejectPromise && environmentId === failedEnvId) {
+                    return Promise.reject(new Error("Disconnected"));
+                  }
+                  return runAtomCommand(registry, worklogAtoms.backfill, {
+                    environmentId,
+                    input: { environmentId },
+                  });
+                },
+                refresh,
+                setBackfilling: (value) => {
+                  backfilling = value;
+                },
+                onFailure: (labels) => {
+                  failures.push([...labels]);
+                },
+              }),
+            );
+            expect(backfilling).toBe(false);
+            expect(failures).toEqual([["Laptop"]]);
+            expect(refresh).toHaveBeenCalledOnce();
+            const refreshed = yield* AtomRegistry.getResult(registry, queryAtom, {
+              suspendOnWaiting: true,
+            });
+            expect(refreshed.entries).toHaveLength(1 + backfillCount);
+            expect(backfillCount).toBe(rejectPromise ? 2 : 1);
+          }
         } finally {
           unmountQuery();
           unmountFeeds();

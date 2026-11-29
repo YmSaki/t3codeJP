@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   buildWorklogWindowRange,
   deriveWorklogProviderOptions,
+  isWorklogHistoryEmpty,
   resolveWorklogBackfillEnvironmentIds,
+  runWorklogBackfill,
   shiftWorklogAnchorMs,
 } from "@t3tools/client-runtime/state/worklog";
 import type {
@@ -156,7 +158,7 @@ function WorklogCalendarPage() {
     selectedProviders.length +
     selectedSources.length +
     selectedRoles.length +
-    selectedEnvIds.length +
+    worklog.selectedEnvironmentIds.length +
     (searchQuery.trim().length > 0 ? 1 : 0);
 
   const providerOptions = deriveWorklogProviderOptions({
@@ -171,37 +173,30 @@ function WorklogCalendarPage() {
 
   const backfillTargetIds = resolveWorklogBackfillEnvironmentIds(
     worklog.environmentStatuses,
-    selectedEnvIds,
+    worklog.selectedEnvironmentIds,
   );
   const backfillDisabled = backfillTargetIds.length === 0 || backfilling;
   const showBackfillPrompt =
-    backfillTargetIds.length > 0 &&
-    worklog.environmentStatuses.every(
-      (env) => env.entries.length === 0 && (backfilling || !env.isPending),
-    );
+    backfillTargetIds.length > 0 && isWorklogHistoryEmpty(worklog.activeStatuses, backfilling);
 
-  // Atom commands settle into a result instead of rejecting, so cleanup follows the await.
   const handleBackfill = async () => {
     if (backfillDisabled) return;
-    setBackfilling(true);
-    const outcomes = await Promise.allSettled(
-      backfillTargetIds.map((environmentId) => backfill(environmentId)),
-    );
-    worklog.refresh();
-    setBackfilling(false);
-    const failedLabels = backfillTargetIds
-      .filter((_, index) => {
-        const outcome = outcomes[index];
-        return outcome?.status !== "fulfilled" || outcome.value._tag === "Failure";
-      })
-      .map((environmentId) => environmentLabels.get(environmentId) ?? environmentId);
-    if (failedLabels.length > 0) {
-      toastManager.add({
-        type: "error",
-        title: gt("Worklog backfill failed"),
-        description: failedLabels.join(", "),
-      });
-    }
+    await runWorklogBackfill({
+      targets: backfillTargetIds.map((environmentId) => ({
+        environmentId,
+        label: environmentLabels.get(environmentId) ?? environmentId,
+      })),
+      backfill,
+      refresh: worklog.refresh,
+      setBackfilling,
+      onFailure: (failedLabels) => {
+        toastManager.add({
+          type: "error",
+          title: gt("Worklog backfill failed"),
+          description: failedLabels.join(", "),
+        });
+      },
+    });
   };
 
   const backfillButton = (
@@ -385,9 +380,11 @@ function WorklogCalendarPage() {
                           className="flex cursor-pointer items-center gap-2 text-xs"
                         >
                           <Checkbox
-                            checked={selectedEnvIds.includes(env.environmentId)}
+                            checked={worklog.selectedEnvironmentIds.includes(env.environmentId)}
                             onCheckedChange={() =>
-                              setSelectedEnvIds(toggleStringItem(selectedEnvIds, env.environmentId))
+                              setSelectedEnvIds(
+                                toggleStringItem(worklog.selectedEnvironmentIds, env.environmentId),
+                              )
                             }
                           />
                           <span className="truncate">{env.label}</span>

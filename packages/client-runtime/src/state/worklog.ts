@@ -27,6 +27,11 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
+export {
+  isWorklogHistoryEmpty,
+  resolveWorklogEnvironmentSelection,
+} from "./worklogSelection.core.ts";
+
 export interface MergedWorklogViewModel {
   readonly entries: ReadonlyArray<WorklogCoreEntry>;
   readonly blocks: ReadonlyArray<MergedWorklogCoreBlock>;
@@ -119,6 +124,36 @@ export function createWorklogEnvironmentAtoms<R, E>(
       onSuccess: ({ environmentId }, registry) => bumpIcalFeeds(registry, environmentId),
     }),
   };
+}
+
+export async function runWorklogBackfill(input: {
+  readonly targets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly backfill: (
+    environmentId: EnvironmentId,
+  ) => Promise<{ readonly _tag: "Success" | "Failure" }>;
+  readonly refresh: () => void;
+  readonly setBackfilling: (value: boolean) => void;
+  readonly onFailure: (labels: ReadonlyArray<string>) => void;
+}) {
+  input.setBackfilling(true);
+  try {
+    const outcomes = await Promise.allSettled(
+      input.targets.map(async ({ environmentId }) => input.backfill(environmentId)),
+    );
+    input.refresh();
+    const failedLabels = input.targets
+      .filter((_, index) => {
+        const outcome = outcomes[index];
+        return outcome?.status !== "fulfilled" || outcome.value._tag === "Failure";
+      })
+      .map((target) => target.label);
+    if (failedLabels.length > 0) input.onFailure(failedLabels);
+  } finally {
+    input.setBackfilling(false);
+  }
 }
 
 function agentWorklogEntryToCore(entry: AgentWorklogEntry): WorklogCoreEntry {

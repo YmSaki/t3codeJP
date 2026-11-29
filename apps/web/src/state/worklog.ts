@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   createWorklogEnvironmentAtoms,
   mergeEnvironmentWorklogs,
+  resolveWorklogEnvironmentSelection,
   type MergedWorklogViewModel,
 } from "@t3tools/client-runtime/state/worklog";
 import {
@@ -51,7 +52,7 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
       const canRead = sessionHasScope(sessionResult, AuthOrchestrationReadScope);
-      const canOperate = sessionHasScope(sessionResult, AuthOrchestrationOperateScope);
+      const canOperate = get(worklogEnvironment.backfill.permissionAtom(environmentId));
 
       if (!isConnected || !canRead) {
         statuses.push({
@@ -100,6 +101,8 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
 
 export interface MultiEnvironmentWorklogState {
   readonly environmentStatuses: ReadonlyArray<EnvironmentWorklogStatus>;
+  readonly selectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  readonly activeStatuses: ReadonlyArray<EnvironmentWorklogStatus>;
   readonly merged: MergedWorklogViewModel;
   readonly isPending: boolean;
   readonly isPartial: boolean;
@@ -123,22 +126,25 @@ export function useMultiEnvironmentWorklog(params: {
   const environmentStatuses = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
 
-  const selectedEnvIds =
-    params.filter?.environmentIds !== undefined && params.filter.environmentIds.length > 0
-      ? new Set<string>(params.filter.environmentIds)
-      : null;
-
-  const activeStatuses =
-    selectedEnvIds === null
-      ? environmentStatuses
-      : environmentStatuses.filter((status) => selectedEnvIds.has(status.environmentId));
+  const selection = resolveWorklogEnvironmentSelection(
+    environmentStatuses,
+    params.filter?.environmentIds ?? [],
+  );
+  const activeStatuses = selection.statuses;
+  const filter =
+    params.filter === undefined
+      ? undefined
+      : {
+          ...params.filter,
+          environmentIds: selection.environmentIds,
+        };
 
   const merged = mergeEnvironmentWorklogs({
     entriesByEnvironment: activeStatuses.map((status) => status.entries),
     mode: params.mode,
     gapToleranceMinutes: params.gapToleranceMinutes,
     timeZone: params.timeZone,
-    filter: params.filter,
+    filter,
     since: params.since,
     until: params.until,
   });
@@ -150,6 +156,8 @@ export function useMultiEnvironmentWorklog(params: {
 
   return {
     environmentStatuses,
+    selectedEnvironmentIds: selection.environmentIds,
+    activeStatuses,
     merged,
     isPending: pendingCount > 0 && loadedCount === 0,
     isPartial: pendingCount > 0 && loadedCount > 0,
