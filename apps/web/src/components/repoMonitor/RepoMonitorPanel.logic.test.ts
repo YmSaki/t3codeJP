@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   repoMonitorLaunchModel,
   repoMonitorRuleDraftProblem,
+  repoMonitorRuleModelSelectionInput,
   repoMonitorTargetThreads,
 } from "./RepoMonitorPanel.logic";
 
@@ -101,5 +102,24 @@ describe("RepoMonitorPanel.logic", () => {
     ).toBeNull();
     // Settings that have not loaded do not block the save; the server still decides.
     expect(repoMonitorRuleDraftProblem(draft("launch_thread"), undefined)).toBeNull();
+    // The rule's own model stands in for a missing project default.
+    expect(
+      repoMonitorRuleDraftProblem({ ...draft("launch_thread"), modelSelection: model }, null),
+    ).toBeNull();
+  });
+
+  it("sends the rule's model only where the server stores it", () => {
+    // An older server drops the key, so the client omits it and never claims to clear it.
+    expect(repoMonitorRuleModelSelectionInput("launch_thread", model, false)).toEqual({});
+    expect(repoMonitorRuleModelSelectionInput("launch_thread", model, true)).toEqual({
+      modelSelection: model,
+    });
+    expect(repoMonitorRuleModelSelectionInput("launch_thread", null, true)).toEqual({
+      modelSelection: null,
+    });
+    // Other actions never launch a thread, so a hidden model is not kept.
+    expect(repoMonitorRuleModelSelectionInput("notify_pm", model, true)).toEqual({
+      modelSelection: null,
+    });
   });
 });

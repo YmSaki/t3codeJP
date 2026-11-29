@@ -3,6 +3,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderInstanceId,
   RepoMonitorEventId,
   type RepoMonitorEventRecord,
   type RepoMonitorRule,
@@ -14,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
+import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
 import { RepoMonitorStore, layer as repoMonitorStoreLayer } from "./RepoMonitorStore.ts";
 
 const testLayer = repoMonitorStoreLayer.pipe(
@@ -37,6 +39,11 @@ const sampleRule: RepoMonitorRule = {
   actionKind: "launch_thread",
   targetThreadId: null,
   runtimeMode: "auto-accept-edits",
+  modelSelection: {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: TrimmedNonEmptyString.make("gpt-5"),
+    options: [{ id: "reasoningEffort", value: "high" }],
+  },
   promptTemplate: TrimmedNonEmptyString.make("Review {{body}}"),
   cooldownSec: NonNegativeInt.make(60),
   maxTriggersPerHour: PositiveInt.make(10),
@@ -49,6 +56,7 @@ describe("RepoMonitorStore", () => {
   it.effect("manages rules and cursors in SQLite", () =>
     Effect.gen(function* () {
       yield* Migration0109;
+      yield* Migration0115;
       const store = yield* RepoMonitorStore;
 
       yield* store.putRule(sampleRule);
@@ -58,13 +66,13 @@ describe("RepoMonitorStore", () => {
       const list = yield* store.listRules(PROJECT_ID);
       assert.strictEqual(list.length, 1);
 
-      const updatedRule: RepoMonitorRule = {
+      const { modelSelection: _cleared, ...updatedRule } = {
         ...sampleRule,
         enabled: false,
         updatedAt: "2026-11-22T10:05:00Z",
       };
       yield* store.putRule(updatedRule);
-      assert.strictEqual((yield* store.getRule(RULE_ID))?.enabled, false);
+      assert.deepStrictEqual(yield* store.getRule(RULE_ID), updatedRule);
 
       const cursor = {
         projectId: PROJECT_ID,

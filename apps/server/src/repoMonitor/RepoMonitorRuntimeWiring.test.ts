@@ -15,6 +15,7 @@ import {
   RepoMonitorError,
   type RepoMonitorRule,
   RepoMonitorRuleId,
+  type ServerProvider,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -37,6 +38,7 @@ import type * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
+import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
 import * as PmStore from "../pm/PmStore.ts";
 import * as RepoMonitorRuntimeWiring from "./RepoMonitorRuntimeWiring.ts";
 import type { RepoMonitorActionDispatchInput } from "./RepoMonitorService.ts";
@@ -352,7 +354,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       state.deliveredCount = 0;
       assert.include((yield* Effect.flip(notifyPm(input))).message, "Could not notify");
       yield* Effect.gen(function* () {
-        yield* Migration0109;
+        yield* Migration0109.pipe(Effect.andThen(Migration0115));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.make({
           onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
@@ -503,63 +505,101 @@ describe("RepoMonitorRuntimeWiring", () => {
       ),
   );
 
-  it.effect("launches a rule's thread on the project's resolved default model", () =>
-    Effect.gen(function* () {
-      const environmentDefault = { instanceId: "codex", model: "gpt-5" } as ModelSelection;
-      const state = { defaultModelSelection: environmentDefault as ModelSelection | null };
-      const launches: Array<ThreadLaunchService.ThreadLaunchInput> = [];
-      const launchThread = RepoMonitorRuntimeWiring.makeLaunchThread({
-        projects: {
-          // The project row carries no model of its own; the environment default applies.
-          get: (() =>
-            Effect.succeedSome({
-              defaultModelSelection: null,
-              defaultThreadEnvMode: null,
-            })) as unknown as RepoMonitorRuntimeWiring.RepoMonitorLaunchDeps["projects"]["get"],
-        },
-        settings: {
-          getSettings: Effect.sync(() => ({
-            ...DEFAULT_SERVER_SETTINGS,
-            defaultModelSelection: state.defaultModelSelection,
-          })),
-        },
-        threadLaunch: {
-          launch: (input) =>
-            Effect.sync(() => {
-              launches.push(input);
-              return { threadId: LAUNCHED } as Effect.Success<
-                ReturnType<ThreadLaunchService.ThreadLaunchService["Service"]["launch"]>
-              >;
-            }),
-        },
-      });
-      const input: RepoMonitorActionDispatchInput = {
-        rule: {
-          ...pushRule,
-          id: RepoMonitorRuleId.make("rule-launch"),
-          createdAt: "2026-11-22T00:00:00.000Z",
-          updatedAt: "2026-11-22T00:00:00.000Z",
-        },
-        event: RepoMonitorRuntimeWiring.parseGitHubWebhookEvent({
-          projectId: PROJECT_ID,
-          githubEvent: "push",
-          body: JSON.stringify({ ref: "refs/heads/main", after: "sha-2" }),
-          receivedAt: "2026-11-22T00:00:00.000Z",
-        })!,
-        dedupeKey: "dk",
-        renderedPrompt: "prompt",
-      };
+  it.effect(
+    "launches on the rule's model, or the project default only when the rule has none",
+    () =>
+      Effect.gen(function* () {
+        const environmentDefault = { instanceId: "codex", model: "gpt-5" } as ModelSelection;
+        const state = { defaultModelSelection: environmentDefault as ModelSelection | null };
+        const launches: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+        const rescans: Array<string> = [];
+        const providers = [
+          { instanceId: "claude", driver: "claudeAgent", models: [{ slug: "haiku" }] },
+        ] as unknown as ReadonlyArray<ServerProvider>;
+        const launchThread = RepoMonitorRuntimeWiring.makeLaunchThread({
+          projects: {
+            // The project row carries no model of its own; the environment default applies.
+            get: (() =>
+              Effect.succeedSome({
+                workspaceRoot: "/work/repo",
+                defaultModelSelection: null,
+                defaultThreadEnvMode: null,
+              })) as unknown as RepoMonitorRuntimeWiring.RepoMonitorLaunchDeps["projects"]["get"],
+          },
+          providers: {
+            getProviders: Effect.succeed(providers),
+            refreshWorkspaceSnapshot: ({ cwd }) =>
+              Effect.sync(() => {
+                rescans.push(cwd);
+                return providers;
+              }),
+          },
+          settings: {
+            getSettings: Effect.sync(() => ({
+              ...DEFAULT_SERVER_SETTINGS,
+              defaultModelSelection: state.defaultModelSelection,
+            })),
+          },
+          threadLaunch: {
+            launch: (input) =>
+              Effect.sync(() => {
+                launches.push(input);
+                return { threadId: LAUNCHED } as Effect.Success<
+                  ReturnType<ThreadLaunchService.ThreadLaunchService["Service"]["launch"]>
+                >;
+              }),
+          },
+        });
+        const input: RepoMonitorActionDispatchInput = {
+          rule: {
+            ...pushRule,
+            id: RepoMonitorRuleId.make("rule-launch"),
+            createdAt: "2026-11-22T00:00:00.000Z",
+            updatedAt: "2026-11-22T00:00:00.000Z",
+          },
+          event: RepoMonitorRuntimeWiring.parseGitHubWebhookEvent({
+            projectId: PROJECT_ID,
+            githubEvent: "push",
+            body: JSON.stringify({ ref: "refs/heads/main", after: "sha-2" }),
+            receivedAt: "2026-11-22T00:00:00.000Z",
+          })!,
+          dedupeKey: "dk",
+          renderedPrompt: "prompt",
+        };
 
-      assert.strictEqual(yield* launchThread(input), LAUNCHED);
-      assert.deepStrictEqual(
-        launches.map((launch) => [launch.modelSelection, launch.commandId]),
-        [[environmentDefault, "repo-monitor:dk"]],
-      );
+        assert.strictEqual(yield* launchThread(input), LAUNCHED);
+        assert.deepStrictEqual(
+          launches.map((launch) => [launch.modelSelection, launch.commandId]),
+          [[environmentDefault, "repo-monitor:dk"]],
+        );
 
-      state.defaultModelSelection = null;
-      assert.include((yield* Effect.flip(launchThread(input))).message, "no default model");
-      assert.lengthOf(launches, 1);
-    }),
+        state.defaultModelSelection = null;
+        assert.include((yield* Effect.flip(launchThread(input))).message, "no default model");
+        assert.lengthOf(launches, 1);
+
+        const explicit = { instanceId: "claude", model: "haiku" } as ModelSelection;
+        const withModel = (modelSelection: ModelSelection) => ({
+          ...input,
+          rule: { ...input.rule, modelSelection, runtimeMode: "full-access" as RuntimeMode },
+        });
+        assert.strictEqual(yield* launchThread(withModel(explicit)), LAUNCHED);
+        assert.deepStrictEqual(
+          [launches[1]!.modelSelection, launches[1]!.runtimeMode],
+          [explicit, "full-access"],
+        );
+
+        // An explicit model the environment cannot run never falls back to the project default.
+        state.defaultModelSelection = environmentDefault;
+        for (const unavailable of [
+          { instanceId: "claude", model: "opus-9" },
+          { instanceId: "missing", model: "haiku" },
+        ] as Array<ModelSelection>) {
+          const error = yield* Effect.flip(launchThread(withModel(unavailable)));
+          assert.include(error.message, unavailable.instanceId);
+        }
+        assert.lengthOf(launches, 2);
+        assert.deepStrictEqual(rescans, ["/work/repo"]);
+      }),
   );
 
   it("parses the GitHub deliveries the monitor watches and ignores the rest", () => {
@@ -666,7 +706,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109;
+        yield* Migration0109.pipe(Effect.andThen(Migration0115));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule(pushRule);
@@ -698,7 +738,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109;
+        yield* Migration0109.pipe(Effect.andThen(Migration0115));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -797,7 +837,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         );
       };
       return Effect.gen(function* () {
-        yield* Migration0109;
+        yield* Migration0109.pipe(Effect.andThen(Migration0115));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({
@@ -831,7 +871,7 @@ describe("RepoMonitorRuntimeWiring", () => {
   it.effect("skips authored webhooks until the forge identity is known", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      yield* Migration0109;
+      yield* Migration0109.pipe(Effect.andThen(Migration0115));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService.RepoMonitorService;
       yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -910,7 +950,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       );
 
       yield* Effect.gen(function* () {
-        yield* Migration0109;
+        yield* Migration0109.pipe(Effect.andThen(Migration0115));
         yield* TestClock.adjust(Duration.hours(100));
         const repoService = yield* RepoMonitorService.RepoMonitorService;
         yield* repoService.upsertRule({ ...pushRule, actionKind: "notify_pm" });

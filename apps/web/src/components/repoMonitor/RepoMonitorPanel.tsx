@@ -17,6 +17,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   type EnvironmentId,
+  type ModelSelection,
   type ProjectId,
   type RepoMonitorActionKind,
   type RepoMonitorEventKind,
@@ -49,7 +50,7 @@ import {
 import { useState } from "react";
 
 import { m as resolveMessage } from "../../i18n/messages";
-import { useProjects, useQuietThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import {
   repoMonitorEnvironment,
@@ -86,9 +87,11 @@ import { RepoMonitorDryRunAndLogs } from "./RepoMonitorDryRunAndLogs";
 import {
   repoMonitorLaunchModel,
   repoMonitorRuleDraftProblem,
+  repoMonitorRuleModelSelectionInput,
   repoMonitorTargetThreads,
   type RepoMonitorRuleDraftProblem,
 } from "./RepoMonitorPanel.logic";
+import { RepoMonitorRuleModelField } from "./RepoMonitorRuleModelField";
 
 export interface RepoMonitorPanelProps {
   readonly environmentId?: EnvironmentId | null | undefined;
@@ -138,6 +141,7 @@ interface RuleFormDraft {
   readonly actionKind: RepoMonitorActionKind;
   readonly targetThreadId: string;
   readonly runtimeMode: RuntimeMode;
+  readonly modelSelection: ModelSelection | null;
   readonly promptTemplate: string;
   readonly cooldownSec: string;
   readonly maxTriggersPerHour: string;
@@ -159,6 +163,7 @@ function createEmptyRuleDraft(): RuleFormDraft {
     actionKind: "launch_thread",
     targetThreadId: "",
     runtimeMode: "auto-accept-edits",
+    modelSelection: null,
     promptTemplate: "Event {{title}} by {{author}}:\n{{body}}",
     cooldownSec: "60",
     maxTriggersPerHour: "20",
@@ -183,6 +188,7 @@ function ruleToDraft(rule: RepoMonitorRule): RuleFormDraft {
     actionKind: rule.actionKind,
     targetThreadId: rule.targetThreadId ?? "",
     runtimeMode: rule.runtimeMode ?? "auto-accept-edits",
+    modelSelection: rule.modelSelection ?? null,
     promptTemplate: rule.promptTemplate,
     cooldownSec: String(rule.cooldownSec),
     maxTriggersPerHour: String(rule.maxTriggersPerHour),
@@ -266,6 +272,11 @@ export function RepoMonitorPanel({
     environmentSettings,
     envProjects.find((project) => project.id === activeProjectId) ?? null,
   );
+  const serverConfigs = useServerConfigs();
+  const serverStoresRuleModel =
+    activeEnvironmentId !== null &&
+    serverConfigs.get(activeEnvironmentId)?.environment.capabilities
+      .repoMonitorRuleModelSelection === true;
   const targetThreads =
     activeEnvironmentId === null || activeProjectId === null
       ? []
@@ -575,6 +586,11 @@ export function RepoMonitorPanel({
             ? ThreadId.make(draft.targetThreadId.trim())
             : null,
         runtimeMode: draft.runtimeMode,
+        ...repoMonitorRuleModelSelectionInput(
+          draft.actionKind,
+          draft.modelSelection,
+          serverStoresRuleModel,
+        ),
         promptTemplate: TrimmedNonEmptyString.make(trimmedPrompt),
         cooldownSec: NonNegativeInt.make(cooldownSec),
         maxTriggersPerHour: PositiveInt.make(maxTriggersPerHour),
@@ -1052,7 +1068,20 @@ export function RepoMonitorPanel({
                 </div>
               </div>
 
-              {draft.actionKind === "launch_thread" && launchModel === null ? (
+              {draft.actionKind === "launch_thread" ? (
+                <RepoMonitorRuleModelField
+                  environmentId={activeEnvironmentId}
+                  projectId={activeProjectId}
+                  value={draft.modelSelection}
+                  projectDefault={launchModel}
+                  editable={serverStoresRuleModel}
+                  onChange={(modelSelection) => setDraft({ ...draft, modelSelection })}
+                />
+              ) : null}
+
+              {draft.actionKind === "launch_thread" &&
+              draft.modelSelection === null &&
+              launchModel === null ? (
                 <Alert variant="warning">
                   <AlertTriangleIcon />
                   <AlertDescription>

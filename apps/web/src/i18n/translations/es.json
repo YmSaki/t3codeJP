@@ -13127,5 +13127,7 @@
   "359df88bd8fd64a0": "Este proyecto no tiene un modelo predeterminado, así que la regla no podría iniciar un hilo. Define primero un modelo predeterminado en Ajustes.",
   "3d84930a441a04d9": "Solo webhook",
   "f172ef4824f01519": "Hilo de destino",
-  "462aaa52c2d131ac": "O pega un ID de hilo"
+  "462aaa52c2d131ac": "O pega un ID de hilo",
+  "f7d20782e2767848": "Predeterminado del proyecto",
+  "250c01ff908a1a32": "Usar el modelo predeterminado del proyecto"
 }

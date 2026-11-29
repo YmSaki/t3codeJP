@@ -13141,5 +13141,7 @@
   "359df88bd8fd64a0": "This project has no default model, so the rule could not launch a thread. Set a default model in Settings first.",
   "3d84930a441a04d9": "Webhook only",
   "f172ef4824f01519": "Target thread",
-  "462aaa52c2d131ac": "Or paste a thread ID"
+  "462aaa52c2d131ac": "Or paste a thread ID",
+  "f7d20782e2767848": "Project default",
+  "250c01ff908a1a32": "Use the project default model"
 }

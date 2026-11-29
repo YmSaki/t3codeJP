@@ -4,6 +4,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderInstanceId,
   RepoMonitorError,
   ThreadId,
   TrimmedNonEmptyString,
@@ -20,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
+import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
 import {
   type RepoMonitorActionDispatchInput,
   RepoMonitorService,
@@ -29,6 +31,10 @@ import { layer as repoMonitorStoreLayer } from "./RepoMonitorStore.ts";
 
 const PROJECT_ID = ProjectId.make("proj-1");
 const DISPATCHED_THREAD_ID = ThreadId.make("thread-launched-1");
+const modelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: TrimmedNonEmptyString.make("gpt-5"),
+};
 
 function makeTestLayer(dispatched: Array<RepoMonitorActionDispatchInput>, fails = () => false) {
   const store = repoMonitorStoreLayer.pipe(
@@ -90,7 +96,7 @@ describe("RepoMonitorService", () => {
     const dispatched: RepoMonitorActionDispatchInput[] = [];
     let failing = true;
     return Effect.gen(function* () {
-      yield* Migration0109;
+      yield* Migration0109.pipe(Effect.andThen(Migration0115));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService;
       yield* service.upsertRule({
@@ -154,7 +160,7 @@ describe("RepoMonitorService", () => {
 
   it.effect("lists the current global stop state even when the project has no rules", () =>
     Effect.gen(function* () {
-      yield* Migration0109;
+      yield* Migration0109.pipe(Effect.andThen(Migration0115));
       const stopped = yield* Ref.make(true);
       const service = yield* RepoMonitorService.pipe(
         Effect.provide(
@@ -185,7 +191,7 @@ describe("RepoMonitorService", () => {
     "evaluates poll diffs, sanitizes untrusted text, enforces cooldown/loop guards, and converges with webhooks",
     () =>
       Effect.gen(function* () {
-        yield* Migration0109;
+        yield* Migration0109.pipe(Effect.andThen(Migration0115));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService;
 
@@ -198,12 +204,18 @@ describe("RepoMonitorService", () => {
           filter: {},
           actionKind: "notify_pm",
           targetThreadId: target,
+          modelSelection,
           promptTemplate: TrimmedNonEmptyString.make("Notify"),
         });
-        const { targetThreadId: _target, ...update } = saved;
-        assert.strictEqual((yield* service.upsertRule(update)).targetThreadId, target);
-        yield* service.upsertRule({ ...update, targetThreadId: null });
-        assert.isNull((yield* service.listRules(PROJECT_ID)).rules[0]!.targetThreadId);
+        // An older client's update omits both keys; only an explicit null clears them.
+        const { targetThreadId: _target, modelSelection: _model, ...update } = saved;
+        const preserved = yield* service.upsertRule(update);
+        assert.strictEqual(preserved.targetThreadId, target);
+        assert.deepStrictEqual(preserved.modelSelection, modelSelection);
+        yield* service.upsertRule({ ...update, targetThreadId: null, modelSelection: null });
+        const cleared = (yield* service.listRules(PROJECT_ID)).rules[0]!;
+        assert.isNull(cleared.targetThreadId);
+        assert.notProperty(cleared, "modelSelection");
         yield* service.deleteRule(saved.id);
 
         const presets = yield* service.listPresets;
@@ -309,7 +321,7 @@ describe("RepoMonitorService", () => {
 
   it.effect("serializes concurrent poll and webhook operations per project", () =>
     Effect.gen(function* () {
-      yield* Migration0109;
+      yield* Migration0109.pipe(Effect.andThen(Migration0115));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService;
 

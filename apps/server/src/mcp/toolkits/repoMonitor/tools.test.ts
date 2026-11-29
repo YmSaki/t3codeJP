@@ -15,6 +15,7 @@ import { Tool } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import Migration0109 from "../../../persistence/Migrations/109_RepoMonitors.ts";
+import Migration0115 from "../../../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
 import * as RepoMonitorService from "../../../repoMonitor/RepoMonitorService.ts";
 import * as RepoMonitorStore from "../../../repoMonitor/RepoMonitorStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -95,7 +96,7 @@ describe("RepoMonitorToolkit MCP tools", () => {
 
   it.effect("lists presets, rules, dry-run results, and events through MCP handlers", () =>
     Effect.gen(function* () {
-      yield* Migration0109;
+      yield* Migration0109.pipe(Effect.andThen(Migration0115));
       const service = yield* RepoMonitorService.RepoMonitorService;
       const rule = yield* service.upsertRule({
         projectId: PROJECT_ID,

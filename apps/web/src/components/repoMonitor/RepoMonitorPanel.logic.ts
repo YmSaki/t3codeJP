@@ -57,6 +57,7 @@ export function repoMonitorRuleDraftProblem(
     readonly promptTemplate: string;
     readonly actionKind: RepoMonitorActionKind;
     readonly targetThreadId: string;
+    readonly modelSelection?: ModelSelection | null;
   },
   launchModel: ModelSelection | null | undefined,
 ): RepoMonitorRuleDraftProblem | null {
@@ -70,8 +71,23 @@ export function repoMonitorRuleDraftProblem(
   ) {
     return "target_thread_required";
   }
-  if (draft.enabled && draft.actionKind === "launch_thread" && launchModel === null) {
+  if (
+    draft.enabled &&
+    draft.actionKind === "launch_thread" &&
+    (draft.modelSelection ?? null) === null &&
+    launchModel === null
+  ) {
     return "default_model_required";
   }
   return null;
+}
+
+/** The upsert's model field: omitted where the server would drop it, null to clear. */
+export function repoMonitorRuleModelSelectionInput(
+  actionKind: RepoMonitorActionKind,
+  modelSelection: ModelSelection | null,
+  serverStoresModel: boolean,
+): { readonly modelSelection?: ModelSelection | null } {
+  if (!serverStoresModel) return {};
+  return { modelSelection: actionKind === "launch_thread" ? modelSelection : null };
 }

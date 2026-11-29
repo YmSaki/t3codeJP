@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IsoDateTime,
+  ModelSelection,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -79,6 +80,7 @@ const EventKindsJsonSchema = Schema.fromJsonString(
   Schema.Array(RepoMonitorEventKind).check(Schema.isMinLength(1)),
 );
 const FilterJsonSchema = Schema.fromJsonString(RepoMonitorFilter);
+const ModelSelectionJsonSchema = Schema.NullOr(Schema.fromJsonString(ModelSelection));
 const BranchHeadsJsonSchema = Schema.fromJsonString(
   Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
 );
@@ -87,6 +89,7 @@ const StringArrayJsonSchema = Schema.fromJsonString(Schema.Array(TrimmedNonEmpty
 
 const encodeEventKinds = Schema.encodeEffect(EventKindsJsonSchema);
 const encodeFilter = Schema.encodeEffect(FilterJsonSchema);
+const encodeModelSelection = Schema.encodeEffect(ModelSelectionJsonSchema);
 const encodeBranchHeads = Schema.encodeEffect(BranchHeadsJsonSchema);
 const encodePositiveIntArray = Schema.encodeEffect(PositiveIntArrayJsonSchema);
 const encodeStringArray = Schema.encodeEffect(StringArrayJsonSchema);
@@ -103,6 +106,7 @@ const RuleRowSchema = Schema.Struct({
   actionKind: RepoMonitorActionKind,
   targetThreadId: Schema.NullOr(ThreadId),
   runtimeMode: Schema.NullOr(RuntimeMode),
+  modelSelection: ModelSelectionJsonSchema,
   promptTemplate: TrimmedNonEmptyString,
   cooldownSec: NonNegativeInt,
   maxTriggersPerHour: PositiveInt,
@@ -158,6 +162,7 @@ function rowToRule(row: RuleRow): RepoMonitorRule {
     actionKind: row.actionKind,
     targetThreadId: row.targetThreadId,
     ...(row.runtimeMode === null ? {} : { runtimeMode: row.runtimeMode }),
+    ...(row.modelSelection === null ? {} : { modelSelection: row.modelSelection }),
     promptTemplate: row.promptTemplate,
     cooldownSec: row.cooldownSec,
     maxTriggersPerHour: row.maxTriggersPerHour,
@@ -213,6 +218,7 @@ const make = Effect.gen(function* () {
     action_kind AS "actionKind",
     target_thread_id AS "targetThreadId",
     runtime_mode AS "runtimeMode",
+    model_selection_json AS "modelSelection",
     prompt_template AS "promptTemplate",
     cooldown_sec AS "cooldownSec",
     max_triggers_per_hour AS "maxTriggersPerHour",
@@ -367,13 +373,16 @@ const make = Effect.gen(function* () {
       const filterJson = yield* encodeFilter(rule.filter).pipe(
         Effect.mapError(toStoreError("Failed to encode rule filter", rule.id)),
       );
+      const modelSelectionJson = yield* encodeModelSelection(rule.modelSelection ?? null).pipe(
+        Effect.mapError(toStoreError("Failed to encode rule modelSelection", rule.id)),
+      );
 
       yield* sql`
         INSERT INTO repo_monitor_rules (
           id, project_id, environment_id, name, description, enabled,
           event_kinds_json, filter_json, action_kind, target_thread_id,
-          runtime_mode, prompt_template, cooldown_sec, max_triggers_per_hour,
-          preset_id, created_at, updated_at
+          runtime_mode, model_selection_json, prompt_template, cooldown_sec,
+          max_triggers_per_hour, preset_id, created_at, updated_at
         ) VALUES (
           ${rule.id},
           ${rule.projectId},
@@ -386,6 +395,7 @@ const make = Effect.gen(function* () {
           ${rule.actionKind},
           ${rule.targetThreadId ?? null},
           ${rule.runtimeMode ?? null},
+          ${modelSelectionJson},
           ${rule.promptTemplate},
           ${rule.cooldownSec},
           ${rule.maxTriggersPerHour},
@@ -404,6 +414,7 @@ const make = Effect.gen(function* () {
           action_kind = excluded.action_kind,
           target_thread_id = excluded.target_thread_id,
           runtime_mode = excluded.runtime_mode,
+          model_selection_json = excluded.model_selection_json,
           prompt_template = excluded.prompt_template,
           cooldown_sec = excluded.cooldown_sec,
           max_triggers_per_hour = excluded.max_triggers_per_hour,

@@ -13139,5 +13139,7 @@
   "359df88bd8fd64a0": "Projektet har ingen standardmodell, så regeln skulle inte kunna starta en tråd. Ange först en standardmodell i Inställningar.",
   "3d84930a441a04d9": "Endast webhook",
   "f172ef4824f01519": "Måltråd",
-  "462aaa52c2d131ac": "Eller klistra in ett tråd-ID"
+  "462aaa52c2d131ac": "Eller klistra in ett tråd-ID",
+  "f7d20782e2767848": "Projektets standard",
+  "250c01ff908a1a32": "Använd projektets standardmodell"
 }

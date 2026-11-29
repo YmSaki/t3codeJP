@@ -13132,5 +13132,7 @@
   "359df88bd8fd64a0": "Este projeto não tem um modelo padrão, então a regra não conseguiria iniciar uma thread. Defina primeiro um modelo padrão em Configurações.",
   "3d84930a441a04d9": "Somente webhook",
   "f172ef4824f01519": "Thread de destino",
-  "462aaa52c2d131ac": "Ou cole um ID de thread"
+  "462aaa52c2d131ac": "Ou cole um ID de thread",
+  "f7d20782e2767848": "Padrão do projeto",
+  "250c01ff908a1a32": "Usar o modelo padrão do projeto"
 }

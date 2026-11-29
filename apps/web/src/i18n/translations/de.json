@@ -13132,5 +13132,7 @@
   "359df88bd8fd64a0": "Dieses Projekt hat kein Standardmodell, daher könnte die Regel keinen Thread starten. Lege zuerst in den Einstellungen ein Standardmodell fest.",
   "3d84930a441a04d9": "Nur Webhook",
   "f172ef4824f01519": "Ziel-Thread",
-  "462aaa52c2d131ac": "Oder Thread-ID einfügen"
+  "462aaa52c2d131ac": "Oder Thread-ID einfügen",
+  "f7d20782e2767848": "Projektstandard",
+  "250c01ff908a1a32": "Standardmodell des Projekts verwenden"
 }

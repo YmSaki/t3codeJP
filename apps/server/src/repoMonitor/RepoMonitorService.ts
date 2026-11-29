@@ -441,6 +441,13 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
         : existing?.runtimeMode !== undefined
           ? { runtimeMode: existing.runtimeMode }
           : {}),
+      ...(input.modelSelection === undefined
+        ? existing?.modelSelection === undefined
+          ? {}
+          : { modelSelection: existing.modelSelection }
+        : input.modelSelection === null
+          ? {}
+          : { modelSelection: input.modelSelection }),
       promptTemplate: input.promptTemplate,
       cooldownSec: input.cooldownSec ?? existing?.cooldownSec ?? NonNegativeInt.make(60),
       maxTriggersPerHour:

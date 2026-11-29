@@ -2,10 +2,12 @@ import {
   CommandId,
   type EnvironmentId,
   MessageId,
+  OrchestratorMcpFailure,
   type ProjectId,
   RepoMonitorError,
   type RepoMonitorEventKind,
   type RepoMonitorEventRecord,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
 import type {
@@ -29,12 +31,14 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as IssueService from "../issue/IssueService.ts";
+import * as OrchestratorMcp from "../mcp/OrchestratorMcpService.ts";
 import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PmStore from "../pm/PmStore.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import {
   resolveRepoMonitorPmTarget,
   repoMonitorWebhookRepositoryMatches,
@@ -405,10 +409,17 @@ export const makeNotifyPm = (
 export interface RepoMonitorLaunchDeps {
   readonly projects: Pick<ProjectStore.ProjectStoreV2["Service"], "get">;
   readonly settings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
+  readonly providers: Pick<
+    ProviderRegistry.ProviderRegistry["Service"],
+    "getProviders" | "refreshWorkspaceSnapshot"
+  >;
   readonly threadLaunch: Pick<ThreadLaunchService.ThreadLaunchService["Service"], "launch">;
 }
 
-/** Launches the rule's thread in the project folder on the project's resolved default model. */
+/**
+ * Launches the rule's thread in the project folder on the rule's model, or on the project's
+ * resolved default when the rule has none. ThreadLaunchService rejects a disabled instance.
+ */
 export const makeLaunchThread = (
   deps: RepoMonitorLaunchDeps,
 ): RepoMonitorDispatchPorts["launchThread"] =>
@@ -424,11 +435,50 @@ export const makeLaunchThread = (
         ruleId: input.rule.id,
       });
     }
+    const explicit = input.rule.modelSelection;
+    if (explicit !== undefined) {
+      const { instanceId, model } = explicit;
+      const cwd = project.workspaceRoot;
+      // The project folder's own provider config can add models only its snapshot lists.
+      const requireModel = (
+        providers: ReadonlyArray<ServerProvider>,
+      ): Effect.Effect<void, OrchestratorMcpFailure> => {
+        const provider = OrchestratorMcp.withWorkspaceModels(providers, cwd).find(
+          (candidate) => candidate.instanceId === instanceId,
+        );
+        return provider === undefined
+          ? Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "provider_unavailable",
+                message: `Provider instance ${instanceId} does not exist in this environment.`,
+              }),
+            )
+          : OrchestratorMcp.requireAdvertisedModel(provider, model);
+      };
+      yield* requireModel(yield* deps.providers.getProviders).pipe(
+        Effect.catchIf(
+          (error) => error.code === "model_unavailable",
+          () =>
+            deps.providers
+              .refreshWorkspaceSnapshot({ instanceId, cwd })
+              .pipe(Effect.flatMap(requireModel)),
+        ),
+        Effect.mapError(
+          (error) =>
+            new RepoMonitorError({
+              message: `The rule's model cannot run: ${error.message}`,
+              ruleId: input.rule.id,
+            }),
+        ),
+      );
+    }
     const settings = yield* deps.settings.getSettings.pipe(
       Effect.mapError(toRepoMonitorError("Could not read server settings.")),
     );
-    const modelSelection = resolveProjectSettings(settings, input.rule.projectId, project).settings
-      .defaultModelSelection;
+    const modelSelection =
+      explicit ??
+      resolveProjectSettings(settings, input.rule.projectId, project).settings
+        .defaultModelSelection;
     if (modelSelection === null) {
       return yield* new RepoMonitorError({
         message: `Project ${input.rule.projectId} has no default model to launch a thread with.`,
@@ -471,6 +521,7 @@ const dispatchPortsLive = Effect.gen(function* () {
     launchThread: makeLaunchThread({
       projects: yield* ProjectStore.ProjectStoreV2,
       settings: yield* ServerSettings.ServerSettingsService,
+      providers: yield* ProviderRegistry.ProviderRegistry,
       threadLaunch: yield* ThreadLaunchService.ThreadLaunchService,
     }),
     sendToThread: (input) =>

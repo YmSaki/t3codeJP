@@ -13132,5 +13132,7 @@
   "359df88bd8fd64a0": "Ce projet n’a pas de modèle par défaut : la règle ne pourrait donc pas lancer de fil. Définissez d’abord un modèle par défaut dans les Paramètres.",
   "3d84930a441a04d9": "Webhook uniquement",
   "f172ef4824f01519": "Fil cible",
-  "462aaa52c2d131ac": "Ou collez un ID de fil"
+  "462aaa52c2d131ac": "Ou collez un ID de fil",
+  "f7d20782e2767848": "Par défaut du projet",
+  "250c01ff908a1a32": "Utiliser le modèle par défaut du projet"
 }
