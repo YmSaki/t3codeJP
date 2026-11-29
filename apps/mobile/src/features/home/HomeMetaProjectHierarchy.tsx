@@ -1,7 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -10,6 +10,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useMetaProjectTrees } from "../../state/metaProjects";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { MetaProjectAppearanceIcon } from "./MetaProjectAppearanceIcon";
 import {
   canOpenMetaProjectThread,
   countMetaProjectThreads,
@@ -68,7 +69,9 @@ function MetaProjectCard(props: {
   return (
     <View className="overflow-hidden rounded-2xl border border-border bg-card">
       <DisclosureRow
-        icon={node.pinned ? "pin" : "square.grid.2x2"}
+        icon="square.grid.2x2"
+        leading={<MetaProjectAppearanceIcon appearance={node.appearance} />}
+        pinned={node.pinned}
         label={node.title}
         detail={gt("{count} threads", { count: countMetaProjectThreads(node) })}
         open={open}
@@ -142,6 +145,8 @@ function MetaProjectCard(props: {
 
 function DisclosureRow(props: {
   readonly icon: AppSymbolName;
+  readonly leading?: ReactNode;
+  readonly pinned?: boolean;
   readonly label: string;
   readonly detail: string;
   readonly open: boolean;
@@ -160,10 +165,15 @@ function DisclosureRow(props: {
       <View
         className={`flex-row items-center gap-2.5 py-2.5 pr-3 ${props.inset ? "pl-7" : "pl-3"}`}
       >
-        <SymbolView name={props.icon} size={16} tintColorClassName="accent-icon-muted" />
+        {props.leading ?? (
+          <SymbolView name={props.icon} size={16} tintColorClassName="accent-icon-muted" />
+        )}
         <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground" numberOfLines={1}>
           {props.label}
         </Text>
+        {props.pinned ? (
+          <SymbolView name="pin" size={12} tintColorClassName="accent-icon-muted" />
+        ) : null}
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {props.detail}
         </Text>
