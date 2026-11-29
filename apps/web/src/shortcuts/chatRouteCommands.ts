@@ -150,11 +150,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       "chat.new": (event) => {
         const groups = readProjectGroups();
+        const context = readThreadContext();
         if (
           !shouldCreateNewThreadInCurrentProject(
             false,
             groups.filter((group) => !group.archived).length,
             groups.length,
+            Boolean(context.activeThread ?? context.activeDraftThread),
           )
         ) {
           claim(event);

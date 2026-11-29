@@ -3109,10 +3109,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     : null;
 
+  const hasViewedProject = Boolean(
+    newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
+  );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
-      // The folder sidebar's header button always opens the picker.
       scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
@@ -3126,6 +3128,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event?.shiftKey ?? false,
         scopeGroups.length,
         projectGroups.length,
+        hasViewedProject,
       )
     ) {
       if (isMobile) setOpenMobile(false);
@@ -3146,7 +3149,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
-    (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
+    (shouldCreateNewThreadInCurrentProject(
+      false,
+      scopeGroups.length,
+      projectGroups.length,
+      hasViewedProject,
+    )
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
@@ -3387,6 +3395,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   false,
                   scopeGroups.length,
                   projectGroups.length,
+                  hasViewedProject,
                 )
               }
               searchInputRef={threadSearchInputRef}

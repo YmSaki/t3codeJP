@@ -821,13 +821,14 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** The "New thread in" picker opens unless there is one open project or none; then the current context decides. */
+/** A viewed project or an unambiguous sidebar scope can start without the project picker. */
 export function shouldCreateNewThreadInCurrentProject(
   shiftKey: boolean,
   openProjectGroupCount: number,
   projectGroupCount: number,
+  hasViewedProject = false,
 ): boolean {
-  return shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
+  return hasViewedProject || shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
 }
 
 /**
