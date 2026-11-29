@@ -3371,6 +3371,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }
               onNewProject={openAddProjectCommandPalette}
               onNewThread={handleNewThreadClick}
+              onNewThreadIn={() => {
+                if (isMobile) setOpenMobile(false);
+                openCommandPalette({ open: "new-thread-in" });
+              }}
+              onImportSessions={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({ to: "/settings/import" });
+              }}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}

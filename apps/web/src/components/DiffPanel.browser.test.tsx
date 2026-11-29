@@ -237,6 +237,10 @@ it.each([
       </RegistryContext.Provider>,
     );
     await expect.element(screen.getByText(errorMessage, { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("These changes could not be loaded.")).toBeVisible();
+    await expect
+      .element(screen.getByText("No patch available for this selection."))
+      .not.toBeInTheDocument();
     const selector = screen.getByRole("combobox", { name: /Change comparison target/ });
     await vi.waitFor(() => expect(selector.query()).not.toBeNull());
     await userEvent.click(selector);

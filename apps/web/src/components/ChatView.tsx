@@ -2495,6 +2495,7 @@ export default function ChatView(props: ChatViewProps) {
     moveRightPanelSurfaceStable,
     onOpenToolDiffStable,
     onOpenTurnDiffStable,
+    onToggleDiffStable,
     onOpenArtifactStable,
     onOpenPmStable,
     openChangesFromThreadPanelStable,
@@ -3549,6 +3550,8 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              diffOpen={diffOpen}
+              onToggleDiff={isServerThread && diffAvailable ? onToggleDiffStable : undefined}
             />
           </header>
         )}

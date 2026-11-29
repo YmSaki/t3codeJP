@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ArrowRightLeftIcon, Bot, ChevronDownIcon } from "lucide-react";
+import { ArrowRightLeftIcon, Bot, ChevronDownIcon, FileDiffIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -64,6 +64,9 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  diffOpen?: boolean | undefined;
+  /** Absent when the thread has no changes to review. */
+  onToggleDiff?: (() => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -89,6 +92,8 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  diffOpen = false,
+  onToggleDiff,
 }: ChatHeaderProps) {
   const gt = useGT();
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
@@ -418,6 +423,16 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {onToggleDiff ? (
+        <div className="flex shrink-0 [-webkit-app-region:no-drag]">
+          <Button size="xs" variant="outline" aria-pressed={diffOpen} onClick={onToggleDiff}>
+            <FileDiffIcon className="size-3.5" aria-hidden />
+            <span className="max-sm:sr-only">
+              <T>Review changes</T>
+            </span>
+          </Button>
+        </div>
+      ) : null}
       {isServerThread && canOperateThread ? (
         <>
           <Tooltip>
