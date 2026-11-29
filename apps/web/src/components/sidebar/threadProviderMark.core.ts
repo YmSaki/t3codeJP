@@ -16,7 +16,7 @@ export interface ThreadProviderMark<TEntry extends ProviderMarkEntry> {
   readonly modelName: string | null;
 }
 
-/** Names the current provider and the model the server recorded it running, never the next-turn pick. */
+/** Uses the server's execution record for history, never a next-turn pick when that record exists. */
 export function resolveThreadProviderMark<TEntry extends ProviderMarkEntry>(
   thread: Pick<
     EnvironmentThreadShell,
@@ -27,7 +27,10 @@ export function resolveThreadProviderMark<TEntry extends ProviderMarkEntry>(
   // The logo stack's current provider, so the label always names the logo it describes.
   const instanceId = resolveThreadProviderStack(thread).at(-1)!;
   const entry = entries.get(instanceId) ?? null;
-  const providerName = entry?.displayName ?? thread.runtime?.providerName ?? instanceId;
+  const providerName =
+    entry?.displayName ??
+    (thread.runtime?.providerInstanceId === instanceId ? thread.runtime.providerName : null) ??
+    instanceId;
   const execution = thread.lastExecution;
   const modelSlug =
     execution !== null && execution.providerInstanceId === instanceId ? execution.model : null;

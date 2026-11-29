@@ -83,7 +83,17 @@ describe("resolveThreadProviderMark", () => {
         runtime: null,
         modelSelection: { instanceId: claude, model: "opus" },
       },
-      expected: { instanceId: claude, providerName: "Claude", modelName: null },
+      expected: { instanceId: codex, providerName: "Codex", modelName: "GPT-5.4" },
+    },
+    {
+      name: "keeps execution history after a provider switch updates the runtime",
+      thread: {
+        providerInstanceHistory: [codex],
+        lastExecution: execution(codex, "gpt-5.4"),
+        runtime: runtime(claude, "Claude"),
+        modelSelection: { instanceId: claude, model: "opus" },
+      },
+      expected: { instanceId: codex, providerName: "Codex", modelName: "GPT-5.4" },
     },
     {
       name: "marks a run whose provider reported no model as unknown",
@@ -137,6 +147,20 @@ describe("resolveThreadProviderMark", () => {
         },
       },
       expected: { instanceId: codex, providerName: "Codex", modelName: null },
+    },
+    {
+      name: "never names an executed instance after a different runtime provider",
+      thread: {
+        providerInstanceHistory: [],
+        lastExecution: execution(ProviderInstanceId.make("removed"), "m1"),
+        runtime: runtime(claude, "Claude"),
+        modelSelection: { instanceId: claude, model: "opus" },
+      },
+      expected: {
+        instanceId: ProviderInstanceId.make("removed"),
+        providerName: "removed",
+        modelName: "m1",
+      },
     },
     {
       name: "falls back to the runtime's provider name for an unconfigured instance",
