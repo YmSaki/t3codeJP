@@ -47,6 +47,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { usePmBoard } from "../../state/pmBoard";
 import { Button } from "../ui/button";
+import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PmThreadRoleSwitch } from "../pm/PmLaunchControls";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { ThreadHandoffDialog } from "./ThreadHandoffDialog";
@@ -481,7 +482,7 @@ function PmHeaderControls(props: {
   const currentRole = optimisticRole ?? board?.role ?? "standard";
   const pendingCount = board?.pendingQuestions.length ?? 0;
 
-  return (
+  const controls = (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
       <PmThreadRoleSwitch
         environmentId={props.environmentId}
@@ -510,5 +511,16 @@ function PmHeaderControls(props: {
         ) : null}
       </Button>
     </div>
+  );
+  return currentRole === "pm" || currentRole === "worker" ? (
+    controls
+  ) : (
+    <Menu>
+      <MenuTrigger render={<Button size="xs" variant="ghost" />}>
+        <T>Thread options</T>
+        <ChevronDownIcon className="size-3" aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="end">{controls}</MenuPopup>
+    </Menu>
   );
 }

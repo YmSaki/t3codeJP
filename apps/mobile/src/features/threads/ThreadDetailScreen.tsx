@@ -181,6 +181,7 @@ import type {
   ThreadFeedLatestRun,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -1830,6 +1831,10 @@ function ThreadDetailBody(
                             keyboardShouldPersistTaps="handled"
                             nestedScrollEnabled
                           >
+                            <Text className="px-4 py-1 text-xs text-foreground-secondary">
+                              {props.selectedThread.title} ·{" "}
+                              {props.environmentLabel ?? props.environmentId}
+                            </Text>
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}

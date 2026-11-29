@@ -82,6 +82,7 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
   } = props;
   const gt = useGT();
   const syncTimelineLayout = useSyncLayout();
+  const [filesExpanded, setFilesExpanded] = useState(true);
   const listedFiles = groups ? groups.flatMap((group) => group.files) : files;
   const hiddenFileCount = totals.count - listedFiles.length;
   const hasDirectories = listedFiles.some((file) => /[/\\]/.test(file.path));
@@ -116,6 +117,19 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={filesExpanded ? gt("Collapse changed files") : gt("Expand changed files")}
+            aria-expanded={filesExpanded}
+            onClick={() => {
+              setFilesExpanded((expanded) => !expanded);
+              syncTimelineLayout();
+            }}
+          >
+            <ChevronRightIcon className={cn("size-3", filesExpanded && "rotate-90")} />
+          </Button>
           {hasDirectories && (
             <Tooltip>
               <TooltipTrigger
@@ -169,32 +183,34 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
           </Tooltip>
         </div>
       </div>
-      <div className="p-2">
-        {groups ? (
-          groups.map((group) => (
-            <ChangedFilesGroupSection
-              key={group.key}
+      {filesExpanded ? (
+        <div className="p-2">
+          {groups ? (
+            groups.map((group) => (
+              <ChangedFilesGroupSection
+                key={group.key}
+                runId={runId}
+                group={group}
+                allDirectoriesExpanded={allDirectoriesExpanded}
+                resolvedTheme={resolvedTheme}
+                onOpenTurnDiff={onOpenTurnDiff}
+                onFileContextMenu={onFileContextMenu}
+              />
+            ))
+          ) : (
+            <ChangedFilesTree
+              key={`${runId}:${allDirectoriesExpanded}`}
               runId={runId}
-              group={group}
+              files={files}
               allDirectoriesExpanded={allDirectoriesExpanded}
               resolvedTheme={resolvedTheme}
               onOpenTurnDiff={onOpenTurnDiff}
               onFileContextMenu={onFileContextMenu}
             />
-          ))
-        ) : (
-          <ChangedFilesTree
-            key={`${runId}:${allDirectoriesExpanded}`}
-            runId={runId}
-            files={files}
-            allDirectoriesExpanded={allDirectoriesExpanded}
-            resolvedTheme={resolvedTheme}
-            onOpenTurnDiff={onOpenTurnDiff}
-            onFileContextMenu={onFileContextMenu}
-          />
-        )}
-      </div>
-      {hiddenFileCount > 0 && (
+          )}
+        </div>
+      ) : null}
+      {filesExpanded && hiddenFileCount > 0 && (
         <div className="px-3 pb-2">
           <Button
             type="button"
