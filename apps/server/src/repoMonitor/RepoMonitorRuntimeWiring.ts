@@ -1,8 +1,9 @@
 import {
   CommandId,
   type EnvironmentId,
+  isProviderAvailable,
   MessageId,
-  OrchestratorMcpFailure,
+  type OrchestratorMcpFailure,
   type ProjectId,
   RepoMonitorError,
   type RepoMonitorEventKind,
@@ -440,34 +441,33 @@ export const makeLaunchThread = (
       const { instanceId, model } = explicit;
       const cwd = project.workspaceRoot;
       // The project folder's own provider config can add models only its snapshot lists.
-      const requireModel = (
-        providers: ReadonlyArray<ServerProvider>,
-      ): Effect.Effect<void, OrchestratorMcpFailure> => {
-        const provider = OrchestratorMcp.withWorkspaceModels(providers, cwd).find(
+      const findProvider = (providers: ReadonlyArray<ServerProvider>) =>
+        OrchestratorMcp.withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
-        return provider === undefined
-          ? Effect.fail(
-              new OrchestratorMcpFailure({
-                code: "provider_unavailable",
-                message: `Provider instance ${instanceId} does not exist in this environment.`,
-              }),
-            )
-          : OrchestratorMcp.requireAdvertisedModel(provider, model);
-      };
-      yield* requireModel(yield* deps.providers.getProviders).pipe(
-        Effect.catchIf(
-          (error) => error.code === "model_unavailable",
-          () =>
-            deps.providers
-              .refreshWorkspaceSnapshot({ instanceId, cwd })
-              .pipe(Effect.flatMap(requireModel)),
+      const provider = findProvider(yield* deps.providers.getProviders);
+      if (provider === undefined || !provider.enabled || !isProviderAvailable(provider)) {
+        return yield* new RepoMonitorError({
+          message: `Provider instance ${instanceId} cannot run in this environment.`,
+          ruleId: input.rule.id,
+        });
+      }
+      const requireModel = (
+        candidate: ServerProvider,
+      ): Effect.Effect<void, OrchestratorMcpFailure> =>
+        OrchestratorMcp.requireAdvertisedModel(candidate, model);
+      yield* requireModel(provider).pipe(
+        Effect.catch(() =>
+          deps.providers
+            .refreshWorkspaceSnapshot({ instanceId, cwd })
+            .pipe(Effect.flatMap((providers) => requireModel(findProvider(providers) ?? provider))),
         ),
         Effect.mapError(
-          (error) =>
+          (cause) =>
             new RepoMonitorError({
-              message: `The rule's model cannot run: ${error.message}`,
+              message: `Model ${model} is not available on provider instance ${instanceId}.`,
               ruleId: input.rule.id,
+              cause,
             }),
         ),
       );

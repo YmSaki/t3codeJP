@@ -514,7 +514,10 @@ describe("RepoMonitorRuntimeWiring", () => {
         const launches: Array<ThreadLaunchService.ThreadLaunchInput> = [];
         const rescans: Array<string> = [];
         const providers = [
-          { instanceId: "claude", driver: "claudeAgent", models: [{ slug: "haiku" }] },
+          { instanceId: "claude", enabled: true, models: [{ slug: "haiku" }] },
+          // A provider that lists no models accepts any slug, so availability must still gate it.
+          { instanceId: "down", enabled: true, availability: "unavailable", models: [] },
+          { instanceId: "off", enabled: false, models: [] },
         ] as unknown as ReadonlyArray<ServerProvider>;
         const launchThread = RepoMonitorRuntimeWiring.makeLaunchThread({
           projects: {
@@ -593,6 +596,8 @@ describe("RepoMonitorRuntimeWiring", () => {
         for (const unavailable of [
           { instanceId: "claude", model: "opus-9" },
           { instanceId: "missing", model: "haiku" },
+          { instanceId: "down", model: "haiku" },
+          { instanceId: "off", model: "haiku" },
         ] as Array<ModelSelection>) {
           const error = yield* Effect.flip(launchThread(withModel(unavailable)));
           assert.include(error.message, unavailable.instanceId);
