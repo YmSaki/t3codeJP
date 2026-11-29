@@ -257,7 +257,7 @@ export const IssueListCursors = Schema.Record(
 export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
-export const ISSUE_LIST_PROJECT_LIMIT = 100;
+const ISSUE_LIST_PROJECT_LIMIT = 100;
 
 export const IssueListInput = Schema.Struct({
   state: IssueListState,

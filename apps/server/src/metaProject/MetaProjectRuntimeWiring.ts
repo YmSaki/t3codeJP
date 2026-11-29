@@ -1,7 +1,6 @@
 import {
   type EnvironmentId,
   IsoDateTime,
-  ISSUE_LIST_PROJECT_LIMIT,
   type IssueListEntry,
   isListedThreadLineage,
   isUnfinishedRunStatus,
@@ -239,30 +238,21 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
     readonly entries: ReadonlyArray<IssueListEntry>;
     readonly viewersByHost: ReadonlyMap<string, string>;
   }> {
-    // One listing per chunk lets IssueService read a scope shared by worktrees once, under its
-    // own concurrency cap.
-    const pages = yield* Effect.forEach(chunked(projectIds, ISSUE_LIST_PROJECT_LIMIT), (chunk) =>
-      issues.list({ state: "open", projectIds: chunk, limit: FORGE_LIST_LIMIT }).pipe(
-        Effect.map((result) => ({
-          viewers: result.viewers as Readonly<Record<string, string>>,
-          entries: result.entries,
-        })),
-        Effect.catch((error) =>
-          Effect.logDebug("meta project issues unavailable", { error }).pipe(
-            Effect.as({
-              entries: [] as ReadonlyArray<IssueListEntry>,
-              viewers: {} as Readonly<Record<string, string>>,
-            }),
-          ),
+    // The RPC's project-count limit does not apply to this internal read: one evaluation
+    // lets IssueService deduplicate shared scopes globally under its concurrency cap.
+    const result = yield* issues.list({ state: "open", projectIds, limit: FORGE_LIST_LIMIT }).pipe(
+      Effect.catch((error) =>
+        Effect.logDebug("meta project issues unavailable", { error }).pipe(
+          Effect.as({
+            entries: [] as ReadonlyArray<IssueListEntry>,
+            viewers: {} as Readonly<Record<string, string>>,
+          }),
         ),
       ),
     );
     const viewersByHost = new Map<string, string>();
-    const entries: IssueListEntry[] = [];
-    for (const page of pages) {
-      collectNormalizedViewers(viewersByHost, page.viewers);
-      entries.push(...page.entries);
-    }
+    collectNormalizedViewers(viewersByHost, result.viewers);
+    const entries = result.entries;
     return { entries, viewersByHost };
   });
 

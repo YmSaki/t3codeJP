@@ -25,6 +25,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -158,6 +164,7 @@ const wiringLayer = <E = never>(mocks: {
   readonly getShellSnapshot?: ProjectionStore.ProjectionStoreV2["Service"]["getShellSnapshot"];
   readonly projections?: Layer.Layer<ProjectionStore.ProjectionStoreV2, E>;
   readonly listPullRequests?: PullRequestService.PullRequestService["Service"]["list"];
+  readonly issues?: Layer.Layer<IssueService.IssueService>;
   readonly listIssues?: IssueService.IssueService["Service"]["list"];
 }) =>
   MetaProjectRuntimeWiring.layer.pipe(
@@ -194,9 +201,10 @@ const wiringLayer = <E = never>(mocks: {
         Layer.mock(PullRequestService.PullRequestService)(
           mocks.listPullRequests === undefined ? {} : { list: mocks.listPullRequests },
         ),
-        Layer.mock(IssueService.IssueService)(
-          mocks.listIssues === undefined ? {} : { list: mocks.listIssues },
-        ),
+        mocks.issues ??
+          Layer.mock(IssueService.IssueService)(
+            mocks.listIssues === undefined ? {} : { list: mocks.listIssues },
+          ),
       ),
     ),
   );
@@ -752,4 +760,106 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("deduplicates tracker reads across more than 100 rollup members", () =>
+  Effect.gen(function* () {
+    const projects = Array.from({ length: 101 }, (_, index) =>
+      projectRow(ProjectId.make(`worktree-${index}`)),
+    );
+    const calls: string[] = [];
+    const unsupported = () => Effect.die("unexpected tracker operation");
+    const tracker: IssueTrackerApi = {
+      kind: IssueTrackerKind.make("github"),
+      capabilities: {
+        create: false,
+        edit: false,
+        comment: false,
+        labels: false,
+        assignees: false,
+        reactions: false,
+        templates: false,
+        linkedPullRequests: false,
+        events: false,
+        search: false,
+      },
+      getViewer: unsupported,
+      listIssues: (input) =>
+        Effect.sync(() => {
+          calls.push(input.scope);
+          return { items: [issueEntry(projects[0]!.projectId, "1", [])], nextCursor: null };
+        }),
+      getIssue: unsupported,
+      getComments: unsupported,
+      comment: unsupported,
+      update: unsupported,
+      setState: unsupported,
+    };
+    const issues = IssueService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectService.ProjectService)({
+            listShells: () =>
+              Effect.succeed(
+                projects.map((row) => ({
+                  id: row.projectId,
+                  title: row.title,
+                  workspaceRoot: row.workspaceRoot,
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: "2026-11-22T00:00:00Z",
+                  updatedAt: "2026-11-22T00:00:00Z",
+                  repositoryIdentity: {
+                    canonicalKey: normalizeGitRemoteUrl("https://github.com/acme/shared.git"),
+                    locator: {
+                      source: "git-remote" as const,
+                      remoteName: "origin",
+                      remoteUrl: "https://github.com/acme/shared.git",
+                    },
+                    provider: SourceControlProviderKind.make("github"),
+                    displayName: "acme/shared",
+                  },
+                })),
+              ),
+          }),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: () => Effect.succeed(null),
+          }),
+          Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+            list: () => Effect.succeed(new Map()),
+          }),
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+        ),
+      ),
+    );
+    const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(
+      Effect.provide(
+        wiringLayer({
+          projects,
+          issues,
+          listPullRequests: () =>
+            Effect.succeed({
+              viewers: {},
+              providers: [],
+              entries: [],
+              errors: [],
+              truncated: false,
+              nextCursors: {},
+            }),
+        }),
+      ),
+    );
+    const snapshot = yield* dataSource.getLocalSnapshot!({
+      includeForgeItems: true,
+      requestedMembers: projects.map((row) => ({
+        environmentId: envLocal,
+        projectId: row.projectId,
+      })),
+    });
+    expect(calls).toEqual(["acme/shared"]);
+    expect(snapshot.issues?.map((item) => item.key)).toEqual(["1"]);
+  }),
 );

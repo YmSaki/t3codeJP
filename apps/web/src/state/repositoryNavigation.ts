@@ -19,15 +19,16 @@ export async function openRepository(
   actions: {
     readonly openThread: (threadRef: ScopedThreadRef) => void;
     readonly newThread: (projectRef: ScopedProjectRef) => void;
-    readonly currentHref: () => string;
+    readonly subscribeNavigation: (invalidate: () => void) => () => void;
   },
 ): Promise<void> {
-  const shellState = AsyncResult.getOrElse(
-    appAtomRegistry.get(environmentShell.stateAtom(ref.environmentId)),
-    () => null,
-  );
-  const live = appAtomRegistry.get(environmentShell.statusAtom(ref.environmentId)) === "live";
-  const snapshot = shellState === null ? null : Option.getOrNull(shellState.snapshot);
+  const readSnapshot = () => {
+    const state = AsyncResult.getOrElse(
+      appAtomRegistry.get(environmentShell.stateAtom(ref.environmentId)),
+      () => null,
+    );
+    return state === null ? null : Option.getOrNull(state.snapshot);
+  };
   const plan = (olderSettled?: ThreadId | null) =>
     planRepositoryOpen({
       threads: readThreadShells(),
@@ -37,22 +38,44 @@ export async function openRepository(
           (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
         ) ?? null,
       // A cached shell or a resync in flight cannot confirm the project has no thread.
-      shellLive: live,
-      olderSettledBefore: snapshot?.olderSettled?.before ?? null,
+      shellLive: appAtomRegistry.get(environmentShell.statusAtom(ref.environmentId)) === "live",
+      olderSettledBefore: readSnapshot()?.olderSettled?.before ?? null,
       olderSettled,
     });
 
   let step = plan();
   if (step.kind === "find-older-settled") {
-    const requestedHref = actions.currentHref();
-    const read = await executeAtomQuery(
-      appAtomRegistry,
-      olderSettledThreads.newestAtom(ref.environmentId, ref.projectId, step.before),
-      { refresh: true, reportFailure: false },
+    const snapshot = readSnapshot();
+    let invalidated = false;
+    const invalidate = () => {
+      invalidated = true;
+    };
+    const stopNavigation = actions.subscribeNavigation(invalidate);
+    const stopStatus = appAtomRegistry.subscribe(
+      environmentShell.statusAtom(ref.environmentId),
+      (status) => {
+        if (status !== "live") invalidate();
+      },
     );
-    // A failed read is not "no thread", and a click the user has moved on from opens nothing.
-    if (read._tag !== "Success" || actions.currentHref() !== requestedHref) return;
-    step = plan(read.value);
+    const stopShell = appAtomRegistry.subscribe(
+      environmentShell.stateAtom(ref.environmentId),
+      () => {
+        if (readSnapshot() !== snapshot) invalidate();
+      },
+    );
+    try {
+      const read = await executeAtomQuery(
+        appAtomRegistry,
+        olderSettledThreads.newestAtom(ref.environmentId, ref.projectId, step.before),
+        { refresh: true, reportFailure: false },
+      );
+      if (invalidated || read._tag !== "Success" || readSnapshot() !== snapshot) return;
+      step = plan(read.value);
+    } finally {
+      stopNavigation();
+      stopStatus();
+      stopShell();
+    }
   }
   switch (step.kind) {
     case "open-thread":

@@ -3420,7 +3420,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   if (isMobile) setOpenMobile(false);
                   void handleNewThread(projectRef);
                 },
-                currentHref: () => router.state.location.href,
+                subscribeNavigation: (invalidate) =>
+                  router.subscribe("onBeforeNavigate", invalidate),
               })
             }
           />

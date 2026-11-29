@@ -32,7 +32,7 @@ function WorkspaceMetaProjectRouteComponent() {
               params: { environmentId, threadId },
             }),
           newThread: (projectRef) => void handleNewThread(projectRef),
-          currentHref: () => router.state.location.href,
+          subscribeNavigation: (invalidate) => router.subscribe("onBeforeNavigate", invalidate),
         })
       }
       onDeleted={() => {
