@@ -2,13 +2,16 @@ import {
   MetaProjectId,
   PmDispatchError,
   type ProjectId,
-  type ProviderDriverKind,
-  type ThreadId,
+  ProviderDriverKind,
+  ThreadId,
 } from "@t3tools/contracts";
-import { PM_CONTEXT_TAG } from "@t3tools/shared/pmContextBuilder.core";
+import { APP_CONTEXT_DRIVERS } from "@t3tools/provider-core/server/ProviderAdapter";
+import { PM_CONTEXT_TAG, PM_HANDBOOK_TAG } from "@t3tools/shared/pmContextBuilder.core";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
@@ -21,6 +24,28 @@ export interface PmTurnContextEntry {
   readonly text: string;
 }
 
+export class PmTurnContextReadError extends Schema.TaggedError<PmTurnContextReadError>()(
+  "PmTurnContextReadError",
+  { threadId: ThreadId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "T3 Code could not read this thread's PM or Meta-Project context, so the turn did not start. Retry the turn.";
+  }
+}
+
+export class PmTurnContextUnsupportedProviderError extends Schema.TaggedError<PmTurnContextUnsupportedProviderError>()(
+  "PmTurnContextUnsupportedProviderError",
+  { threadId: ThreadId, driver: ProviderDriverKind },
+) {
+  override get message(): string {
+    return `This thread needs PM or Meta-Project context, which ${this.driver} cannot receive yet. Switch the thread to Claude or Codex.`;
+  }
+}
+
+export const isPmTurnContextError = Schema.is(
+  Schema.Union([PmTurnContextReadError, PmTurnContextUnsupportedProviderError]),
+);
+
 /** Role context a provider turn carries next to MCP app notes; empty for an ordinary thread. */
 export class PmTurnContext extends Context.Service<
   PmTurnContext,
@@ -29,7 +54,10 @@ export class PmTurnContext extends Context.Service<
       readonly threadId: ThreadId;
       readonly projectId: ProjectId;
       readonly providerDriver: ProviderDriverKind;
-    }) => Effect.Effect<ReadonlyArray<PmTurnContextEntry>>;
+    }) => Effect.Effect<
+      ReadonlyArray<PmTurnContextEntry>,
+      PmTurnContextReadError | PmTurnContextUnsupportedProviderError
+    >;
   }
 >()("t3/pm/PmTurnContext") {}
 
@@ -66,37 +94,52 @@ const make = Effect.gen(function* () {
   // Read-only: this instance builds context and never launches or stops workers.
   const pm = yield* PmService.make({ resolveMetaProject: makeMetaProjectResolver(metaProjects) });
 
+  const readEntries = Effect.fn("PmTurnContext.readEntries")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly providerDriver: ProviderDriverKind;
+  }) {
+    const { role } = yield* pm.getConfig(input.threadId);
+    if (role === "pm") {
+      const delivery = yield* pm.buildTurnContextPrefix({
+        threadId: input.threadId,
+        supportsSystemContext: true,
+        providerDriver: input.providerDriver,
+      });
+      if (delivery?.mode !== "system") {
+        return yield* new Cause.NoSuchElementError("The PM thread's context did not build.");
+      }
+      const entries: Array<PmTurnContextEntry> = [
+        { key: PM_CONTEXT_TAG, text: delivery.systemContext },
+      ];
+      if (delivery.handbook !== null) {
+        entries.push({ key: PM_HANDBOOK_TAG, text: delivery.handbook });
+      }
+      return entries;
+    }
+    // A worker's brief already carries its meta-project handbook.
+    if (role === "worker") return [];
+    const shared = yield* metaProjects.getSharedContext({
+      environmentId,
+      projectId: input.projectId,
+      includeLinkedEnvironments: false,
+    });
+    return shared === null ? [] : [{ key: META_PROJECT_CONTEXT_KEY, text: shared.text }];
+  });
+
   const forTurn: PmTurnContext["Service"]["forTurn"] = Effect.fn("PmTurnContext.forTurn")(
     function* (input) {
-      const { role } = yield* pm.getConfig(input.threadId);
-      if (role === "pm") {
-        const delivery = yield* pm.buildTurnContextPrefix({
+      const entries = yield* readEntries(input).pipe(
+        Effect.mapError((cause) => new PmTurnContextReadError({ threadId: input.threadId, cause })),
+      );
+      if (entries.length > 0 && !APP_CONTEXT_DRIVERS.has(input.providerDriver)) {
+        return yield* new PmTurnContextUnsupportedProviderError({
           threadId: input.threadId,
-          supportsSystemContext: true,
-          providerDriver: input.providerDriver,
+          driver: input.providerDriver,
         });
-        return delivery?.mode === "system"
-          ? [{ key: PM_CONTEXT_TAG, text: delivery.systemContext }]
-          : [];
       }
-      // A worker's brief already carries its meta-project handbook.
-      if (role === "worker") return [];
-      const shared = yield* metaProjects.getSharedContext({
-        environmentId,
-        projectId: input.projectId,
-        includeLinkedEnvironments: false,
-      });
-      return shared === null ? [] : [{ key: META_PROJECT_CONTEXT_KEY, text: shared.text }];
+      return entries;
     },
-    (effect, input) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to read PM turn context; the turn starts without it.", {
-            threadId: input.threadId,
-            cause,
-          }).pipe(Effect.as([])),
-        ),
-      ),
   );
 
   return PmTurnContext.of({ forTurn });

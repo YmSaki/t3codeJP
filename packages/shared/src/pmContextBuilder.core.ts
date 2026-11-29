@@ -7,6 +7,8 @@ import type {
 } from "@t3tools/contracts";
 
 export const PM_CONTEXT_TAG = "t3_pm_context";
+// User-written, so it travels apart from the role guidelines and cannot pose as them.
+export const PM_HANDBOOK_TAG = "t3_meta_project_handbook";
 
 export type PmWorkerStatus =
   | "queued"
@@ -81,6 +83,8 @@ export type PmContextDelivery =
   | {
       readonly mode: "system";
       readonly systemContext: string;
+      /** The Meta-Project handbook, which `systemContext` leaves out. */
+      readonly handbook: string | null;
       readonly inlinePrefix: null;
       readonly promptText: string;
       readonly directEditSuppressed: boolean;
@@ -88,6 +92,7 @@ export type PmContextDelivery =
   | {
       readonly mode: "inline";
       readonly systemContext: null;
+      readonly handbook: string | null;
       readonly inlinePrefix: string;
       readonly promptText: string;
       readonly directEditSuppressed: boolean;
@@ -163,10 +168,6 @@ function renderPmContextMarkdown(
         );
       }
     }
-    const handbook = metaProject.handbookMarkdown?.trim() ?? "";
-    if (handbook !== "") {
-      lines.push("", "### Handbook", handbook);
-    }
   }
 
   // No timestamp: an unchanged board renders the same text, so providers that dedupe context skip it.
@@ -201,19 +202,25 @@ export function buildPmContext(input: PmContextBuildInput): PmContextDelivery {
   const markdown = renderPmContextMarkdown(input);
   const directEditSuppressed = isDirectEditSuppressed(input.board.policy, input.providerDriver);
   const userPrompt = input.userPrompt ?? "";
+  const handbook = input.metaProject?.handbookMarkdown?.trim() || null;
   if (input.supportsSystemContext) {
     return {
       mode: "system",
       systemContext: markdown,
+      handbook,
       inlinePrefix: null,
       promptText: userPrompt,
       directEditSuppressed,
     };
   }
-  const inlinePrefix = wrapInlinePmContext(markdown);
+  const inlinePrefix =
+    handbook === null
+      ? wrapInlinePmContext(markdown)
+      : `${wrapInlinePmContext(markdown)}\n\n<${PM_HANDBOOK_TAG}>\n${handbook}\n</${PM_HANDBOOK_TAG}>`;
   return {
     mode: "inline",
     systemContext: null,
+    handbook,
     inlinePrefix,
     promptText: prependInlinePmContext(inlinePrefix, userPrompt),
     directEditSuppressed,

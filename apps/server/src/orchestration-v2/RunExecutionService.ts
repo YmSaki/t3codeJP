@@ -91,6 +91,21 @@ type ProviderTerminalEvent = Extract<
   { readonly type: "turn.terminal" }
 >;
 
+// A missing PM or Meta-Project context is the thread's own state, not the provider's fault.
+function makeContextOrStartFailure(
+  cause: unknown,
+  startClass: "unknown" | "provider_error",
+): ReturnType<typeof makeProviderFailure> {
+  if (!PmTurnContext.isPmTurnContextError(cause)) {
+    return makeProviderFailure({ cause, class: startClass });
+  }
+  return makeProviderFailure({
+    cause,
+    message: cause.message,
+    class: cause._tag === "PmTurnContextUnsupportedProviderError" ? "validation_error" : "unknown",
+  });
+}
+
 function isTerminalProviderTurnStatus(status: OrchestrationV2ProviderTurn["status"]): boolean {
   return (
     status === "completed" ||
@@ -2268,13 +2283,16 @@ export const layer: Layer.Layer<
           }),
         );
         yield* touchMcpCredential;
-        const roleContext = yield* pmTurnContext.forTurn({
-          threadId: input.run.threadId,
-          projectId: input.appThread.projectId,
-          providerDriver: input.session.driver,
-        });
+        // A failed read fails the start below, so the turn never runs without required context.
+        const roleContext = yield* Effect.exit(
+          pmTurnContext.forTurn({
+            threadId: input.run.threadId,
+            projectId: input.appThread.projectId,
+            providerDriver: input.session.driver,
+          }),
+        );
         const appContext = [
-          ...roleContext,
+          ...(Exit.isSuccess(roleContext) ? roleContext.value : []),
           ...(yield* McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)),
         ];
         const turnInput = {
@@ -2314,8 +2332,14 @@ export const layer: Layer.Layer<
           input.message.attachments.length === 0 &&
           input.message.text.trim().toLowerCase() === "/compact";
         const { message: _message, ...resumeInput } = turnInput;
-        const startTurn =
-          input.resume === true
+        const startTurn: Effect.Effect<
+          void,
+          | ProviderAdapter.ProviderAdapterV2Error
+          | PmTurnContext.PmTurnContextReadError
+          | PmTurnContext.PmTurnContextUnsupportedProviderError
+        > = Exit.isFailure(roleContext)
+          ? Effect.failCause(roleContext.cause)
+          : input.resume === true
             ? (input.session.resumeTurn?.({ ...resumeInput, messageId: input.message.messageId }) ??
               Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -2377,10 +2401,10 @@ export const layer: Layer.Layer<
                           },
                           openRunOwnedSubagents: openSubagents,
                           terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
+                            makeContextOrStartFailure(
+                              Cause.squash(cause),
+                              Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                            ),
                             latestItemOrdinal + 1,
                           ),
                           failureItemPersisted: false,

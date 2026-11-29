@@ -3318,6 +3318,49 @@ it.effect("records a provider's input rejection at turn start in the terminal er
   }),
 );
 
+it.effect.each(["read-failed", "unsupported-provider", "ordinary"] as const)(
+  "fails closed before the provider when required role context is unavailable: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const started: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
+      const threadId = ThreadId.make("thread:role-context");
+      const { written, observed } = yield* captureRootRunTermination({
+        key: `start-failure:role-context-${scenario}`,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        events: () => Stream.never,
+        afterStart: (closed) => Deferred.succeed(closed, undefined),
+        startTurn: (turnInput) =>
+          // Failing after the capture ends the run, since the stream never terminates it.
+          Effect.sync(() => {
+            started.push(turnInput);
+          }).pipe(Effect.andThen(Effect.die("captured"))),
+        roleContext:
+          scenario === "read-failed"
+            ? Effect.fail(new PmTurnContext.PmTurnContextReadError({ threadId, cause: "db" }))
+            : scenario === "unsupported-provider"
+              ? Effect.fail(
+                  new PmTurnContext.PmTurnContextUnsupportedProviderError({
+                    threadId,
+                    driver: ProviderDriverKind.make("opencode"),
+                  }),
+                )
+              : Effect.succeed([]),
+      });
+      if (scenario === "ordinary") {
+        assert.lengthOf(started, 1);
+        assert.notProperty(started[0], "appContext");
+        return;
+      }
+      assert.lengthOf(started, 0);
+      assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+      const error = written.find((item) => item.type === "error");
+      assert.include(
+        error?.failure.message ?? "",
+        scenario === "read-failed" ? "could not read" : "opencode cannot receive",
+      );
+    }),
+);
+
 it.effect("tells the user why /compact failed on a provider without compaction", () =>
   Effect.gen(function* () {
     const { written } = yield* captureRootRunTermination({
@@ -4076,6 +4119,7 @@ function captureRootRunTermination(input: {
   readonly onSubscriptionClose?: Effect.Effect<void>;
   readonly shouldStartProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["shouldStartProviderTurn"];
   readonly appContext?: ReturnType<McpAppModelContext.McpAppModelContext["Service"]["forThread"]>;
+  readonly roleContext?: ReturnType<PmTurnContext.PmTurnContext["Service"]["forTurn"]>;
   readonly ingestNormalized?: ProviderEventIngestor.ProviderEventIngestorV2["Service"]["ingestNormalized"];
   readonly beforeTerminalWrite?: (
     request: Parameters<EventSink.EventSinkV2["Service"]["writeIfRunCurrent"]>[0],
@@ -4142,7 +4186,11 @@ function captureRootRunTermination(input: {
         }
       });
     const layerTest = RunExecutionService.layer.pipe(
-      Layer.provide(PmTurnContext.layerEmpty),
+      Layer.provide(
+        Layer.mock(PmTurnContext.PmTurnContext)({
+          forTurn: () => input.roleContext ?? Effect.succeed([]),
+        }),
+      ),
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(McpAppModelContext.McpAppModelContext)({
