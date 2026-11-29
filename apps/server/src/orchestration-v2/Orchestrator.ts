@@ -222,6 +222,7 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { hasBoundDelegatedTaskRun } from "./delegatedTaskCancellation.core.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -482,7 +483,7 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly listDirectAppOwnedTasks: (
     threadId: ThreadId,
-    options: { readonly finishedLimit: number },
+    options: Parameters<ProjectionStoreV2["Service"]["listDirectAppOwnedTasks"]>[1],
   ) => Effect.Effect<DirectAppOwnedTasks, OrchestratorV2Error>;
   readonly getThreadProjection: (
     threadId: ThreadId,
@@ -13623,14 +13624,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const active = isOrchestrationV2WorkActive(subagent.status);
-      if (
-        active &&
-        child !== null &&
-        ((child.thread.forkedFrom?.type === "node" &&
-          child.thread.forkedFrom.nodeId === subagent.id) ||
-          child.runs.some((run) => run.delegatedTaskId === subagent.id))
-      )
-        return;
+      if (active && child !== null && hasBoundDelegatedTaskRun(subagent.id, child)) return;
       const records = yield* loadProjectionForCommand(command, ["nodes", "turnItems"], {
         turnItemTypes: ["subagent"],
         turnItemRunIds: [subagent.runId],

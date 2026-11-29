@@ -249,9 +249,20 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
   return {
     launchWorker,
     stopWorker,
-    listDelegatedTasks: (pmThreadId) =>
+    listDelegatedTasks: (pmThreadId, workers) =>
       threads
-        .listDirectAppOwnedTasks(pmThreadId, { finishedLimit: PM_BOARD_FINISHED_DELEGATION_LIMIT })
+        .listDirectAppOwnedTasks(pmThreadId, {
+          finishedLimit: PM_BOARD_FINISHED_DELEGATION_LIMIT,
+          excludedLocalThreadIds: workers
+            .filter((worker) => worker.environmentId === deps.hereEnvironmentId)
+            .map((worker) => worker.workerThreadId),
+          excludedRemoteTargets: workers
+            .filter((worker) => worker.environmentId !== deps.hereEnvironmentId)
+            .map((worker) => ({
+              environmentId: worker.environmentId,
+              threadId: worker.workerThreadId,
+            })),
+        })
         .pipe(Effect.mapError((cause) => dispatchError(cause))),
     cancelDelegatedTasks,
     resolveMetaProject,

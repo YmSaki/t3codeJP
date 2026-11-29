@@ -26,10 +26,6 @@ export function boardDelegatedTasks(input: {
   const workerKeys = new Set(
     input.workers.map((worker) => `${worker.environmentId}\u0000${worker.workerThreadId}`),
   );
-  // Each linked-environment worker was launched as exactly one of these tasks.
-  const remoteWorkers = input.workers.filter(
-    (worker) => worker.environmentId !== input.hereEnvironmentId,
-  ).length;
   const rows = input.tasks.flatMap((task): ReadonlyArray<PmBoardDelegatedTask> => {
     const target =
       task.remoteChild !== null
@@ -54,7 +50,7 @@ export function boardDelegatedTasks(input: {
       },
     ];
   });
-  return { rows, count: Math.max(rows.length, input.total - remoteWorkers) };
+  return { rows, count: Math.max(rows.length, input.total - (input.tasks.length - rows.length)) };
 }
 
 export function stoppableDelegatedTaskIds(

@@ -75,6 +75,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
+import { hasBoundDelegatedTaskRun } from "./delegatedTaskCancellation.core.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
@@ -1864,16 +1865,17 @@ const make = Effect.gen(function* () {
           reason: "no_target",
         });
       }
-      // Disposed before the stop, so the stopped task's completion cannot wake the parent.
-      if (task.completionDelivery?.state !== "disposed") {
-        yield* dispatch({
-          type: "delegated_task.completion-delivery.dispose",
-          commandId: taskCommandId("dispose"),
-          parentThreadId: input.parentThreadId,
-          taskId,
-        });
-      }
+      const disposeCompletionDelivery =
+        task.completionDelivery?.state === "disposed"
+          ? Effect.void
+          : dispatch({
+              type: "delegated_task.completion-delivery.dispose",
+              commandId: taskCommandId("dispose"),
+              parentThreadId: input.parentThreadId,
+              taskId,
+            });
       if (task.childThreadId === null) {
+        yield* disposeCompletionDelivery;
         // Its follower stops the thread there under the parent's own link.
         yield* dispatch(
           remoteTaskStopCommand(input.parentThreadId, task, taskCommandId("stop"), input.reason),
@@ -1896,15 +1898,17 @@ const make = Effect.gen(function* () {
           (subtask) =>
             subtask.origin === "app_owned" && isOrchestrationV2WorkActive(subtask.status),
         );
-      if (!interruptible) {
+      if (!interruptible && (task.runId === null || hasBoundDelegatedTaskRun(taskId, child))) {
+        return yield* new ThreadManagementDelegatedTaskStopError({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          reason: "no_run",
+        });
+      }
+      // Validate first, then dispose before the stop can enqueue a completion wake.
+      yield* disposeCompletionDelivery;
+      if (!interruptible && task.runId !== null) {
         // A follow-up that lost its child run stays running here; stopping it on the parent ends it.
-        if (task.runId === null) {
-          return yield* new ThreadManagementDelegatedTaskStopError({
-            parentThreadId: input.parentThreadId,
-            taskId,
-            reason: "no_run",
-          });
-        }
         yield* dispatch({
           type: "subagent.stop",
           commandId: taskCommandId("orphan"),
@@ -1912,6 +1916,20 @@ const make = Effect.gen(function* () {
           runId: task.runId,
           subagentId: task.id,
         });
+        const after = yield* orchestrator.getThreadRecords(input.parentThreadId, ["subagents"], {
+          subagentIds: [taskId],
+        });
+        if (
+          !after.subagents.some(
+            (candidate) => candidate.id === taskId && candidate.status === "cancelled",
+          )
+        ) {
+          return yield* new ThreadManagementDelegatedTaskStopError({
+            parentThreadId: input.parentThreadId,
+            taskId,
+            reason: "no_run",
+          });
+        }
         return true;
       }
       const stopCommandId = taskCommandId("stop");

@@ -106,6 +106,7 @@ export type PmMetaProjectResolver = (
 
 export type PmDelegatedTaskLister = (
   pmThreadId: ThreadId,
+  workers: ReadonlyArray<Pick<PmStore.PmWorkerDispatchRecord, "environmentId" | "workerThreadId">>,
 ) => Effect.Effect<DirectAppOwnedTasks, PmDispatchError>;
 
 export type PmDelegatedTaskCanceller = (input: {
@@ -330,7 +331,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     if (lister === undefined || hereEnvironmentId === undefined) {
       return yield* delegationsNotConfigured();
     }
-    const { tasks, total } = yield* lister(pmThreadId);
+    const { tasks, total } = yield* lister(pmThreadId, workers);
     return boardDelegatedTasks({ tasks, total, hereEnvironmentId, workers });
   });
 

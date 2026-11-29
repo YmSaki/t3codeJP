@@ -606,7 +606,14 @@ export interface ProjectionStoreV2Shape {
   /** The thread's own app-owned tasks without their prompts or results: every unfinished one and the newest finished. */
   readonly listDirectAppOwnedTasks: (
     threadId: ThreadId,
-    options: { readonly finishedLimit: number },
+    options: {
+      readonly finishedLimit: number;
+      readonly excludedLocalThreadIds?: ReadonlyArray<ThreadId>;
+      readonly excludedRemoteTargets?: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+      }>;
+    },
   ) => Effect.Effect<DirectAppOwnedTasks, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
@@ -6822,18 +6829,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         FROM orchestration_v2_projection_subagents AS task
         LEFT JOIN orchestration_v2_projection_threads AS child
           ON child.thread_id = task.child_thread_id`;
+        const localExclusions = options.excludedLocalThreadIds ?? [];
+        const targetFilters = [
+          ...(localExclusions.length === 0
+            ? []
+            : [
+                sql`(task.child_thread_id IS NULL OR task.child_thread_id NOT IN ${sql.in(localExclusions)})`,
+              ]),
+          ...(options.excludedRemoteTargets ?? []).map(
+            (target) => sql`NOT (
+              json_extract(task.payload_json, '$.remoteChild.environmentId') IS ${target.environmentId}
+              AND json_extract(task.payload_json, '$.remoteChild.threadId') IS ${target.threadId}
+            )`,
+          ),
+        ];
+        const includeTarget =
+          targetFilters.length === 0 ? sql`1` : sql.join(" AND ", false)(targetFilters);
         const unfinished = yield* sql<Row>`SELECT ${columns}
         WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+          AND ${includeTarget}
           AND task.status IN ('idle', 'pending', 'running', 'waiting')
         ORDER BY COALESCE(task.started_at, ''), task.subagent_id`;
         const finished = yield* sql<Row>`SELECT ${columns}
         WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+          AND ${includeTarget}
           AND task.status NOT IN ('idle', 'pending', 'running', 'waiting')
-        ORDER BY task.started_at DESC, task.subagent_id DESC
+        ORDER BY COALESCE(json_extract(task.payload_json, '$.completedAt'), task.updated_at) DESC,
+          task.subagent_id DESC
         LIMIT ${options.finishedLimit}`;
         const counted = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
-        FROM orchestration_v2_projection_subagents
-        WHERE thread_id = ${threadId} AND origin = 'app_owned'`;
+        FROM orchestration_v2_projection_subagents AS task
+        WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned' AND ${includeTarget}`;
         return {
           tasks: [...unfinished, ...finished].map((row) => ({
             id: NodeId.make(row.subagent_id),
