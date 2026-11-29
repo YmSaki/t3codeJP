@@ -6834,7 +6834,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ...(localExclusions.length === 0
             ? []
             : [
-                sql`(task.child_thread_id IS NULL OR task.child_thread_id NOT IN ${sql.in(localExclusions)})`,
+                sql`NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads AS excluded_child
+                  WHERE excluded_child.thread_id = task.child_thread_id
+                    AND excluded_child.deleted_at IS NULL
+                    AND excluded_child.thread_id IN ${sql.in(localExclusions)}
+                )`,
               ]),
           ...(options.excludedRemoteTargets ?? []).map(
             (target) => sql`NOT (
@@ -6854,7 +6859,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
           AND ${includeTarget}
           AND task.status NOT IN ('idle', 'pending', 'running', 'waiting')
-        ORDER BY COALESCE(json_extract(task.payload_json, '$.completedAt'), task.updated_at) DESC,
+        ORDER BY COALESCE(task.completed_at, task.updated_at) DESC,
           task.subagent_id DESC
         LIMIT ${options.finishedLimit}`;
         const counted = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count

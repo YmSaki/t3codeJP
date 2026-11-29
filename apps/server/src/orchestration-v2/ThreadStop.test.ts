@@ -1485,7 +1485,7 @@ it.effect(
       assert.equal(filtered.total, 15);
       const withoutLocalWorker = yield* threads.listDirectAppOwnedTasks(parentThreadId, {
         finishedLimit: 0,
-        excludedLocalThreadIds: [runningChild],
+        excludedLocalThreadIds: [runningChild, ThreadId.make("thread:board-stop:gone")],
         excludedRemoteTargets: [remoteTask.remoteChild!],
       });
       assert.deepEqual(
