@@ -86,6 +86,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  ProviderDriverKind,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -2610,8 +2611,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND last_execution_json IS NULL
                     AND NOT EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_runs run
-                      WHERE run.thread_id = ${event.payload.id}
-                        AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+                      WHERE run.thread_id = ${event.payload.id} AND ${runReportedStart("run")}
                     )
                 `;
               }
@@ -3073,7 +3073,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   readonly run_ordinal: number;
                   readonly attempt_ordinal: number;
                   readonly root_node_id: string;
-                  readonly provider_thread_payload_json: string;
+                  readonly provider_instance_id: string;
+                  readonly driver: string;
                   readonly last_execution_json: string | null;
                 }>`
                   SELECT
@@ -3081,7 +3082,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     run.ordinal AS run_ordinal,
                     attempt.attempt_ordinal,
                     attempt.root_node_id,
-                    provider_thread.payload_json AS provider_thread_payload_json,
+                    json_extract(provider_thread.payload_json, '$.providerInstanceId')
+                      AS provider_instance_id,
+                    json_extract(provider_thread.payload_json, '$.driver') AS driver,
                     thread.last_execution_json
                   FROM orchestration_v2_projection_run_attempts attempt
                   JOIN orchestration_v2_projection_runs run ON run.run_id = attempt.run_id
@@ -3094,14 +3097,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 `)[0];
                 // Only the run's own root turn reports what the run executed; subagent turns do not.
                 if (execution !== undefined && execution.root_node_id === providerTurn.nodeId) {
-                  const providerThread = yield* decodeProviderThreadPayload(
-                    execution.provider_thread_payload_json,
-                  );
                   const next = nextThreadLastExecution(
                     yield* decodeLastExecution(execution.last_execution_json),
                     {
-                      providerInstanceId: providerThread.providerInstanceId,
-                      driver: providerThread.driver,
+                      providerInstanceId: ProviderInstanceId.make(execution.provider_instance_id),
+                      driver: ProviderDriverKind.make(execution.driver),
                       model: providerTurn.model,
                       runId: RunId.make(execution.run_id),
                       runOrdinal: execution.run_ordinal,
@@ -8400,6 +8400,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       )`;
     };
     // Mirrors isSilentRunForShell.
+    // A run actually started once its provider reported the root turn running: the fact the
+    // last-execution summary is written from, so the shell compares it with the same fact.
+    const runReportedStart = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`EXISTS (
+        SELECT 1
+        FROM orchestration_v2_projection_run_attempts started_attempt
+        CROSS JOIN orchestration_v2_projection_provider_turns started_turn
+        WHERE started_attempt.run_id = ${run}.run_id
+          AND started_turn.run_attempt_id = started_attempt.attempt_id
+          AND started_turn.node_id = started_attempt.root_node_id
+          AND started_turn.started_at IS NOT NULL
+      )`;
+    };
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
       return sql`(
@@ -8637,8 +8651,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 SELECT r.run_id
                 FROM orchestration_v2_projection_runs r
                   INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-                WHERE r.thread_id = t.thread_id
-                  AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
+                WHERE r.thread_id = t.thread_id AND ${runReportedStart("r")}
                 ORDER BY r.ordinal DESC
                 LIMIT 1
               ) AS latest_started_run_id

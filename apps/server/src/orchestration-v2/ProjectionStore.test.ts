@@ -7135,18 +7135,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       for (const event of events) yield* restarted.apply(event);
       assert.deepEqual((yield* restarted.getThreadShell(threadId))?.lastExecution, beforeReplay);
 
-      // A run this column never saw (an older build ran it) leaves the model unknown.
+      // A run that failed before its provider started a turn did not execute anything.
+      yield* startRun(3);
       yield* projectionStore.apply({
-        id: EventId.make("event:last-execution:run-3"),
-        type: "run.created",
+        id: EventId.make("event:last-execution:run-3-failed"),
+        type: "run.updated",
         threadId,
         runId: runId(3),
         nodeId: nodeId(3),
         driver,
         providerInstanceId,
         occurredAt: now,
-        payload: run(3, true),
+        payload: { ...run(3, true), status: "failed", completedAt: now },
       });
+      assert.strictEqual((yield* shellExecution)?.runId, runId(2));
+
+      // An older build ran run 4 without writing the summary: the model is unknown.
+      const sql = yield* SqlClient.SqlClient;
+      const [stored] = yield* sql<{ readonly last_execution_json: string }>`
+        SELECT last_execution_json FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+      `;
+      yield* startRun(4);
+      yield* reportTurn(4, "gpt-5.5");
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET last_execution_json = ${stored!.last_execution_json}
+        WHERE thread_id = ${threadId}
+      `;
       assert.strictEqual(yield* shellExecution, undefined);
       const snapshotThread = (yield* projectionStore.getShellSnapshot()).threads.find(
         (candidate) => candidate.id === threadId,
@@ -7338,10 +7354,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         runId: reported.runId,
       });
 
-      // A run the column never saw a report for stays unknown; replaying the import cannot revive it.
+      // A run that never reached its provider leaves the import as the last execution.
       const unreported = imported("unreported");
       yield* projectionStore.apply(unreported.created);
       yield* unreported.startRun;
+      assert.deepEqual(yield* unreported.shell, { ...importedExecution, source: "import" });
+
+      // A run an older build executed without writing the column is unknown, and neither a
+      // replayed import nor an emptied column brings the import back.
+      const [seeded] = yield* sql<{ readonly last_execution_json: string }>`
+        SELECT last_execution_json FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${unreported.threadId}
+      `;
+      yield* unreported.reportTurn;
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET last_execution_json = ${seeded!.last_execution_json}
+        WHERE thread_id = ${unreported.threadId}
+      `;
       assert.strictEqual(yield* unreported.shell, undefined);
       yield* sql`
         UPDATE orchestration_v2_projection_threads SET last_execution_json = NULL
