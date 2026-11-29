@@ -44,6 +44,9 @@ import {
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
+  isOrchestrationV2WorkActive,
+  type NodeId,
+  type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -394,6 +397,44 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
   }
 }
 
+export class ThreadManagementDelegatedTaskStopError extends Schema.TaggedError<ThreadManagementDelegatedTaskStopError>()(
+  "ThreadManagementDelegatedTaskStopError",
+  {
+    parentThreadId: ThreadId,
+    taskId: Schema.String,
+    reason: Schema.Literals(["not_found", "no_target", "no_run"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not_found":
+        return `Thread ${this.parentThreadId} has no delegated task ${this.taskId}.`;
+      case "no_target":
+        return `Delegated task ${this.taskId} has no thread to stop.`;
+      case "no_run":
+        return `Delegated task ${this.taskId} has no run to stop.`;
+    }
+  }
+}
+
+function remoteTaskStopCommand(
+  parentThreadId: ThreadId,
+  task: OrchestrationV2Subagent,
+  commandId: CommandId,
+  stoppedResult: string,
+): OrchestrationV2ServerCommand {
+  return task.result === null
+    ? {
+        type: "delegated_task.remote.complete",
+        commandId,
+        parentThreadId,
+        taskId: task.id,
+        status: "interrupted",
+        result: stoppedResult,
+      }
+    : { type: "delegated_task.remote.stop", commandId, parentThreadId, taskId: task.id };
+}
+
 export const ThreadManagementError = Schema.Union([
   ThreadManagementThreadNotFoundError,
   ThreadManagementRunNotFoundError,
@@ -477,6 +518,7 @@ export interface ThreadManagementServiceShape {
   >;
   readonly getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"];
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
+  readonly listDirectAppOwnedTasks: Orchestrator.OrchestratorV2["Service"]["listDirectAppOwnedTasks"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
@@ -552,6 +594,20 @@ export interface ThreadManagementServiceShape {
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /**
+   * Cancels these app-owned tasks of the thread as task_cancel does, with the user's authority.
+   * Each one's completion delivery is disposed first, so a stopped task cannot wake the thread.
+   * Every task is attempted; `cancelled` holds those whose commands all committed.
+   */
+  readonly cancelDelegatedTasks: (input: {
+    readonly parentThreadId: ThreadId;
+    readonly taskIds: ReadonlyArray<NodeId>;
+    readonly commandId: CommandId;
+    readonly reason: string;
+  }) => Effect.Effect<{
+    readonly cancelled: ReadonlyArray<NodeId>;
+    readonly failed: ReadonlyArray<{ readonly taskId: NodeId; readonly cause: unknown }>;
+  }>;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -607,6 +663,27 @@ export function latestActiveRun(
   return projection.runs
     .filter(isActiveRun)
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+/** The child run a task started: the one tagged with it, else the run its spawn transfer names. */
+export function delegatedTaskRun(
+  childProjection: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
+  task: OrchestrationV2Subagent,
+): OrchestrationV2Run | undefined {
+  const taskRun = childProjection.runs.find((run) => run.delegatedTaskId === task.id);
+  if (taskRun !== undefined) return taskRun;
+  const spawnTransfer = childProjection.contextTransfers.find(
+    (transfer) =>
+      transfer.type === "subagent_spawn" &&
+      transfer.sourceThreadId === task.threadId &&
+      transfer.targetThreadId === task.childThreadId,
+  );
+  if (spawnTransfer === undefined) {
+    return childProjection.runs[0];
+  }
+  return spawnTransfer.targetRunId === null
+    ? undefined
+    : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
 function latestSteerableRun(
@@ -1710,26 +1787,15 @@ const make = Effect.gen(function* () {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
-        const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
         yield* (input.remoteDispatch ?? dispatch)(
-          task.result === null
-            ? {
-                type: "delegated_task.remote.complete",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-                status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
-              }
-            : {
-                type: "delegated_task.remote.stop",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-              },
+          remoteTaskStopCommand(
+            input.threadId,
+            task,
+            CommandId.make(`${input.commandId}:stop:${task.id}`),
+            input.reason === undefined
+              ? "Stopped with its parent."
+              : `Stopped with its parent: ${input.reason}`,
+          ),
         ).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {
@@ -1765,6 +1831,134 @@ const make = Effect.gen(function* () {
       );
     }
     if (failures[0] !== undefined) return yield* failures[0];
+  });
+
+  // Returns whether it committed a stop; a task that has meanwhile finished needs none.
+  const cancelOneDelegatedTask = Effect.fn("ThreadManagementService.cancelOneDelegatedTask")(
+    function* (
+      input: Parameters<ThreadManagementServiceShape["cancelDelegatedTasks"]>[0],
+      taskId: NodeId,
+    ) {
+      const taskCommandId = (operation: string) =>
+        CommandId.make(`${input.commandId}:${operation}:${taskId}`);
+      const { subagents } = yield* orchestrator.getThreadRecords(
+        input.parentThreadId,
+        ["subagents"],
+        { subagentIds: [taskId] },
+      );
+      const task = subagents.find(
+        (candidate) => candidate.id === taskId && candidate.origin === "app_owned",
+      );
+      if (task === undefined) {
+        return yield* new ThreadManagementDelegatedTaskStopError({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          reason: "not_found",
+        });
+      }
+      if (!isOrchestrationV2WorkActive(task.status)) return false;
+      if (task.childThreadId === null && task.remoteChild === undefined) {
+        return yield* new ThreadManagementDelegatedTaskStopError({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          reason: "no_target",
+        });
+      }
+      // Disposed before the stop, so the stopped task's completion cannot wake the parent.
+      if (task.completionDelivery?.state !== "disposed") {
+        yield* dispatch({
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: taskCommandId("dispose"),
+          parentThreadId: input.parentThreadId,
+          taskId,
+        });
+      }
+      if (task.childThreadId === null) {
+        // Its follower stops the thread there under the parent's own link.
+        yield* dispatch(
+          remoteTaskStopCommand(input.parentThreadId, task, taskCommandId("stop"), input.reason),
+        );
+        return true;
+      }
+      const childThreadId = task.childThreadId;
+      const child = yield* orchestrator.getThreadRecords(
+        childThreadId,
+        ["runs", "contextTransfers", "subagents"],
+        { omitSettledSubagents: true },
+      );
+      const childRun = delegatedTaskRun(child, task);
+      const ownsRun = (run: OrchestrationV2Run) =>
+        run.delegatedTaskId === taskId || run.id === childRun?.id;
+      const interruptible =
+        latestActiveRun(child) !== undefined ||
+        child.runs.some((run) => run.status === "queued" && ownsRun(run)) ||
+        child.subagents.some(
+          (subtask) =>
+            subtask.origin === "app_owned" && isOrchestrationV2WorkActive(subtask.status),
+        );
+      if (!interruptible) {
+        // A follow-up that lost its child run stays running here; stopping it on the parent ends it.
+        if (task.runId === null) {
+          return yield* new ThreadManagementDelegatedTaskStopError({
+            parentThreadId: input.parentThreadId,
+            taskId,
+            reason: "no_run",
+          });
+        }
+        yield* dispatch({
+          type: "subagent.stop",
+          commandId: taskCommandId("orphan"),
+          threadId: input.parentThreadId,
+          runId: task.runId,
+          subagentId: task.id,
+        });
+        return true;
+      }
+      const stopCommandId = taskCommandId("stop");
+      yield* orchestrator.cancelDelegatedTask({
+        parentThreadId: input.parentThreadId,
+        taskId,
+        command: {
+          type: "thread.stop",
+          commandId: stopCommandId,
+          threadId: childThreadId,
+          stopDelegatedTasks: false,
+          reason: input.reason,
+        },
+        stopDescendants: (remoteDispatch) =>
+          stopDelegatedTasks({
+            threadId: childThreadId,
+            commandId: stopCommandId,
+            reason: input.reason,
+            remoteDispatch,
+          }),
+      });
+      const stopped = yield* orchestrator.getThreadRecords(childThreadId, ["runs"]);
+      for (const run of stopped.runs) {
+        if (run.status !== "queued" || !ownsRun(run)) continue;
+        // Stop keeps the queue for Resume; cancelling the task also drops its queued turn.
+        yield* dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${input.commandId}:queued:${taskId}:${run.id}`),
+          threadId: childThreadId,
+          runId: run.id,
+        });
+      }
+      return true;
+    },
+  );
+
+  const cancelDelegatedTasks: ThreadManagementServiceShape["cancelDelegatedTasks"] = Effect.fn(
+    "ThreadManagementService.cancelDelegatedTasks",
+  )(function* (input) {
+    const cancelled: Array<NodeId> = [];
+    const failed: Array<{ readonly taskId: NodeId; readonly cause: unknown }> = [];
+    for (const taskId of input.taskIds) {
+      const result = yield* Effect.result(cancelOneDelegatedTask(input, taskId));
+      if (Result.isFailure(result)) failed.push({ taskId, cause: result.failure });
+      else if (result.success) cancelled.push(taskId);
+    }
+    return { cancelled, failed };
   });
 
   return ThreadManagementService.of({
@@ -1854,6 +2048,7 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    listDirectAppOwnedTasks: orchestrator.listDirectAppOwnedTasks,
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
@@ -1867,6 +2062,7 @@ const make = Effect.gen(function* () {
     settleThread,
     interruptThread,
     stopDelegatedTasks,
+    cancelDelegatedTasks,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,

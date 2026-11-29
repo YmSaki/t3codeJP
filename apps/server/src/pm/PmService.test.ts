@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  NodeId,
   PmDispatchError,
   type PmWorkerPolicy,
   ProjectId,
@@ -14,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import type { DirectAppOwnedTaskSummary } from "../orchestration-v2/ProjectionStore.ts";
 import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
@@ -443,4 +445,109 @@ it.layer(
         expect(afterStop.rejected[0]?.reason).toBe("kill_switch_active");
       }),
   );
+});
+
+const delegatedTask = (
+  id: string,
+  status: DirectAppOwnedTaskSummary["status"],
+  target: Partial<DirectAppOwnedTaskSummary> = {},
+): DirectAppOwnedTaskSummary => ({
+  id: NodeId.make(id),
+  status,
+  title: id,
+  childThreadId: ThreadId.make(`child-${id}`),
+  childThreadLive: true,
+  remoteChild: null,
+  startedAt: "2026-11-30T00:00:00.000Z",
+  updatedAt: "2026-11-30T00:00:00.000Z",
+  ...target,
+});
+
+const delegationState = () => {
+  const tasks = [
+    delegatedTask("task-running", "running"),
+    delegatedTask("task-queued", "pending"),
+    delegatedTask("task-remote", "waiting", {
+      childThreadId: null,
+      remoteChild: {
+        environmentId: EnvironmentId.make("env-there"),
+        threadId: ThreadId.make("thread-there"),
+        label: "There",
+      },
+    }),
+    delegatedTask("task-gone", "running", { childThreadLive: false }),
+    delegatedTask("task-done", "completed"),
+  ];
+  const calls: Array<ReadonlyArray<NodeId>> = [];
+  let failOnce: NodeId | null = NodeId.make("task-queued");
+  return {
+    calls,
+    options: {
+      localEnvironmentId: envLocal,
+      listDelegatedTasks: () => Effect.sync(() => ({ tasks: [...tasks], total: tasks.length })),
+      cancelDelegatedTasks: ({ taskIds }) =>
+        Effect.sync(() => {
+          calls.push(taskIds);
+          const failed = taskIds.filter((id) => id === failOnce);
+          failOnce = null;
+          for (const [index, task] of tasks.entries()) {
+            if (taskIds.includes(task.id) && !failed.includes(task.id)) {
+              tasks[index] = { ...task, status: "cancelled" };
+            }
+          }
+          return {
+            cancelled: taskIds.filter((id) => !failed.includes(id)),
+            failed: failed.map((taskId) => ({ taskId, cause: "unreachable" })),
+          };
+        }),
+    } satisfies PmService.PmServiceOptions,
+  };
+};
+
+it.effect("lists and stops the PM thread's delegated tasks only when asked", () => {
+  const state = delegationState();
+  return Effect.gen(function* () {
+    yield* migrate107;
+    yield* migrate112;
+    const service = yield* PmService.PmService;
+    yield* service.setThreadRole({ threadId: pmThreadId, role: "pm", policy });
+
+    expect(yield* service.getBoardSnapshot(pmThreadId)).not.toHaveProperty("delegatedTasks");
+    const board = yield* service.getBoardSnapshot(pmThreadId, { includeDelegatedTasks: true });
+    expect(board.delegatedTaskCount).toBe(5);
+    expect(
+      board.delegatedTasks?.map((task) => [task.taskId, task.threadId, task.stoppable]),
+    ).toEqual([
+      ["task-running", "child-task-running", true],
+      ["task-queued", "child-task-queued", true],
+      ["task-remote", "thread-there", true],
+      ["task-gone", null, false],
+      ["task-done", "child-task-done", false],
+    ]);
+
+    // An older client never asks, so it never stops a task it does not show.
+    const legacy = yield* service.stopAllWorkers(
+      { pmThreadId, activateKillSwitch: false },
+      { stopWorker: () => Effect.void },
+    );
+    expect(legacy).not.toHaveProperty("stoppedDelegatedTaskIds");
+    expect(state.calls).toEqual([]);
+
+    const partial = yield* service
+      .stopAllWorkers(
+        { pmThreadId, activateKillSwitch: false, includeDelegatedTasks: true },
+        { stopWorker: () => Effect.void },
+      )
+      .pipe(Effect.flip);
+    expect(String(partial.cause)).toContain("task-queued");
+    expect(state.calls).toEqual([["task-running", "task-queued", "task-remote"]]);
+
+    // A retry selects again and reaches only the task still running.
+    const retried = yield* service.stopAllWorkers(
+      { pmThreadId, activateKillSwitch: false, includeDelegatedTasks: true },
+      { stopWorker: () => Effect.void },
+    );
+    expect(retried.stoppedDelegatedTaskIds).toEqual(["task-queued"]);
+    expect(state.calls[1]).toEqual(["task-queued"]);
+  }).pipe(Effect.provide(makeTestLayer(state.options)));
 });

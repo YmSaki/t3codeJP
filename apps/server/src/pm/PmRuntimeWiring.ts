@@ -28,6 +28,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { PM_BOARD_FINISHED_DELEGATION_LIMIT } from "./pmBoardDelegations.core.ts";
 import * as PmService from "./PmService.ts";
 import { makeMetaProjectResolver } from "./PmTurnContext.ts";
 
@@ -35,7 +36,7 @@ export interface PmRuntimeDeps {
   readonly hereEnvironmentId: EnvironmentId;
   readonly threads: Pick<
     ThreadManagement.ThreadManagementServiceShape,
-    "getThreadRecords" | "dispatch"
+    "getThreadRecords" | "dispatch" | "listDirectAppOwnedTasks" | "cancelDelegatedTasks"
   >;
   readonly threadLaunch: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
   readonly remote: Pick<RemoteDelegation.RemoteDelegation["Service"], "delegate" | "cancel">;
@@ -198,10 +199,24 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       .pipe(Effect.mapError((cause) => dispatchError(cause)));
   });
 
+  const cancelDelegatedTasks: PmService.PmDelegatedTaskCanceller = Effect.fn(
+    "PmRuntimeWiring.cancelDelegatedTasks",
+  )(function* (input) {
+    return yield* threads.cancelDelegatedTasks({
+      parentThreadId: input.pmThreadId,
+      taskIds: input.taskIds,
+      commandId: CommandId.make(`command:pm-board-stop:${yield* randomUuidV4}`),
+      reason: input.reason,
+    });
+  });
+
   const stopRemote = Effect.fn("PmRuntimeWiring.stopRemote")(function* (
     input: PmService.PmWorkerStopRequest,
   ) {
-    const scope = yield* requirePmCallerScope(input.pmThreadId, "Stopping a worker");
+    const caller = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    const scope = Option.isNone(caller)
+      ? undefined
+      : yield* requirePmCallerScope(input.pmThreadId, "Stopping a worker");
     const { subagents } = yield* pmRecords(input.pmThreadId);
     const task: OrchestrationV2Subagent | undefined = subagents.find(
       (candidate) =>
@@ -212,6 +227,16 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       return yield* failWith(
         `No remote task of PM thread ${input.pmThreadId} runs worker ${input.workerThreadId}.`,
       );
+    }
+    if (scope === undefined) {
+      // The user's own Stop: the PM thread ends its task and its follower stops the thread there.
+      const { failed } = yield* cancelDelegatedTasks({
+        pmThreadId: input.pmThreadId,
+        taskIds: [task.id],
+        reason: input.reason,
+      });
+      if (failed[0] !== undefined) return yield* dispatchError(failed[0].cause);
+      return;
     }
     yield* remote
       .cancel(scope, task, { reason: input.reason })
@@ -224,6 +249,11 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
   return {
     launchWorker,
     stopWorker,
+    listDelegatedTasks: (pmThreadId) =>
+      threads
+        .listDirectAppOwnedTasks(pmThreadId, { finishedLimit: PM_BOARD_FINISHED_DELEGATION_LIMIT })
+        .pipe(Effect.mapError((cause) => dispatchError(cause))),
+    cancelDelegatedTasks,
     resolveMetaProject,
     localEnvironmentId: deps.hereEnvironmentId,
   };
