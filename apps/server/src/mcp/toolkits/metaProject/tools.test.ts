@@ -12,6 +12,8 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as MetaProjectService from "../../../metaProject/MetaProjectService.ts";
+import { runMigrations } from "../../../persistence/Migrations.ts";
+
 import * as MetaProjectStore from "../../../metaProject/MetaProjectStore.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -71,7 +73,13 @@ it.effect(
             }),
         }).pipe(
           Layer.provideMerge(MetaProjectStore.layer),
-          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          Layer.provideMerge(
+            NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
+              Layer.tap((context) =>
+                runMigrations({ toMigrationInclusive: 113 }).pipe(Effect.provideContext(context)),
+              ),
+            ),
+          ),
         ),
       );
 

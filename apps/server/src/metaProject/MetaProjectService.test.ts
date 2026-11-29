@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as MetaProjectService from "./MetaProjectService.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+
 import * as MetaProjectStore from "./MetaProjectStore.ts";
 
 const envLocal = EnvironmentId.make("env-local");
@@ -126,7 +128,13 @@ const testLayer = MetaProjectService.layerWithDataSource({
       : Effect.succeed(null),
 }).pipe(
   Layer.provideMerge(MetaProjectStore.layer),
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  Layer.provideMerge(
+    NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
+      Layer.tap((context) =>
+        runMigrations({ toMigrationInclusive: 113 }).pipe(Effect.provideContext(context)),
+      ),
+    ),
+  ),
 );
 
 it.effect(

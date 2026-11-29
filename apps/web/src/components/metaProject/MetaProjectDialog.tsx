@@ -38,6 +38,7 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { metaProjectAppearancePatch } from "./MetaProjectDialog.core";
 import { DEFAULT_META_PROJECT_APPEARANCE, MetaProjectIcon } from "./MetaProjectIcon";
 
 export interface MetaProjectDialogProps {
@@ -153,6 +154,9 @@ function MetaProjectDialogForm(props: {
   const gt = useGT();
   const { environments } = useEnvironments();
   const projects = useProjects();
+  const supportsAppearance =
+    environments.find((env) => env.environmentId === props.environmentId)?.serverConfig?.environment
+      .capabilities.metaProjectAppearance === true;
 
   const createMetaProject = useAtomCommand(metaProjectEnvironment.create, {
     reportFailure: false,
@@ -253,7 +257,7 @@ function MetaProjectDialogForm(props: {
         input: {
           title: trimmedTitle,
           description: trimmedDescription.length > 0 ? trimmedDescription : null,
-          appearance: { icon, color },
+          ...metaProjectAppearancePatch(supportsAppearance, null, { icon, color }),
           instructionsMd,
           members,
         },
@@ -286,7 +290,7 @@ function MetaProjectDialogForm(props: {
         metaProjectId: existing.id,
         title: trimmedTitle,
         description: trimmedDescription.length > 0 ? trimmedDescription : null,
-        appearance: { icon, color },
+        ...metaProjectAppearancePatch(supportsAppearance, initialAppearance, { icon, color }),
         instructionsMd,
       },
     });
@@ -432,6 +436,7 @@ function MetaProjectDialogForm(props: {
           <div className="space-y-1.5">
             <Label>{gt("Icon")}</Label>
             <Select
+              disabled={submitting || !supportsAppearance}
               value={icon}
               onValueChange={(value) => {
                 if (value !== null) setIcon(value as MetaProjectIconName);
@@ -461,6 +466,7 @@ function MetaProjectDialogForm(props: {
           <div className="space-y-1.5">
             <Label>{gt("Badge tone")}</Label>
             <Select
+              disabled={submitting || !supportsAppearance}
               value={color}
               onValueChange={(value) => {
                 if (value !== null) setColor(value as MetaProjectColorToken);

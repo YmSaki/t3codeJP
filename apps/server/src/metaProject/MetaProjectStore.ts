@@ -23,9 +23,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import Migration0106 from "../persistence/Migrations/106_MetaProjects.ts";
-import Migration0113 from "../persistence/Migrations/113_MetaProjectAppearance.ts";
-
 export interface MetaProjectStoreCreateInput {
   readonly id: MetaProjectId;
   readonly title: string;
@@ -210,8 +207,6 @@ const notFoundError = (metaProjectId: MetaProjectId): MetaProjectError =>
 /** @public */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* Migration0106;
-  yield* Migration0113;
 
   const currentIsoNow = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -477,16 +472,19 @@ export const make = Effect.gen(function* () {
       const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
       const nextDescription =
         input.description !== undefined ? input.description : (existing.description ?? null);
-      const nextAppearance =
-        input.appearance !== undefined ? input.appearance : (existing.appearance ?? null);
-      const nextAppearanceJson =
-        nextAppearance === null
-          ? null
-          : yield* encodeAppearanceJson(nextAppearance).pipe(
-              Effect.mapError((cause) =>
-                storageError("update.appearance", cause, input.metaProjectId),
-              ),
-            );
+      const appearanceUpdate =
+        input.appearance === undefined
+          ? {}
+          : {
+              appearance_json:
+                input.appearance === null
+                  ? null
+                  : yield* encodeAppearanceJson(input.appearance).pipe(
+                      Effect.mapError((cause) =>
+                        storageError("update.appearance", cause, input.metaProjectId),
+                      ),
+                    ),
+            };
       const nextInstructions =
         input.instructionsMd !== undefined ? input.instructionsMd : existing.instructionsMd;
       const nextPinnedAt =
@@ -504,14 +502,15 @@ export const make = Effect.gen(function* () {
 
       yield* sql`
         UPDATE meta_projects
-        SET
-          title = ${nextTitle},
-          description = ${nextDescription},
-          appearance_json = ${nextAppearanceJson},
-          instructions_md = ${nextInstructions},
-          pinned_at = ${nextPinnedAt},
-          archived_at = ${nextArchivedAt},
-          updated_at = ${now}
+        SET ${sql.update({
+          title: nextTitle,
+          description: nextDescription,
+          ...appearanceUpdate,
+          instructions_md: nextInstructions,
+          pinned_at: nextPinnedAt,
+          archived_at: nextArchivedAt,
+          updated_at: now,
+        })}
         WHERE id = ${input.metaProjectId}
       `.pipe(Effect.mapError((cause) => storageError("update", cause, input.metaProjectId)));
 

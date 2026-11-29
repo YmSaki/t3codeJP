@@ -6,10 +6,18 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { runMigrations } from "../persistence/Migrations.ts";
+
 import * as MetaProjectStore from "./MetaProjectStore.ts";
 
 const testLayer = MetaProjectStore.layer.pipe(
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  Layer.provideMerge(
+    NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
+      Layer.tap((context) =>
+        runMigrations({ toMigrationInclusive: 113 }).pipe(Effect.provideContext(context)),
+      ),
+    ),
+  ),
 );
 
 const mpId = (id: string) => MetaProjectId.make(id);
@@ -170,4 +178,26 @@ it.effect("rejects a stored appearance it cannot decode instead of dropping it",
       { title: "Beta", appearance_json: "not json" },
     ]);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "preserves an interleaved appearance write during a name-only update and allows clearing",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* MetaProjectStore.MetaProjectStore;
+      const sql = yield* SqlClient.SqlClient;
+      const id = mpId("mp-concurrent");
+      yield* store.create({ id, title: "Before", appearance: { icon: "cpu", color: "info" } });
+      // A second writer changes appearance after update reads the row, before it writes the title.
+      yield* sql`CREATE TRIGGER interleaved_appearance BEFORE UPDATE OF title ON meta_projects
+      WHEN NEW.title = 'After'
+      BEGIN
+        UPDATE meta_projects SET appearance_json = '{"icon":"globe","color":"success"}' WHERE id = OLD.id;
+      END`;
+      const renamed = yield* store.update({ metaProjectId: id, title: "After" });
+      expect(renamed.title).toBe("After");
+      expect(renamed.appearance).toEqual({ icon: "globe", color: "success" });
+      yield* sql`DROP TRIGGER interleaved_appearance`;
+      expect((yield* store.update({ metaProjectId: id, appearance: null })).appearance).toBeNull();
+    }).pipe(Effect.provide(testLayer)),
 );
