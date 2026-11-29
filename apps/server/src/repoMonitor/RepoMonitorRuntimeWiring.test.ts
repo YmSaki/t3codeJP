@@ -513,12 +513,18 @@ describe("RepoMonitorRuntimeWiring", () => {
         const state = { defaultModelSelection: environmentDefault as ModelSelection | null };
         const launches: Array<ThreadLaunchService.ThreadLaunchInput> = [];
         const rescans: Array<string> = [];
+        const claude = {
+          instanceId: "claude",
+          enabled: true,
+          models: [{ slug: "haiku" }, { slug: "my-proxy", isCustom: true }],
+        };
         const providers = [
-          { instanceId: "claude", enabled: true, models: [{ slug: "haiku" }] },
-          // A provider that lists no models accepts any slug, so availability must still gate it.
+          claude,
+          { instanceId: "open", enabled: true, models: [] },
           { instanceId: "down", enabled: true, availability: "unavailable", models: [] },
           { instanceId: "off", enabled: false, models: [] },
         ] as unknown as ReadonlyArray<ServerProvider>;
+        let refreshed = providers;
         const launchThread = RepoMonitorRuntimeWiring.makeLaunchThread({
           projects: {
             // The project row carries no model of its own; the environment default applies.
@@ -534,7 +540,7 @@ describe("RepoMonitorRuntimeWiring", () => {
             refreshWorkspaceSnapshot: ({ cwd }) =>
               Effect.sync(() => {
                 rescans.push(cwd);
-                return providers;
+                return refreshed;
               }),
           },
           settings: {
@@ -590,11 +596,16 @@ describe("RepoMonitorRuntimeWiring", () => {
           [launches[1]!.modelSelection, launches[1]!.runtimeMode],
           [explicit, "full-access"],
         );
+        const custom = { instanceId: "claude", model: "my-proxy" } as ModelSelection;
+        assert.strictEqual(yield* launchThread(withModel(custom)), LAUNCHED);
+        assert.deepStrictEqual(launches[2]!.modelSelection, custom);
 
         // An explicit model the environment cannot run never falls back to the project default.
         state.defaultModelSelection = environmentDefault;
         for (const unavailable of [
           { instanceId: "claude", model: "opus-9" },
+          // Listing no models does not authorize an arbitrary name.
+          { instanceId: "open", model: "anything" },
           { instanceId: "missing", model: "haiku" },
           { instanceId: "down", model: "haiku" },
           { instanceId: "off", model: "haiku" },
@@ -602,8 +613,27 @@ describe("RepoMonitorRuntimeWiring", () => {
           const error = yield* Effect.flip(launchThread(withModel(unavailable)));
           assert.include(error.message, unavailable.instanceId);
         }
-        assert.lengthOf(launches, 2);
-        assert.deepStrictEqual(rescans, ["/work/repo"]);
+        assert.lengthOf(launches, 3);
+        assert.deepStrictEqual(rescans, ["/work/repo", "/work/repo"]);
+
+        // The rescan is authoritative: a model it adds launches only on a runnable instance.
+        const fresh = { instanceId: "claude", model: "fresh" } as ModelSelection;
+        const freshModels = [...claude.models, { slug: "fresh" }];
+        for (const next of [
+          [],
+          [{ ...claude, models: freshModels, enabled: false }],
+          [{ ...claude, models: freshModels, availability: "unavailable" }],
+        ]) {
+          refreshed = next as unknown as ReadonlyArray<ServerProvider>;
+          assert.include((yield* Effect.flip(launchThread(withModel(fresh)))).message, "claude");
+        }
+        assert.lengthOf(launches, 3);
+        refreshed = [
+          { ...claude, models: freshModels },
+        ] as unknown as ReadonlyArray<ServerProvider>;
+        assert.strictEqual(yield* launchThread(withModel(fresh)), LAUNCHED);
+        assert.deepStrictEqual(launches[3]!.modelSelection, fresh);
+        assert.lengthOf(rescans, 6);
       }),
   );
 
@@ -727,11 +757,22 @@ describe("RepoMonitorRuntimeWiring", () => {
         harness.state.failLaunch = true;
         const second = yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
         assert.lengthOf(second, 0);
-        assert.lengthOf(harness.dispatched, 0);
+        // The failed launch does not starve the PM notification behind it.
+        assert.deepStrictEqual(
+          harness.dispatched.map((dispatch) => dispatch.kind),
+          ["notify_pm"],
+        );
 
         harness.state.failLaunch = false;
-        assert.lengthOf(yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle(), 2);
-        assert.lengthOf(harness.dispatched, 2);
+        const retried = yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
+        assert.deepStrictEqual(
+          retried.map((record) => record.ruleId),
+          [harness.dispatched[1]!.input.rule.id],
+        );
+        assert.deepStrictEqual(
+          harness.dispatched.map((dispatch) => dispatch.kind),
+          ["notify_pm", "launch_thread"],
+        );
         assert.lengthOf(yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle(), 0);
         assert.lengthOf(harness.dispatched, 2);
       }).pipe(Effect.provide(harness.layer));

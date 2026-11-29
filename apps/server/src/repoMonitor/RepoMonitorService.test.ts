@@ -36,13 +36,16 @@ const modelSelection = {
   model: TrimmedNonEmptyString.make("gpt-5"),
 };
 
-function makeTestLayer(dispatched: Array<RepoMonitorActionDispatchInput>, fails = () => false) {
+function makeTestLayer(
+  dispatched: Array<RepoMonitorActionDispatchInput>,
+  fails: (input: RepoMonitorActionDispatchInput) => boolean = () => false,
+) {
   const store = repoMonitorStoreLayer.pipe(
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   );
   return repoMonitorServiceLayer({
     onActionTriggered: (input) => {
-      if (fails())
+      if (fails(input))
         return Effect.fail(new RepoMonitorError({ message: "Notification unavailable" }));
       dispatched.push(input);
       return Effect.succeed({ dispatchedThreadId: DISPATCHED_THREAD_ID });
@@ -109,16 +112,38 @@ describe("RepoMonitorService", () => {
         promptTemplate: TrimmedNonEmptyString.make("Review {{commitSha}}"),
         cooldownSec: NonNegativeInt.make(0),
       });
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* service.upsertRule({
+        projectId: PROJECT_ID,
+        name: TrimmedNonEmptyString.make("Also notify"),
+        enabled: true,
+        eventKinds: ["branch_push"],
+        filter: {},
+        actionKind: "notify_pm",
+        promptTemplate: TrimmedNonEmptyString.make("Also review {{commitSha}}"),
+        cooldownSec: NonNegativeInt.make(0),
+      });
       yield* service.pollProject({ projectId: PROJECT_ID, snapshot: initialSnapshot });
       const snapshot = { ...initialSnapshot, branches: [{ name: "main", headSha: "sha-2" }] };
       const pollFailure = yield* service
         .pollProject({ projectId: PROJECT_ID, snapshot })
         .pipe(Effect.flip);
       assert.strictEqual(pollFailure._tag, "RepoMonitorError");
+      // The other rule still ran despite the earlier failure.
+      assert.deepStrictEqual(
+        dispatched.map((input) => input.rule.name),
+        ["Also notify"],
+      );
       failing = false;
-      assert.lengthOf(
-        (yield* service.pollProject({ projectId: PROJECT_ID, snapshot })).triggeredEvents,
-        1,
+      assert.deepStrictEqual(
+        (yield* service.pollProject({ projectId: PROJECT_ID, snapshot })).triggeredEvents.map(
+          (record) => record.ruleId,
+        ),
+        dispatched.slice(1).map((input) => input.rule.id),
+      );
+      assert.deepStrictEqual(
+        dispatched.map((input) => input.rule.name),
+        ["Also notify", "Notify"],
       );
       assert.lengthOf(
         (yield* service.pollProject({ projectId: PROJECT_ID, snapshot })).triggeredEvents,
@@ -150,12 +175,19 @@ describe("RepoMonitorService", () => {
         .pipe(Effect.flip);
       assert.strictEqual(webhookFailure._tag, "RepoMonitorError");
       failing = false;
-      assert.strictEqual(
-        (yield* service.ingestWebhookEvent({ projectId: PROJECT_ID, event }))[0]!.outcome,
-        "triggered",
+      assert.deepStrictEqual(
+        (yield* service.ingestWebhookEvent({ projectId: PROJECT_ID, event })).map(
+          (record) => record.outcome,
+        ),
+        ["triggered", "skipped_dedupe"],
       );
-      assert.lengthOf(dispatched, 2);
-    }).pipe(Effect.provide(makeTestLayer(dispatched, () => failing)));
+      assert.deepStrictEqual(
+        dispatched.map((input) => input.rule.name),
+        ["Also notify", "Notify", "Also notify", "Notify"],
+      );
+    }).pipe(
+      Effect.provide(makeTestLayer(dispatched, (input) => failing && input.rule.name === "Notify")),
+    );
   });
 
   it.effect("lists the current global stop state even when the project has no rules", () =>

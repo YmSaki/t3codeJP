@@ -3,7 +3,6 @@ import {
   type EnvironmentId,
   isProviderAvailable,
   MessageId,
-  type OrchestratorMcpFailure,
   type ProjectId,
   RepoMonitorError,
   type RepoMonitorEventKind,
@@ -32,7 +31,6 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as IssueService from "../issue/IssueService.ts";
-import * as OrchestratorMcp from "../mcp/OrchestratorMcpService.ts";
 import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -40,6 +38,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as PmStore from "../pm/PmStore.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { advertisedModel, withWorkspaceModels } from "../provider/providerModels.core.ts";
 import {
   resolveRepoMonitorPmTarget,
   repoMonitorWebhookRepositoryMatches,
@@ -440,37 +439,37 @@ export const makeLaunchThread = (
     if (explicit !== undefined) {
       const { instanceId, model } = explicit;
       const cwd = project.workspaceRoot;
-      // The project folder's own provider config can add models only its snapshot lists.
-      const findProvider = (providers: ReadonlyArray<ServerProvider>) =>
-        OrchestratorMcp.withWorkspaceModels(providers, cwd).find(
+      // Unlike MCP, an empty model list never authorizes an arbitrary name here.
+      const rejection = (providers: ReadonlyArray<ServerProvider>) => {
+        // The project folder's own provider config can add models only its snapshot lists.
+        const provider = withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
-      const provider = findProvider(yield* deps.providers.getProviders);
-      if (provider === undefined || !provider.enabled || !isProviderAvailable(provider)) {
-        return yield* new RepoMonitorError({
-          message: `Provider instance ${instanceId} cannot run in this environment.`,
-          ruleId: input.rule.id,
-        });
-      }
-      const requireModel = (
-        candidate: ServerProvider,
-      ): Effect.Effect<void, OrchestratorMcpFailure> =>
-        OrchestratorMcp.requireAdvertisedModel(candidate, model);
-      yield* requireModel(provider).pipe(
-        Effect.catch(() =>
-          deps.providers
-            .refreshWorkspaceSnapshot({ instanceId, cwd })
-            .pipe(Effect.flatMap((providers) => requireModel(findProvider(providers) ?? provider))),
-        ),
-        Effect.mapError(
-          (cause) =>
-            new RepoMonitorError({
+        if (provider === undefined || !provider.enabled || !isProviderAvailable(provider)) {
+          return {
+            rescan: false,
+            message: `Provider instance ${instanceId} cannot run in this environment.`,
+          };
+        }
+        return advertisedModel(provider, model) === undefined
+          ? {
+              rescan: true,
               message: `Model ${model} is not available on provider instance ${instanceId}.`,
-              ruleId: input.rule.id,
-              cause,
-            }),
-        ),
-      );
+            }
+          : undefined;
+      };
+      const cached = rejection(yield* deps.providers.getProviders);
+      // Only a missing model is worth a rescan; the rescanned list then decides alone.
+      const rejected = cached?.rescan
+        ? rejection(
+            yield* deps.providers
+              .refreshWorkspaceSnapshot({ instanceId, cwd })
+              .pipe(Effect.mapError(toRepoMonitorError("Could not refresh the rule's provider."))),
+          )
+        : cached;
+      if (rejected !== undefined) {
+        return yield* new RepoMonitorError({ message: rejected.message, ruleId: input.rule.id });
+      }
     }
     const settings = yield* deps.settings.getSettings.pipe(
       Effect.mapError(toRepoMonitorError("Could not read server settings.")),

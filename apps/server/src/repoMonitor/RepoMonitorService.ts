@@ -40,6 +40,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { type RepoMonitorEventQueryFilter, RepoMonitorStore } from "./RepoMonitorStore.ts";
@@ -244,6 +245,22 @@ function optTrimmed(value: string | null | undefined): typeof TrimmedNonEmptyStr
   const trimmed = value.trim();
   return trimmed.length > 0 ? TrimmedNonEmptyString.make(trimmed) : null;
 }
+
+/** Tries every item so one failed action never starves the rest, then fails with the first error. */
+const processAllOrFail = <I, A, E, R>(
+  items: ReadonlyArray<I>,
+  process: (item: I) => Effect.Effect<A, E, R>,
+) =>
+  Effect.forEach(items, (item) => Effect.result(process(item))).pipe(
+    Effect.flatMap((results) => {
+      const failed = results.find(Result.isFailure);
+      return failed === undefined
+        ? Effect.succeed(
+            results.flatMap((result) => (Result.isSuccess(result) ? [result.success] : [])),
+          )
+        : Effect.fail(failed.failure);
+    }),
+  );
 
 /** @public */
 export const make = Effect.fn("RepoMonitorService.make")(function* (
@@ -579,21 +596,21 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
     });
 
     const ruleById = new Map(rules.map((r) => [r.id as string, r]));
-    const recordedEvents: RepoMonitorEventRecord[] = [];
-
-    for (const match of evalResult.matches) {
-      const rule = ruleById.get(match.ruleId);
-      if (!rule) continue;
-      const record = yield* processEventForRule({
-        rule,
-        event: match.event,
-        globalKillSwitch,
-        selfAccountLogins: input.selfAccountLogins,
-        managedAgentLogins: input.managedAgentLogins,
-        now,
-      });
-      if (record !== null) recordedEvents.push(record);
-    }
+    const recordedEvents = yield* processAllOrFail(
+      evalResult.matches.flatMap((match) => {
+        const rule = ruleById.get(match.ruleId);
+        return rule === undefined ? [] : [{ rule, event: match.event }];
+      }),
+      ({ rule, event }) =>
+        processEventForRule({
+          rule,
+          event,
+          globalKillSwitch,
+          selfAccountLogins: input.selfAccountLogins,
+          managedAgentLogins: input.managedAgentLogins,
+          now,
+        }),
+    );
 
     const nextCursor = toContractCursor(evalResult.nextCursor);
     yield* store.putCursor(nextCursor);
@@ -617,21 +634,22 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
     const targetRules =
       input.ruleId === undefined ? allRules : allRules.filter((rule) => rule.id === input.ruleId);
 
-    const results: RepoMonitorEventRecord[] = [];
-    for (const rule of targetRules) {
-      if (!rule.eventKinds.includes(input.event.kind)) continue;
-      if (!matchesRepoMonitorFilter(input.event, rule.filter)) continue;
-
-      const record = yield* processEventForRule({
-        rule,
-        event: input.event,
-        globalKillSwitch,
-        selfAccountLogins: input.selfAccountLogins,
-        managedAgentLogins: input.managedAgentLogins,
-        now,
-      });
-      if (record !== null) results.push(record);
-    }
+    const results = yield* processAllOrFail(
+      targetRules.filter(
+        (rule) =>
+          rule.eventKinds.includes(input.event.kind) &&
+          matchesRepoMonitorFilter(input.event, rule.filter),
+      ),
+      (rule) =>
+        processEventForRule({
+          rule,
+          event: input.event,
+          globalKillSwitch,
+          selfAccountLogins: input.selfAccountLogins,
+          managedAgentLogins: input.managedAgentLogins,
+          now,
+        }),
+    );
 
     const previousCursor = yield* store.getCursor(input.projectId);
     if (previousCursor !== null) {
