@@ -1,4 +1,5 @@
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+import * as PmTurnContext from "../../pm/PmTurnContext.ts";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -446,6 +447,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         McpAppModelContext.layerEmpty,
+        PmTurnContext.layerEmpty,
         PreviewAgentActivity.layer,
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
@@ -480,6 +482,7 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerEventSinkProvided,
         McpAppModelContext.layerEmpty,
+        PmTurnContext.layerEmpty,
         layerStores,
         layerProviderSessionManagerProvided,
       ),

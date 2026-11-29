@@ -101,6 +101,8 @@ export interface PmServiceOptions {
   readonly launchWorker?: PmWorkerLauncher | undefined;
   readonly stopWorker?: PmWorkerStopper | undefined;
   readonly resolveMetaProject?: PmMetaProjectResolver | undefined;
+  /** The environment whose workers can run in a worktree; unset applies no such limit. */
+  readonly localEnvironmentId?: EnvironmentId | undefined;
 }
 
 export interface PmDispatchBatchOptions {
@@ -404,6 +406,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
         activeWorkerCount,
         delegatedTurnCount: config.delegatedTurnCount,
         items: uniqueItems.filter((item) => !replayed.has(item.clientKey)),
+        localEnvironmentId: serviceOptions?.localEnvironmentId,
       });
 
       const itemsByKey = new Map(uniqueItems.map((item) => [item.clientKey, item]));

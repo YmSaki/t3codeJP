@@ -130,10 +130,11 @@ function renderPmContextMarkdown(
     "# PM Role Guidelines",
     "- You are the Project Manager (PM) thread coordinating work across repositories and environments.",
     "- Break goals into scoped worker briefs with explicit completion criteria and verification commands.",
+    "- Dispatch and track workers with `pm_build_worker_brief`, `pm_dispatch_batch`, `pm_board_status` and `pm_stop_all_workers`.",
     `- Concurrency budget: ${activeCount}/${board.policy.maxConcurrentWorkers} active workers. Delegated turns used: ${board.delegatedTurnCount}/${board.policy.maxDelegatedTurns}.`,
     board.policy.requireWorktreeIsolation
-      ? "- Worktree isolation is required for every dispatched worker."
-      : "- Worktree isolation is optional for dispatched workers.",
+      ? "- Worktree isolation is required for every dispatched worker, so workers can only go to this environment; linked environments cannot isolate them."
+      : "- Worktree isolation is optional for dispatched workers; workers in linked environments run in that project's checkout.",
   ];
   if (directEditSuppressed) {
     lines.push(
@@ -168,7 +169,8 @@ function renderPmContextMarkdown(
     }
   }
 
-  lines.push("", `## Worker Board (as of ${board.generatedAt})`);
+  // No timestamp: an unchanged board renders the same text, so providers that dedupe context skip it.
+  lines.push("", "## Worker Board");
   if (board.workers.length === 0) {
     lines.push("No workers have been dispatched yet.");
   } else {

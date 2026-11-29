@@ -9,22 +9,41 @@ import {
   PmDispatchError,
   ProjectId,
   ProviderInstanceId,
+  ServerSettings,
+  type OrchestrationV2DomainEvent,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import type * as PmService from "./PmService.ts";
-import { makePmRuntimeOptions, type PmRuntimeDeps } from "./PmRuntimeWiring.ts";
+import * as PmService from "./PmService.ts";
+import {
+  makePmRuntimeOptions,
+  type PmRuntimeDeps,
+  runPmWorkerStatusSync,
+} from "./PmRuntimeWiring.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
 const projectId = ProjectId.make("proj-web");
 const pmThreadId = ThreadId.make("thread-pm");
 const codex = ProviderInstanceId.make("codex");
+const codexWork = ProviderInstanceId.make("codex-work");
+const projectDefaultSelection = { instanceId: codexWork, model: "gpt-5" };
+const projectDefaultSettings = Schema.decodeSync(ServerSettings)({
+  providerInstances: { [codexWork]: { driver: "codex", enabled: true } },
+  projectSettingsOverrides: {
+    [projectId]: { defaultModelSelection: projectDefaultSelection },
+  },
+});
 const remoteWorker = ThreadId.make("thread-remote-worker");
 const remoteTaskId = NodeId.make("node-remote-task");
 
@@ -134,6 +153,10 @@ const makeHarness = () => {
       get: () =>
         Effect.fail(new MetaProjectError({ reason: "not_found", message: "Missing meta project" })),
     },
+    projects: { getById: () => Effect.succeedNone },
+    settings: {
+      getSettings: Effect.succeed(projectDefaultSettings),
+    },
   };
   return {
     deps,
@@ -170,11 +193,14 @@ it.effect("launches a local worker through ThreadLaunchService with the PM threa
       initialMessage: { text: "WORKER PROMPT", attachments: [] },
     });
 
-    const otherProvider = yield* options.launchWorker!(
-      launchRequest({ providerInstanceId: ProviderInstanceId.make("claude") }),
+    yield* options.launchWorker!(launchRequest({ providerInstanceId: codexWork }));
+    expect(harness.launches[1]?.modelSelection).toEqual(projectDefaultSelection);
+
+    const unknownProvider = yield* options.launchWorker!(
+      launchRequest({ providerInstanceId: ProviderInstanceId.make("cursor") }),
     ).pipe(Effect.flip);
-    expect(otherProvider).toBeInstanceOf(PmDispatchError);
-    expect(harness.launches).toHaveLength(1);
+    expect(unknownProvider).toBeInstanceOf(PmDispatchError);
+    expect(harness.launches).toHaveLength(2);
 
     yield* options.stopWorker!({
       pmThreadId,
@@ -264,5 +290,88 @@ it.effect("recovers terminal worker status from launch projection on local repla
       workerThreadId: "thread-local-worker",
       status: "completed",
     });
+  }),
+);
+
+it.effect("syncs worker questions from the run's open requests and its final reply", () =>
+  Effect.gen(function* () {
+    const worker = ThreadId.make("thread-local-worker");
+    const runId = RunId.make("run-worker");
+    const updates: Array<Parameters<PmService.PmService["Service"]["recordWorkerUpdate"]>[0]> = [];
+    const pending: Array<OrchestrationV2DomainEvent> = [];
+    let runStatus = "running";
+    let requestStatus = "pending";
+    let responseMode: "message" | undefined;
+    const request = () => ({
+      type: "user_input_request",
+      runId,
+      status: requestStatus,
+      responseMode,
+      questions: [{ question: "Which database?" }],
+    });
+    const records = [
+      { type: "assistant_message", runId, text: "  Migrated the schema.  " },
+      { type: "assistant_message", runId, text: " " },
+    ];
+    const layer = Layer.mergeAll(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        streamDomainEvents: Stream.suspend(() => Stream.fromIterable(pending.splice(0))),
+      }),
+      Layer.mock(PmService.PmService)({
+        recordWorkerUpdate: (input) =>
+          Effect.sync(() => {
+            updates.push(input);
+            return {} as Effect.Success<
+              ReturnType<PmService.PmService["Service"]["recordWorkerUpdate"]>
+            >;
+          }),
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadRecords: (() =>
+          Effect.succeed({
+            runs: [{ id: runId, status: runStatus }],
+            turnItems: [request(), ...records],
+          })) as unknown as ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
+      }),
+    );
+    const deliver = (event: unknown) => {
+      pending.push(event as OrchestrationV2DomainEvent);
+      return runPmWorkerStatusSync().pipe(Effect.provide(layer));
+    };
+    const runUpdated = (status: string) => {
+      runStatus = status;
+      return deliver({ type: "run.updated", threadId: worker, payload: { id: runId, status } });
+    };
+    const requestUpdated = (status: string) => {
+      requestStatus = status;
+      return deliver({ type: "turn-item.updated", threadId: worker, payload: request() });
+    };
+
+    yield* requestUpdated("pending");
+    yield* runUpdated("running");
+    yield* requestUpdated("completed");
+    yield* runUpdated("waiting");
+    yield* runUpdated("completed");
+    yield* requestUpdated("cancelled");
+    responseMode = "message";
+    yield* runUpdated("running");
+    yield* requestUpdated("waiting");
+    yield* runUpdated("completed");
+
+    const asked = {
+      workerThreadId: worker,
+      status: "waiting_input",
+      pendingQuestions: ["Which database?"],
+    };
+    const summary = "Migrated the schema.";
+    expect(updates).toEqual([
+      asked,
+      asked,
+      { workerThreadId: worker, status: "running", pendingQuestions: [] },
+      { workerThreadId: worker, status: "completed", pendingQuestions: [], summary },
+      { workerThreadId: worker, status: "running", pendingQuestions: [] },
+      { workerThreadId: worker, status: "running", pendingQuestions: ["Which database?"] },
+      { ...asked, status: "completed", summary },
+    ]);
   }),
 );

@@ -80,6 +80,7 @@ describe("buildPmContext", () => {
     expect(result.systemContext).toContain("## MetaProject: T3 Fleet (meta-1)");
     expect(result.systemContext).toContain("[frontend] t3-web: env Workstation (env-local)");
     expect(result.systemContext).toContain("Always run check:changed");
+    expect(result.systemContext).not.toContain(board.generatedAt);
     expect(result.systemContext).toContain(
       '[running] Migrate settings dialog (thread: thread-worker-1, role: frontend, target: env-local/proj-web, turns: 2): "Updated the schema and running tests now."',
     );
