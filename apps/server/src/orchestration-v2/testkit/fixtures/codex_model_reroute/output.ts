@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderReplayTranscript } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import { assertBaseProjection, projectionFor } from "../shared.ts";
@@ -24,7 +24,7 @@ export function assertCodexModelRerouteOutput(
   const shell = result.shellSnapshot.threads.find((thread) => thread.id === projection.thread.id);
   assert.deepEqual(shell?.lastExecution, {
     providerInstanceId: projection.runs[1]!.providerInstanceId,
-    driver: "codex",
+    driver: ProviderDriverKind.make("codex"),
     model: null,
     source: "run",
     runId: projection.runs.toSorted((left, right) => left.ordinal - right.ordinal)[1]!.id,
