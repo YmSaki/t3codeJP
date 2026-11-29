@@ -182,13 +182,11 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
       projectIds: ReadonlyArray<ProjectId>,
     ): Effect.fn.Return<{
       readonly entries: ReadonlyArray<RollupPullRequestInput>;
-      readonly viewersByHost: ReadonlyMap<string, string>;
     }> {
       const chunks = chunked(projectIds, PULL_REQUEST_LIST_PROJECT_LIMIT);
       const pages = yield* Effect.forEach(chunks, (chunk) =>
         pullRequests.list({ state: "open", projectIds: chunk, limit: FORGE_LIST_LIMIT }).pipe(
           Effect.map((result) => ({
-            viewers: result.viewers as Readonly<Record<string, string>>,
             entries: result.entries.map((entry): RollupPullRequestInput => ({
               environmentId,
               projectId: entry.projectId,
@@ -210,19 +208,16 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
             Effect.logDebug("meta project pull requests unavailable", { error }).pipe(
               Effect.as({
                 entries: [] as ReadonlyArray<RollupPullRequestInput>,
-                viewers: {} as Readonly<Record<string, string>>,
               }),
             ),
           ),
         ),
       );
-      const viewersByHost = new Map<string, string>();
       const entries: RollupPullRequestInput[] = [];
       for (const page of pages) {
-        collectNormalizedViewers(viewersByHost, page.viewers);
         entries.push(...page.entries);
       }
-      return { entries, viewersByHost };
+      return { entries };
     },
   );
 
@@ -234,16 +229,18 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
   }> {
     // The RPC's project-count limit does not apply to this internal read: one evaluation
     // lets IssueService deduplicate shared scopes globally under its concurrency cap.
-    const result = yield* issues.list({ state: "open", projectIds, limit: FORGE_LIST_LIMIT }).pipe(
-      Effect.catch((error) =>
-        Effect.logDebug("meta project issues unavailable", { error }).pipe(
-          Effect.as({
-            entries: [] as ReadonlyArray<IssueListEntry>,
-            viewers: {} as Readonly<Record<string, string>>,
-          }),
+    const result = yield* issues
+      .list({ state: "open", projectIds, limit: FORGE_LIST_LIMIT, includeViewers: true })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logDebug("meta project issues unavailable", { error }).pipe(
+            Effect.as({
+              entries: [] as ReadonlyArray<IssueListEntry>,
+              viewers: {} as Readonly<Record<string, string>>,
+            }),
+          ),
         ),
-      ),
-    );
+      );
     const viewersByHost = new Map<string, string>();
     collectNormalizedViewers(viewersByHost, result.viewers);
     const entries = result.entries;
@@ -385,14 +382,8 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
       [listOpenPullRequests(environmentId, targetProjectIds), listOpenIssues(targetProjectIds)],
       { concurrency: "unbounded" },
     );
-    // `IssueService.list` skips viewer lookups when `involvement` is `"all"`, leaving `result.viewers` empty in production;
-    // reuse same-host viewers already resolved by `PullRequestService.list` without issuing extra forge calls, letting explicit issue viewers take precedence.
-    const mergedViewersByHost = new Map<string, string>(prResult.viewersByHost);
-    for (const [host, login] of issueResult.viewersByHost) {
-      mergedViewersByHost.set(host, login);
-    }
     const localIssues: ReadonlyArray<RollupIssueInput> = issueResult.entries.map((entry) => {
-      const viewer = mergedViewersByHost.get(entry.host.trim().toLowerCase());
+      const viewer = issueResult.viewersByHost.get(entry.host.trim().toLowerCase());
       return {
         environmentId,
         projectId: entry.projectId,
@@ -405,8 +396,9 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
         url: entry.url,
         stateCategory: entry.state.category,
         isAssignedToViewer:
-          viewer !== undefined &&
-          entry.assignees.some((assignee) => assignee.login.trim().toLowerCase() === viewer),
+          viewer === undefined
+            ? undefined
+            : entry.assignees.some((assignee) => assignee.login.trim().toLowerCase() === viewer),
         labels: entry.labels.map((label) => label.name),
         commentCount: entry.commentCount,
         updatedAt: entry.updatedAt,

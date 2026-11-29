@@ -656,10 +656,58 @@ describe("IssueService with a standalone tracker", () => {
     }),
   );
 
+  it.effect("keeps unfiltered issues when an optional viewer cannot be resolved", () =>
+    Effect.gen(function* () {
+      let viewerCalls = 0;
+      const service = yield* makeService({
+        projects: [project({ id: "web" })],
+        trackers: [
+          fakeStandaloneTracker({
+            getViewer: () =>
+              Effect.suspend(() => {
+                viewerCalls += 1;
+                return Effect.fail(
+                  new IssueTrackerError({
+                    tracker: LINEAR,
+                    operation: "getViewer",
+                    reason: "failed",
+                    detail: "Viewer unavailable",
+                  }),
+                );
+              }),
+            listIssues: () => Effect.succeed({ items: [issue("ENG-1")], nextCursor: null }),
+          }),
+        ],
+        bindings: { web: { tracker: LINEAR, scope: "ENG", additionalScopes: ["OPS"] } },
+      });
+      const result = yield* service.list({ state: "open", includeViewers: true });
+      expect(viewerCalls).toBe(1);
+      expect(result.viewers).toEqual({});
+      expect(result.entries).toHaveLength(2);
+      expect(result.errors).toEqual([
+        { projectId: "web", projectTitle: "web", message: "Viewer unavailable" },
+      ]);
+      const narrowed = yield* service.list({
+        state: "open",
+        involvement: "assigned",
+        includeViewers: false,
+      });
+      expect(viewerCalls).toBe(2);
+      expect(narrowed.entries).toEqual([]);
+      expect(narrowed.errors).toHaveLength(2);
+    }),
+  );
+
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
     Effect.gen(function* () {
       const listed: string[] = [];
+      const viewers: string[] = [];
       const record = (tracker: IssueTrackerKind): Partial<IssueTrackerApi> => ({
+        getViewer: (input) =>
+          Effect.sync(() => {
+            viewers.push(input.host);
+            return tracker === LINEAR ? "usr_julius" : "julius";
+          }),
         listIssues: (input) =>
           Effect.sync(() => {
             listed.push(`${tracker} ${input.host} ${input.scope}`);
@@ -702,6 +750,16 @@ describe("IssueService with a standalone tracker", () => {
         ["github", "github.com", 2],
         ["linear", "linear.app", 1],
       ]);
+      expect(viewers).toEqual([]);
+      const withViewers = yield* bound.list({ state: "open", includeViewers: true });
+      expect(withViewers.viewers).toEqual({ "github.com": "julius", "linear.app": "usr_julius" });
+      expect(viewers.sort()).toEqual(["github.com", "linear.app"]);
+      expect(withViewers.entries).toEqual(result.entries);
+      viewers.length = 0;
+      yield* bound.list({ state: "open", includeViewers: false });
+      expect(viewers).toEqual([]);
+      yield* bound.list({ state: "open", includeViewers: true, host: "linear.app" });
+      expect(viewers).toEqual(["linear.app"]);
       expect(result.scopes).toContainEqual({
         projectId: "web",
         tracker: "linear",

@@ -368,9 +368,9 @@ const make = Effect.gen(function* () {
     const nextCursors: Record<string, string> = {};
 
     const involvement = input.involvement ?? "all";
-    // Only a narrowed listing compares against the signed-in account; `all` never reads it.
+    // Unfiltered listings resolve accounts only when the caller requests viewer metadata.
     const viewerRequests = new Map<string, Effect.Effect<string, IssueTrackerError>>();
-    for (const project of involvement === "all" ? [] : scopes.values()) {
+    for (const project of involvement === "all" && !input.includeViewers ? [] : scopes.values()) {
       if (viewerRequests.has(project.host)) continue;
       const request = yield* Effect.cached(
         project.api
@@ -378,6 +378,26 @@ const make = Effect.gen(function* () {
           .pipe(Effect.tap((viewer) => Effect.sync(() => viewers.set(project.host, viewer)))),
       );
       viewerRequests.set(project.host, request);
+    }
+
+    if (involvement === "all" && input.includeViewers) {
+      yield* Effect.forEach(
+        viewerRequests,
+        ([host, request]) =>
+          request.pipe(
+            Effect.catch((failure) =>
+              Effect.sync(() => {
+                const project = [...scopes.values()].find((project) => project.host === host)!;
+                errors.push({
+                  projectId: project.project.id,
+                  projectTitle: project.project.title,
+                  message: trackerDetail(failure),
+                });
+              }),
+            ),
+          ),
+        { concurrency: SCOPE_CONCURRENCY, discard: true },
+      );
     }
 
     // Every project counts once, including worktrees of a scope read once below and forks.

@@ -290,7 +290,11 @@ export function buildMetaProjectRollup(
       issueByKey.set(canonicalKey, {
         ...base,
         isAssignedToViewer:
-          Boolean(existing.isAssignedToViewer) || Boolean(item.isAssignedToViewer),
+          existing.isAssignedToViewer === true || item.isAssignedToViewer === true
+            ? true
+            : existing.isAssignedToViewer === undefined || item.isAssignedToViewer === undefined
+              ? undefined
+              : false,
         isMentioned: Boolean(existing.isMentioned) || Boolean(item.isMentioned),
         canonicalKey,
         sources: appendUniqueSource(existing.sources, source),

@@ -262,6 +262,8 @@ const ISSUE_LIST_PROJECT_LIMIT = 100;
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
   involvement: Schema.optional(IssueInvolvement),
+  /** Resolve signed-in accounts even when involvement is `all`; absent keeps the fast path. */
+  includeViewers: Schema.optional(Schema.Boolean),
   projectId: Schema.optional(ProjectId),
   /** Narrows to these projects; scopes they share are still read once. */
   projectIds: Schema.optional(
@@ -314,7 +316,7 @@ export const IssueListProjectError = Schema.Struct({
 export type IssueListProjectError = typeof IssueListProjectError.Type;
 
 export const IssueListResult = Schema.Struct({
-  /** The signed-in account per host that involvement compared against. Empty for `all`. */
+  /** The resolved signed-in account per host; absent hosts have no known viewer. */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
   trackers: Schema.Array(IssueTrackerSummary),
   /** By update, newest first, across every scope this answer covers. */
