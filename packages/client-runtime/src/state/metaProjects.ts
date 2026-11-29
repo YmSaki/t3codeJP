@@ -64,6 +64,7 @@ export function applyOptimisticMetaProjectMutation(
         id: candidateId,
         title: mutation.title.trim(),
         description: mutation.description ?? null,
+        appearance: mutation.appearance ?? null,
         instructionsMd: mutation.instructionsMd ?? "",
         members: mutation.members ?? [],
         threadLinks: mutation.threadLinks ?? [],
@@ -82,6 +83,7 @@ export function applyOptimisticMetaProjectMutation(
           ...item,
           title: mutation.title !== undefined ? mutation.title.trim() : item.title,
           description: mutation.description !== undefined ? mutation.description : item.description,
+          appearance: mutation.appearance !== undefined ? mutation.appearance : item.appearance,
           instructionsMd:
             mutation.instructionsMd !== undefined ? mutation.instructionsMd : item.instructionsMd,
           pinnedAt:

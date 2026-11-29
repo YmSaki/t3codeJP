@@ -93,11 +93,34 @@ describe("applyOptimisticMetaProjectMutation", () => {
         metaProjectId: mpId,
         title: "Platform V2",
         archived: true,
+        appearance: { icon: "cpu", color: "info" },
       },
       "2026-03-02T00:00:00.000Z",
     );
     expect(updated[0]?.title).toBe("Platform V2");
     expect(updated[0]?.archivedAt).toBe("2026-03-02T00:00:00.000Z");
+    expect(updated[0]?.appearance).toEqual({ icon: "cpu", color: "info" });
+
+    const renamed = applyOptimisticMetaProjectMutation(updated, {
+      type: "metaProject.update",
+      metaProjectId: mpId,
+      title: "Platform V3",
+    });
+    expect(renamed[0]?.appearance).toEqual({ icon: "cpu", color: "info" });
+    const cleared = applyOptimisticMetaProjectMutation(renamed, {
+      type: "metaProject.update",
+      metaProjectId: mpId,
+      appearance: null,
+    });
+    expect(cleared[0]?.appearance).toBeNull();
+
+    const created = applyOptimisticMetaProjectMutation([], {
+      type: "metaProject.create",
+      id: mpId,
+      title: "Platform",
+      appearance: { icon: "globe", color: "success" },
+    });
+    expect(created[0]?.appearance).toEqual({ icon: "globe", color: "success" });
 
     const linked = applyOptimisticMetaProjectMutation(updated, {
       type: "metaProject.linkThread",

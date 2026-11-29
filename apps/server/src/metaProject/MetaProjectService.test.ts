@@ -139,6 +139,7 @@ it.effect(
         id: mpCore,
         title: "Acme Core",
         description: "Distributed platform",
+        appearance: { icon: "cpu", color: "info" },
         instructionsMd: "Keep functional core free of I/O.",
         members: [
           {
@@ -158,6 +159,17 @@ it.effect(
         ],
       });
       expect(created.metaProject.id).toBe("mp-core");
+      expect(created.metaProject.appearance).toEqual({ icon: "cpu", color: "info" });
+
+      const recolored = yield* service.mutate({
+        type: "metaProject.update",
+        metaProjectId: mpCore,
+        appearance: { icon: "globe", color: "success" },
+      });
+      expect("metaProject" in recolored && recolored.metaProject.appearance).toEqual({
+        icon: "globe",
+        color: "success",
+      });
 
       yield* service.mutate({
         type: "metaProject.addMember",
@@ -172,6 +184,7 @@ it.effect(
 
       const tree = yield* service.getTree();
       expect(tree.metaProjects).toHaveLength(1);
+      expect(tree.metaProjects[0]?.appearance).toEqual({ icon: "globe", color: "success" });
       expect(tree.metaProjects[0]?.pmThreads.map((t) => t.threadId)).toEqual(["th-pm"]);
       expect(tree.metaProjects[0]?.repositories.map((r) => r.projectId)).toEqual([
         "proj-web",

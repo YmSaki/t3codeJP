@@ -58,7 +58,8 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { MetaProjectDialog, type MetaProjectAppearancePreference } from "./MetaProjectDialog";
+import { MetaProjectDialog } from "./MetaProjectDialog";
+import { DEFAULT_META_PROJECT_APPEARANCE, MetaProjectIcon } from "./MetaProjectIcon";
 
 export type MetaProjectDashboardTab =
   | "threads"
@@ -189,10 +190,6 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
 
   const [activeTab, setActiveTab] = useState<MetaProjectDashboardTab>("threads");
   const [editOpen, setEditOpen] = useState(false);
-  const [appearance, setAppearance] = useState<MetaProjectAppearancePreference>({
-    icon: "layers",
-    color: "default",
-  });
   const [instructionsDraftState, setInstructionsDraftState] = useState<{
     readonly metaProjectId: MetaProjectId;
     readonly text: string;
@@ -457,6 +454,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
     metaProject.members[0] ??
     null;
   const pmLaunchMember = metaProject.members[0] ?? null;
+  const appearance = metaProject.appearance ?? DEFAULT_META_PROJECT_APPEARANCE;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both bg-background">
@@ -465,7 +463,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={appearance.color} size="default">
-                <LayersIcon className="size-3.5" />
+                <MetaProjectIcon icon={appearance.icon} className="size-3.5" />
                 <span>{gt("Workspace")}</span>
               </Badge>
               {metaProject.pinnedAt !== null ? (
@@ -958,8 +956,6 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
         onOpenChange={setEditOpen}
         environmentId={props.environmentId}
         initialMetaProject={metaProject}
-        initialAppearance={appearance}
-        onAppearanceChange={(_id, next) => setAppearance(next)}
       />
     </div>
   );

@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   IsoDateTime,
   type MetaProject,
+  MetaProjectAppearance,
   MetaProjectError,
   MetaProjectId,
   type MetaProjectMember,
@@ -23,11 +24,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
 import Migration0106 from "../persistence/Migrations/106_MetaProjects.ts";
+import Migration0113 from "../persistence/Migrations/113_MetaProjectAppearance.ts";
 
 export interface MetaProjectStoreCreateInput {
   readonly id: MetaProjectId;
   readonly title: string;
   readonly description?: string | null | undefined;
+  readonly appearance?: MetaProjectAppearance | null | undefined;
   readonly instructionsMd?: string | undefined;
   readonly members?: ReadonlyArray<MetaProjectMember> | undefined;
   readonly threadLinks?: ReadonlyArray<MetaProjectThreadLink> | undefined;
@@ -38,6 +41,7 @@ export interface MetaProjectStoreUpdateInput {
   readonly metaProjectId: MetaProjectId;
   readonly title?: string | undefined;
   readonly description?: string | null | undefined;
+  readonly appearance?: MetaProjectAppearance | null | undefined;
   readonly instructionsMd?: string | undefined;
   readonly pinned?: boolean | undefined;
   readonly archived?: boolean | undefined;
@@ -121,10 +125,14 @@ export class MetaProjectStore extends Context.Service<MetaProjectStore, MetaProj
   "t3/metaProject/MetaProjectStore",
 ) {}
 
+const AppearanceJson = Schema.fromJsonString(MetaProjectAppearance);
+const encodeAppearanceJson = Schema.encodeEffect(AppearanceJson);
+
 const MetaProjectRow = Schema.Struct({
   id: MetaProjectId,
   title: TrimmedNonEmptyString,
   description: Schema.NullOr(Schema.String),
+  appearance: Schema.NullOr(AppearanceJson),
   instructionsMd: Schema.String,
   pinnedAt: Schema.NullOr(IsoDateTime),
   archivedAt: Schema.NullOr(IsoDateTime),
@@ -203,6 +211,7 @@ const notFoundError = (metaProjectId: MetaProjectId): MetaProjectError =>
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* Migration0106;
+  yield* Migration0113;
 
   const currentIsoNow = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -210,6 +219,7 @@ export const make = Effect.gen(function* () {
     id,
     title,
     description,
+    appearance_json AS "appearance",
     instructions_md AS "instructionsMd",
     pinned_at AS "pinnedAt",
     archived_at AS "archivedAt",
@@ -298,6 +308,7 @@ export const make = Effect.gen(function* () {
     id: row.id,
     title: row.title,
     description: row.description,
+    appearance: row.appearance,
     instructionsMd: row.instructionsMd,
     members,
     threadLinks,
@@ -423,16 +434,22 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const now = input.now ?? (yield* currentIsoNow);
       const title = input.title.trim();
+      const appearanceJson =
+        input.appearance == null
+          ? null
+          : yield* encodeAppearanceJson(input.appearance).pipe(
+              Effect.mapError((cause) => storageError("create.appearance", cause, input.id)),
+            );
 
       yield* sql
         .withTransaction(
           Effect.gen(function* () {
             yield* sql`
               INSERT INTO meta_projects (
-                id, title, description, instructions_md,
+                id, title, description, appearance_json, instructions_md,
                 pinned_at, archived_at, created_at, updated_at, deleted_at
               ) VALUES (
-                ${input.id}, ${title}, ${input.description ?? null},
+                ${input.id}, ${title}, ${input.description ?? null}, ${appearanceJson},
                 ${input.instructionsMd ?? ""}, null, null, ${now}, ${now}, null
               )
             `;
@@ -460,6 +477,16 @@ export const make = Effect.gen(function* () {
       const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
       const nextDescription =
         input.description !== undefined ? input.description : (existing.description ?? null);
+      const nextAppearance =
+        input.appearance !== undefined ? input.appearance : (existing.appearance ?? null);
+      const nextAppearanceJson =
+        nextAppearance === null
+          ? null
+          : yield* encodeAppearanceJson(nextAppearance).pipe(
+              Effect.mapError((cause) =>
+                storageError("update.appearance", cause, input.metaProjectId),
+              ),
+            );
       const nextInstructions =
         input.instructionsMd !== undefined ? input.instructionsMd : existing.instructionsMd;
       const nextPinnedAt =
@@ -480,6 +507,7 @@ export const make = Effect.gen(function* () {
         SET
           title = ${nextTitle},
           description = ${nextDescription},
+          appearance_json = ${nextAppearanceJson},
           instructions_md = ${nextInstructions},
           pinned_at = ${nextPinnedAt},
           archived_at = ${nextArchivedAt},
