@@ -32,8 +32,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as MetaProjectStore from "../metaProject/MetaProjectStore.ts";
-import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
-import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import type * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -397,8 +396,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     "resolves persisted PM ownership without list-order or remote-environment fallbacks",
     () =>
       Effect.gen(function* () {
-        yield* migrate107;
-        yield* migrate112;
+        yield* runMigrations({ toMigrationInclusive: 113 });
         const metaProjects = yield* MetaProjectStore.MetaProjectStore;
         const pmStore = yield* PmStore.PmStore;
         const here = EnvironmentId.make("local");
