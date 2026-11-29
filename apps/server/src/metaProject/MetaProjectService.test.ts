@@ -199,10 +199,11 @@ it.effect(
       expect(sharedContext?.text).toContain("Keep functional core free of I/O.");
       expect(sharedContext?.text).toContain("**[frontend] Web App** [current]");
       expect(sharedContext?.text).toContain("**[backend] API Service**");
-      // The tree and shared context read SQLite only; forge listings are the rollup's alone.
+      // The tree and shared context read SQLite only; forge listings are the rollup's alone. The
+      // shared context names repositories, so it reads no threads either.
       expect(localSnapshotCalls.splice(0)).toEqual([
         { includeForgeItems: false },
-        { includeForgeItems: false },
+        { includeForgeItems: false, includeThreads: false },
       ]);
 
       const rollup = yield* service.getRollup({ metaProjectId: mpCore });
@@ -213,6 +214,7 @@ it.effect(
             { environmentId: envLocal, projectId: projWeb },
             { environmentId: envRemote, projectId: projApi },
           ],
+          requestedThreads: [{ environmentId: envLocal, threadId: thPm }],
         },
       ]);
       expect(rollup.pullRequests).toHaveLength(1);

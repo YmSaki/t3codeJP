@@ -560,6 +560,44 @@ describe("IssueService", () => {
       expect(through.entries.map((entry) => entry.key)).toEqual(["4"]);
     }),
   );
+
+  it.effect("reads the named projects' shared scopes once, at most four at a time", () =>
+    Effect.gen(function* () {
+      const listed: string[] = [];
+      let inFlight = 0;
+      let peak = 0;
+      const scopes = ["a", "b", "c", "d", "e", "f"];
+      const service = yield* makeService({
+        projects: [
+          ...scopes.map((scope) => project({ id: scope, repository: `acme/${scope}` })),
+          project({ id: "a-worktree", repository: "acme/a" }),
+          project({ id: "b-worktree", repository: "acme/b" }),
+          project({ id: "unnamed", repository: "acme/unnamed" }),
+        ],
+        trackers: [
+          fakeTracker({
+            listIssues: (input) =>
+              Effect.gen(function* () {
+                listed.push(input.scope);
+                inFlight += 1;
+                peak = Math.max(peak, inFlight);
+                // Lets the other scope reads start before this one ends.
+                yield* Effect.yieldNow;
+                inFlight -= 1;
+                return { items: [issue(input.scope)], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+      const result = yield* service.list({
+        state: "open",
+        projectIds: [...scopes, "a-worktree", "b-worktree"].map((id) => id as ProjectId),
+      });
+      expect(listed.toSorted()).toEqual(scopes.map((scope) => `acme/${scope}`));
+      expect(peak).toBe(4);
+      expect(result.entries.map((entry) => entry.projectId).toSorted()).toEqual(scopes);
+    }),
+  );
 });
 
 describe("IssueService with a standalone tracker", () => {

@@ -492,6 +492,7 @@ export interface ProjectionTimelinePage {
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
+  readonly projectIds?: ReadonlyArray<ProjectId>;
   readonly unsettledOnly?: boolean;
   /**
    * Only the threads sharing this thread's `lineage.rootThreadId`: the root, its forks, and their
@@ -8375,6 +8376,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       {
         location,
         projectId,
+        projectIds,
         unsettledOnly = false,
         familyOf,
         worktreePath,
@@ -8571,6 +8573,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : sql``
             }${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
               projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`
+            }${
+              projectIds === undefined
+                ? sql``
+                : sql` AND t.project_id IN (SELECT value FROM json_each(${encodeIdList(projectIds)}))`
             }${
               location === "active"
                 ? sql` AND t.archived_at IS NULL`

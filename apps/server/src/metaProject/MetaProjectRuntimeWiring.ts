@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   IsoDateTime,
+  ISSUE_LIST_PROJECT_LIMIT,
   type IssueListEntry,
   isListedThreadLineage,
   isUnfinishedRunStatus,
@@ -41,7 +42,6 @@ const MAX_PAGES = 5;
 const PAGE_LIMIT = 100;
 const LOCAL_THREAD_LIMIT = MAX_PAGES * PAGE_LIMIT;
 const FORGE_LIST_LIMIT = 100;
-const ISSUE_LIST_CONCURRENCY = 4;
 const READ_ONLY_LIMITS = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
 
 // Only the fields a rollup reads: peers on other versions add or drop the rest.
@@ -92,14 +92,31 @@ export function toLocalRollupThreadStatus(
   return isUnfinishedRunStatus(shell.status) ? "running" : "idle";
 }
 
+/** The local threads a snapshot reads: these projects' plus these threads, or every thread. */
+export type LocalThreadScope =
+  | { readonly kind: "all" }
+  | {
+      readonly kind: "scoped";
+      readonly projectIds: ReadonlyArray<ProjectId>;
+      readonly threadIds: ReadonlyArray<ThreadId>;
+    };
+
 export function selectLocalThreadShells(
   shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+  scope: LocalThreadScope = { kind: "all" },
   limit: number = LOCAL_THREAD_LIMIT,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   if (limit <= 0) return [];
+  // Scope before the limit, so unrelated projects' threads never take a scoped thread's place.
+  const inScope =
+    scope.kind === "all"
+      ? () => true
+      : (shell: OrchestrationV2ThreadShell) =>
+          scope.projectIds.includes(shell.projectId) || scope.threadIds.includes(shell.id);
   return shells
     .filter(
       (shell) =>
+        inScope(shell) &&
         shell.deletedAt === null &&
         shell.archivedAt === null &&
         isListedThreadLineage(shell.lineage),
@@ -114,6 +131,14 @@ export function selectLocalThreadShells(
     })
     .slice(0, limit);
 }
+
+const chunked = <A>(items: ReadonlyArray<A>, size: number): ReadonlyArray<ReadonlyArray<A>> => {
+  const chunks: Array<ReadonlyArray<A>> = [];
+  for (let start = 0; start < items.length; start += size) {
+    chunks.push(items.slice(start, start + size));
+  }
+  return chunks;
+};
 
 const collectNormalizedViewers = (
   target: Map<string, string>,
@@ -166,10 +191,7 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
       readonly entries: ReadonlyArray<RollupPullRequestInput>;
       readonly viewersByHost: ReadonlyMap<string, string>;
     }> {
-      const chunks: Array<ReadonlyArray<ProjectId>> = [];
-      for (let start = 0; start < projectIds.length; start += PULL_REQUEST_LIST_PROJECT_LIMIT) {
-        chunks.push(projectIds.slice(start, start + PULL_REQUEST_LIST_PROJECT_LIMIT));
-      }
+      const chunks = chunked(projectIds, PULL_REQUEST_LIST_PROJECT_LIMIT);
       const pages = yield* Effect.forEach(chunks, (chunk) =>
         pullRequests.list({ state: "open", projectIds: chunk, limit: FORGE_LIST_LIMIT }).pipe(
           Effect.map((result) => ({
@@ -191,8 +213,8 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
               updatedAt: entry.updatedAt,
             })),
           })),
-          Effect.catchCause((cause) =>
-            Effect.logDebug("meta project pull requests unavailable", { cause }).pipe(
+          Effect.catch((error) =>
+            Effect.logDebug("meta project pull requests unavailable", { error }).pipe(
               Effect.as({
                 entries: [] as ReadonlyArray<RollupPullRequestInput>,
                 viewers: {} as Readonly<Record<string, string>>,
@@ -217,24 +239,23 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
     readonly entries: ReadonlyArray<IssueListEntry>;
     readonly viewersByHost: ReadonlyMap<string, string>;
   }> {
-    const pages = yield* Effect.forEach(
-      projectIds,
-      (projectId) =>
-        issues.list({ state: "open", projectId, limit: FORGE_LIST_LIMIT }).pipe(
-          Effect.map((result) => ({
-            viewers: result.viewers as Readonly<Record<string, string>>,
-            entries: result.entries,
-          })),
-          Effect.catchCause((cause) =>
-            Effect.logDebug("meta project issues unavailable", { projectId, cause }).pipe(
-              Effect.as({
-                entries: [] as ReadonlyArray<IssueListEntry>,
-                viewers: {} as Readonly<Record<string, string>>,
-              }),
-            ),
+    // One listing per chunk lets IssueService read a scope shared by worktrees once, under its
+    // own concurrency cap.
+    const pages = yield* Effect.forEach(chunked(projectIds, ISSUE_LIST_PROJECT_LIMIT), (chunk) =>
+      issues.list({ state: "open", projectIds: chunk, limit: FORGE_LIST_LIMIT }).pipe(
+        Effect.map((result) => ({
+          viewers: result.viewers as Readonly<Record<string, string>>,
+          entries: result.entries,
+        })),
+        Effect.catch((error) =>
+          Effect.logDebug("meta project issues unavailable", { error }).pipe(
+            Effect.as({
+              entries: [] as ReadonlyArray<IssueListEntry>,
+              viewers: {} as Readonly<Record<string, string>>,
+            }),
           ),
         ),
-      { concurrency: ISSUE_LIST_CONCURRENCY },
+      ),
     );
     const viewersByHost = new Map<string, string>();
     const entries: IssueListEntry[] = [];
@@ -250,6 +271,51 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
   ): Effect.fn.Return<MetaProjectEnvironmentSnapshot> {
     const descriptor = yield* serverEnvironment.getDescriptor;
     const environmentId = descriptor.environmentId;
+    const threadScope: LocalThreadScope =
+      options?.requestedMembers === undefined && options?.requestedThreads === undefined
+        ? { kind: "all" }
+        : {
+            kind: "scoped",
+            projectIds: [
+              ...new Set(
+                (options.requestedMembers ?? []).flatMap((member) =>
+                  member.environmentId === environmentId ? [member.projectId] : [],
+                ),
+              ),
+            ],
+            threadIds: [
+              ...new Set(
+                (options.requestedThreads ?? []).flatMap((thread) =>
+                  thread.environmentId === environmentId ? [thread.threadId] : [],
+                ),
+              ),
+            ],
+          };
+    // A scoped read asks SQLite for those projects and threads only, so unrelated shells are
+    // never built.
+    const shellReads =
+      options?.includeThreads === false
+        ? []
+        : threadScope.kind === "all"
+          ? [projections.getShellSnapshot({ location: "active" })]
+          : [
+              ...(threadScope.projectIds.length === 0
+                ? []
+                : [
+                    projections.getShellSnapshot({
+                      location: "active",
+                      projectIds: threadScope.projectIds,
+                    }),
+                  ]),
+              ...(threadScope.threadIds.length === 0
+                ? []
+                : [
+                    projections.getShellSnapshot({
+                      location: "active",
+                      threadIds: threadScope.threadIds,
+                    }),
+                  ]),
+            ];
     const [projectRows, shells] = yield* Effect.all(
       [
         projectStore
@@ -261,8 +327,12 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
               ),
             ),
           ),
-        projections.getShellSnapshot({ location: "active" }).pipe(
-          Effect.map((snapshot) => snapshot.threads),
+        Effect.all(shellReads, { concurrency: "unbounded" }).pipe(
+          Effect.map((snapshots) => [
+            ...new Map(
+              snapshots.flatMap((snapshot) => snapshot.threads).map((s) => [s.id, s] as const),
+            ).values(),
+          ]),
           Effect.catch((error) =>
             Effect.logWarning("meta project local threads unavailable", { error }).pipe(
               Effect.as([]),
@@ -282,7 +352,7 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
       archivedAt: row.archivedAt,
       deletedAt: row.deletedAt,
     }));
-    const listedShells = selectLocalThreadShells(shells);
+    const listedShells = selectLocalThreadShells(shells, threadScope);
     const snapshot: MetaProjectEnvironmentSnapshot = {
       environment: {
         environmentId,

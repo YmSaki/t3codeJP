@@ -182,7 +182,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { cn } from "~/lib/utils";
 import { metaProjectEnvironment, useMetaProject, useMetaProjectTree } from "../state/metaProjects";
 import { useAtomCommand } from "../state/use-atom-command";
-import { resolveRepositoryNavigationTarget } from "../sidebarMetaProject.logic";
+import { openRepository } from "../state/repositoryNavigation";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
 import {
   MetaProjectSidebarSection,
@@ -919,7 +919,7 @@ function SidebarHubSection(props: {
   readonly searchQuery: string;
   readonly onNavigate: () => void;
   readonly onSelectThread: (threadRef: ScopedThreadRef) => void;
-  readonly activeThreadId: ThreadId | null;
+  readonly activeThreadRef: ScopedThreadRef | null;
   readonly onSelectRepository: (ref: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -993,7 +993,7 @@ function SidebarHubSection(props: {
         <MetaProjectSidebarSection
           environmentId={props.environmentId}
           activeMetaProjectId={activeMetaProjectId ?? null}
-          activeThreadId={props.activeThreadId}
+          activeThreadRef={props.activeThreadRef}
           searchQuery={props.searchQuery}
           onCreateMetaProject={() => setDialogTarget({ metaProjectId: null })}
           onEditMetaProject={(metaProjectId) => setDialogTarget({ metaProjectId })}
@@ -3412,19 +3412,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (isMobile) setOpenMobile(false);
             }}
             onSelectThread={(threadRef) => void navigateToThread(threadRef)}
-            activeThreadId={routeThreadRef?.threadId ?? null}
-            onSelectRepository={({ environmentId, projectId }) => {
-              const threadId = resolveRepositoryNavigationTarget(threads, {
-                environmentId,
-                projectId,
-              });
-              if (threadId !== null) {
-                void navigateToThread(scopeThreadRef(environmentId, threadId));
-                return;
-              }
-              if (isMobile) setOpenMobile(false);
-              void handleNewThread(scopeProjectRef(environmentId, projectId));
-            }}
+            activeThreadRef={routeThreadRef}
+            onSelectRepository={({ environmentId, projectId }) =>
+              void openRepository(scopeProjectRef(environmentId, projectId), {
+                openThread: (threadRef) => void navigateToThread(threadRef),
+                newThread: (projectRef) => {
+                  if (isMobile) setOpenMobile(false);
+                  void handleNewThread(projectRef);
+                },
+                currentHref: () => router.state.location.href,
+              })
+            }
           />
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (

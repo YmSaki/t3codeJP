@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   AuthMcpClientAccess,
   EnvironmentId,
+  EventId,
   IssueTrackerKind,
   IssueUnavailableError,
   type IssueListEntry,
@@ -9,12 +10,16 @@ import {
   OrchestratorMcpFailure,
   type PeerLink,
   ProjectId,
+  ProviderInstanceId,
   type PullRequestListEntry,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -25,9 +30,14 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as MetaProjectRuntimeWiring from "./MetaProjectRuntimeWiring.ts";
 import * as MetaProjectService from "./MetaProjectService.ts";
+
+const sqliteProjections = ProjectionStore.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
 
 const envLocal = EnvironmentId.make("env-laptop");
 const envWorker = EnvironmentId.make("env-worker");
@@ -140,11 +150,13 @@ const issueEntry = (
   projectTitle: `Project ${projectId}`,
 });
 
-const wiringLayer = (mocks: {
+const wiringLayer = <E = never>(mocks: {
   readonly peerCall?: PeerMcpClient.PeerMcpClient["Service"]["call"];
   readonly peerGet?: PeerLinks.PeerLinks["Service"]["get"];
   readonly projects?: ReadonlyArray<ProjectStore.ProjectRow>;
   readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly getShellSnapshot?: ProjectionStore.ProjectionStoreV2["Service"]["getShellSnapshot"];
+  readonly projections?: Layer.Layer<ProjectionStore.ProjectionStoreV2, E>;
   readonly listPullRequests?: PullRequestService.PullRequestService["Service"]["list"];
   readonly listIssues?: IssueService.IssueService["Service"]["list"];
 }) =>
@@ -167,15 +179,18 @@ const wiringLayer = (mocks: {
         Layer.mock(ProjectStore.ProjectStoreV2)({
           list: () => Effect.succeed(mocks.projects ?? []),
         }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getShellSnapshot: () =>
-            Effect.succeed({
-              schemaVersion: 1,
-              snapshotSequence: 0,
-              threads: mocks.shells ?? [],
-              archivedThreads: [],
-            }),
-        }),
+        mocks.projections ??
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getShellSnapshot:
+              mocks.getShellSnapshot ??
+              (() =>
+                Effect.succeed({
+                  schemaVersion: 1,
+                  snapshotSequence: 0,
+                  threads: mocks.shells ?? [],
+                  archivedThreads: [],
+                })),
+          }),
         Layer.mock(PullRequestService.PullRequestService)(
           mocks.listPullRequests === undefined ? {} : { list: mocks.listPullRequests },
         ),
@@ -378,7 +393,7 @@ it.effect(
 it.effect("lists open forge items for the requested local members only", () =>
   Effect.gen(function* () {
     const pullRequestInputs: unknown[] = [];
-    const issueProjects: Array<ProjectId | undefined> = [];
+    const issueInputs: unknown[] = [];
     const layer = wiringLayer({
       projects: [projectRow(projApi), projectRow(projWeb), projectRow(projOther)],
       listPullRequests: (input) => {
@@ -393,8 +408,8 @@ it.effect("lists open forge items for the requested local members only", () =>
         });
       },
       listIssues: (input) => {
-        issueProjects.push(input.projectId);
-        const projectId = input.projectId ?? projApi;
+        issueInputs.push(input);
+        const projectId = input.projectIds?.[0] ?? projOther;
         return Effect.succeed({
           viewers: { "github.com": "  Octo-Cat " },
           trackers: [],
@@ -419,7 +434,7 @@ it.effect("lists open forge items for the requested local members only", () =>
     });
 
     expect(pullRequestInputs).toEqual([{ state: "open", projectIds: [projApi], limit: 100 }]);
-    expect(issueProjects).toEqual([projApi]);
+    expect(issueInputs).toEqual([{ state: "open", projectIds: [projApi], limit: 100 }]);
     expect(snapshot.pullRequests).toEqual([
       {
         environmentId: envLocal,
@@ -463,17 +478,9 @@ it.effect("keeps the local snapshot when a forge listing fails", () =>
     const layer = wiringLayer({
       projects: [projectRow(projApi), projectRow(projWeb)],
       shells: [shell("th-run", projApi, { status: "running" })],
-      listPullRequests: () => Effect.die("forge exploded"),
-      listIssues: (input) =>
-        input.projectId === projWeb
-          ? Effect.fail(new IssueUnavailableError({ reason: "unauthenticated" }))
-          : Effect.succeed({
-              viewers: {},
-              trackers: [],
-              entries: [issueEntry(projApi, "1", ["octo"])],
-              errors: [],
-              nextCursors: {},
-            }),
+      listPullRequests: () =>
+        Effect.fail(new PullRequestUnavailableError({ reason: "cli-unauthenticated" })),
+      listIssues: () => Effect.fail(new IssueUnavailableError({ reason: "unauthenticated" })),
     });
     const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(Effect.provide(layer));
 
@@ -481,8 +488,47 @@ it.effect("keeps the local snapshot when a forge listing fails", () =>
 
     expect(snapshot.rollupThreads?.map((t) => t.threadId)).toEqual(["th-run"]);
     expect(snapshot.pullRequests).toEqual([]);
-    expect(snapshot.issues?.map((issue) => [issue.projectId, issue.isAssignedToViewer])).toEqual([
-      ["proj-api", false],
+    expect(snapshot.issues).toEqual([]);
+  }),
+);
+
+it.effect("lets a forge defect or interruption through instead of an empty listing", () =>
+  Effect.gen(function* () {
+    const ok = Effect.succeed({
+      viewers: {},
+      trackers: [],
+      providers: [],
+      entries: [],
+      errors: [],
+      truncated: false,
+      nextCursors: {},
+    });
+    const outcomes: ReadonlyArray<{
+      readonly listPullRequests: PullRequestService.PullRequestService["Service"]["list"];
+      readonly listIssues: IssueService.IssueService["Service"]["list"];
+    }> = [
+      { listPullRequests: () => Effect.die("forge exploded"), listIssues: () => ok },
+      { listPullRequests: () => ok, listIssues: () => Effect.die("tracker exploded") },
+      { listPullRequests: () => Effect.interrupt, listIssues: () => ok },
+      { listPullRequests: () => ok, listIssues: () => Effect.interrupt },
+    ];
+    const causes: Array<readonly [boolean, boolean]> = [];
+    for (const forge of outcomes) {
+      const layer = wiringLayer({ projects: [projectRow(projApi)], ...forge });
+      const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(
+        Effect.provide(layer),
+      );
+      const exit = yield* Effect.exit(dataSource.getLocalSnapshot!({ includeForgeItems: true }));
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        causes.push([Cause.hasDies(exit.cause), Cause.hasInterrupts(exit.cause)]);
+      }
+    }
+    expect(causes).toEqual([
+      [true, false],
+      [true, false],
+      [false, true],
+      [false, true],
     ]);
   }),
 );
@@ -502,36 +548,25 @@ it.effect(
             truncated: false,
             nextCursors: {},
           }),
-        listIssues: (input) => {
-          if (input.projectId === projWeb) {
-            return Effect.succeed({
-              viewers: { "gitlab.example": "Explicit-Issue-Viewer" },
-              trackers: [],
-              entries: [
-                {
-                  ...issueEntry(projWeb, "web-1", ["explicit-issue-viewer"]),
-                  host: "gitlab.example",
-                },
-                {
-                  ...issueEntry(projWeb, "web-2", ["gl-pr-user"]),
-                  host: "gitlab.example",
-                },
-              ],
-              errors: [],
-              nextCursors: {},
-            });
-          }
-          return Effect.succeed({
-            viewers: {},
+        listIssues: () =>
+          Effect.succeed({
+            viewers: { "gitlab.example": "Explicit-Issue-Viewer" },
             trackers: [],
             entries: [
               issueEntry(projApi, "api-1", ["octo-cat"]),
               issueEntry(projApi, "api-2", ["someone-else"]),
+              {
+                ...issueEntry(projWeb, "web-1", ["explicit-issue-viewer"]),
+                host: "gitlab.example",
+              },
+              {
+                ...issueEntry(projWeb, "web-2", ["gl-pr-user"]),
+                host: "gitlab.example",
+              },
             ],
             errors: [],
             nextCursors: {},
-          });
-        },
+          }),
       });
       const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(
         Effect.provide(layer),
@@ -583,14 +618,138 @@ it("selectLocalThreadShells filters excluded lineages and prioritizes unsettled 
     shell("th-unsettled-old", projApi, { updatedAt: t("2026-11-20T00:00:00.000Z") }),
   ];
 
-  expect(MetaProjectRuntimeWiring.selectLocalThreadShells(shells, 2).map((s) => s.id)).toEqual([
-    "th-a",
-    "th-b",
-  ]);
+  const all = { kind: "all" } as const;
+  expect(MetaProjectRuntimeWiring.selectLocalThreadShells(shells, all, 2).map((s) => s.id)).toEqual(
+    ["th-a", "th-b"],
+  );
   expect(MetaProjectRuntimeWiring.selectLocalThreadShells(shells).map((s) => s.id)).toEqual([
     "th-a",
     "th-b",
     "th-unsettled-old",
     "th-settled-newest",
   ]);
+  // The scope applies before the limit: newer unrelated threads never take a scoped one's place.
+  const scoped = [
+    ...shells,
+    shell("th-other-newer", projOther, { updatedAt: t("2026-11-29T00:00:00.000Z") }),
+    shell("th-linked", projOther, { updatedAt: t("2026-11-01T00:00:00.000Z") }),
+  ];
+  expect(
+    MetaProjectRuntimeWiring.selectLocalThreadShells(
+      scoped,
+      { kind: "scoped", projectIds: [], threadIds: [ThreadId.make("th-linked")] },
+      1,
+    ).map((s) => s.id),
+  ).toEqual(["th-linked"]);
 });
+
+it.effect("reads no thread shells for a snapshot that leaves threads out", () =>
+  Effect.gen(function* () {
+    const layer = wiringLayer({
+      projects: [projectRow(projApi)],
+      getShellSnapshot: () => Effect.die("thread shells were read"),
+    });
+    const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(Effect.provide(layer));
+
+    const snapshot = yield* dataSource.getLocalSnapshot!({
+      includeForgeItems: false,
+      includeThreads: false,
+    });
+
+    expect(snapshot.physicalProjects.map((p) => p.projectId)).toEqual([projApi]);
+    expect(snapshot.threads).toEqual([]);
+    expect(snapshot.rollupThreads).toEqual([]);
+  }),
+);
+
+it.effect(
+  "keeps every member and linked thread in SQLite past 500 newer unfinished threads elsewhere",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const createThread = (input: {
+        readonly id: string;
+        readonly projectId: ProjectId;
+        readonly updatedAt: DateTime.Utc;
+        readonly settledAt?: DateTime.Utc;
+      }) =>
+        store.apply({
+          id: EventId.make(`event:${input.id}`),
+          type: "thread.created",
+          threadId: ThreadId.make(input.id),
+          occurredAt: input.updatedAt,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: ThreadId.make(input.id),
+            projectId: input.projectId,
+            title: input.id,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: ThreadId.make(input.id),
+            },
+            forkedFrom: null,
+            createdAt: input.updatedAt,
+            updatedAt: input.updatedAt,
+            archivedAt: null,
+            settledOverride: input.settledAt === undefined ? null : "settled",
+            settledAt: input.settledAt ?? null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+      const newer = DateTime.makeUnsafe("2026-11-28T00:00:00.000Z");
+      for (let index = 0; index < 500; index += 1) {
+        yield* createThread({
+          id: `th-unrelated-${String(index).padStart(3, "0")}`,
+          projectId: projOther,
+          updatedAt: newer,
+        });
+      }
+      yield* createThread({
+        id: "th-member-settled",
+        projectId: projApi,
+        updatedAt: epoch,
+        settledAt: epoch,
+      });
+      yield* createThread({ id: "th-member", projectId: projApi, updatedAt: epoch });
+      yield* createThread({
+        id: "th-pm",
+        projectId: projOther,
+        updatedAt: epoch,
+        settledAt: epoch,
+      });
+
+      const dataSource = yield* MetaProjectService.MetaProjectDataSource;
+      const snapshot = yield* dataSource.getLocalSnapshot!({
+        includeForgeItems: false,
+        requestedMembers: [{ environmentId: envLocal, projectId: projApi }],
+        requestedThreads: [
+          { environmentId: envLocal, threadId: ThreadId.make("th-pm") },
+          { environmentId: envWorker, threadId: ThreadId.make("th-unrelated-000") },
+        ],
+      });
+
+      expect(snapshot.rollupThreads?.map((t) => [t.threadId, t.status])).toEqual([
+        ["th-member", "idle"],
+        ["th-member-settled", "settled"],
+        ["th-pm", "settled"],
+      ]);
+    }).pipe(
+      // One build memoizes `sqliteProjections`, so the test seeds the store the wiring reads.
+      Effect.provide(
+        Layer.merge(
+          wiringLayer({ projects: [projectRow(projApi)], projections: sqliteProjections }),
+          sqliteProjections,
+        ),
+      ),
+    ),
+);

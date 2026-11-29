@@ -13,6 +13,8 @@ import {
   makeSidebarProjectDragId,
   parseMetaProjectDropId,
   parseSidebarProjectDragPayload,
+  isActiveMetaProjectThread,
+  planRepositoryOpen,
   type RepositoryNavigationThreadCandidate,
   resolveRepositoryNavigationTarget,
   summarizeMetaProjectCounts,
@@ -233,5 +235,70 @@ describe("sidebarMetaProject.logic", () => {
       ),
     ).toBe("th-settled");
     expect(resolveRepositoryNavigationTarget(excluded, target)).toBeNull();
+  });
+
+  it("opens a draft only once a live environment confirms the project lists no thread", () => {
+    const target = { environmentId: envLocal, projectId: projWeb };
+    const loaded: RepositoryNavigationThreadCandidate = {
+      environmentId: envLocal,
+      projectId: projWeb,
+      id: "th-loaded" as ThreadId,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: "th-loaded" as ThreadId,
+      },
+      updatedAt: "2026-03-01T10:00:00.000Z",
+      archivedAt: null,
+      deletedAt: null,
+      settledAt: null,
+    };
+    const base = {
+      threads: [],
+      target,
+      project: { archivedAt: null },
+      shellLive: true,
+      olderSettledBefore: "2026-02-01T00:00:00.000Z",
+    };
+
+    // Only an older settled thread, which no shell sent: read it before choosing.
+    expect(planRepositoryOpen(base)).toEqual({
+      kind: "find-older-settled",
+      before: "2026-02-01T00:00:00.000Z",
+    });
+    expect(planRepositoryOpen({ ...base, olderSettled: "th-old" as ThreadId })).toEqual({
+      kind: "open-thread",
+      threadId: "th-old",
+    });
+    expect(planRepositoryOpen({ ...base, olderSettled: null })).toEqual({ kind: "new-thread" });
+    // A shell that keeps every settled thread already confirms there is none.
+    expect(planRepositoryOpen({ ...base, olderSettledBefore: null })).toEqual({
+      kind: "new-thread",
+    });
+    expect(planRepositoryOpen({ ...base, threads: [loaded] })).toEqual({
+      kind: "open-thread",
+      threadId: "th-loaded",
+    });
+
+    // A missing project, an offline or not-yet-synced environment, or an archived project with
+    // nothing to resume never opens a draft.
+    expect(planRepositoryOpen({ ...base, threads: [loaded], project: null })).toEqual({
+      kind: "unavailable",
+    });
+    expect(planRepositoryOpen({ ...base, shellLive: false })).toEqual({ kind: "unavailable" });
+    expect(planRepositoryOpen({ ...base, shellLive: false, threads: [loaded] })).toEqual({
+      kind: "open-thread",
+      threadId: "th-loaded",
+    });
+    expect(
+      planRepositoryOpen({ ...base, project: { archivedAt: "x" }, olderSettled: null }),
+    ).toEqual({ kind: "unavailable" });
+  });
+
+  it("marks a workspace thread row active only in its own environment", () => {
+    const row = { environmentId: envLocal, threadId: "th-pm" as ThreadId };
+    expect(isActiveMetaProjectThread(row, row)).toBe(true);
+    expect(isActiveMetaProjectThread(row, { ...row, environmentId: envRemote })).toBe(false);
+    expect(isActiveMetaProjectThread(row, null)).toBe(false);
   });
 });

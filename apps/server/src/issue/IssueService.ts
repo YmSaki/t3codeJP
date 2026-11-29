@@ -227,13 +227,16 @@ const make = Effect.gen(function* () {
 
   const listProjects = (filter: {
     readonly projectId?: IssueListInput["projectId"];
+    readonly projectIds?: IssueListInput["projectIds"];
     readonly excludeProjectIds?: IssueListInput["excludeProjectIds"];
     readonly host?: string | undefined;
     /** The link's `host:port`, for a host whose binding keeps its port. */
     readonly authority?: string | undefined;
   }) =>
     (filter.projectId === undefined
-      ? projects.listShells()
+      ? projects.listShells(
+          filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
+        )
       : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
     ).pipe(
       Effect.mapError(
@@ -247,7 +250,9 @@ const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (allShells) {
           const shells = allShells.filter(
-            (project) => !filter.excludeProjectIds?.includes(project.id),
+            (project) =>
+              (filter.projectIds === undefined || filter.projectIds.includes(project.id)) &&
+              !filter.excludeProjectIds?.includes(project.id),
           );
           if (shells.length === 0) return [];
           // One read per listing, not per project, and never cached so Settings changes apply.
@@ -342,6 +347,7 @@ const make = Effect.gen(function* () {
     // narrowed host's scopes are read.
     const { supported, unimplemented } = yield* listProjects({
       projectId: input.projectId,
+      projectIds: input.projectIds,
       excludeProjectIds: input.excludeProjectIds,
     });
     const host = input.host?.trim().toLowerCase();

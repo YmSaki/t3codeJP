@@ -3120,6 +3120,11 @@ const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(functio
   );
   const fork = active.threads.find((thread) => thread.id === forkThreadId);
   assert.isAbove(fork?.visibleItemCount ?? 0, 0);
+  const inProjects = yield* projectionStore.getShellSnapshot({
+    projectIds: [projectId, ProjectId.make(`project:${suffix}:missing`)],
+    location: "active",
+  });
+  assert.deepEqual(inProjects.threads, active.threads);
 
   const all = yield* projectionStore.getShellSnapshot({ projectId });
   assert.deepEqual(all.threads, active.threads);

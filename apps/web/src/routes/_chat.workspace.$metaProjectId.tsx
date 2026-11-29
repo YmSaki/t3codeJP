@@ -1,18 +1,16 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { MetaProjectId } from "@t3tools/contracts";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { MetaProjectDashboard } from "../components/metaProject/MetaProjectDashboard";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { resolveRepositoryNavigationTarget } from "../sidebarMetaProject.logic";
-import { useQuietThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { openRepository } from "../state/repositoryNavigation";
 
 function WorkspaceMetaProjectRouteComponent() {
   const params = Route.useParams();
   const navigate = useNavigate();
+  const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const threads = useQuietThreadShells();
   const handleNewThread = useNewThreadHandler();
   const metaProjectId = MetaProjectId.make(params.metaProjectId);
 
@@ -26,17 +24,17 @@ function WorkspaceMetaProjectRouteComponent() {
           params: { environmentId, threadId },
         });
       }}
-      onOpenProject={({ environmentId, projectId }) => {
-        const threadId = resolveRepositoryNavigationTarget(threads, { environmentId, projectId });
-        if (threadId === null) {
-          void handleNewThread(scopeProjectRef(environmentId, projectId));
-          return;
-        }
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId },
-        });
-      }}
+      onOpenProject={(ref) =>
+        void openRepository(ref, {
+          openThread: ({ environmentId, threadId }) =>
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: { environmentId, threadId },
+            }),
+          newThread: (projectRef) => void handleNewThread(projectRef),
+          currentHref: () => router.state.location.href,
+        })
+      }
       onDeleted={() => {
         void navigate({ to: "/" });
       }}

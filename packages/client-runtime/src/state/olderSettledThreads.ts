@@ -268,6 +268,24 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }),
   });
 
+  // Never reused: a stale "none" would open a new draft beside a project's existing thread.
+  const newestReadAtom = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:orchestration:older-settled-newest",
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+    execute: Effect.fn("OlderSettledThreads.readNewest")(function* (input: {
+      readonly projectId: ProjectId;
+      readonly before: string;
+    }) {
+      const page = yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
+        before: { settledAt: input.before },
+        projectIds: [input.projectId],
+        limit: 1,
+      });
+      return page.threads[0]?.id ?? null;
+    }),
+  });
+
   const countsOf = (source: {
     readonly counts: OrchestrationV2OlderSettledThreadsPage["counts"];
   }) => new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const));
@@ -480,6 +498,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     /** Their rows, for `createThreadFamilyAtoms(...).mountRows`, under `rowsKey`. */
     pageRowsAtom: (scope: OlderSettledScope, pages: number) => pageRowsAtom(pagesKey(scope, pages)),
     rowsKey: (scope: OlderSettledScope, pages: number) => `older-settled:${pagesKey(scope, pages)}`,
+    /** One project's most recently settled thread below the environment's cut, or null. */
+    newestAtom: (environmentId: EnvironmentId, projectId: ProjectId, before: string) =>
+      newestReadAtom({ environmentId, input: { projectId, before } }),
     /** `orchestration.searchThreads` for a search that asks for older settled rows. */
     searchAtom: (environmentId: EnvironmentId, search: OrchestrationV2SearchThreadsInput) =>
       searchAtom(JSON.stringify([environmentId, search])),

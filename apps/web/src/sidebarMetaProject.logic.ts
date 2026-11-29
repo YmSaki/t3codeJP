@@ -291,3 +291,48 @@ export function resolveRepositoryNavigationTarget(
   });
   return candidates[0]?.id ?? null;
 }
+
+export type RepositoryOpenStep =
+  | { readonly kind: "open-thread"; readonly threadId: ThreadId }
+  /** Shells leave out threads settled before `before`; ask the environment for the newest. */
+  | { readonly kind: "find-older-settled"; readonly before: string }
+  | { readonly kind: "new-thread" }
+  /** The project is gone, or its environment cannot confirm it has no thread to open. */
+  | { readonly kind: "unavailable" };
+
+/**
+ * What a repository row opens. A new draft only when the environment is live and confirms the
+ * project lists no thread, as shells omit older settled ones (`olderSettledBefore`).
+ */
+export function planRepositoryOpen(input: {
+  readonly threads: ReadonlyArray<RepositoryNavigationThreadCandidate>;
+  readonly target: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId };
+  /** The client's record of the project, or null when it has none. */
+  readonly project: { readonly archivedAt?: string | null | undefined } | null;
+  /** The environment's shell reflects the server now, not a cache or a resync in flight. */
+  readonly shellLive: boolean;
+  readonly olderSettledBefore: string | null;
+  /** The newest older settled thread once read: absent before the read, null for none. */
+  readonly olderSettled?: ThreadId | null | undefined;
+}): RepositoryOpenStep {
+  if (input.project === null) return { kind: "unavailable" };
+  const loaded = resolveRepositoryNavigationTarget(input.threads, input.target);
+  if (loaded !== null) return { kind: "open-thread", threadId: loaded };
+  if (!input.shellLive) return { kind: "unavailable" };
+  if (input.olderSettledBefore !== null && input.olderSettled === undefined) {
+    return { kind: "find-older-settled", before: input.olderSettledBefore };
+  }
+  if (input.olderSettled != null) return { kind: "open-thread", threadId: input.olderSettled };
+  return input.project.archivedAt == null ? { kind: "new-thread" } : { kind: "unavailable" };
+}
+
+export function isActiveMetaProjectThread(
+  thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  activeThreadRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null,
+): boolean {
+  return (
+    activeThreadRef !== null &&
+    thread.environmentId === activeThreadRef.environmentId &&
+    thread.threadId === activeThreadRef.threadId
+  );
+}
