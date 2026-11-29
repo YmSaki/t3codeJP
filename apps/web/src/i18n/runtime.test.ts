@@ -15,16 +15,24 @@ vi.mock("../hooks/useSettings", () => ({
 
 async function startWith(input: {
   readonly navigatorLanguages: ReadonlyArray<string>;
-  readonly desktopLanguages?: ReadonlyArray<string>;
+  readonly desktopLanguages?: ReadonlyArray<string> | Error;
 }) {
   vi.resetModules();
   getTranslationsSnapshot.mockClear();
   vi.stubGlobal("navigator", { languages: input.navigatorLanguages });
   vi.stubGlobal("document", { documentElement: { lang: "" } });
+  const desktopLanguages = input.desktopLanguages;
   vi.stubGlobal(
     "window",
-    input.desktopLanguages
-      ? { desktopBridge: { getPreferredSystemLanguages: () => input.desktopLanguages } }
+    desktopLanguages
+      ? {
+          desktopBridge: {
+            getPreferredSystemLanguages: () => {
+              if (desktopLanguages instanceof Error) throw desktopLanguages;
+              return desktopLanguages;
+            },
+          },
+        }
       : {},
   );
   const runtime = await import("./runtime");
@@ -42,6 +50,12 @@ describe("i18n runtime with default settings", () => {
       name: "a Japanese OS behind packaged desktop",
       navigatorLanguages: ["en-US"],
       desktopLanguages: ["ja-JP"],
+      locale: "ja",
+    },
+    {
+      name: "a desktop bridge that throws on system-language IPC",
+      navigatorLanguages: ["ja-JP", "en-US"],
+      desktopLanguages: new Error("IPC unavailable"),
       locale: "ja",
     },
   ])("renders $name in $locale", async ({ locale, ...input }) => {

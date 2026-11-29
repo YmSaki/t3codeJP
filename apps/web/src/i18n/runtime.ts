@@ -69,14 +69,19 @@ export function persistGTLocale(locale: string): void {
   void updateClientSettings({ language: locale });
 }
 
+function readDesktopSystemLanguages(): ReadonlyArray<string> {
+  try {
+    return window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export function startI18n(): void {
   // Read once: the desktop list is a sync IPC and settings change per keystroke. Packaged desktop
   // pins navigator.languages to en-US, so the OS's own list leads. Not getSystemLocale(): that is
   // the regional/time locale, not the UI language.
-  systemLanguages = [
-    ...(window.desktopBridge?.getPreferredSystemLanguages?.() ?? []),
-    ...navigator.languages,
-  ];
+  systemLanguages = [...readDesktopSystemLanguages(), ...navigator.languages];
   initializeI18n(persistGTLocale);
   subscribeClientSettings(applyLanguageSetting);
   applyLanguageSetting();

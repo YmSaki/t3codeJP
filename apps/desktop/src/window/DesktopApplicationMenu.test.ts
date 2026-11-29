@@ -422,6 +422,7 @@ describe("DesktopApplicationMenu", () => {
       };
       collect(yield* Deferred.await(applicationMenuTemplate));
       assert.notInclude(labels, "Check for Updates...");
+      assert.include(labels, "更新を確認...");
     }).pipe(
       Effect.ensuring(
         applyLanguage("en").pipe(Effect.provide(layerElectronApp(["en-US"])), Effect.orDie),
