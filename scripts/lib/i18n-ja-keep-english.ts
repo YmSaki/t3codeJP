@@ -1,0 +1,80 @@
+import type { KeepEnglish } from "./i18n-catalog.ts";
+
+// ja.json values that correctly stay the English text. `vp run i18n:check` rejects any other
+// ja value equal to en.json. Add an entry only with a reason; never to silence a missing translation.
+const BRAND = "Product, provider or feature name; stays English (docs/internals/i18n.md).";
+const LATIN = "Term Japanese UIs write in Latin script.";
+const UNIT = "Unit symbol next to a number.";
+const FORGE = "Forge term the ja catalogs keep in English (Issue, PR).";
+const EXAMPLE = "Literal example input; it must match what the user types.";
+const NAME = "Release channel, mode or theme name shown as a proper noun.";
+const KEYWORD = "Settings search keyword that users type in Latin script.";
+
+export const JA_KEEP_ENGLISH: KeepEnglish = {
+  f0d17e01e015a031: ["Claude Code", BRAND],
+  f862bba17e4eaf65: ["Codex", BRAND],
+  dbb59e5ea67a59e9: ["Pi", BRAND],
+  "3e7cd48f17545cfd": ["Cursor", BRAND],
+  a7d6c6076a72a924: ["OpenCode", BRAND],
+  "1a43da596ae632af": ["Antigravity", BRAND],
+  b0b5de2fdc9514b5: ["T3 Connect", BRAND],
+  "468d32c6b30df608": ["Tailscale HTTPS", BRAND],
+  e3f71f55334725a4: ["Face ID", BRAND],
+  "23fbc551faa10aac": ["Bluetooth", BRAND],
+  f48912705512b192: ["Linux/WSL", BRAND],
+  "7d5cbced8990b5c6": ["iCal", BRAND],
+  "1a6679bbe62703b2": ["SnapShots", BRAND],
+  b2c5419d306bbc16: ["Conventional Commits", "Name of the Conventional Commits specification."],
+  "68b989c06486c4e0": ["URL", LATIN],
+  bf14b3522e13a2c3: ["URL", LATIN],
+  "204ac030de627c0a": ["Git URL", LATIN],
+  b922f4a5b6f53dff: ["Webhook URL", LATIN],
+  "9200c1b85dc2eb60": ["Web", LATIN],
+  a29b52836275e0b3: ["Web", LATIN],
+  "8ee1c3cf1d0b5692": ["HTML", LATIN],
+  "122398bf85e299f5": ["Markdown", LATIN],
+  "2e7a6dca2e27d9f5": ["PDF", LATIN],
+  "65964946aced5181": ["CPU", LATIN],
+  ee028b4f46a2c336: ["CPU", LATIN],
+  eb630eef24d5c30a: ["PID", LATIN],
+  b6e5b31255e011c5: ["OK", LATIN],
+  e2ac72154fb9456e: ["PM", "Role abbreviation the ja UI uses as-is (PMボード)."],
+  b05ec52a0eda3bc3: [
+    "vs",
+    "Compact separator between two refs; its tooltip carries the full refs.",
+  ],
+  "0b3768657d3d4e30": ["{action} (Enter)", "Enter is a keyboard key name."],
+  "5be3259dc52851fc": ['["v",{"i":1,"k":"_gt_value_1","v":"v"}]', "Version label such as v3."],
+  b2bc6bd92ea24e5c: ["{size} MB", UNIT],
+  "88f84178edbb7f57": ["{size} KB", UNIT],
+  "5a78fd0a1d8e9945": ["{count} MB", UNIT],
+  a242fe71fb5f579e: ["{count} KB", UNIT],
+  "0e9e6cd5d99cadf1": ["{size} GiB", UNIT],
+  c95f71b09b6a1b77: ["{size} pt", UNIT],
+  "0eb8cb19daf61b59": ["{ms}ms", UNIT],
+  "51b13910182fe61d": ["A- {size} pt", "Font size step: the A- glyph and a pt unit."],
+  f09fcc6f699685ba: ["A+ {size} pt", "Font size step: the A+ glyph and a pt unit."],
+  "8e551e83aa1b35ca": ["PR", FORGE],
+  "50636d18a34472f2": ["PR #{number}", FORGE],
+  a6eeff30440d26a2: ["Issue {key}", FORGE],
+  "02d9667ff2c8e0b8": ["Issue {key}: {title}", FORGE],
+  "4f0521edaa977249": ["AGENTS.md, CLAUDE.md, .cursor/rules/*.mdc, .gemini/*", "File paths."],
+  "66ec488b74aefbb2": ["main, feature/**", EXAMPLE],
+  "3cc1ab7bcab4622e": ["bug, triage", EXAMPLE],
+  "0835bf90f7895d7a": ["wontfix, duplicate", EXAMPLE],
+  "7a37a2e282601c98": ["alice, bob", EXAMPLE],
+  "7cd227412920d2ed": ["noisy-user", EXAMPLE],
+  "38fedf9df8ac5394": ["PAIRCODE", EXAMPLE],
+  "3476687eaa175b32": ["Nightly", NAME],
+  "61aa0109862ff7ca": ["Nightly", NAME],
+  "9d1893839b7b4881": ["Dev", NAME],
+  c80e4bb3201efd71: ["Zen", NAME],
+  "3328503592789bed": ["Zen", NAME],
+  e148604db412abfb: ["Grove", NAME],
+  "3b06efe927b51386": ["Ocean", NAME],
+  "1e4a72dbba811f3d": ["Ember", NAME],
+  "08427653b6d2118d": ["Iris", NAME],
+  "67197bc3bd1b1a2a": ["zen", KEYWORD],
+  "1a45d942eafad9f9": ["bluetooth", KEYWORD],
+  ec64f6b6ccf1a934: ["webhook", KEYWORD],
+};
