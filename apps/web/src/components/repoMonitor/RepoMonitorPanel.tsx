@@ -198,7 +198,7 @@ function RepoMonitorWebhookGuide({ projectId }: { readonly projectId: ProjectId 
       <AlertDescription>
         <p>
           {gt(
-            "Polling does not read comments. Add a webhook to the GitHub repository that sends issue comment events as application/json to this path on the environment's server, and use the value of the server's {secretEnv} environment variable as its secret.",
+            "Polling does not read comments. Add a webhook to the GitHub repository that sends both issue comment (issue_comment) and pull request review comment (pull_request_review_comment) events as application/json to this path on the environment's server, and use the value of the server's {secretEnv} environment variable as its secret.",
             { secretEnv: REPO_MONITOR_WEBHOOK_SECRET_ENV },
           )}
         </p>

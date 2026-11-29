@@ -362,13 +362,15 @@ describe("RepoMonitorRuntimeWiring", () => {
           }),
         });
         yield* service.upsertRule(input.rule);
-        assert.deepStrictEqual(
-          yield* service.ingestWebhookEvent({
-            projectId: PROJECT_ID,
-            event: input.event,
-            selfAccountLogins: [],
-          }),
-          [],
+        assert.include(
+          (yield* service
+            .ingestWebhookEvent({
+              projectId: PROJECT_ID,
+              event: input.event,
+              selfAccountLogins: [],
+            })
+            .pipe(Effect.flip)).message,
+          "Could not notify",
         );
         assert.lengthOf(yield* service.listEvents({ projectId: PROJECT_ID }), 0);
         state.deliveredCount = 1;
@@ -660,7 +662,7 @@ describe("RepoMonitorRuntimeWiring", () => {
   });
 
   it.effect(
-    "polls every ruled project, survives a forge that is down and a failing action, and never re-emits",
+    "polls every ruled project and retries failed actions without re-emitting successful ones",
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
@@ -679,18 +681,14 @@ describe("RepoMonitorRuntimeWiring", () => {
         harness.state.heads = [{ name: "main", headSha: "sha-2" }];
         harness.state.failLaunch = true;
         const second = yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
-        assert.deepStrictEqual(
-          second.map((event) => [event.outcome, event.commitSha]),
-          [["triggered", "sha-2"]],
-        );
-        assert.deepStrictEqual(
-          harness.dispatched.map(({ kind, input }) => [kind, input.event.previousCommitSha]),
-          [["notify_pm", "sha-1"]],
-        );
+        assert.lengthOf(second, 0);
+        assert.lengthOf(harness.dispatched, 0);
 
         harness.state.failLaunch = false;
+        assert.lengthOf(yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle(), 2);
+        assert.lengthOf(harness.dispatched, 2);
         assert.lengthOf(yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle(), 0);
-        assert.lengthOf(harness.dispatched, 1);
+        assert.lengthOf(harness.dispatched, 2);
       }).pipe(Effect.provide(harness.layer));
     },
   );

@@ -13127,7 +13127,7 @@
   "f8d2ee7af7839e39": "Lance un fil pour exécuter le build et les tests de régression après la fusion d’une pull request dans main.",
   "f12e56acd9935e1d": "Lance un fil pour examiner le diff de chaque nouveau push vers les branches correspondant à feature/** ou fix/**.",
   "7666611d37c42153": "Les événements de commentaire nécessitent un webhook GitHub",
-  "a10bc1b258f2c2d0": "L’interrogation périodique ne lit pas les commentaires. Ajoutez au dépôt GitHub un webhook qui envoie les événements de commentaire de ticket en application/json vers ce chemin sur le serveur de l’environnement, et utilisez comme secret la valeur de la variable d’environnement {secretEnv} du serveur.",
+  "1d07e3431063410d": "Le polling ne lit pas les commentaires. Ajoutez au dépôt GitHub un webhook qui envoie les commentaires des issues (issue_comment) et des revues de pull requests (pull_request_review_comment) au format application/json vers ce chemin du serveur de cet environnement. Utilisez la valeur de la variable d’environnement {secretEnv} du serveur comme secret.",
   "ff329ccb470598a1": "Choisissez le fil auquel cette règle envoie ses messages.",
   "359df88bd8fd64a0": "Ce projet n’a pas de modèle par défaut : la règle ne pourrait donc pas lancer de fil. Définissez d’abord un modèle par défaut dans les Paramètres.",
   "3d84930a441a04d9": "Webhook uniquement",

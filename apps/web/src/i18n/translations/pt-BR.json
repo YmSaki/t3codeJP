@@ -13127,7 +13127,7 @@
   "f8d2ee7af7839e39": "Inicia uma thread para executar o build e os testes de regressão depois que um pull request é mesclado na main.",
   "f12e56acd9935e1d": "Inicia uma thread para revisar o diff de cada novo push em branches que correspondam a feature/** ou fix/**.",
   "7666611d37c42153": "Eventos de comentário precisam de um webhook do GitHub",
-  "a10bc1b258f2c2d0": "O polling não lê comentários. Adicione ao repositório do GitHub um webhook que envie eventos de comentários de issues como application/json para este caminho no servidor do ambiente e use como segredo o valor da variável de ambiente {secretEnv} do servidor.",
+  "1d07e3431063410d": "O polling não lê comentários. Adicione ao repositório do GitHub um webhook que envie tanto comentários de issues (issue_comment) quanto comentários de revisão de pull requests (pull_request_review_comment) como application/json para este caminho no servidor do ambiente. Use o valor da variável de ambiente {secretEnv} do servidor como segredo.",
   "ff329ccb470598a1": "Escolha a thread para a qual esta regra envia.",
   "359df88bd8fd64a0": "Este projeto não tem um modelo padrão, então a regra não conseguiria iniciar uma thread. Defina primeiro um modelo padrão em Configurações.",
   "3d84930a441a04d9": "Somente webhook",

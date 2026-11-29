@@ -370,25 +370,12 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
 
       let dispatchedThreadId: ThreadId | null = null;
       if (guard.allowed && options?.onActionTriggered !== undefined) {
-        // One rule's failed action must not abort the poll: the cursor would never advance and
-        // every rule on the project would retry the same match forever. A redelivered webhook retries it.
-        const dispatchResult = yield* options
-          .onActionTriggered({
-            rule: input.rule,
-            event: input.event,
-            dedupeKey: guard.dedupeKey,
-            renderedPrompt: rendered.prompt,
-          })
-          .pipe(
-            Effect.catchTags({
-              RepoMonitorError: (error) =>
-                Effect.logWarning("repo monitor action failed", {
-                  ruleId: input.rule.id,
-                  error,
-                }).pipe(Effect.as(null)),
-            }),
-          );
-        if (dispatchResult === null) return null;
+        const dispatchResult = yield* options.onActionTriggered({
+          rule: input.rule,
+          event: input.event,
+          dedupeKey: guard.dedupeKey,
+          renderedPrompt: rendered.prompt,
+        });
         dispatchedThreadId = dispatchResult.dispatchedThreadId ?? null;
       }
 

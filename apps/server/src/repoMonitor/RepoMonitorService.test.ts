@@ -4,6 +4,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RepoMonitorError,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
@@ -29,12 +30,14 @@ import { layer as repoMonitorStoreLayer } from "./RepoMonitorStore.ts";
 const PROJECT_ID = ProjectId.make("proj-1");
 const DISPATCHED_THREAD_ID = ThreadId.make("thread-launched-1");
 
-function makeTestLayer(dispatched: Array<RepoMonitorActionDispatchInput>) {
+function makeTestLayer(dispatched: Array<RepoMonitorActionDispatchInput>, fails = () => false) {
   const store = repoMonitorStoreLayer.pipe(
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   );
   return repoMonitorServiceLayer({
     onActionTriggered: (input) => {
+      if (fails())
+        return Effect.fail(new RepoMonitorError({ message: "Notification unavailable" }));
       dispatched.push(input);
       return Effect.succeed({ dispatchedThreadId: DISPATCHED_THREAD_ID });
     },
@@ -83,6 +86,72 @@ const secondSnapshot: RepoMonitorSnapshot = {
 };
 
 describe("RepoMonitorService", () => {
+  it.effect("retries undelivered poll and webhook findings without consuming the cursor", () => {
+    const dispatched: RepoMonitorActionDispatchInput[] = [];
+    let failing = true;
+    return Effect.gen(function* () {
+      yield* Migration0109;
+      yield* TestClock.adjust(Duration.hours(100));
+      const service = yield* RepoMonitorService;
+      yield* service.upsertRule({
+        projectId: PROJECT_ID,
+        name: TrimmedNonEmptyString.make("Notify"),
+        enabled: true,
+        eventKinds: ["branch_push"],
+        filter: {},
+        actionKind: "notify_pm",
+        promptTemplate: TrimmedNonEmptyString.make("Review {{commitSha}}"),
+        cooldownSec: NonNegativeInt.make(0),
+      });
+      yield* service.pollProject({ projectId: PROJECT_ID, snapshot: initialSnapshot });
+      const snapshot = { ...initialSnapshot, branches: [{ name: "main", headSha: "sha-2" }] };
+      const pollFailure = yield* service
+        .pollProject({ projectId: PROJECT_ID, snapshot })
+        .pipe(Effect.flip);
+      assert.strictEqual(pollFailure._tag, "RepoMonitorError");
+      failing = false;
+      assert.lengthOf(
+        (yield* service.pollProject({ projectId: PROJECT_ID, snapshot })).triggeredEvents,
+        1,
+      );
+      assert.lengthOf(
+        (yield* service.pollProject({ projectId: PROJECT_ID, snapshot })).triggeredEvents,
+        0,
+      );
+      const event: RepoMonitorCandidateEvent = {
+        kind: "branch_push",
+        projectId: PROJECT_ID,
+        title: "Push",
+        body: "",
+        authorLogin: "alice",
+        isBot: false,
+        labels: [],
+        branch: "main",
+        headBranch: "main",
+        baseBranch: null,
+        previousCommitSha: "sha-2",
+        commitSha: "sha-3",
+        pullRequestNumber: null,
+        issueKey: null,
+        commentId: null,
+        path: null,
+        url: null,
+        occurredAt: "2026-11-22T10:05:00Z",
+      };
+      failing = true;
+      const webhookFailure = yield* service
+        .ingestWebhookEvent({ projectId: PROJECT_ID, event })
+        .pipe(Effect.flip);
+      assert.strictEqual(webhookFailure._tag, "RepoMonitorError");
+      failing = false;
+      assert.strictEqual(
+        (yield* service.ingestWebhookEvent({ projectId: PROJECT_ID, event }))[0]!.outcome,
+        "triggered",
+      );
+      assert.lengthOf(dispatched, 2);
+    }).pipe(Effect.provide(makeTestLayer(dispatched, () => failing)));
+  });
+
   it.effect("lists the current global stop state even when the project has no rules", () =>
     Effect.gen(function* () {
       yield* Migration0109;

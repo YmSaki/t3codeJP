@@ -13153,7 +13153,7 @@
   "f8d2ee7af7839e39": "PR 合并到 main 后，启动一个会话来运行构建和回归测试。",
   "f12e56acd9935e1d": "每当有新的推送到匹配 feature/** 或 fix/** 的分支时，启动一个会话来审查差异。",
   "7666611d37c42153": "评论事件需要 GitHub Webhook",
-  "a10bc1b258f2c2d0": "轮询不会读取评论。请在 GitHub 仓库中添加一个 Webhook，将 issue 评论事件以 application/json 发送到环境服务器上的此路径，并使用服务器环境变量 {secretEnv} 的值作为其密钥。",
+  "1d07e3431063410d": "轮询不会读取评论。请为 GitHub 仓库添加 Webhook，将议题评论（issue_comment）和拉取请求审查评论（pull_request_review_comment）两种事件以 application/json 格式发送到此环境服务器的以下路径，并使用服务器环境变量 {secretEnv} 的值作为密钥。",
   "ff329ccb470598a1": "请选择此规则要发送到的会话。",
   "359df88bd8fd64a0": "此项目没有默认模型，因此该规则无法启动会话。请先在设置中指定默认模型。",
   "3d84930a441a04d9": "仅 Webhook",

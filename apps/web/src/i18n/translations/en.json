@@ -13136,7 +13136,7 @@
   "f8d2ee7af7839e39": "Launches a thread to run the build and regression tests after a pull request merges into main.",
   "f12e56acd9935e1d": "Launches a thread to review the diff of each new push to branches matching feature/** or fix/**.",
   "7666611d37c42153": "Comment events need a GitHub webhook",
-  "a10bc1b258f2c2d0": "Polling does not read comments. Add a webhook to the GitHub repository that sends issue comment events as application/json to this path on the environment's server, and use the value of the server's {secretEnv} environment variable as its secret.",
+  "1d07e3431063410d": "Polling does not read comments. Add a webhook to the GitHub repository that sends both issue comment (issue_comment) and pull request review comment (pull_request_review_comment) events as application/json to this path on the environment's server, and use the value of the server's {secretEnv} environment variable as its secret.",
   "ff329ccb470598a1": "Choose the thread this rule sends to.",
   "359df88bd8fd64a0": "This project has no default model, so the rule could not launch a thread. Set a default model in Settings first.",
   "3d84930a441a04d9": "Webhook only",

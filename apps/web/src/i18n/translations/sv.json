@@ -13134,7 +13134,7 @@
   "f8d2ee7af7839e39": "Startar en tråd som kör bygget och regressionstesterna efter att en pull request har mergats till main.",
   "f12e56acd9935e1d": "Startar en tråd som granskar diffen för varje ny push till grenar som matchar feature/** eller fix/**.",
   "7666611d37c42153": "Kommentarshändelser kräver en GitHub-webhook",
-  "a10bc1b258f2c2d0": "Polling läser inte kommentarer. Lägg till en webhook i GitHub-repot som skickar händelser för ärendekommentarer som application/json till den här sökvägen på miljöns server, och använd värdet i serverns miljövariabel {secretEnv} som hemlighet.",
+  "1d07e3431063410d": "Pollning läser inte kommentarer. Lägg till en webhook i GitHub-arkivet som skickar både ärendekommentarer (issue_comment) och granskningskommentarer för pull requests (pull_request_review_comment) som application/json till den här sökvägen på miljöns server. Använd värdet för serverns miljövariabel {secretEnv} som hemlighet.",
   "ff329ccb470598a1": "Välj den tråd som regeln skickar till.",
   "359df88bd8fd64a0": "Projektet har ingen standardmodell, så regeln skulle inte kunna starta en tråd. Ange först en standardmodell i Inställningar.",
   "3d84930a441a04d9": "Endast webhook",
