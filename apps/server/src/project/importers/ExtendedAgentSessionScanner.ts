@@ -23,7 +23,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { parseAntigravitySession } from "./antigravityImport.core.ts";
-import { parseCursorStateDb, type CursorKvEntry } from "./cursorImport.core.ts";
+import {
+  parseCursorStateDb,
+  parseCursorWorkspaceJson,
+  type CursorKvEntry,
+} from "./cursorImport.core.ts";
 import {
   parseExistingSourceTranscript,
   type ExistingAgentSessionSource,
@@ -315,6 +319,8 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
       if (options?.workspaceRoot === undefined) return true;
       return isSameImportDirectory(candidatePath, options.workspaceRoot);
     };
+    const includeWorkspaceDiagnostics = (candidatePath: string | null) =>
+      options?.workspaceRoot === undefined || matchesTargetWorkspace(candidatePath);
 
     const threads: ScannedUnifiedThread[] = [];
     const diagnostics: AgentSessionImportDiagnostic[] = [];
@@ -360,7 +366,8 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
             codexNames.get(CODEX_ROLLOUT_ID_PATTERN.exec(fallbackId)?.[1] ?? ""),
         });
 
-        for (const diag of parsed.diagnostics) {
+        const workspacePath = parsed.thread?.workspacePath ?? null;
+        for (const diag of includeWorkspaceDiagnostics(workspacePath) ? parsed.diagnostics : []) {
           diagnostics.push({
             source,
             scope: "transcript",
@@ -371,9 +378,7 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
           });
         }
 
-        if (parsed.thread === null) continue;
-        const workspacePath = parsed.thread.workspacePath;
-        if (!matchesTargetWorkspace(workspacePath)) continue;
+        if (parsed.thread === null || !matchesTargetWorkspace(workspacePath)) continue;
 
         const normalized = normalizeImportMessages(parsed.thread.messages, {
           fallbackCreatedAt: parsed.thread.createdAt,
@@ -415,16 +420,19 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
           const workspaceDir = path.dirname(vscdbPath);
           const workspaceJsonPath = path.join(workspaceDir, "workspace.json");
           const workspaceJsonText = yield* readTextIfExists(workspaceJsonPath);
+          const workspacePathFromFile = parseCursorWorkspaceJson(workspaceJsonText).workspacePath;
 
           const kvEntries = yield* readCursorSqliteEntries(vscdbPath).pipe(
             Effect.catch((error) => {
-              diagnostics.push({
-                source: "cursor",
-                scope: "sqlite",
-                reason: "invalid_sqlite",
-                detail: error.detail,
-                filePath: vscdbPath,
-              });
+              if (includeWorkspaceDiagnostics(workspacePathFromFile)) {
+                diagnostics.push({
+                  source: "cursor",
+                  scope: "sqlite",
+                  reason: "invalid_sqlite",
+                  detail: error.detail,
+                  filePath: vscdbPath,
+                });
+              }
               return Effect.succeed(null);
             }),
           );
@@ -436,7 +444,10 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
             fallbackTimestamp: nowIso,
           });
 
-          for (const diag of parsed.diagnostics) {
+          const includeDiagnostics =
+            includeWorkspaceDiagnostics(workspacePathFromFile) ||
+            parsed.threads.some((thread) => matchesTargetWorkspace(thread.workspacePath));
+          for (const diag of includeDiagnostics ? parsed.diagnostics : []) {
             diagnostics.push({
               source: "cursor",
               scope: diag.key,
@@ -447,7 +458,7 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
           }
 
           for (const thread of parsed.threads) {
-            const workspacePath = thread.workspacePath ?? options?.workspaceRoot ?? null;
+            const workspacePath = thread.workspacePath;
             if (!matchesTargetWorkspace(workspacePath)) continue;
 
             const normalized = normalizeImportMessages(thread.messages, {
@@ -543,7 +554,8 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
             fallbackTimestamp: nowIso,
           });
 
-          for (const diag of parsed.diagnostics) {
+          const workspacePath = parsed.thread?.directory ?? null;
+          for (const diag of includeWorkspaceDiagnostics(workspacePath) ? parsed.diagnostics : []) {
             diagnostics.push({
               source: "opencode",
               scope: diag.scope,
@@ -553,9 +565,7 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
             });
           }
 
-          if (parsed.thread === null) continue;
-          const workspacePath = parsed.thread.directory ?? options?.workspaceRoot ?? null;
-          if (!matchesTargetWorkspace(workspacePath)) continue;
+          if (parsed.thread === null || !matchesTargetWorkspace(workspacePath)) continue;
 
           const normalized = normalizeImportMessages(parsed.thread.messages, {
             fallbackCreatedAt: parsed.thread.createdAt,
@@ -612,7 +622,8 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
             fallbackTimestamp: nowIso,
           });
 
-          for (const diag of parsed.diagnostics) {
+          const workspacePath = parsed.thread?.workspacePath ?? null;
+          for (const diag of includeWorkspaceDiagnostics(workspacePath) ? parsed.diagnostics : []) {
             diagnostics.push({
               source: "antigravity",
               scope: "transcript",
@@ -623,9 +634,7 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
             });
           }
 
-          if (parsed.thread === null) continue;
-          const workspacePath = parsed.thread.workspacePath ?? options?.workspaceRoot ?? null;
-          if (!matchesTargetWorkspace(workspacePath)) continue;
+          if (parsed.thread === null || !matchesTargetWorkspace(workspacePath)) continue;
 
           const normalized = normalizeImportMessages(parsed.thread.messages, {
             fallbackCreatedAt: parsed.thread.createdAt,

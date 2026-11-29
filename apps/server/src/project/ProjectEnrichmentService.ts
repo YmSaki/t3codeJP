@@ -1,4 +1,4 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { LocalRepository, RepositoryIdentity } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -25,6 +25,7 @@ const DEFAULT_FAILURE_TTL = Duration.seconds(5);
 
 export interface ProjectEnrichment {
   readonly repositoryIdentity: RepositoryIdentity | null;
+  readonly localRepository?: LocalRepository | null;
   readonly faviconPath: string | null;
   readonly repositoryIdentityResolved: boolean;
 }
@@ -94,20 +95,20 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
 
   // Outlives the cache entry so an expired or refreshing identity still reads as its last value.
-  const lastRepositoryIdentities = new Map<string, RepositoryIdentity>();
+  const lastRepositories = new Map<string, RepositoryIdentityResolver.ResolvedProjectRepository>();
   // `invalidate` drops a root's in-flight lookup so its late result cannot overwrite a newer one.
   const lookupsInFlight = new Map<string, object>();
   const rememberRepositoryIdentity = (
     workspaceRoot: string,
-    repositoryIdentity: RepositoryIdentity | null,
+    repository: RepositoryIdentityResolver.ResolvedProjectRepository,
   ) => {
-    lastRepositoryIdentities.delete(workspaceRoot);
-    if (repositoryIdentity === null) return;
-    if (lastRepositoryIdentities.size >= cacheCapacity) {
-      const oldestRoot = lastRepositoryIdentities.keys().next().value;
-      if (oldestRoot !== undefined) lastRepositoryIdentities.delete(oldestRoot);
+    lastRepositories.delete(workspaceRoot);
+    if (repository.repositoryIdentity === null && repository.localRepository === null) return;
+    if (lastRepositories.size >= cacheCapacity) {
+      const oldestRoot = lastRepositories.keys().next().value;
+      if (oldestRoot !== undefined) lastRepositories.delete(oldestRoot);
     }
-    lastRepositoryIdentities.set(workspaceRoot, repositoryIdentity);
+    lastRepositories.set(workspaceRoot, repository);
   };
 
   const repositoryIdentityCache = yield* Cache.makeWith(
@@ -116,7 +117,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         const lookup = {};
         lookupsInFlight.set(workspaceRoot, lookup);
         const isCurrent = () => lookupsInFlight.get(workspaceRoot) === lookup;
-        return Effect.exit(repositoryIdentityResolver.resolve(workspaceRoot)).pipe(
+        return Effect.exit(repositoryIdentityResolver.resolveForProject(workspaceRoot)).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
               if (Exit.isSuccess(result) && isCurrent()) {
@@ -200,11 +201,13 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
       const faviconPath = yield* Cache.getSuccess(faviconCache, workspaceRoot);
       const repositoryIdentityResolved = Exit.isSuccess(repositoryIdentity);
+      const repository = availableValue(Option.some(repositoryIdentity));
       yield* PubSub.publish(changes, {
         workspaceRoot,
         repositoryIdentityResolved,
         enrichment: {
-          repositoryIdentity: availableValue(Option.some(repositoryIdentity)),
+          repositoryIdentity: repository?.repositoryIdentity ?? null,
+          localRepository: repository?.localRepository ?? null,
           faviconPath: availableValue(faviconPath),
           repositoryIdentityResolved,
         },
@@ -277,10 +280,12 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         { concurrency: "unbounded" },
       );
       const repositoryIdentityResolved = isSuccessfullyResolved(repositoryIdentity);
+      const repository = repositoryIdentityResolved
+        ? availableValue(repositoryIdentity)
+        : lastRepositories.get(workspaceRoot);
       return {
-        repositoryIdentity: repositoryIdentityResolved
-          ? availableValue(repositoryIdentity)
-          : (lastRepositoryIdentities.get(workspaceRoot) ?? null),
+        repositoryIdentity: repository?.repositoryIdentity ?? null,
+        localRepository: repository?.localRepository ?? null,
         faviconPath: availableValue(faviconPath),
         repositoryIdentityResolved,
       };
@@ -316,7 +321,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const readRepositoryIdentity: ProjectEnrichmentService["Service"]["readRepositoryIdentity"] =
     Effect.fn("ProjectEnrichmentService.readRepositoryIdentity")(function* (workspaceRoot) {
       const resolved = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
-      return Exit.isSuccess(resolved) ? resolved.value : null;
+      return Exit.isSuccess(resolved) ? resolved.value.repositoryIdentity : null;
     });
 
   const invalidate: ProjectEnrichmentService["Service"]["invalidate"] = Effect.fn(
@@ -330,7 +335,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
             Cache.invalidate(repositoryIdentityCache, workspaceRoot),
             Effect.sync(() => {
               lookupsInFlight.delete(workspaceRoot);
-              lastRepositoryIdentities.delete(workspaceRoot);
+              lastRepositories.delete(workspaceRoot);
             }),
             Cache.invalidate(faviconCache, workspaceRoot),
             // The resolver keeps its own misses, which would outlive a clone filling the folder.
@@ -346,7 +351,16 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     Effect.fn("ProjectEnrichmentService.refreshRepositoryIdentity")(function* (workspaceRoot) {
       // Remote-less folders hit this after every turn; publishing their unchanged null would
       // push a shell frame to every subscriber.
-      if ((yield* repositoryIdentityResolver.resolve(workspaceRoot, { refresh: true })) === null) {
+      const refreshed = yield* repositoryIdentityResolver.resolveForProject(workspaceRoot, {
+        refresh: true,
+      });
+      const previous = lastRepositories.get(workspaceRoot);
+      if (
+        refreshed.repositoryIdentity === null &&
+        previous?.repositoryIdentity == null &&
+        refreshed.localRepository?.commonDir === previous?.localRepository?.commonDir &&
+        refreshed.localRepository?.rootPath === previous?.localRepository?.rootPath
+      ) {
         return;
       }
       yield* Cache.invalidate(repositoryIdentityCache, workspaceRoot);

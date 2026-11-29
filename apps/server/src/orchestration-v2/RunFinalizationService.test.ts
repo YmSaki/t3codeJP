@@ -24,6 +24,7 @@ import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { layerRepositoryIdentityResolverStub } from "../project/RepositoryIdentityResolver.test-support.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
@@ -436,7 +437,7 @@ it.effect("returns from the post-turn refresh while the identity resolver is sti
   };
   const releaseResolver = Deferred.makeUnsafe<void>();
   let remoteAdded = false;
-  const resolver = Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+  const resolver = layerRepositoryIdentityResolverStub({
     resolve: (_cwd, options) =>
       options?.refresh
         ? Deferred.await(releaseResolver).pipe(

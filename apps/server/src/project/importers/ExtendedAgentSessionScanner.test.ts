@@ -149,6 +149,7 @@ describe("ExtendedAgentSessionScanner", () => {
         yield* fs.writeFileString(
           path.join(agDir, "transcript.jsonl"),
           [
+            "{malformed-transcript-line",
             JSON.stringify({
               step_index: 1,
               source: "USER_EXPLICIT",
@@ -166,19 +167,25 @@ describe("ExtendedAgentSessionScanner", () => {
           ].join("\n"),
         );
 
-        const scanOut = yield* scanner.scanSessions({
-          roots: {
-            cursorWorkspaceStorageDir: path.join(tempRoot, "cursor-storage"),
-            opencodeStorageDir: opencodeDir,
-            antigravityDir: path.join(tempRoot, "antigravity"),
-          },
-        });
+        const roots = {
+          cursorWorkspaceStorageDir: path.join(tempRoot, "cursor-storage"),
+          opencodeStorageDir: opencodeDir,
+          antigravityDir: path.join(tempRoot, "antigravity"),
+        };
+        const scanOut = yield* scanner.scanSessions({ roots });
 
         expect(scanOut.threads.map((t) => `${t.source}:${t.sessionId}`)).toEqual([
           "cursor:cur-comp-1",
           "opencode:oc-ses-1",
           "antigravity:ag-conv-1",
         ]);
+        expect(scanOut.diagnostics.map((item) => item.reason)).toContain("invalid_jsonl_line");
+        const otherWorkspace = yield* scanner.scanSessions({
+          roots,
+          workspaceRoot: path.join(tempRoot, "other"),
+        });
+        expect(otherWorkspace.threads).toEqual([]);
+        expect(otherWorkspace.diagnostics).toEqual([]);
 
         const rulesOut = yield* scanner.scanProjectRules(workspaceRoot);
         expect(rulesOut.result.rules).toHaveLength(2);

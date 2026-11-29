@@ -122,6 +122,38 @@ function settings(
 }
 
 describe("buildProjectGroups", () => {
+  it("groups local worktrees by their common Git directory within the same environment", () => {
+    const localRepository = { rootPath: "C:/Work/App", commonDir: "C:/Work/App/.git" };
+    const root = makeProject("App", "C:/Work/App", { repositoryIdentity: null, localRepository });
+    const nested = makeProject("src", "C:/Work/App/src", {
+      repositoryIdentity: null,
+      localRepository,
+    });
+    const linked = makeProject("feature", "C:/Work/feature", {
+      repositoryIdentity: null,
+      localRepository: { rootPath: "C:/Work/feature", commonDir: "c:\\work\\app\\.git" },
+    });
+    const anotherHost = makeProject("Remote", "C:/Work/App", {
+      repositoryIdentity: null,
+      localRepository,
+      environmentId: EnvironmentId.make("remote"),
+    });
+    const anotherRepository = makeProject("nested-app", "C:/Work/App/app", {
+      repositoryIdentity: null,
+      localRepository: { rootPath: "C:/Work/App/app", commonDir: "C:/Work/App/app/.git" },
+    });
+    const projects = [nested, linked, root, anotherHost, anotherRepository];
+    const groups = buildProjectGroups({ projects, settings: settings("repository") });
+    expect(groups.map((group) => group.memberProjectRefs.map((ref) => ref.projectId))).toEqual([
+      [nested.id, linked.id, root.id],
+      [anotherHost.id],
+      [anotherRepository.id],
+    ]);
+    expect(groups[0]?.label.toLowerCase()).toBe("app");
+    expect(buildProjectGroups({ projects, settings: settings("separate") })).toHaveLength(5);
+    expect(buildProjectGroups({ projects, settings: settings("repository_path") })).toHaveLength(4);
+  });
+
   it.each(["repository", "repository_path", "separate"] as const)(
     "keeps scratch project ownership separate by default in %s mode",
     (mode) => {

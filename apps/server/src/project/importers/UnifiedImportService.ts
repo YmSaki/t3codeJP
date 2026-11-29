@@ -5,6 +5,7 @@ import {
   type AgentSessionProjectCandidateExtended,
   type AgentSessionSelectiveImportInput,
   type ExtendedAgentSessionSource,
+  type ImportedSessionThreadReference,
   type ImportedSessionThreadSummary,
   type ThreadId,
   type UnifiedAgentSessionImportResult,
@@ -15,6 +16,7 @@ import {
   importPathComparisonKey,
   isSameImportDirectory,
 } from "@t3tools/shared/importNormalizer.core";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { fileDisplayName } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -29,7 +31,6 @@ import {
 } from "./ExtendedAgentSessionScanner.ts";
 import { UnifiedImportThreadPersister } from "./UnifiedImportThreadPersister.ts";
 
-// The wire summary has no threadId yet; callers in-process get the persisted one.
 export interface UnifiedImportedThreadSummary extends ImportedSessionThreadSummary {
   readonly threadId: ThreadId;
 }
@@ -130,18 +131,6 @@ function threadIdentityKey(thread: {
   return `${thread.source}:${thread.sessionId}`;
 }
 
-function threadContentFingerprint(thread: ScannedUnifiedThread): string {
-  const firstMsg = thread.messages[0];
-  const lastMsg = thread.messages.at(-1);
-  return [
-    thread.normalizedWorkspacePath,
-    thread.source,
-    firstMsg ? `${firstMsg.role}:${firstMsg.text}` : "",
-    lastMsg ? `${lastMsg.role}:${lastMsg.text}` : "",
-    String(thread.messages.length),
-  ].join("\u0000");
-}
-
 const MAX_REPORTED_DIAGNOSTICS = 200;
 
 function buildDiagnosticsSummary(input: {
@@ -174,6 +163,7 @@ function buildDiagnosticsSummary(input: {
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const importLocks = yield* KeyedLock.make<string>();
   const scanner = yield* ExtendedAgentSessionScanner;
   const persister = Option.getOrUndefined(
     yield* Effect.serviceOption(UnifiedImportThreadPersister),
@@ -277,19 +267,21 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const importSelected: UnifiedImportService["Service"]["importSelected"] = Effect.fn(
-    "UnifiedImportService.importSelected",
-  )(function* (input, options) {
+  function* importSelected(
+    input: AgentSessionSelectiveImportInput,
+    options?: UnifiedImportOptions,
+  ) {
     if (persister === undefined) {
       return yield* new UnifiedAgentSessionError({
         operation: "import",
         detail: "No thread persister is configured, so imported sessions cannot be saved.",
       });
     }
-    const target = yield* persister.resolveTarget({
+    const resolveTarget = persister.resolveTarget({
       projectId: input.projectId,
       workspaceRoot: input.workspaceRoot,
     });
+    let target = input.projectId === undefined ? undefined : yield* resolveTarget;
     const scanOutput = yield* scanner.scanSessions({
       roots: options?.roots,
       workspaceRoot: input.workspaceRoot,
@@ -303,15 +295,15 @@ export const make = Effect.gen(function* () {
     const forceReimport = input.forceReimport ?? false;
 
     const batchSeenKeys = new Set<string>();
-    const batchSeenFingerprints = new Set<string>();
     const importedSummaries: UnifiedImportedThreadSummary[] = [];
+    const existingThreads: ImportedSessionThreadReference[] = [];
     const handoffEntries: Array<{
       readonly thread: ScannedUnifiedThread;
       readonly summary: string;
     }> = [];
 
     let skippedCount = 0;
-    let duplicateCount = 0;
+    let hasSelectedSession = false;
 
     const orderedThreads = [...scanOutput.threads].sort(
       (a, b) =>
@@ -320,32 +312,18 @@ export const make = Effect.gen(function* () {
     );
 
     for (const thread of orderedThreads) {
+      const idKey = threadIdentityKey(thread);
+      if (batchSeenKeys.has(idKey)) continue;
+      batchSeenKeys.add(idKey);
       if (selectedSessionIds !== null && !selectedSessionIds.has(thread.sessionId)) {
         skippedCount += 1;
         continue;
       }
+      hasSelectedSession = true;
 
-      const idKey = threadIdentityKey(thread);
-      const fingerprint = threadContentFingerprint(thread);
-
-      const isBatchDuplicate = batchSeenKeys.has(idKey) || batchSeenFingerprints.has(fingerprint);
-      batchSeenKeys.add(idKey);
-      batchSeenFingerprints.add(fingerprint);
-      const isPreviouslyImported =
-        !isBatchDuplicate &&
-        !forceReimport &&
-        (yield* persister.findImportedThreadId(thread)) !== null;
-
-      if (isBatchDuplicate || isPreviouslyImported) {
-        duplicateCount += 1;
-        skippedCount += 1;
-        diagnostics.push({
-          source: thread.source,
-          scope: "session",
-          reason: "duplicate_session",
-          detail: `Skipped duplicate session ${thread.sessionId} from ${thread.source}`,
-          filePath: thread.filePath,
-        });
+      const existingId = forceReimport ? null : yield* persister.findImportedThreadId(thread);
+      if (existingId !== null) {
+        existingThreads.push({ threadId: existingId, title: thread.title });
         continue;
       }
 
@@ -353,6 +331,7 @@ export const make = Effect.gen(function* () {
       if (handoffSummary !== null) {
         handoffEntries.push({ thread, summary: handoffSummary });
       }
+      target ??= yield* resolveTarget;
       const threadId = yield* persister.persistThread({ target, thread, handoffSummary });
 
       importedSummaries.push({
@@ -371,7 +350,8 @@ export const make = Effect.gen(function* () {
     }
 
     let instructionsMd: string | null = null;
-    if (includeRules) {
+    if (includeRules && (target !== undefined || hasSelectedSession)) {
+      target ??= yield* resolveTarget;
       const rulesScan = yield* scanner.scanProjectRules(input.workspaceRoot);
       instructionsMd =
         rulesScan.result.instructionsMd.trim().length > 0 ? rulesScan.result.instructionsMd : null;
@@ -401,21 +381,24 @@ export const make = Effect.gen(function* () {
     return {
       workspaceRoot: input.workspaceRoot,
       importedCount: importedSummaries.length,
-      skippedCount:
-        skippedCount + diagnostics.filter((d) => d.reason !== "duplicate_session").length,
-      duplicateCount,
+      skippedCount,
+      duplicateCount: existingThreads.length,
       threads: importedSummaries,
+      existingThreads,
       instructionsMd,
       handoffMarkdown,
       diagnosticsSummary,
     };
-  });
+  }
 
-  return {
+  return UnifiedImportService.of({
     scanAll,
-    importSelected,
+    importSelected: Effect.fn("UnifiedImportService.importSelected")(
+      importSelected,
+      (effect, input) => importLocks.withLock(importPathComparisonKey(input.workspaceRoot), effect),
+    ),
     summarizeDiagnostics,
-  };
+  });
 });
 
 export const layer = Layer.effect(UnifiedImportService, make);

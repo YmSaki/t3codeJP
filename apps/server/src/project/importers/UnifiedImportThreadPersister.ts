@@ -1,4 +1,5 @@
 import {
+  CommandId,
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -6,6 +7,7 @@ import {
   EventId,
   isRuntimeModeAbove,
   MessageId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -14,10 +16,10 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
-  type ProjectId,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { fileDisplayName, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -186,21 +188,37 @@ const make = Effect.gen(function* () {
   const resolveTarget: UnifiedImportThreadPersister["Service"]["resolveTarget"] = Effect.fn(
     "UnifiedImportThreadPersister.resolveTarget",
   )(function* (input) {
-    const found = yield* (
-      input.projectId === undefined
-        ? projects.getByWorkspaceRoot(input.workspaceRoot)
-        : projects.getById(input.projectId)
+    const byWorkspaceRoot = projects.getByWorkspaceRoot(input.workspaceRoot);
+    let found = yield* (
+      input.projectId === undefined ? byWorkspaceRoot : projects.getById(input.projectId)
     ).pipe(Effect.mapError(importFailed("Could not read projects.")));
+    if (input.projectId === undefined && Option.isNone(found)) {
+      const projectId = ProjectId.make(yield* randomUuidV4);
+      found = yield* projects
+        .create({
+          projectId,
+          commandId: CommandId.make(`unified-import-project:${projectId}`),
+          title: fileDisplayName(input.workspaceRoot).trim() || input.workspaceRoot,
+          workspaceRoot: input.workspaceRoot,
+          createWorkspaceRootIfMissing: false,
+        })
+        .pipe(
+          Effect.asSome,
+          Effect.catchTags({ ProjectConflictError: () => byWorkspaceRoot }),
+          Effect.mapError(importFailed("Could not register the workspace for import.")),
+        );
+    }
     if (Option.isNone(found)) {
       return yield* new UnifiedAgentSessionError({
         operation: "import",
-        detail: `Add ${input.workspaceRoot} as a project before importing its sessions.`,
+        detail: `The workspace selected for ${input.workspaceRoot} is no longer registered.`,
       });
     }
     const project = found.value;
     if (
+      input.projectId !== undefined &&
       normalizeProjectPathForComparison(project.workspaceRoot) !==
-      normalizeProjectPathForComparison(input.workspaceRoot)
+        normalizeProjectPathForComparison(input.workspaceRoot)
     ) {
       return yield* new UnifiedAgentSessionError({
         operation: "import",

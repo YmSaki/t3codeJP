@@ -5,15 +5,14 @@ import {
   type AgentSessionSelectiveImportInput,
   type EnvironmentId,
   type ExtendedAgentSessionSource,
+  type ImportedSessionThreadReference,
   type ImportedSessionThreadSummary,
+  type ThreadId,
   type UnifiedAgentSessionImportResult,
   type UnifiedAgentSessionScanResult,
   WS_METHODS,
 } from "@t3tools/contracts";
-import {
-  buildImportDiagnosticSummary,
-  isSameImportDirectory,
-} from "@t3tools/shared/importNormalizer.core";
+import { isSameImportDirectory } from "@t3tools/shared/importNormalizer.core";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -277,23 +276,6 @@ function mergeDiagnosticsSummaries(
     }
   }
 
-  if (allDiagnostics.length > 0) {
-    const core = buildImportDiagnosticSummary({
-      totalRecords,
-      importedCount,
-      skippedReasons: allDiagnostics.map((d) => d.reason),
-      repairedTimestampCount,
-    });
-    return {
-      totalRecords: core.totalRecords,
-      importedCount: core.importedCount,
-      skippedCount: core.skippedCount,
-      repairedTimestampCount: core.repairedTimestampCount,
-      byReason: core.byReason.map((item) => ({ reason: item.reason, count: item.count })),
-      diagnostics: allDiagnostics,
-    };
-  }
-
   const byReason = [...reasonCounts.entries()]
     .map(([reason, count]) => ({ reason, count }))
     .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
@@ -304,7 +286,7 @@ function mergeDiagnosticsSummaries(
     skippedCount: byReason.reduce((sum, item) => sum + item.count, 0),
     repairedTimestampCount,
     byReason,
-    diagnostics: [],
+    diagnostics: allDiagnostics,
   };
 }
 
@@ -317,6 +299,7 @@ export function mergeUnifiedImportResults(
   }
 
   const threads: ImportedSessionThreadSummary[] = [];
+  const existingThreads = new Map<ThreadId, ImportedSessionThreadReference>();
   const instructionsChunks: string[] = [];
   const handoffChunks: string[] = [];
   let importedCount = 0;
@@ -326,7 +309,11 @@ export function mergeUnifiedImportResults(
   for (const result of results) {
     importedCount += result.importedCount;
     skippedCount += result.skippedCount;
-    duplicateCount += result.duplicateCount;
+    if (result.existingThreads === undefined) {
+      duplicateCount += result.duplicateCount;
+    } else {
+      for (const thread of result.existingThreads) existingThreads.set(thread.threadId, thread);
+    }
     threads.push(...result.threads);
     if (result.instructionsMd !== null && result.instructionsMd.trim().length > 0) {
       instructionsChunks.push(result.instructionsMd.trim());
@@ -335,13 +322,17 @@ export function mergeUnifiedImportResults(
       handoffChunks.push(result.handoffMarkdown.trim());
     }
   }
+  for (const thread of threads) {
+    if (thread.threadId !== undefined) existingThreads.delete(thread.threadId);
+  }
 
   return {
     workspaceRoot: results[0]?.workspaceRoot ?? ".",
     importedCount,
     skippedCount,
-    duplicateCount,
+    duplicateCount: duplicateCount + existingThreads.size,
     threads,
+    existingThreads: [...existingThreads.values()],
     instructionsMd: instructionsChunks.length > 0 ? instructionsChunks.join("\n\n---\n\n") : null,
     handoffMarkdown: handoffChunks.length > 0 ? handoffChunks.join("\n\n---\n\n") : null,
     diagnosticsSummary: mergeDiagnosticsSummaries(
@@ -352,5 +343,5 @@ export function mergeUnifiedImportResults(
 
 export function countScanDiagnostics(scan: UnifiedAgentSessionScanResult | null): number {
   if (scan === null) return 0;
-  return scan.diagnosticsSummary.diagnostics?.length ?? scan.diagnosticsSummary.skippedCount;
+  return scan.diagnosticsSummary.skippedCount;
 }

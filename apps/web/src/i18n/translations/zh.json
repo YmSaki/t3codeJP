@@ -6055,23 +6055,15 @@
     },
     " imported"
   ],
-  "b078cce1be48ffc8": [
+  "5b410ba5a518cf7d": [
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " deduplicated"
+    " 个已导入"
   ],
-  "f7c9ac38e5acf5f3": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " skipped"
-  ],
-  "bb3b36703fab2a9a": "Restored threads",
+  "792aa003edcfebf2": "新导入的对话",
   "6bf968b26796c0a6": [
     {
       "i": 1,
@@ -6080,6 +6072,7 @@
     },
     " messages"
   ],
+  "9cbaff24d760e1f8": "已导入的对话",
   "8a517fde5244ef4b": "Merged project instructions candidate",
   "f878fb4d38e1d9aa": "Context handoff markdown",
   "94ab4591ce101233": "无法发布评论",

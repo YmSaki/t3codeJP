@@ -7,6 +7,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { fileDisplayName } from "@t3tools/shared/path";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison } from "./projects.ts";
@@ -44,9 +45,11 @@ function uniqueNonEmptyValues(values: ReadonlyArray<string | null | undefined>):
 }
 
 function deriveRepositoryRelativeProjectPath(
-  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
+  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity" | "localRepository">,
 ): string | null {
-  const rootPath = project.repositoryIdentity?.rootPath?.trim();
+  const rootPath = (
+    project.repositoryIdentity?.rootPath ?? project.localRepository?.rootPath
+  )?.trim();
   if (!rootPath) {
     return null;
   }
@@ -72,14 +75,17 @@ function deriveRepositoryRelativeProjectPath(
 
 /** The project's workspace root is its repository's git top-level, not a sub-folder. */
 export function isRepositoryRootProject(
-  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
+  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity" | "localRepository">,
 ): boolean {
   return deriveRepositoryRelativeProjectPath(project) === "";
 }
 
 /** A group's default checkout for new threads: its repository root, else its first member. */
 export function selectGroupDefaultProject<
-  TProject extends Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
+  TProject extends Pick<
+    EnvironmentProject,
+    "workspaceRoot" | "repositoryIdentity" | "localRepository"
+  >,
 >(projects: ReadonlyArray<TProject>): TProject | undefined {
   return projects.find(isRepositoryRootProject) ?? projects[0];
 }
@@ -116,13 +122,24 @@ function resolveProjectGroupingMode(
   );
 }
 
+function localRepositoryGroupKey(
+  project: Pick<EnvironmentProject, "environmentId" | "localRepository">,
+): string | null {
+  if (project.localRepository == null) return null;
+  const commonDir = normalizeProjectPathForComparison(project.localRepository.commonDir);
+  return `local-git:${JSON.stringify([project.environmentId, commonDir])}`;
+}
+
 function deriveRepositoryScopedKey(
-  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
+  project: Pick<
+    EnvironmentProject,
+    "environmentId" | "workspaceRoot" | "repositoryIdentity" | "localRepository"
+  >,
   groupingMode: SidebarProjectGroupingMode,
 ): string | null {
   const canonicalKey = project.repositoryIdentity
     ? repositoryGroupingKeyOf(project.repositoryIdentity)
-    : null;
+    : localRepositoryGroupKey(project);
   // A NUL reserves the scratch key namespace outside valid repository identities.
   if (!canonicalKey || canonicalKey.includes("\0")) {
     return null;
@@ -145,7 +162,12 @@ function deriveRepositoryScopedKey(
 function deriveLogicalProjectKey(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "localRepository"
+    | "isScratch"
   >,
   options?: {
     readonly groupingMode?: SidebarProjectGroupingMode;
@@ -168,7 +190,12 @@ function deriveLogicalProjectKey(
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "localRepository"
+    | "isScratch"
   >,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
@@ -201,7 +228,12 @@ export function resolveScratchProjectScopeKey(
   projects: ReadonlyArray<
     Pick<
       EnvironmentProject,
-      "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+      | "environmentId"
+      | "id"
+      | "workspaceRoot"
+      | "repositoryIdentity"
+      | "localRepository"
+      | "isScratch"
     >
   >,
   settings: ProjectGroupingSettings = {
@@ -233,7 +265,10 @@ export function resolveScratchProjectScopeKey(
 
 export function deriveProjectGroupLabel(input: {
   readonly groupKey: string;
-  readonly representative: Pick<EnvironmentProject, "title" | "repositoryIdentity">;
+  readonly representative: Pick<
+    EnvironmentProject,
+    "title" | "environmentId" | "repositoryIdentity" | "localRepository"
+  >;
   readonly members: ReadonlyArray<
     Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity">
   >;
@@ -274,6 +309,13 @@ export function deriveProjectGroupLabel(input: {
     return (
       repositoryGroupingDisplayNameOf(representativeIdentity) ??
       representativeIdentity.name ??
+      input.representative.title
+    );
+  }
+  const localRepository = input.representative.localRepository;
+  if (localRepository != null && input.groupKey === localRepositoryGroupKey(input.representative)) {
+    return (
+      fileDisplayName(localRepository.commonDir.replace(/[\\/]\.git$/u, "")) ||
       input.representative.title
     );
   }
@@ -329,13 +371,13 @@ function selectProjectIdentitySource<TProject extends EnvironmentProject>(
   projects: ReadonlyArray<TProject>,
   winner: TProject,
 ): TProject {
-  if (winner.repositoryIdentity !== null) {
+  if (winner.repositoryIdentity != null || winner.localRepository != null) {
     return winner;
   }
 
   let freshestIdentifiedProject: TProject | null = null;
   for (const project of projects) {
-    if (project.repositoryIdentity === null) {
+    if (project.repositoryIdentity == null && project.localRepository == null) {
       continue;
     }
     if (
