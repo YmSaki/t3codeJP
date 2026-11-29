@@ -251,10 +251,14 @@ export const make = Effect.gen(function* () {
   });
 
   const findAllMetaRows = SqlSchema.findAll({
-    Request: Schema.Void,
+    Request: Schema.Struct({ includeArchived: Schema.Boolean, includeDeleted: Schema.Boolean }),
     Result: MetaProjectRow,
-    execute: () =>
-      sql`SELECT ${metaColumns} FROM meta_projects ORDER BY CASE WHEN pinned_at IS NOT NULL THEN 0 ELSE 1 END, title ASC, id ASC`,
+    execute: ({ includeArchived, includeDeleted }) => sql`
+      SELECT ${metaColumns} FROM meta_projects
+      WHERE (${includeDeleted ? 1 : 0} = 1 OR deleted_at IS NULL)
+        AND (${includeArchived ? 1 : 0} = 1 OR archived_at IS NULL)
+      ORDER BY CASE WHEN pinned_at IS NOT NULL THEN 0 ELSE 1 END, title ASC, id ASC
+    `,
   });
 
   const findMembersByMetaId = SqlSchema.findAll({
@@ -348,12 +352,8 @@ export const make = Effect.gen(function* () {
       const includeArchived = options?.includeArchived ?? false;
       const includeDeleted = options?.includeDeleted ?? false;
 
-      const rows = (yield* findAllMetaRows(undefined).pipe(
+      const rows = yield* findAllMetaRows({ includeArchived, includeDeleted }).pipe(
         Effect.mapError((cause) => storageError("list", cause)),
-      )).filter(
-        (row) =>
-          (includeDeleted || row.deletedAt === null) &&
-          (includeArchived || row.archivedAt === null),
       );
 
       if (rows.length === 0) return [];

@@ -177,6 +177,17 @@ it.effect("rejects a stored appearance it cannot decode instead of dropping it",
     expect(yield* sql`SELECT title, appearance_json FROM meta_projects`).toEqual([
       { title: "Beta", appearance_json: "not json" },
     ]);
+    yield* store.create({ id: mpId("mp-healthy"), title: "Healthy" });
+    yield* sql`UPDATE meta_projects SET archived_at = '2026-11-29T00:00:00Z' WHERE id = 'mp-beta'`;
+    expect((yield* store.list()).map((row) => row.id)).toEqual(["mp-healthy"]);
+    expect((yield* Effect.flip(store.list({ includeArchived: true }))).reason).toBe(
+      "storage_failed",
+    );
+    yield* sql`UPDATE meta_projects SET archived_at = NULL, deleted_at = '2026-11-29T00:00:00Z' WHERE id = 'mp-beta'`;
+    expect((yield* store.list()).map((row) => row.id)).toEqual(["mp-healthy"]);
+    expect((yield* Effect.flip(store.list({ includeDeleted: true }))).reason).toBe(
+      "storage_failed",
+    );
   }).pipe(Effect.provide(testLayer)),
 );
 

@@ -179,7 +179,9 @@ function MetaProjectDialogForm(props: {
   const [instructionsMd, setInstructionsMd] = useState(
     props.initialMetaProject?.instructionsMd ?? "",
   );
-  const initialAppearance = props.initialMetaProject?.appearance ?? DEFAULT_META_PROJECT_APPEARANCE;
+  const [initialAppearance] = useState(
+    () => props.initialMetaProject?.appearance ?? DEFAULT_META_PROJECT_APPEARANCE,
+  );
   const [icon, setIcon] = useState(initialAppearance.icon);
   const [color, setColor] = useState(initialAppearance.color);
   const [memberDrafts, setMemberDrafts] = useState<ReadonlyArray<MemberSelectionDraft>>(() =>
