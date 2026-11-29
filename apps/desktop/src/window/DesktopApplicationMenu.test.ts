@@ -19,6 +19,8 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { applyLanguage } from "../i18n/messages.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
@@ -35,32 +37,35 @@ const environmentInput = {
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
-const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
-  metadata: Effect.die("unexpected metadata read"),
-  name: Effect.succeed("T3 Code"),
-  systemLocale: Effect.succeed("en-US"),
-  preferredSystemLanguages: Effect.succeed(["en-US"]),
-  whenReady: Effect.void,
-  requestSingleInstanceLock: Effect.succeed(true),
-  quit: Effect.void,
-  exit: () => Effect.void,
-  relaunch: () => Effect.void,
-  setPath: () => Effect.void,
-  setName: () => Effect.void,
-  setAboutPanelOptions: () => Effect.void,
-  setAppUserModelId: () => Effect.void,
-  getAppMetrics: Effect.succeed([]),
-  setAsDefaultProtocolClient: () => Effect.succeed(true),
-  setDesktopName: () => Effect.void,
-  setDockIcon: () => Effect.void,
-  appendCommandLineSwitch: () => Effect.void,
-  onBeforeQuitForUpdate: () => Effect.void,
-  removeCommandLineSwitch: () => Effect.void,
-  on: () => Effect.void,
-} satisfies ElectronApp.ElectronApp["Service"]);
+const layerElectronApp = (preferredSystemLanguages: ReadonlyArray<string>) =>
+  Layer.succeed(ElectronApp.ElectronApp, {
+    metadata: Effect.die("unexpected metadata read"),
+    name: Effect.succeed("T3 Code"),
+    systemLocale: Effect.succeed("en-US"),
+    preferredSystemLanguages: Effect.succeed(preferredSystemLanguages),
+    whenReady: Effect.void,
+    requestSingleInstanceLock: Effect.succeed(true),
+    quit: Effect.void,
+    exit: () => Effect.void,
+    relaunch: () => Effect.void,
+    setPath: () => Effect.void,
+    setName: () => Effect.void,
+    setAboutPanelOptions: () => Effect.void,
+    setAppUserModelId: () => Effect.void,
+    getAppMetrics: Effect.succeed([]),
+    setAsDefaultProtocolClient: () => Effect.succeed(true),
+    setDesktopName: () => Effect.void,
+    setDockIcon: () => Effect.void,
+    appendCommandLineSwitch: () => Effect.void,
+    onBeforeQuitForUpdate: () => Effect.void,
+    removeCommandLineSwitch: () => Effect.void,
+    on: () => Effect.void,
+  } satisfies ElectronApp.ElectronApp["Service"]);
 
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
+  // Also provides client settings with nothing saved yet, as on first launch.
+  readonly systemLanguages?: ReadonlyArray<string>;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
 }
 
@@ -138,7 +143,10 @@ const configureMenu = (
         Layer.provideMerge(layerDesktopWindow(selectedAction)),
         Layer.provideMerge(layerDesktopUpdates(services)),
         Layer.provideMerge(layerElectronDialog(services)),
-        Layer.provideMerge(layerElectronApp),
+        Layer.provideMerge(layerElectronApp(services.systemLanguages ?? ["en-US"])),
+        Layer.provideMerge(
+          services.systemLanguages ? DesktopClientSettings.layerTest() : Layer.empty,
+        ),
         Layer.provideMerge(
           DesktopEnvironment.layer({ ...environmentInput, ...environment }).pipe(
             Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))),
@@ -392,5 +400,32 @@ describe("DesktopApplicationMenu", () => {
         assert.deepStrictEqual(unlabeled, [], platform);
       }
     }),
+  );
+
+  // Last: the UI language is module state, so this resets it to English for later files.
+  it.effect("follows the OS language on first launch, before any settings are saved", () =>
+    Effect.gen(function* () {
+      const applicationMenuTemplate =
+        yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+      yield* configureMenu(
+        yield* Deferred.make<string>(),
+        applicationMenuTemplate,
+        { platform: "darwin" },
+        { systemLanguages: ["ja-JP"] },
+      );
+      const labels: string[] = [];
+      const collect = (template: readonly Electron.MenuItemConstructorOptions[]) => {
+        for (const item of template) {
+          if (typeof item.label === "string") labels.push(item.label);
+          if (Array.isArray(item.submenu)) collect(item.submenu);
+        }
+      };
+      collect(yield* Deferred.await(applicationMenuTemplate));
+      assert.notInclude(labels, "Check for Updates...");
+    }).pipe(
+      Effect.ensuring(
+        applyLanguage("en").pipe(Effect.provide(layerElectronApp(["en-US"])), Effect.orDie),
+      ),
+    ),
   );
 });

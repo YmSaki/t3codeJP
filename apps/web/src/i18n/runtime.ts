@@ -52,11 +52,12 @@ function activateLocale(locale: string): void {
   for (const listener of listeners) listener();
 }
 
+let systemLanguages: ReadonlyArray<string> = [];
+
 function applyLanguageSetting(): void {
-  // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
   requestedLocale = resolveLocale(
     getClientSettings().language,
-    navigator.languages,
+    systemLanguages,
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
   );
@@ -69,6 +70,13 @@ export function persistGTLocale(locale: string): void {
 }
 
 export function startI18n(): void {
+  // Read once: the desktop list is a sync IPC and settings change per keystroke. Packaged desktop
+  // pins navigator.languages to en-US, so the OS's own list leads. Not getSystemLocale(): that is
+  // the regional/time locale, not the UI language.
+  systemLanguages = [
+    ...(window.desktopBridge?.getPreferredSystemLanguages?.() ?? []),
+    ...navigator.languages,
+  ];
   initializeI18n(persistGTLocale);
   subscribeClientSettings(applyLanguageSetting);
   applyLanguageSetting();
