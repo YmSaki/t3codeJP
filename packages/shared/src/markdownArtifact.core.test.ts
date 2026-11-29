@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildMarkdownDocumentRevisionPrompt,
   buildMarkdownRevisionPrompt,
   buildUnifiedDiff,
   extractLineSelection,
@@ -168,6 +169,24 @@ describe("buildMarkdownRevisionPrompt", () => {
         ],
       }),
     ).toBeNull();
+  });
+
+  it("asks for a whole-document revision without quoting the document", () => {
+    expect(
+      buildMarkdownDocumentRevisionPrompt({
+        title: "Spec",
+        artifactId: "artifact-1",
+        comment: "  Make it shorter ",
+      }),
+    ).toBe(
+      [
+        'Revise the markdown artifact "Spec" (id: artifact-1) as requested below.',
+        "Read its current version first, then save the result as a new version of the artifact.",
+        "",
+        "Request: Make it shorter",
+      ].join("\n"),
+    );
+    expect(buildMarkdownDocumentRevisionPrompt({ title: "Spec", comment: "   " })).toBeNull();
   });
 });
 

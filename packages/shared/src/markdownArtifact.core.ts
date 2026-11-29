@@ -31,6 +31,12 @@ export interface MarkdownRevisionPromptInput {
   readonly artifactId?: string;
 }
 
+export interface MarkdownDocumentRevisionPromptInput {
+  readonly title: string;
+  readonly comment: string;
+  readonly artifactId?: string;
+}
+
 export interface UnifiedDiffOptions {
   readonly oldLabel?: string;
   readonly newLabel?: string;
@@ -161,6 +167,26 @@ function formatRange(range: MarkdownLineRange): string {
     : `lines ${range.startLine}-${range.endLine}`;
 }
 
+function revisionTarget(input: { readonly title: string; readonly artifactId?: string }): string {
+  return input.artifactId === undefined
+    ? `the markdown artifact "${input.title}"`
+    : `the markdown artifact "${input.title}" (id: ${input.artifactId})`;
+}
+
+/** Names the artifact instead of quoting it, so the prompt stays short for a document of any size. */
+export function buildMarkdownDocumentRevisionPrompt(
+  input: MarkdownDocumentRevisionPromptInput,
+): string | null {
+  const comment = input.comment.trim();
+  if (comment === "") return null;
+  return [
+    `Revise ${revisionTarget(input)} as requested below.`,
+    "Read its current version first, then save the result as a new version of the artifact.",
+    "",
+    `Request: ${comment}`,
+  ].join("\n");
+}
+
 /** Comments whose range falls outside the document are dropped; the rest are listed in document order. */
 export function buildMarkdownRevisionPrompt(input: MarkdownRevisionPromptInput): string | null {
   const resolved = input.comments.flatMap((entry) => {
@@ -171,10 +197,7 @@ export function buildMarkdownRevisionPrompt(input: MarkdownRevisionPromptInput):
   if (resolved.length === 0) return null;
   resolved.sort((left, right) => left.selection.startLine - right.selection.startLine);
 
-  const target =
-    input.artifactId === undefined
-      ? `the markdown artifact "${input.title}"`
-      : `the markdown artifact "${input.title}" (id: ${input.artifactId})`;
+  const target = revisionTarget(input);
   const sections = resolved.map(({ selection, comment }, position) => {
     const fence = fenceFor(selection.text);
     return [

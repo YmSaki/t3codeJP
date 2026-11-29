@@ -17,15 +17,11 @@ import {
   verifyArtifactBridgeMessage,
 } from "@t3tools/shared/artifactBridge.core";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
-import {
-  buildMarkdownRevisionPrompt,
-  buildUnifiedDiff,
-  listTaskCheckboxes,
-  toggleTaskCheckbox,
-} from "@t3tools/shared/markdownArtifact.core";
+import { buildUnifiedDiff } from "@t3tools/shared/markdownArtifact.core";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckIcon,
+  ChevronDownIcon,
   Code2Icon,
   DatabaseIcon,
   EyeIcon,
@@ -37,11 +33,12 @@ import {
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
-import { randomUUID } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { useArtifact, useArtifactCommands, useArtifactVersions } from "~/state/artifacts";
+import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -49,6 +46,7 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { buildMarkdownRevisionAction, reviseMarkdownTask } from "./ArtifactPanel.logic";
 
 type ArtifactTab = "preview" | "source" | "state" | "diff";
 
@@ -99,8 +97,9 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     setStateDraft(JSON.stringify(artifact.state, null, 2));
   }
 
-  const [rangeStart, setRangeStart] = useState("1");
-  const [rangeEnd, setRangeEnd] = useState("1");
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeStart, setRangeStart] = useState("");
+  const [rangeEnd, setRangeEnd] = useState("");
   const [commentText, setCommentText] = useState("");
   const [isBusy, setIsBusy] = useState(false);
 
@@ -294,18 +293,17 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     }
   };
 
-  const handleToggleCheckbox = async (index: number, nextChecked: boolean) => {
-    if (artifact.kind !== "markdown") return;
-    const toggled = toggleTaskCheckbox(version.content, index, nextChecked);
-    if (!toggled.ok) return;
+  const handleToggleTask = async (input: { markerOffset: number; checked: boolean }) => {
+    const revision = reviseMarkdownTask(version.content, input.markerOffset, input.checked);
+    if (revision === null) return;
     setIsBusy(true);
     const result = await commands.revise({
       environmentId: props.environmentId,
       input: {
         artifactId: artifact.id,
-        content: toggled.markdown,
+        content: revision.content,
         author: "user",
-        summary: gt("Toggled task #{number}", { number: index + 1 }),
+        summary: revision.summary,
       },
     });
     setIsBusy(false);
@@ -326,15 +324,14 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
   };
 
   const handleSendRevisionComment = async () => {
-    const startLine = Number.parseInt(rangeStart, 10);
-    const endLine = Number.parseInt(rangeEnd, 10);
-    const prompt = buildMarkdownRevisionPrompt({
+    const action = buildMarkdownRevisionAction({
       artifactId: artifact.id,
       title: artifact.title,
       markdown: version.content,
-      comments: [{ startLine, endLine, comment: commentText }],
+      comment: commentText,
+      range: rangeOpen ? { start: rangeStart, end: rangeEnd } : null,
     });
-    if (prompt === null) {
+    if (action === null) {
       toastManager.add({
         type: "warning",
         title: gt("Invalid line range or empty instruction"),
@@ -344,14 +341,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     setIsBusy(true);
     const result = await commands.dispatchAction({
       environmentId: props.environmentId,
-      input: {
-        artifactId: artifact.id,
-        action: {
-          actionName: "revise_markdown_selection",
-          payload: { startLine, endLine },
-          promptText: prompt,
-        },
-      },
+      input: { artifactId: artifact.id, action },
     });
     setIsBusy(false);
     if (result._tag === "Success") {
@@ -459,8 +449,10 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
         )
       : undefined;
 
-  const checkboxes = artifact.kind === "markdown" ? listTaskCheckboxes(version.content) : [];
-  const markdownLines = artifact.kind === "markdown" ? version.content.split(/\r\n|\n|\r/) : [];
+  const markdownLines =
+    activeTab === "source" && artifact.kind === "markdown"
+      ? version.content.split(/\r\n|\n|\r/)
+      : null;
   const diffText =
     activeTab === "diff" && compareQuery.data !== null
       ? buildUnifiedDiff(compareQuery.data.version.content, version.content, {
@@ -580,110 +572,100 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
               className="block size-full border-0 bg-background"
             />
           ) : (
-            <ScrollArea className="h-full">
-              <div className="flex flex-col gap-4 p-4">
-                {checkboxes.length > 0 ? (
-                  <div className="rounded-lg border border-border bg-card p-3">
-                    <div className="mb-2 text-xs font-medium text-muted-foreground">
-                      {gt("Interactive checklist")}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      {checkboxes.map((item) => (
-                        <label
-                          key={`${item.line}:${item.index}`}
-                          className="flex cursor-pointer items-center gap-2 text-sm text-foreground"
-                        >
-                          <Checkbox
-                            checked={item.checked}
-                            disabled={isBusy}
-                            onCheckedChange={(checked) => {
-                              void handleToggleCheckbox(item.index, checked === true);
-                            }}
-                          />
-                          <span
-                            className={item.checked ? "line-through text-muted-foreground" : ""}
-                          >
-                            {item.text}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="mb-2 text-xs font-medium text-muted-foreground">
-                    {gt("Document lines")}
-                  </div>
-                  <div className="flex flex-col gap-1 font-mono text-xs">
-                    {markdownLines.map((lineText, idx) => {
-                      const lineNumber = idx + 1;
-                      return (
-                        <div key={`line-${lineNumber}`} className="flex gap-3">
-                          <span className="w-8 shrink-0 select-none text-right text-muted-foreground">
-                            {lineNumber}
-                          </span>
-                          <span className="min-w-0 whitespace-pre-wrap break-words text-foreground">
-                            {lineText === "" ? " " : lineText}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="mb-2 text-xs font-medium text-muted-foreground">
-                    {gt("Request AI revision by line range")}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      type="number"
-                      size="compact"
-                      className="w-24"
-                      aria-label={gt("Start line")}
-                      value={rangeStart}
-                      onChange={(event) => setRangeStart(event.target.value)}
-                    />
-                    <span className="text-xs text-muted-foreground">{gt("to")}</span>
-                    <Input
-                      type="number"
-                      size="compact"
-                      className="w-24"
-                      aria-label={gt("End line")}
-                      value={rangeEnd}
-                      onChange={(event) => setRangeEnd(event.target.value)}
-                    />
-                  </div>
-                  <div className="mt-2 flex flex-col gap-2">
-                    <Textarea
+            <div className="flex h-full min-h-0 flex-col">
+              <ScrollArea className="min-h-0 flex-1">
+                <ChatMarkdown
+                  text={version.content}
+                  cwd={undefined}
+                  parseRawHtml={false}
+                  className="mx-auto max-w-4xl px-6 py-5"
+                  onTaskListChange={
+                    isBusy
+                      ? undefined
+                      : (input) => {
+                          void handleToggleTask(input);
+                        }
+                  }
+                />
+              </ScrollArea>
+              <div className="flex flex-col gap-2 border-t border-border p-3">
+                <Textarea
+                  size="sm"
+                  aria-label={gt("Request AI revision")}
+                  placeholder={gt("Describe how the agent should revise this document...")}
+                  value={commentText}
+                  onChange={(event) => setCommentText(event.target.value)}
+                />
+                <Collapsible open={rangeOpen} onOpenChange={setRangeOpen}>
+                  <div className="flex items-center justify-between gap-2">
+                    <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <ChevronDownIcon
+                        className={cn("size-3.5 transition-transform", rangeOpen && "rotate-180")}
+                      />
+                      <span>{gt("Specific line range")}</span>
+                    </CollapsibleTrigger>
+                    <Button
                       size="sm"
-                      placeholder={gt("Describe how the agent should revise these lines...")}
-                      value={commentText}
-                      onChange={(event) => setCommentText(event.target.value)}
-                    />
-                    <div className="flex justify-end">
-                      <Button
-                        size="sm"
-                        disabled={isBusy || commentText.trim() === ""}
-                        onClick={() => {
-                          void handleSendRevisionComment();
-                        }}
-                      >
-                        <SendIcon />
-                        <span>{gt("Send revision request")}</span>
-                      </Button>
-                    </div>
+                      disabled={isBusy || commentText.trim() === ""}
+                      onClick={() => {
+                        void handleSendRevisionComment();
+                      }}
+                    >
+                      <SendIcon />
+                      <span>{gt("Send revision request")}</span>
+                    </Button>
                   </div>
-                </div>
+                  <CollapsiblePanel>
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                      <Input
+                        type="number"
+                        size="compact"
+                        className="w-24"
+                        aria-label={gt("Start line")}
+                        value={rangeStart}
+                        onChange={(event) => setRangeStart(event.target.value)}
+                      />
+                      <span className="text-xs text-muted-foreground">{gt("to")}</span>
+                      <Input
+                        type="number"
+                        size="compact"
+                        className="w-24"
+                        aria-label={gt("End line")}
+                        value={rangeEnd}
+                        onChange={(event) => setRangeEnd(event.target.value)}
+                      />
+                      <span className="text-xs text-muted-foreground">
+                        {gt("Line numbers are in the {tab} tab.", { tab: gt("Source") })}
+                      </span>
+                    </div>
+                  </CollapsiblePanel>
+                </Collapsible>
               </div>
-            </ScrollArea>
+            </div>
           )
         ) : activeTab === "source" ? (
           <ScrollArea className="h-full">
-            <pre className="p-4 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
-              {version.content}
-            </pre>
+            {markdownLines === null ? (
+              <pre className="p-4 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
+                {version.content}
+              </pre>
+            ) : (
+              <div className="flex flex-col gap-1 p-4 font-mono text-xs">
+                {markdownLines.map((lineText, idx) => {
+                  const lineNumber = idx + 1;
+                  return (
+                    <div key={`line-${lineNumber}`} className="flex gap-3">
+                      <span className="w-8 shrink-0 select-none text-right text-muted-foreground">
+                        {lineNumber}
+                      </span>
+                      <span className="min-w-0 whitespace-pre-wrap break-words text-foreground">
+                        {lineText === "" ? " " : lineText}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </ScrollArea>
         ) : activeTab === "state" ? (
           <div className="flex h-full flex-col gap-3 p-4">
