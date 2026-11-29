@@ -24,9 +24,44 @@ export const icuArguments = (message: string): Array<string> => {
 // Everything a translation must keep: ICU arguments, `<Var>` keys, `<T>` elements and `<Branch>` cases.
 export const placeholders = (value: unknown): Array<string> => {
   const found = new Set<string>();
+  const icuStructure = (elements: MessageFormatElement[]): Set<string> => {
+    const tokens = new Set<string>();
+    for (const element of elements) {
+      if (element.type === TYPE.literal || element.type === TYPE.pound) continue;
+      if (element.type === TYPE.tag) {
+        const path = `tag:${element.value}`;
+        tokens.add(path);
+        for (const token of icuStructure(element.children)) tokens.add(`${path}/${token}`);
+        continue;
+      }
+      tokens.add(`{${element.value}}`);
+      if (element.type === TYPE.select || element.type === TYPE.plural) {
+        const branches = Object.entries(element.options).map(([key, option]) => ({
+          key,
+          tokens: icuStructure(option.value),
+        }));
+        // Arguments shared by every select case may move outside it in a translation.
+        const common = new Set(
+          [...(branches[0]?.tokens ?? [])].filter((token) =>
+            branches.every((branch) => branch.tokens.has(token)),
+          ),
+        );
+        for (const { key, tokens: branch } of branches) {
+          const path = `select:${element.value}/case:${key}`;
+          if (element.type === TYPE.select) tokens.add(path);
+          for (const token of branch) {
+            tokens.add(
+              element.type === TYPE.plural || common.has(token) ? token : `${path}/${token}`,
+            );
+          }
+        }
+      }
+    }
+    return tokens;
+  };
   const walk = (node: unknown, inJsx: boolean, parent: string) => {
     if (typeof node === "string") {
-      if (!inJsx) for (const name of icuArguments(node)) found.add(`{${name}}`);
+      if (!inJsx) for (const token of icuStructure(parse(node))) found.add(`${parent}/${token}`);
     } else if (Array.isArray(node)) {
       for (const child of node) walk(child, true, parent);
     } else if (node !== null && typeof node === "object") {

@@ -46,6 +46,8 @@ describe("catalog checks", () => {
     title: "Create Meta-Project",
     count: "{count} selected",
     plural: "{count, plural, one {{count} thread} other {{count} threads}}",
+    select: "{mode, select, auto {{automatic}} other {{manual}}}",
+    select_key: "{mode, select, auto {Automatic} other {Manual}}",
     brand: "Codex",
     unit: "{size} MB",
     symbols: "{label}: {value}",
@@ -64,6 +66,7 @@ describe("catalog checks", () => {
     assert.deepStrictEqual(untranslated(source, ja, {}), [
       "title",
       "count",
+      "select_key",
       "brand",
       "unit",
       "jsx",
@@ -75,15 +78,24 @@ describe("catalog checks", () => {
         brand: ["Codex", "Provider name."],
         unit: ["{size} MB", "Unit symbol."],
       }),
-      ["title", "count", "jsx", "branch", "plural_jsx"],
+      ["title", "count", "select_key", "jsx", "branch", "plural_jsx"],
     );
   });
 
   it("reports placeholders a translation drops, renames or breaks", () => {
+    assert.deepStrictEqual(
+      placeholderMismatches(
+        { key: "{name}: {mode, select, auto {Automatic} other {Manual}}" },
+        { key: "{mode, select, auto {{name}: 自動} other {{name}: 手動}}" },
+      ),
+      [],
+    );
     const ja = {
       ...source,
       count: "{件数} 件選択中",
       plural: "{count, plural, other {{count} 件のスレッド}}",
+      select: "{mode, select, auto {{manual}} other {{automatic}}}",
+      select_key: "{mode, select, manual {手動} other {自動}}",
       symbols: "{label}: {value",
       jsx: ["インポートしています (", variable(1), ")…"],
       branch: [{ t: "Branch", i: 1, d: { b: {}, t: "b" }, c: "PR" }, " を作成"],
@@ -91,7 +103,7 @@ describe("catalog checks", () => {
     };
     assert.deepStrictEqual(
       placeholderMismatches(source, ja).map(({ key }) => key),
-      ["count", "symbols", "jsx", "branch"],
+      ["count", "select", "select_key", "symbols", "jsx", "branch"],
     );
   });
 
