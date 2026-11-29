@@ -215,6 +215,12 @@ export function PmBoardSheet({
                   value={`${board.data.delegatedTurnCount} / ${board.data.policy.maxDelegatedTurns}`}
                 />
               </View>
+              {delegations !== null ? (
+                <Stat
+                  label={gt("Active delegated tasks")}
+                  value={String(delegations.activeCount)}
+                />
+              ) : null}
               {approvals.length > 0 ? (
                 <View className="gap-3">
                   <View className="flex-row items-center justify-between">
