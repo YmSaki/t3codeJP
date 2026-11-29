@@ -86,6 +86,10 @@ function scanLines(markdown: string): ReadonlyArray<ScannedLine> {
   return lines;
 }
 
+export function listMarkdownLines(markdown: string): ReadonlyArray<string> {
+  return scanLines(markdown).map((line) => line.text);
+}
+
 export function listTaskCheckboxes(markdown: string): ReadonlyArray<MarkdownTaskCheckbox> {
   const checkboxes: Array<MarkdownTaskCheckbox> = [];
   scanLines(markdown).forEach((line, lineIndex) => {

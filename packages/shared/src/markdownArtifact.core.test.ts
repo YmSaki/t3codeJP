@@ -6,6 +6,7 @@ import {
   buildUnifiedDiff,
   extractLineSelection,
   listTaskCheckboxes,
+  listMarkdownLines,
   normalizeLineRange,
   toggleTaskCheckbox,
 } from "./markdownArtifact.core.ts";
@@ -118,6 +119,22 @@ describe("line selections", () => {
     expect(normalizeLineRange(markdown, { startLine: 5, endLine: 9 })).toBeNull();
     expect(normalizeLineRange(markdown, { startLine: -3, endLine: 0 })).toBeNull();
     expect(normalizeLineRange(markdown, { startLine: 1.5, endLine: 2 })).toBeNull();
+  });
+
+  it.each(["\n", "\r\n", "\r"])("keeps displayed lines selectable with trailing %j", (eol) => {
+    const content = `one${eol}two${eol}`;
+    const lines = listMarkdownLines(content);
+    expect(lines).toEqual(["one", "two"]);
+    expect(
+      extractLineSelection(content, { startLine: lines.length, endLine: lines.length }),
+    ).toEqual({
+      startLine: 2,
+      endLine: 2,
+      text: "two",
+    });
+    expect(
+      normalizeLineRange(content, { startLine: lines.length + 1, endLine: lines.length + 1 }),
+    ).toBeNull();
   });
 
   it("extracts the selected lines", () => {

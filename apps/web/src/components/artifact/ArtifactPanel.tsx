@@ -17,7 +17,7 @@ import {
   verifyArtifactBridgeMessage,
 } from "@t3tools/shared/artifactBridge.core";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
-import { buildUnifiedDiff } from "@t3tools/shared/markdownArtifact.core";
+import { buildUnifiedDiff, listMarkdownLines } from "@t3tools/shared/markdownArtifact.core";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckIcon,
@@ -97,10 +97,6 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     setStateDraft(JSON.stringify(artifact.state, null, 2));
   }
 
-  const [rangeOpen, setRangeOpen] = useState(false);
-  const [rangeStart, setRangeStart] = useState("");
-  const [rangeEnd, setRangeEnd] = useState("");
-  const [commentText, setCommentText] = useState("");
   const [isBusy, setIsBusy] = useState(false);
 
   const [bridgeSecretState, setBridgeSecretState] = useState(() => ({
@@ -323,58 +319,6 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     }
   };
 
-  const handleSendRevisionComment = async () => {
-    const action = buildMarkdownRevisionAction({
-      artifactId: artifact.id,
-      title: artifact.title,
-      markdown: version.content,
-      comment: commentText,
-      range: rangeOpen ? { start: rangeStart, end: rangeEnd } : null,
-    });
-    if (action === null) {
-      toastManager.add({
-        type: "warning",
-        title: gt("Invalid line range or empty instruction"),
-      });
-      return;
-    }
-    setIsBusy(true);
-    const result = await commands.dispatchAction({
-      environmentId: props.environmentId,
-      input: { artifactId: artifact.id, action },
-    });
-    setIsBusy(false);
-    if (result._tag === "Success") {
-      if (result.value.startedTurn) {
-        setCommentText("");
-        if (props.onSendPrompt !== undefined) {
-          await props.onSendPrompt(result.value.prompt);
-        }
-        toastManager.add({
-          type: "success",
-          title: gt("Revision request sent"),
-        });
-      } else {
-        toastManager.add({
-          type: "warning",
-          title: gt("Revision request was not sent"),
-          description: gt("No active turn could be started for this thread."),
-        });
-      }
-      return;
-    }
-    if (!isAtomCommandInterrupted(result)) {
-      toastManager.add({
-        type: "error",
-        title: gt("Could not send revision request"),
-        description: formatErrorDescription(
-          squashAtomCommandFailure(result),
-          gt("Request failed."),
-        ),
-      });
-    }
-  };
-
   const handleSaveStateJson = async () => {
     let parsed: unknown;
     let parseFailed = false;
@@ -451,7 +395,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
 
   const markdownLines =
     activeTab === "source" && artifact.kind === "markdown"
-      ? version.content.split(/\r\n|\n|\r/)
+      ? listMarkdownLines(version.content)
       : null;
   const diffText =
     activeTab === "diff" && compareQuery.data !== null
@@ -588,59 +532,6 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
                   }
                 />
               </ScrollArea>
-              <div className="flex flex-col gap-2 border-t border-border p-3">
-                <Textarea
-                  size="sm"
-                  aria-label={gt("Request AI revision")}
-                  placeholder={gt("Describe how the agent should revise this document...")}
-                  value={commentText}
-                  onChange={(event) => setCommentText(event.target.value)}
-                />
-                <Collapsible open={rangeOpen} onOpenChange={setRangeOpen}>
-                  <div className="flex items-center justify-between gap-2">
-                    <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <ChevronDownIcon
-                        className={cn("size-3.5 transition-transform", rangeOpen && "rotate-180")}
-                      />
-                      <span>{gt("Specific line range")}</span>
-                    </CollapsibleTrigger>
-                    <Button
-                      size="sm"
-                      disabled={isBusy || commentText.trim() === ""}
-                      onClick={() => {
-                        void handleSendRevisionComment();
-                      }}
-                    >
-                      <SendIcon />
-                      <span>{gt("Send revision request")}</span>
-                    </Button>
-                  </div>
-                  <CollapsiblePanel>
-                    <div className="flex flex-wrap items-center gap-2 pt-2">
-                      <Input
-                        type="number"
-                        size="compact"
-                        className="w-24"
-                        aria-label={gt("Start line")}
-                        value={rangeStart}
-                        onChange={(event) => setRangeStart(event.target.value)}
-                      />
-                      <span className="text-xs text-muted-foreground">{gt("to")}</span>
-                      <Input
-                        type="number"
-                        size="compact"
-                        className="w-24"
-                        aria-label={gt("End line")}
-                        value={rangeEnd}
-                        onChange={(event) => setRangeEnd(event.target.value)}
-                      />
-                      <span className="text-xs text-muted-foreground">
-                        {gt("Line numbers are in the {tab} tab.", { tab: gt("Source") })}
-                      </span>
-                    </div>
-                  </CollapsiblePanel>
-                </Collapsible>
-              </div>
             </div>
           )
         ) : activeTab === "source" ? (
@@ -718,6 +609,142 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
           </ScrollArea>
         )}
       </div>
+      {artifact.kind === "markdown" ? (
+        <div hidden={activeTab !== "preview"}>
+          <MarkdownRevisionForm
+            environmentId={props.environmentId}
+            artifact={artifact}
+            markdown={version.content}
+            isBusy={isBusy}
+            setIsBusy={setIsBusy}
+            onSendPrompt={props.onSendPrompt}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MarkdownRevisionForm(props: {
+  readonly environmentId: EnvironmentId;
+  readonly artifact: Artifact;
+  readonly markdown: string;
+  readonly isBusy: boolean;
+  readonly setIsBusy: (busy: boolean) => void;
+  readonly onSendPrompt: ArtifactPanelProps["onSendPrompt"];
+}) {
+  const gt = useGT();
+  const commands = useArtifactCommands();
+  const { isBusy, setIsBusy } = props;
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeStart, setRangeStart] = useState("");
+  const [rangeEnd, setRangeEnd] = useState("");
+  const [commentText, setCommentText] = useState("");
+  const handleSendRevisionComment = async () => {
+    const action = buildMarkdownRevisionAction({
+      artifactId: props.artifact.id,
+      title: props.artifact.title,
+      markdown: props.markdown,
+      comment: commentText,
+      range: rangeOpen ? { start: rangeStart, end: rangeEnd } : null,
+    });
+    if (action === null) {
+      toastManager.add({
+        type: "warning",
+        title: gt("Invalid line range or empty instruction"),
+      });
+      return;
+    }
+    setIsBusy(true);
+    const result = await commands.dispatchAction({
+      environmentId: props.environmentId,
+      input: { artifactId: props.artifact.id, action },
+    });
+    setIsBusy(false);
+    if (result._tag === "Success") {
+      if (result.value.startedTurn) {
+        setCommentText("");
+        if (props.onSendPrompt !== undefined) {
+          await props.onSendPrompt(result.value.prompt);
+        }
+        toastManager.add({
+          type: "success",
+          title: gt("Revision request sent"),
+        });
+      } else {
+        toastManager.add({
+          type: "warning",
+          title: gt("Revision request was not sent"),
+          description: gt("No active turn could be started for this thread."),
+        });
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not send revision request"),
+        description: formatErrorDescription(
+          squashAtomCommandFailure(result),
+          gt("Request failed."),
+        ),
+      });
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border p-3">
+      <Textarea
+        size="sm"
+        aria-label={gt("Request AI revision")}
+        placeholder={gt("Describe how the agent should revise this document...")}
+        value={commentText}
+        onChange={(event) => setCommentText(event.target.value)}
+      />
+      <Collapsible open={rangeOpen} onOpenChange={setRangeOpen}>
+        <div className="flex items-center justify-between gap-2">
+          <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground">
+            <ChevronDownIcon
+              className={cn("size-3.5 transition-transform", rangeOpen && "rotate-180")}
+            />
+            <span>{gt("Specific line range")}</span>
+          </CollapsibleTrigger>
+          <Button
+            size="sm"
+            disabled={isBusy || commentText.trim() === ""}
+            onClick={() => {
+              void handleSendRevisionComment();
+            }}
+          >
+            <SendIcon />
+            <span>{gt("Send revision request")}</span>
+          </Button>
+        </div>
+        <CollapsiblePanel>
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <Input
+              type="number"
+              size="compact"
+              className="w-24"
+              aria-label={gt("Start line")}
+              value={rangeStart}
+              onChange={(event) => setRangeStart(event.target.value)}
+            />
+            <span className="text-xs text-muted-foreground">{gt("to")}</span>
+            <Input
+              type="number"
+              size="compact"
+              className="w-24"
+              aria-label={gt("End line")}
+              value={rangeEnd}
+              onChange={(event) => setRangeEnd(event.target.value)}
+            />
+            <span className="text-xs text-muted-foreground">
+              {gt("Line numbers are in the {tab} tab.", { tab: gt("Source") })}
+            </span>
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
     </div>
   );
 }
