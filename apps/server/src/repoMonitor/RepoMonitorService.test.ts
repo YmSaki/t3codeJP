@@ -120,6 +120,23 @@ describe("RepoMonitorService", () => {
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService;
 
+        const target = ThreadId.make("explicit-target");
+        const saved = yield* service.upsertRule({
+          projectId: PROJECT_ID,
+          name: TrimmedNonEmptyString.make("Paused"),
+          enabled: false,
+          eventKinds: ["pr_comment"],
+          filter: {},
+          actionKind: "notify_pm",
+          targetThreadId: target,
+          promptTemplate: TrimmedNonEmptyString.make("Notify"),
+        });
+        const { targetThreadId: _target, ...update } = saved;
+        assert.strictEqual((yield* service.upsertRule(update)).targetThreadId, target);
+        yield* service.upsertRule({ ...update, targetThreadId: null });
+        assert.isNull((yield* service.listRules(PROJECT_ID)).rules[0]!.targetThreadId);
+        yield* service.deleteRule(saved.id);
+
         const presets = yield* service.listPresets;
         assert.strictEqual(presets.length, 4);
 

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type EnvironmentId,
   MessageId,
   type ProjectId,
   RepoMonitorError,
@@ -14,6 +15,7 @@ import type {
   RepoMonitorPullRequestSnapshot,
   RepoMonitorSnapshot,
 } from "@t3tools/shared/repoMonitorEval.core";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -25,14 +27,23 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as IssueService from "../issue/IssueService.ts";
+import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PmStore from "../pm/PmStore.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import {
+  resolveRepoMonitorPmTarget,
+  repoMonitorWebhookRepositoryMatches,
+  type RepoMonitorPmCandidate,
+} from "./repoMonitorDispatch.core.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as WebPushService from "../push/WebPushService.ts";
 import { verifyWebhookSignature } from "../scheduledTasks/webhookVerification.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BranchHeadProber from "./BranchHeadProber.ts";
 import {
   type RepoMonitorActionDispatcher,
@@ -206,9 +217,10 @@ export const snapshotSourceLayer = Layer.effect(
 );
 
 export interface RepoMonitorDispatchPorts {
+  /** The PM thread the finding was queued to, or null when only a push notification went out. */
   readonly notifyPm: (
     input: RepoMonitorActionDispatchInput,
-  ) => Effect.Effect<void, RepoMonitorError>;
+  ) => Effect.Effect<ThreadId | null, RepoMonitorError>;
   readonly launchThread: (
     input: RepoMonitorActionDispatchInput,
   ) => Effect.Effect<ThreadId, RepoMonitorError>;
@@ -222,7 +234,9 @@ export const makeActionDispatcher =
   (input) => {
     switch (input.rule.actionKind) {
       case "notify_pm":
-        return ports.notifyPm(input).pipe(Effect.as({ dispatchedThreadId: null }));
+        return ports
+          .notifyPm(input)
+          .pipe(Effect.map((dispatchedThreadId) => ({ dispatchedThreadId })));
       case "launch_thread":
         return ports
           .launchThread(input)
@@ -250,52 +264,214 @@ const commandIdFor = (input: RepoMonitorActionDispatchInput) =>
 const messageIdFor = (input: RepoMonitorActionDispatchInput) =>
   MessageId.make(`repo-monitor-message:${input.dedupeKey}`);
 
-const dispatchPortsLive = Effect.gen(function* () {
-  const projects = yield* ProjectStore.ProjectStoreV2;
-  const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
-  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const push = yield* WebPushService.WebPushService;
-  return {
-    notifyPm: (input) =>
-      push
-        .notifyEvent({
-          kind: "repo_monitor_triggered",
-          projectId: input.rule.projectId,
-          monitorRuleName: input.rule.name,
-          findingSummary: input.event.title,
-          occurredAt: input.event.occurredAt,
-        })
-        .pipe(Effect.asVoid, Effect.mapError(toRepoMonitorError("Could not notify."))),
-    launchThread: Effect.fn("RepoMonitorDispatch.launchThread")(function* (input) {
-      const project = yield* projects
-        .get(input.rule.projectId)
-        .pipe(Effect.mapError(toRepoMonitorError("Could not read the rule's project.")));
-      const modelSelection = Option.getOrNull(project)?.defaultModelSelection ?? null;
-      if (modelSelection === null) {
-        return yield* new RepoMonitorError({
-          message: `Project ${input.rule.projectId} has no default model to launch a thread with.`,
-          ruleId: input.rule.id,
+export interface RepoMonitorPmNotifyDeps {
+  readonly hereEnvironmentId: EnvironmentId;
+  readonly metaProjects: Pick<
+    MetaProjectService.MetaProjectService["Service"],
+    "findByMemberProject"
+  >;
+  readonly pmStore: Pick<PmStore.PmStore["Service"], "listPmThreadsByMetaProject">;
+  readonly threads: Pick<
+    ThreadManagementService.ThreadManagementServiceShape,
+    "getThreadRecords" | "sendToThread"
+  >;
+  readonly push: Pick<WebPushService.WebPushService["Service"], "notifyEvent">;
+}
+
+/** Queues only to an unambiguous local PM within the rule's runtime-mode ceiling. */
+export const makeNotifyPm = (
+  deps: RepoMonitorPmNotifyDeps,
+): RepoMonitorDispatchPorts["notifyPm"] => {
+  const findPmThread = Effect.fn("RepoMonitorDispatch.findPmThread")(function* (
+    input: RepoMonitorActionDispatchInput,
+  ) {
+    const metaProjects = yield* deps.metaProjects.findByMemberProject({
+      environmentId: deps.hereEnvironmentId,
+      projectId: input.rule.projectId,
+    });
+    const candidates: RepoMonitorPmCandidate[] = [];
+    for (const metaProject of metaProjects) {
+      for (const link of metaProject.threadLinks) {
+        if (link.role === "pm" && link.environmentId !== deps.hereEnvironmentId) {
+          candidates.push({
+            metaProjectId: metaProject.id,
+            environmentId: link.environmentId,
+            threadId: link.threadId,
+            thread: null,
+          });
+        }
+      }
+      for (const config of yield* deps.pmStore.listPmThreadsByMetaProject(metaProject.id)) {
+        if (config.role !== "pm") continue;
+        const thread = yield* deps.threads.getThreadRecords(config.threadId, []).pipe(
+          Effect.map((records) => records.thread),
+          Effect.orElseSucceed(() => null),
+        );
+        candidates.push({
+          metaProjectId: metaProject.id,
+          environmentId: deps.hereEnvironmentId,
+          threadId: config.threadId,
+          thread,
         });
       }
-      const launched = yield* threadLaunch
-        .launch({
-          commandId: commandIdFor(input),
-          projectId: input.rule.projectId,
-          title: input.rule.name,
-          modelSelection,
-          runtimeMode: input.rule.runtimeMode ?? "approval-required",
-          interactionMode: "default",
-          workspaceStrategy: { type: "root" },
-          initialMessage: {
-            messageId: messageIdFor(input),
-            text: input.renderedPrompt,
-            attachments: [],
-          },
-          createdBy: "system",
-          creationSource: "server",
-        })
-        .pipe(Effect.mapError(toRepoMonitorError("Could not launch the rule's thread.")));
-      return launched.threadId;
+    }
+    const resolution = resolveRepoMonitorPmTarget({
+      metaProjects,
+      candidates,
+      hereEnvironmentId: deps.hereEnvironmentId,
+      targetThreadId: input.rule.targetThreadId,
+      runtimeMode: input.rule.runtimeMode,
+    });
+    if (resolution.target === undefined) {
+      yield* Effect.logWarning("repo monitor PM delivery rejected; push only", {
+        ruleId: input.rule.id,
+        projectId: input.rule.projectId,
+        reason: resolution.reason,
+      });
+      return null;
+    }
+    return resolution.target;
+  });
+
+  return Effect.fn("RepoMonitorDispatch.notifyPm")(function* (input) {
+    const annotations = { ruleId: input.rule.id, projectId: input.rule.projectId };
+    const pmThread = yield* findPmThread(input).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("repo monitor could not look up the PM thread", {
+          ...annotations,
+          error,
+        }).pipe(Effect.as(null)),
+      ),
+    );
+    if (pmThread === null) {
+      yield* Effect.logDebug("repo monitor found no active PM thread; push only", annotations);
+    }
+    // The send replays by command id; the push does not, so it goes second.
+    const deliveredThreadId =
+      pmThread === null
+        ? null
+        : yield* deps.threads
+            .sendToThread({
+              projectId: pmThread.projectId,
+              commandId: commandIdFor(input),
+              threadId: pmThread.threadId,
+              messageId: messageIdFor(input),
+              text: input.renderedPrompt,
+              attachments: [],
+              mode: "queue",
+              createdBy: "system",
+              creationSource: "server",
+            })
+            .pipe(
+              Effect.as(pmThread.threadId),
+              Effect.catch((error) =>
+                Effect.logWarning("repo monitor could not reach the PM thread; push only", {
+                  ...annotations,
+                  threadId: pmThread.threadId,
+                  error,
+                }).pipe(Effect.as(null)),
+              ),
+            );
+    const pushed = deps.push
+      .notifyEvent({
+        kind: "repo_monitor_triggered",
+        projectId: input.rule.projectId,
+        monitorRuleName: input.rule.name,
+        findingSummary: input.event.title,
+        occurredAt: input.event.occurredAt,
+      })
+      .pipe(
+        Effect.mapError(toRepoMonitorError("Could not notify.")),
+        Effect.flatMap((report) =>
+          report.deliveredCount > 0
+            ? Effect.void
+            : Effect.fail(
+                new RepoMonitorError({ message: "Could not notify: no push delivery succeeded." }),
+              ),
+        ),
+      );
+    // Once the PM thread holds the finding, a failed push must not drop the event record.
+    yield* deliveredThreadId === null
+      ? pushed
+      : pushed.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("repo monitor push notification failed", { ...annotations, error }),
+          ),
+        );
+    return deliveredThreadId;
+  });
+};
+
+export interface RepoMonitorLaunchDeps {
+  readonly projects: Pick<ProjectStore.ProjectStoreV2["Service"], "get">;
+  readonly settings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
+  readonly threadLaunch: Pick<ThreadLaunchService.ThreadLaunchService["Service"], "launch">;
+}
+
+/** Launches the rule's thread in the project folder on the project's resolved default model. */
+export const makeLaunchThread = (
+  deps: RepoMonitorLaunchDeps,
+): RepoMonitorDispatchPorts["launchThread"] =>
+  Effect.fn("RepoMonitorDispatch.launchThread")(function* (input) {
+    const project = Option.getOrNull(
+      yield* deps.projects
+        .get(input.rule.projectId)
+        .pipe(Effect.mapError(toRepoMonitorError("Could not read the rule's project."))),
+    );
+    if (project === null) {
+      return yield* new RepoMonitorError({
+        message: `Project ${input.rule.projectId} was not found.`,
+        ruleId: input.rule.id,
+      });
+    }
+    const settings = yield* deps.settings.getSettings.pipe(
+      Effect.mapError(toRepoMonitorError("Could not read server settings.")),
+    );
+    const modelSelection = resolveProjectSettings(settings, input.rule.projectId, project).settings
+      .defaultModelSelection;
+    if (modelSelection === null) {
+      return yield* new RepoMonitorError({
+        message: `Project ${input.rule.projectId} has no default model to launch a thread with.`,
+        ruleId: input.rule.id,
+      });
+    }
+    const launched = yield* deps.threadLaunch
+      .launch({
+        commandId: commandIdFor(input),
+        projectId: input.rule.projectId,
+        title: input.rule.name,
+        modelSelection,
+        runtimeMode: input.rule.runtimeMode ?? "approval-required",
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+        initialMessage: {
+          messageId: messageIdFor(input),
+          text: input.renderedPrompt,
+          attachments: [],
+        },
+        createdBy: "system",
+        creationSource: "server",
+      })
+      .pipe(Effect.mapError(toRepoMonitorError("Could not launch the rule's thread.")));
+    return launched.threadId;
+  });
+
+const dispatchPortsLive = Effect.gen(function* () {
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  return {
+    notifyPm: makeNotifyPm({
+      hereEnvironmentId: yield* ServerEnvironment.ServerEnvironment.pipe(
+        Effect.flatMap((environment) => environment.getEnvironmentId),
+      ),
+      metaProjects: yield* MetaProjectService.MetaProjectService,
+      pmStore: yield* PmStore.PmStore,
+      threads: threadManagement,
+      push: yield* WebPushService.WebPushService,
+    }),
+    launchThread: makeLaunchThread({
+      projects: yield* ProjectStore.ProjectStoreV2,
+      settings: yield* ServerSettings.ServerSettingsService,
+      threadLaunch: yield* ThreadLaunchService.ThreadLaunchService,
     }),
     sendToThread: (input) =>
       threadManagement
@@ -323,18 +499,14 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const source = yield* RepoMonitorSnapshotSource;
     const ports = yield* dispatchPortsLive;
-    const pmStore = yield* Effect.serviceOption(PmStore.PmStore);
+    const pmStore = yield* PmStore.PmStore;
     return yield* makeRepoMonitorService({
       snapshotProvider: (projectId) =>
         source.observe(projectId).pipe(Effect.map((observed) => observed.snapshot)),
       onActionTriggered: makeActionDispatcher(ports),
-      ...(Option.isSome(pmStore)
-        ? {
-            getGlobalKillSwitch: pmStore.value.getGlobalKillSwitch.pipe(
-              Effect.mapError(toRepoMonitorError("Could not read global kill switch.")),
-            ),
-          }
-        : {}),
+      getGlobalKillSwitch: pmStore.getGlobalKillSwitch.pipe(
+        Effect.mapError(toRepoMonitorError("Could not read global kill switch.")),
+      ),
     });
   }),
 );
@@ -420,20 +592,35 @@ const GitHubIssues = Schema.Struct({
   action: Schema.String,
   issue: Schema.Struct(GitHubIssueFields),
 });
+const GitHubComment = Schema.Struct({
+  id: Schema.Number,
+  body: Schema.String,
+  html_url: Schema.String,
+  user: Schema.optional(Schema.NullOr(GitHubActor)),
+  created_at: Schema.String,
+  path: Schema.optional(Schema.String),
+});
+const GitHubReviewComment = Schema.Struct({
+  action: Schema.String,
+  pull_request: Schema.Struct(GitHubIssueFields),
+  comment: GitHubComment,
+});
 const GitHubIssueComment = Schema.Struct({
   action: Schema.String,
   issue: Schema.Struct({ ...GitHubIssueFields, pull_request: Schema.optional(Schema.Unknown) }),
-  comment: Schema.Struct({
-    id: Schema.Number,
-    body: Schema.String,
-    html_url: Schema.String,
-    user: Schema.optional(Schema.NullOr(GitHubActor)),
-    created_at: Schema.String,
-  }),
+  comment: GitHubComment,
 });
+const decodeWebhookRepository = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      repository: Schema.Struct({ full_name: Schema.String, html_url: Schema.String }),
+    }),
+  ),
+);
 const decodePush = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubPush));
 const decodePullRequest = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubPullRequest));
 const decodeIssues = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubIssues));
+const decodeReviewComment = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubReviewComment));
 const decodeIssueComment = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubIssueComment));
 
 const emptyEvent = (
@@ -533,8 +720,15 @@ export function parseGitHubWebhookEvent(input: {
         url: issue.html_url,
       };
     }
+    case "pull_request_review_comment":
     case "issue_comment": {
-      const delivery = Option.getOrNull(decodeIssueComment(input.body));
+      const review = input.githubEvent === "pull_request_review_comment";
+      const parsedReview = review ? Option.getOrNull(decodeReviewComment(input.body)) : null;
+      const delivery = review
+        ? parsedReview === null
+          ? null
+          : { ...parsedReview, issue: { ...parsedReview.pull_request, pull_request: {} } }
+        : Option.getOrNull(decodeIssueComment(input.body));
       if (delivery === null || delivery.action !== "created") return null;
       const { issue, comment } = delivery;
       const onPullRequest = issue.pull_request !== undefined;
@@ -551,6 +745,7 @@ export function parseGitHubWebhookEvent(input: {
         pullRequestNumber: onPullRequest ? issue.number : null,
         issueKey: onPullRequest ? null : String(issue.number),
         commentId: String(comment.id),
+        path: comment.path ?? null,
         url: comment.html_url,
       };
     }
@@ -567,6 +762,7 @@ const GITHUB_SIGNATURE = {
 
 export type RepoMonitorWebhookOutcome =
   | { readonly status: "unauthorized" }
+  | { readonly status: "forbidden" }
   | { readonly status: "ignored" }
   | { readonly status: "accepted"; readonly events: ReadonlyArray<RepoMonitorEventRecord> };
 
@@ -589,14 +785,36 @@ export const handleRepoMonitorWebhook = Effect.fn("RepoMonitorRuntimeWiring.hand
     });
     if (!verified) return { status: "unauthorized" } satisfies RepoMonitorWebhookOutcome;
 
+    const body = new TextDecoder().decode(request.body);
     const event = parseGitHubWebhookEvent({
       projectId: request.projectId,
       githubEvent: request.headers["x-github-event"] ?? "",
-      body: new TextDecoder().decode(request.body),
+      body,
       receivedAt: DateTime.formatIso(yield* DateTime.now),
     });
     if (event === null) return { status: "ignored" } satisfies RepoMonitorWebhookOutcome;
 
+    const repositoryPayload = Option.getOrNull(decodeWebhookRepository(body));
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+    const project = yield* projects
+      .get(request.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const identity = Option.isSome(project)
+      ? yield* identities.resolve(project.value.workspaceRoot)
+      : null;
+    if (repositoryPayload === null || identity === null)
+      return { status: "forbidden" } satisfies RepoMonitorWebhookOutcome;
+    const repository = repositoryPayload.repository;
+    if (
+      !repoMonitorWebhookRepositoryMatches(
+        repository.html_url,
+        repository.full_name,
+        identity.canonicalKey,
+      )
+    ) {
+      return { status: "forbidden" } satisfies RepoMonitorWebhookOutcome;
+    }
     const service = yield* RepoMonitorService;
     const source = yield* RepoMonitorSnapshotSource;
     const events = yield* withProjectLock(

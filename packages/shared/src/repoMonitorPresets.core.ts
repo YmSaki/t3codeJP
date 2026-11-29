@@ -69,12 +69,14 @@ export interface RepoMonitorGeneratedRule {
   readonly updatedAt: string;
 }
 
+// Names and descriptions are the English source; clients show them through repoMonitorPresetsCopy.
+// Prompt templates are sent to the agent as written and are not translated.
 const REPO_MONITOR_PRESETS: ReadonlyArray<RepoMonitorPreset> = [
   {
     id: "pr_review_comment_autofix",
-    name: "PRレビューコメントに自動対応",
+    name: "Respond to pull request comments",
     description:
-      "Pull Request に新しいレビューコメントが付いた際、対象ブランチのチェックアウト上で確認・修正スレッドを起動します。",
+      "Launches a thread in the project folder to review each new pull request comment and make the fix.",
     eventKinds: ["pr_comment"],
     defaultFilter: {
       excludeBots: true,
@@ -82,24 +84,22 @@ const REPO_MONITOR_PRESETS: ReadonlyArray<RepoMonitorPreset> = [
     actionKind: "launch_thread",
     defaultRuntimeMode: "auto-accept-edits",
     promptTemplate: [
-      "PR #{{pr.number}} ({{title}}) に {{author}} から新しいレビューコメントが投稿されました。",
-      "対象ブランチ: {{branch}}",
-      "対象ファイル: {{path}}",
+      "{{author}} posted a new comment on PR #{{pr.number}} ({{title}}).",
       "URL: {{url}}",
       "",
-      "コメント内容:",
+      "Comment:",
       "{{body}}",
       "",
-      "指摘内容を確認し、必要なコード修正とテスト実行を行ってください。",
+      "Review the comment, make the code changes it calls for, and run the relevant tests.",
     ].join("\n"),
     defaultCooldownSec: 60,
     defaultMaxTriggersPerHour: 20,
   },
   {
     id: "new_issue_notify_pm",
-    name: "新規IssueをPMへ起票通知",
+    name: "Notify the PM thread of new issues",
     description:
-      "新しい Issue が起票された際、PM スレッドへ内容を通知してトリアージとタスク分解を促します。",
+      "Queues each new issue to the project's PM thread for triage and sends a push notification. Without a PM thread, only the push notification goes out.",
     eventKinds: ["issue_opened"],
     defaultFilter: {
       excludeBots: true,
@@ -107,24 +107,24 @@ const REPO_MONITOR_PRESETS: ReadonlyArray<RepoMonitorPreset> = [
     actionKind: "notify_pm",
     defaultRuntimeMode: "approval-required",
     promptTemplate: [
-      "新規 Issue #{{issue.key}} が {{author}} によって起票されました。",
-      "タイトル: {{title}}",
-      "ラベル: {{labels[]}}",
+      "{{author}} opened issue #{{issue.key}}.",
+      "Title: {{title}}",
+      "Labels: {{labels[]}}",
       "URL: {{url}}",
       "",
-      "本文:",
+      "Body:",
       "{{body}}",
       "",
-      "重要度・影響範囲をトリアージし、対応方針とタスク割当を提案してください。",
+      "Triage its severity and impact, then propose how to handle it and who should take which task.",
     ].join("\n"),
     defaultCooldownSec: 0,
     defaultMaxTriggersPerHour: 30,
   },
   {
     id: "main_merge_verification",
-    name: "mainブランチマージ後検証",
+    name: "Verify merges into main",
     description:
-      "main ブランチへ Pull Request がマージされた際、ビルド・回帰テスト検証スレッドを自動起動します。",
+      "Launches a thread to run the build and regression tests after a pull request merges into main.",
     eventKinds: ["pr_merged"],
     defaultFilter: {
       branchGlobs: ["main"],
@@ -133,21 +133,19 @@ const REPO_MONITOR_PRESETS: ReadonlyArray<RepoMonitorPreset> = [
     actionKind: "launch_thread",
     defaultRuntimeMode: "auto",
     promptTemplate: [
-      "main ブランチへ PR #{{pr.number}} ({{title}}) がマージされました。",
-      "マージ先ブランチ: {{baseBranch}}",
-      "コミット: {{commitSha}}",
+      "PR #{{pr.number}} ({{title}}) was merged into {{baseBranch}}.",
       "URL: {{url}}",
       "",
-      "マージ後の統合ビルドおよび主要テストスイートを実行し、回帰がないか検証してください。",
+      "Run the integration build and the main test suites on the merged result, and report any regression.",
     ].join("\n"),
     defaultCooldownSec: 120,
     defaultMaxTriggersPerHour: 15,
   },
   {
     id: "branch_push_review",
-    name: "指定ブランチpushでレビュー起動",
+    name: "Review pushes to feature branches",
     description:
-      "指定ブランチパターン（feature/**, fix/** 等）への新規 push を検知し、差分レビューを起動します。",
+      "Launches a thread to review the diff of each new push to branches matching feature/** or fix/**.",
     eventKinds: ["branch_push"],
     defaultFilter: {
       branchGlobs: ["feature/**", "fix/**"],
@@ -156,11 +154,11 @@ const REPO_MONITOR_PRESETS: ReadonlyArray<RepoMonitorPreset> = [
     actionKind: "launch_thread",
     defaultRuntimeMode: "approval-required",
     promptTemplate: [
-      "ブランチ {{branch}} に新しいコミット {{commitSha}} が push されました（作成者: {{author}}）。",
-      "コミット概要: {{title}}",
+      "A new commit {{commitSha}} was pushed to branch {{branch}} (author: {{author}}).",
+      "Commit summary: {{title}}",
       "URL: {{url}}",
       "",
-      "直近の変更差分をレビューし、潜在的なバグ・型不整合・テスト不足があれば報告してください。",
+      "Review the latest diff and report any likely bugs, type mismatches, or missing tests.",
     ].join("\n"),
     defaultCooldownSec: 120,
     defaultMaxTriggersPerHour: 20,

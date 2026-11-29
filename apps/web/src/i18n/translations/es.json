@@ -3244,7 +3244,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "en el ordenador que abrió esta página"]
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3256,7 +3259,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quien lo ejecute obtiene este acceso"]
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -7802,8 +7808,6 @@
   "de671c0fdb6858ba": "Event kinds",
   "634e669508702dea": "Acción",
   "15ca2d6e518cfe96": "Runtime mode",
-  "df138f720847e63f": "Target thread ID (optional)",
-  "1df15f6665f26232": "Leave empty to resolve PM thread automatically",
   "57d6dc36bf1844f3": "Branch globs (comma-separated)",
   "66ec488b74aefbb2": "main, feature/**",
   "9c063f3abcf70521": "Keywords (comma-separated)",
@@ -13108,5 +13112,20 @@
   "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
   "db3b190eb57022ff": "Contraer archivos modificados",
   "39ee0bea04a9d67b": "Expandir archivos modificados",
-  "410494e82603cd13": "Opciones del hilo"
+  "410494e82603cd13": "Opciones del hilo",
+  "80225b1cad3ff121": "Responder a comentarios de pull requests",
+  "5e1e2c1bc40630d3": "Notificar nuevas issues al hilo de PM",
+  "2d599d8f9777f577": "Verificar fusiones en main",
+  "0e6249654243896c": "Revisar pushes a ramas de funcionalidad",
+  "4c3f0343dfb79cf8": "Inicia un hilo en la carpeta del proyecto para revisar cada comentario nuevo de un pull request y aplicar la corrección.",
+  "2ef6c75b3f653e8f": "Pone en cola cada issue nueva en el hilo de PM del proyecto para su triaje y envía una notificación push. Sin un hilo de PM, solo se envía la notificación push.",
+  "f8d2ee7af7839e39": "Inicia un hilo para ejecutar la compilación y las pruebas de regresión después de que un pull request se fusione en main.",
+  "f12e56acd9935e1d": "Inicia un hilo para revisar el diff de cada push nuevo a ramas que coincidan con feature/** o fix/**.",
+  "7666611d37c42153": "Los eventos de comentarios necesitan un webhook de GitHub",
+  "a10bc1b258f2c2d0": "El sondeo no lee comentarios. Añade al repositorio de GitHub un webhook que envíe los eventos de comentarios de issues como application/json a esta ruta en el servidor del entorno, y usa como secreto el valor de la variable de entorno {secretEnv} del servidor.",
+  "ff329ccb470598a1": "Elige el hilo al que envía esta regla.",
+  "359df88bd8fd64a0": "Este proyecto no tiene un modelo predeterminado, así que la regla no podría iniciar un hilo. Define primero un modelo predeterminado en Ajustes.",
+  "3d84930a441a04d9": "Solo webhook",
+  "f172ef4824f01519": "Hilo de destino",
+  "462aaa52c2d131ac": "O pega un ID de hilo"
 }

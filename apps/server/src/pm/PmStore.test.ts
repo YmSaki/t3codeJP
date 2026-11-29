@@ -65,6 +65,19 @@ it.layer(testLayer)("PmStore", (it) => {
       expect(yield* store.setGlobalKillSwitch(true)).toBe(true);
       expect(yield* store.getGlobalKillSwitch).toBe(true);
 
+      yield* TestClock.adjust(Duration.seconds(5));
+      const newerPm = ThreadId.make("pm-thread-2");
+      yield* store.upsertConfig({ threadId: newerPm, metaProjectId: "meta-1", role: "pm" });
+      yield* store.upsertConfig({ threadId: workerThreadId, metaProjectId: "meta-1" });
+      yield* store.upsertConfig({
+        threadId: ThreadId.make("pm-thread-3"),
+        metaProjectId: "meta-2",
+        role: "pm",
+      });
+      expect(
+        (yield* store.listPmThreadsByMetaProject("meta-1")).map((config) => config.threadId),
+      ).toEqual([newerPm, pmThreadId]);
+
       const worker = yield* store.putWorkerDispatch({
         workerThreadId,
         pmThreadId,

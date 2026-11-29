@@ -445,7 +445,10 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
       eventKinds: input.eventKinds,
       filter: input.filter,
       actionKind: input.actionKind,
-      targetThreadId: input.targetThreadId ?? existing?.targetThreadId ?? null,
+      targetThreadId:
+        input.targetThreadId === undefined
+          ? (existing?.targetThreadId ?? null)
+          : input.targetThreadId,
       ...(input.runtimeMode !== undefined
         ? { runtimeMode: input.runtimeMode }
         : existing?.runtimeMode !== undefined

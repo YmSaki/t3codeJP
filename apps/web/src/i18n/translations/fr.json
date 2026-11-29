@@ -3244,7 +3244,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3256,7 +3259,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -7803,8 +7809,6 @@
   "de671c0fdb6858ba": "Event kinds",
   "634e669508702dea": "Action",
   "15ca2d6e518cfe96": "Runtime mode",
-  "df138f720847e63f": "Target thread ID (optional)",
-  "1df15f6665f26232": "Leave empty to resolve PM thread automatically",
   "57d6dc36bf1844f3": "Branch globs (comma-separated)",
   "66ec488b74aefbb2": "main, feature/**",
   "9c063f3abcf70521": "Keywords (comma-separated)",
@@ -13113,5 +13117,20 @@
   "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
   "db3b190eb57022ff": "Réduire les fichiers modifiés",
   "39ee0bea04a9d67b": "Développer les fichiers modifiés",
-  "410494e82603cd13": "Options du fil"
+  "410494e82603cd13": "Options du fil",
+  "80225b1cad3ff121": "Répondre aux commentaires de pull request",
+  "5e1e2c1bc40630d3": "Notifier le fil PM des nouveaux tickets",
+  "2d599d8f9777f577": "Vérifier les fusions dans main",
+  "0e6249654243896c": "Examiner les pushs vers les branches de fonctionnalité",
+  "4c3f0343dfb79cf8": "Lance un fil dans le dossier du projet pour examiner chaque nouveau commentaire de pull request et apporter la correction.",
+  "2ef6c75b3f653e8f": "Met chaque nouveau ticket en file d’attente dans le fil PM du projet pour le triage et envoie une notification push. Sans fil PM, seule la notification push est envoyée.",
+  "f8d2ee7af7839e39": "Lance un fil pour exécuter le build et les tests de régression après la fusion d’une pull request dans main.",
+  "f12e56acd9935e1d": "Lance un fil pour examiner le diff de chaque nouveau push vers les branches correspondant à feature/** ou fix/**.",
+  "7666611d37c42153": "Les événements de commentaire nécessitent un webhook GitHub",
+  "a10bc1b258f2c2d0": "L’interrogation périodique ne lit pas les commentaires. Ajoutez au dépôt GitHub un webhook qui envoie les événements de commentaire de ticket en application/json vers ce chemin sur le serveur de l’environnement, et utilisez comme secret la valeur de la variable d’environnement {secretEnv} du serveur.",
+  "ff329ccb470598a1": "Choisissez le fil auquel cette règle envoie ses messages.",
+  "359df88bd8fd64a0": "Ce projet n’a pas de modèle par défaut : la règle ne pourrait donc pas lancer de fil. Définissez d’abord un modèle par défaut dans les Paramètres.",
+  "3d84930a441a04d9": "Webhook uniquement",
+  "f172ef4824f01519": "Fil cible",
+  "462aaa52c2d131ac": "Ou collez un ID de fil"
 }

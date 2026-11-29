@@ -3244,7 +3244,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3256,7 +3259,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -7808,8 +7814,6 @@
   "de671c0fdb6858ba": "Event kinds",
   "634e669508702dea": "Åtgärd",
   "15ca2d6e518cfe96": "Runtime mode",
-  "df138f720847e63f": "Target thread ID (optional)",
-  "1df15f6665f26232": "Leave empty to resolve PM thread automatically",
   "57d6dc36bf1844f3": "Branch globs (comma-separated)",
   "66ec488b74aefbb2": "main, feature/**",
   "9c063f3abcf70521": "Keywords (comma-separated)",
@@ -13120,5 +13124,20 @@
   "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
   "db3b190eb57022ff": "Fäll ihop ändrade filer",
   "39ee0bea04a9d67b": "Expandera ändrade filer",
-  "410494e82603cd13": "Trådalternativ"
+  "410494e82603cd13": "Trådalternativ",
+  "80225b1cad3ff121": "Svara på kommentarer i pull requests",
+  "5e1e2c1bc40630d3": "Meddela PM-tråden om nya ärenden",
+  "2d599d8f9777f577": "Verifiera merges till main",
+  "0e6249654243896c": "Granska pushar till feature-grenar",
+  "4c3f0343dfb79cf8": "Startar en tråd i projektmappen som granskar varje ny kommentar i en pull request och gör rättningen.",
+  "2ef6c75b3f653e8f": "Köar varje nytt ärende till projektets PM-tråd för triage och skickar en push-avisering. Utan PM-tråd skickas bara push-aviseringen.",
+  "f8d2ee7af7839e39": "Startar en tråd som kör bygget och regressionstesterna efter att en pull request har mergats till main.",
+  "f12e56acd9935e1d": "Startar en tråd som granskar diffen för varje ny push till grenar som matchar feature/** eller fix/**.",
+  "7666611d37c42153": "Kommentarshändelser kräver en GitHub-webhook",
+  "a10bc1b258f2c2d0": "Polling läser inte kommentarer. Lägg till en webhook i GitHub-repot som skickar händelser för ärendekommentarer som application/json till den här sökvägen på miljöns server, och använd värdet i serverns miljövariabel {secretEnv} som hemlighet.",
+  "ff329ccb470598a1": "Välj den tråd som regeln skickar till.",
+  "359df88bd8fd64a0": "Projektet har ingen standardmodell, så regeln skulle inte kunna starta en tråd. Ange först en standardmodell i Inställningar.",
+  "3d84930a441a04d9": "Endast webhook",
+  "f172ef4824f01519": "Måltråd",
+  "462aaa52c2d131ac": "Eller klistra in ett tråd-ID"
 }

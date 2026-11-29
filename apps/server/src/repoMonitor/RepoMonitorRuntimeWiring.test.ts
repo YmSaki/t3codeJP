@@ -4,6 +4,11 @@ import * as NodeCrypto from "node:crypto";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  MetaProjectId,
+  type ModelSelection,
+  type RuntimeMode,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -25,14 +30,43 @@ import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as MetaProjectStore from "../metaProject/MetaProjectStore.ts";
+import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
+import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
+import type * as MetaProjectService from "../metaProject/MetaProjectService.ts";
+import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
+import * as PmStore from "../pm/PmStore.ts";
 import * as RepoMonitorRuntimeWiring from "./RepoMonitorRuntimeWiring.ts";
 import type { RepoMonitorActionDispatchInput } from "./RepoMonitorService.ts";
 import * as RepoMonitorService from "./RepoMonitorService.ts";
 import { layer as repoMonitorStoreLayer } from "./RepoMonitorStore.ts";
 
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+
 const PROJECT_ID = ProjectId.make("proj-1");
 const LAUNCHED = ThreadId.make("thread-launched");
+
+const repositoryLayer = Layer.mergeAll(
+  Layer.mock(ProjectStore.ProjectStoreV2)({
+    get: () => Effect.succeedSome({ workspaceRoot: "/work/repo" } as ProjectStore.ProjectRow),
+  }),
+  Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+    resolve: () =>
+      Effect.succeed({
+        canonicalKey: TrimmedNonEmptyString.make("github.com/o/r"),
+        locator: {
+          source: "git-remote",
+          remoteName: TrimmedNonEmptyString.make("origin"),
+          remoteUrl: TrimmedNonEmptyString.make("https://github.com/o/r"),
+        },
+      }),
+  }),
+);
+const repository = { full_name: "O/R", html_url: "https://github.com/O/R" };
+
 const SECRET = "hook-secret";
 
 const makeHarness = () => {
@@ -45,7 +79,8 @@ const makeHarness = () => {
   };
   const dispatched: Array<{ kind: string; input: RepoMonitorActionDispatchInput }> = [];
   const ports: RepoMonitorRuntimeWiring.RepoMonitorDispatchPorts = {
-    notifyPm: (input) => Effect.sync(() => void dispatched.push({ kind: "notify_pm", input })),
+    notifyPm: (input) =>
+      Effect.sync(() => dispatched.push({ kind: "notify_pm", input })).pipe(Effect.as(null)),
     launchThread: (input) =>
       state.failLaunch
         ? Effect.fail(new RepoMonitorError({ message: "no default model" }))
@@ -77,6 +112,7 @@ const makeHarness = () => {
     Layer.provideMerge(Layer.succeed(RepoMonitorRuntimeWiring.RepoMonitorSnapshotSource, source)),
     Layer.provideMerge(store),
     Layer.provideMerge(PlatformNodeCrypto.layer),
+    Layer.provideMerge(repositoryLayer),
   );
   return { layer, dispatched, state };
 };
@@ -100,8 +136,12 @@ describe("RepoMonitorRuntimeWiring", () => {
   it.effect("routes each action kind to its port and refuses a send with no target", () =>
     Effect.gen(function* () {
       const calls: string[] = [];
+      const pmThread = ThreadId.make("thread-pm");
       const dispatch = RepoMonitorRuntimeWiring.makeActionDispatcher({
-        notifyPm: () => Effect.sync(() => void calls.push("notify")),
+        notifyPm: (input) =>
+          Effect.sync(() => calls.push("notify")).pipe(
+            Effect.as(input.rule.name === "With PM" ? pmThread : null),
+          ),
         launchThread: () => Effect.sync(() => (calls.push("launch"), LAUNCHED)),
         sendToThread: (input) => Effect.sync(() => void calls.push(`send:${input.threadId}`)),
       });
@@ -126,6 +166,12 @@ describe("RepoMonitorRuntimeWiring", () => {
       assert.deepStrictEqual(yield* dispatch(input({ actionKind: "notify_pm" })), {
         dispatchedThreadId: null,
       });
+      assert.deepStrictEqual(
+        yield* dispatch(
+          input({ actionKind: "notify_pm", name: TrimmedNonEmptyString.make("With PM") }),
+        ),
+        { dispatchedThreadId: pmThread },
+      );
       assert.deepStrictEqual(yield* dispatch(input({ actionKind: "launch_thread" })), {
         dispatchedThreadId: LAUNCHED,
       });
@@ -138,7 +184,379 @@ describe("RepoMonitorRuntimeWiring", () => {
         dispatch(input({ actionKind: "send_to_thread", targetThreadId: null })),
       );
       assert.include(missing.message, "names none");
-      assert.deepStrictEqual(calls, ["notify", "launch", "send:thread-target"]);
+      assert.deepStrictEqual(calls, ["notify", "notify", "launch", "send:thread-target"]);
+    }),
+  );
+
+  it.effect("queues a notify_pm finding to the project's active PM thread and always pushes", () =>
+    Effect.gen(function* () {
+      const HERE = EnvironmentId.make("env-here");
+      const PM_PROJECT = ProjectId.make("proj-pm-home");
+      const state = {
+        metaProjectIds: ["meta-1"] as ReadonlyArray<string>,
+        // Newest first, as the store lists them.
+        pmThreads: ["pm-deleted", "pm-archived", "pm-gone", "pm-live"],
+        runtimeMode: "approval-required" as RuntimeMode,
+        deliveredCount: 1,
+        failSend: false,
+        failPush: false,
+      };
+      const sent: Array<ThreadManagementService.ThreadManagementSendInput> = [];
+      const pushed: string[] = [];
+      const notifyPm = RepoMonitorRuntimeWiring.makeNotifyPm({
+        hereEnvironmentId: HERE,
+        metaProjects: {
+          findByMemberProject: (member) =>
+            Effect.succeed(
+              member.environmentId === HERE && member.projectId === PROJECT_ID
+                ? state.metaProjectIds.map((id) => ({
+                    id: MetaProjectId.make(id),
+                    members: [
+                      { environmentId: HERE, projectId: PROJECT_ID },
+                      { environmentId: HERE, projectId: PM_PROJECT },
+                    ],
+                    threadLinks: [],
+                  }))
+                : [],
+            ) as unknown as ReturnType<
+              MetaProjectService.MetaProjectService["Service"]["findByMemberProject"]
+            >,
+        },
+        pmStore: {
+          listPmThreadsByMetaProject: () =>
+            Effect.succeed(
+              state.pmThreads.map((threadId) => ({
+                threadId: ThreadId.make(threadId),
+                role: "pm",
+              })),
+            ) as unknown as ReturnType<PmStore.PmStore["Service"]["listPmThreadsByMetaProject"]>,
+        },
+        threads: {
+          getThreadRecords: ((threadId: ThreadId) =>
+            threadId === "pm-gone"
+              ? Effect.fail(new RepoMonitorError({ message: "no such thread" }))
+              : Effect.succeed({
+                  thread: {
+                    runtimeMode: state.runtimeMode,
+                    projectId: PM_PROJECT,
+                    deletedAt: threadId === "pm-deleted" ? "2026-11-01T00:00:00.000Z" : null,
+                    archivedAt: threadId === "pm-archived" ? "2026-11-01T00:00:00.000Z" : null,
+                  },
+                })) as unknown as ThreadManagementService.ThreadManagementServiceShape["getThreadRecords"],
+          sendToThread: ((input: ThreadManagementService.ThreadManagementSendInput) =>
+            state.failSend
+              ? Effect.fail(new RepoMonitorError({ message: "thread is busy" }))
+              : Effect.sync(() =>
+                  sent.push(input),
+                )) as unknown as ThreadManagementService.ThreadManagementServiceShape["sendToThread"],
+        },
+        push: {
+          notifyEvent: ((event: { readonly monitorRuleName?: string }) =>
+            state.failPush
+              ? Effect.fail(new RepoMonitorError({ message: "push is down" }))
+              : Effect.sync(() => {
+                  pushed.push(event.monitorRuleName ?? "");
+                  return {
+                    deliveredCount: state.deliveredCount,
+                    failedCount: state.deliveredCount === 0 ? 1 : 0,
+                    prunedSubscriptionIds: [],
+                    decision: { shouldSend: true },
+                  };
+                })) as unknown as RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["push"]["notifyEvent"],
+        },
+      });
+      const input: RepoMonitorActionDispatchInput = {
+        rule: {
+          ...pushRule,
+          id: RepoMonitorRuleId.make("rule-pm"),
+          actionKind: "notify_pm",
+          createdAt: "2026-11-22T00:00:00.000Z",
+          updatedAt: "2026-11-22T00:00:00.000Z",
+        },
+        event: RepoMonitorRuntimeWiring.parseGitHubWebhookEvent({
+          projectId: PROJECT_ID,
+          githubEvent: "push",
+          body: JSON.stringify({ ref: "refs/heads/main", after: "sha-2" }),
+          receivedAt: "2026-11-22T00:00:00.000Z",
+        })!,
+        dedupeKey: "dk",
+        renderedPrompt: "prompt",
+      };
+
+      assert.isNull(yield* notifyPm(input));
+      state.pmThreads = ["pm-deleted", "pm-archived", "pm-live"];
+      pushed.length = 0;
+      assert.strictEqual(yield* notifyPm(input), "pm-live");
+      assert.deepStrictEqual(
+        sent.map((send) => [
+          send.threadId,
+          send.projectId,
+          send.commandId,
+          send.messageId,
+          send.mode,
+          send.text,
+        ]),
+        [["pm-live", PM_PROJECT, "repo-monitor:dk", "repo-monitor-message:dk", "queue", "prompt"]],
+      );
+      assert.lengthOf(pushed, 1);
+
+      // A push that fails after the PM thread took the finding does not fail the action.
+      state.failPush = true;
+      assert.strictEqual(yield* notifyPm(input), "pm-live");
+
+      // No PM thread, or one that cannot be reached: the push alone carries the finding.
+      state.failPush = false;
+      state.failSend = true;
+      assert.isNull(yield* notifyPm(input));
+      state.failSend = false;
+      state.pmThreads = ["pm-archived"];
+      assert.isNull(yield* notifyPm(input));
+      state.metaProjectIds = [];
+      assert.isNull(yield* notifyPm(input));
+      assert.lengthOf(sent, 2);
+      assert.lengthOf(pushed, 4);
+
+      state.failPush = true;
+      assert.include((yield* Effect.flip(notifyPm(input))).message, "Could not notify");
+
+      state.failPush = false;
+      state.metaProjectIds = ["meta-1"];
+      state.pmThreads = ["pm-live"];
+      for (const mode of ["auto-accept-edits", "auto", "full-access"] as const) {
+        state.runtimeMode = mode;
+        assert.isNull(yield* notifyPm(input));
+      }
+      assert.lengthOf(sent, 2);
+      assert.strictEqual(
+        yield* notifyPm({ ...input, rule: { ...input.rule, runtimeMode: "full-access" } }),
+        "pm-live",
+      );
+      state.runtimeMode = "approval-required";
+      state.pmThreads = ["pm-live", "pm-second"];
+      assert.isNull(yield* notifyPm(input));
+      assert.lengthOf(sent, 3);
+      assert.strictEqual(
+        yield* notifyPm({
+          ...input,
+          rule: { ...input.rule, targetThreadId: ThreadId.make("pm-live") },
+        }),
+        "pm-live",
+      );
+      assert.isNull(
+        yield* notifyPm({
+          ...input,
+          rule: { ...input.rule, targetThreadId: ThreadId.make("not-pm") },
+        }),
+      );
+      state.pmThreads = [];
+      state.deliveredCount = 0;
+      assert.include((yield* Effect.flip(notifyPm(input))).message, "Could not notify");
+      yield* Effect.gen(function* () {
+        yield* Migration0109;
+        yield* TestClock.adjust(Duration.hours(100));
+        const service = yield* RepoMonitorService.make({
+          onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+            notifyPm,
+            launchThread: () => Effect.die("unexpected launch"),
+            sendToThread: () => Effect.die("unexpected send"),
+          }),
+        });
+        yield* service.upsertRule(input.rule);
+        assert.deepStrictEqual(
+          yield* service.ingestWebhookEvent({
+            projectId: PROJECT_ID,
+            event: input.event,
+            selfAccountLogins: [],
+          }),
+          [],
+        );
+        assert.lengthOf(yield* service.listEvents({ projectId: PROJECT_ID }), 0);
+        state.deliveredCount = 1;
+        const delivered = yield* service.ingestWebhookEvent({
+          projectId: PROJECT_ID,
+          event: input.event,
+          selfAccountLogins: [],
+        });
+        assert.strictEqual(delivered[0]!.outcome, "triggered");
+      }).pipe(
+        Effect.provide(
+          repoMonitorStoreLayer.pipe(
+            Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+            Layer.provideMerge(PlatformNodeCrypto.layer),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "resolves persisted PM ownership without list-order or remote-environment fallbacks",
+    () =>
+      Effect.gen(function* () {
+        yield* migrate107;
+        yield* migrate112;
+        const metaProjects = yield* MetaProjectStore.MetaProjectStore;
+        const pmStore = yield* PmStore.PmStore;
+        const here = EnvironmentId.make("local");
+        const pmId = ThreadId.make("pm-1");
+        const pmProject = ProjectId.make("pm-home");
+        const first = yield* metaProjects.create({
+          id: MetaProjectId.make("mp-1"),
+          title: "Z",
+          instructionsMd: "",
+          members: [
+            { environmentId: here, projectId: PROJECT_ID, role: "backend" },
+            { environmentId: here, projectId: pmProject, role: "other" },
+          ],
+        });
+        yield* pmStore.upsertConfig({ threadId: pmId, metaProjectId: first.id, role: "pm" });
+        const thread = {
+          projectId: pmProject,
+          runtimeMode: "full-access" as RuntimeMode,
+          deletedAt: null,
+          archivedAt: null,
+        };
+        const sent: ThreadId[] = [];
+        let pushes = 0;
+        const notify = RepoMonitorRuntimeWiring.makeNotifyPm({
+          hereEnvironmentId: here,
+          metaProjects,
+          pmStore,
+          threads: {
+            getThreadRecords: (() =>
+              Effect.succeed({
+                thread,
+              })) as unknown as ThreadManagementService.ThreadManagementServiceShape["getThreadRecords"],
+            sendToThread: ((input: ThreadManagementService.ThreadManagementSendInput) =>
+              Effect.sync(() => {
+                sent.push(input.threadId);
+              })) as unknown as ThreadManagementService.ThreadManagementServiceShape["sendToThread"],
+          },
+          push: {
+            notifyEvent: (() =>
+              Effect.sync(() => {
+                pushes++;
+                return { deliveredCount: 1 };
+              })) as unknown as RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["push"]["notifyEvent"],
+          },
+        });
+        const input: RepoMonitorActionDispatchInput = {
+          rule: {
+            ...pushRule,
+            id: RepoMonitorRuleId.make("owned-pm"),
+            actionKind: "notify_pm",
+            runtimeMode: "approval-required",
+            createdAt: "2026-11-22T00:00:00.000Z",
+            updatedAt: "2026-11-22T00:00:00.000Z",
+          },
+          event: RepoMonitorRuntimeWiring.parseGitHubWebhookEvent({
+            projectId: PROJECT_ID,
+            githubEvent: "push",
+            body: JSON.stringify({ ref: "refs/heads/main", after: "sha-2" }),
+            receivedAt: "2026-11-22T00:00:00.000Z",
+          })!,
+          dedupeKey: "persisted",
+          renderedPrompt: "untrusted finding",
+        };
+        assert.isNull(yield* notify(input));
+        assert.lengthOf(sent, 0);
+        thread.runtimeMode = "approval-required";
+        assert.strictEqual(yield* notify(input), pmId);
+        const second = yield* metaProjects.create({
+          id: MetaProjectId.make("mp-2"),
+          title: "A",
+          instructionsMd: "",
+          members: [{ environmentId: here, projectId: PROJECT_ID, role: "backend" }],
+        });
+        assert.isNull(yield* notify(input));
+        yield* metaProjects.update({ metaProjectId: first.id, pinned: true, title: "A" });
+        assert.isNull(yield* notify(input));
+        const explicit = { ...input, rule: { ...input.rule, targetThreadId: pmId } };
+        assert.strictEqual(yield* notify(explicit), pmId);
+        thread.projectId = ProjectId.make("unrelated");
+        assert.isNull(yield* notify(explicit));
+        thread.projectId = pmProject;
+        yield* metaProjects.delete(second.id);
+        yield* metaProjects.linkThread({
+          metaProjectId: first.id,
+          threadLink: {
+            environmentId: EnvironmentId.make("remote"),
+            threadId: ThreadId.make("remote-pm"),
+            role: "pm",
+          },
+        });
+        yield* pmStore.upsertConfig({ threadId: pmId, role: "standard" });
+        assert.isNull(yield* notify(input));
+        yield* pmStore.upsertConfig({ threadId: pmId, role: "pm" });
+        assert.isNull(yield* notify(input));
+        assert.strictEqual(yield* notify(explicit), pmId);
+        assert.lengthOf(sent, 3);
+        assert.strictEqual(pushes, 9);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(MetaProjectStore.layer, PmStore.layer).pipe(
+            Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          ),
+        ),
+      ),
+  );
+
+  it.effect("launches a rule's thread on the project's resolved default model", () =>
+    Effect.gen(function* () {
+      const environmentDefault = { instanceId: "codex", model: "gpt-5" } as ModelSelection;
+      const state = { defaultModelSelection: environmentDefault as ModelSelection | null };
+      const launches: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+      const launchThread = RepoMonitorRuntimeWiring.makeLaunchThread({
+        projects: {
+          // The project row carries no model of its own; the environment default applies.
+          get: (() =>
+            Effect.succeedSome({
+              defaultModelSelection: null,
+              defaultThreadEnvMode: null,
+            })) as unknown as RepoMonitorRuntimeWiring.RepoMonitorLaunchDeps["projects"]["get"],
+        },
+        settings: {
+          getSettings: Effect.sync(() => ({
+            ...DEFAULT_SERVER_SETTINGS,
+            defaultModelSelection: state.defaultModelSelection,
+          })),
+        },
+        threadLaunch: {
+          launch: (input) =>
+            Effect.sync(() => {
+              launches.push(input);
+              return { threadId: LAUNCHED } as Effect.Success<
+                ReturnType<ThreadLaunchService.ThreadLaunchService["Service"]["launch"]>
+              >;
+            }),
+        },
+      });
+      const input: RepoMonitorActionDispatchInput = {
+        rule: {
+          ...pushRule,
+          id: RepoMonitorRuleId.make("rule-launch"),
+          createdAt: "2026-11-22T00:00:00.000Z",
+          updatedAt: "2026-11-22T00:00:00.000Z",
+        },
+        event: RepoMonitorRuntimeWiring.parseGitHubWebhookEvent({
+          projectId: PROJECT_ID,
+          githubEvent: "push",
+          body: JSON.stringify({ ref: "refs/heads/main", after: "sha-2" }),
+          receivedAt: "2026-11-22T00:00:00.000Z",
+        })!,
+        dedupeKey: "dk",
+        renderedPrompt: "prompt",
+      };
+
+      assert.strictEqual(yield* launchThread(input), LAUNCHED);
+      assert.deepStrictEqual(
+        launches.map((launch) => [launch.modelSelection, launch.commandId]),
+        [[environmentDefault, "repo-monitor:dk"]],
+      );
+
+      state.defaultModelSelection = null;
+      assert.include((yield* Effect.flip(launchThread(input))).message, "no default model");
+      assert.lengthOf(launches, 1);
     }),
   );
 
@@ -206,6 +624,29 @@ describe("RepoMonitorRuntimeWiring", () => {
       }),
       { kind: "pr_comment", pullRequestNumber: 7, commentId: "99", issueKey: null },
     );
+    assert.deepInclude(
+      parse("pull_request_review_comment", {
+        action: "created",
+        pull_request: pr,
+        comment: {
+          id: 100,
+          body: "Fix here",
+          path: "src/app.ts",
+          html_url: "https://github.com/o/r/pull/7#discussion_r100",
+          user: { login: "bob" },
+          created_at: "2026-11-22T11:00:00Z",
+        },
+      }),
+      {
+        kind: "pr_comment",
+        pullRequestNumber: 7,
+        commentId: "100",
+        path: "src/app.ts",
+        body: "Fix here",
+        authorLogin: "bob",
+      },
+    );
+    assert.isNull(parse("pull_request_review_comment", { action: "edited", pull_request: pr }));
     assert.deepInclude(parse("issues", { action: "opened", issue: pr }), {
       kind: "issue_opened",
       issueKey: "7",
@@ -274,13 +715,25 @@ describe("RepoMonitorRuntimeWiring", () => {
             body: new TextEncoder().encode(body),
           });
         const pushBy = (login: string, after: string) =>
-          JSON.stringify({ ref: "refs/heads/main", before: "sha-1", after, sender: { login } });
+          JSON.stringify({
+            repository,
+            ref: "refs/heads/main",
+            before: "sha-1",
+            after,
+            sender: { login },
+          });
 
         assert.deepStrictEqual(yield* deliver(pushBy("alice", "sha-9"), "sha256=00"), {
           status: "unauthorized",
         });
         assert.lengthOf(harness.dispatched, 0);
 
+        const replay = JSON.stringify({
+          ...JSON.parse(pushBy("alice", "sha-9")),
+          repository: { full_name: "o/other", html_url: "https://github.com/o/other" },
+        });
+        assert.deepStrictEqual(yield* deliver(replay), { status: "forbidden" });
+        assert.lengthOf(harness.dispatched, 0);
         const own = yield* deliver(pushBy("t3-agent", "sha-8"));
         assert.deepStrictEqual(
           own.status === "accepted" ? own.events.map((event) => event.outcome) : own.status,
@@ -295,6 +748,30 @@ describe("RepoMonitorRuntimeWiring", () => {
           [["notify_pm", "sha-9"]],
         );
 
+        yield* service.upsertRule({
+          ...pushRule,
+          actionKind: "notify_pm",
+          eventKinds: ["pr_comment"],
+        });
+        const inline = JSON.stringify({
+          repository,
+          action: "created",
+          pull_request: { number: 7, title: "Review", html_url: "https://github.com/o/r/pull/7" },
+          comment: {
+            id: 99,
+            body: "Please fix",
+            path: "src/app.ts",
+            html_url: "https://github.com/o/r/pull/7#discussion_r99",
+            user: { login: "bob" },
+            created_at: "2026-11-22T00:00:00Z",
+          },
+        });
+        assert.strictEqual(
+          (yield* deliver(inline, undefined, "pull_request_review_comment")).status,
+          "accepted",
+        );
+        assert.strictEqual(harness.dispatched.at(-1)!.input.event.kind, "pr_comment");
+        assert.strictEqual(harness.dispatched.at(-1)!.input.event.path, "src/app.ts");
         assert.deepStrictEqual(yield* deliver(JSON.stringify({ zen: "hi" }), undefined, "ping"), {
           status: "ignored",
         });
@@ -363,6 +840,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
 
       const body = JSON.stringify({
+        repository,
         ref: "refs/heads/main",
         before: "sha-1",
         after: "sha-7",
@@ -430,6 +908,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       const testLayer = Layer.mergeAll(
         serviceLayer,
         Layer.succeed(RepoMonitorRuntimeWiring.RepoMonitorSnapshotSource, source),
+        repositoryLayer,
       );
 
       yield* Effect.gen(function* () {
@@ -443,7 +922,12 @@ describe("RepoMonitorRuntimeWiring", () => {
         );
         yield* Deferred.await(pollStarted);
 
-        const body = JSON.stringify({ ref: "refs/heads/main", before: "sha-1", after: "sha-2" });
+        const body = JSON.stringify({
+          repository,
+          ref: "refs/heads/main",
+          before: "sha-1",
+          after: "sha-2",
+        });
         const webhookFiber = yield* Effect.forkChild(
           RepoMonitorRuntimeWiring.handleRepoMonitorWebhook({
             projectId: PROJECT_ID,
