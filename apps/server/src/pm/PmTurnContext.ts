@@ -115,30 +115,36 @@ const make = Effect.gen(function* () {
       if (delivery.handbook !== null) {
         entries.push({ key: PM_HANDBOOK_TAG, text: delivery.handbook });
       }
-      return entries;
+      return { entries, required: true };
     }
     // A worker's brief already carries its meta-project handbook.
-    if (role === "worker") return [];
+    if (role === "worker") return { entries: [], required: false };
     const shared = yield* metaProjects.getSharedContext({
       environmentId,
       projectId: input.projectId,
       includeLinkedEnvironments: false,
     });
-    return shared === null ? [] : [{ key: META_PROJECT_CONTEXT_KEY, text: shared.text }];
+    if (shared === null) return { entries: [], required: false };
+    const entries = [{ key: META_PROJECT_CONTEXT_KEY, text: shared.text }];
+    if (APP_CONTEXT_DRIVERS.has(input.providerDriver)) return { entries, required: true };
+    // Without a handbook the context only lists repositories, which a turn can go without.
+    const { metaProject } = yield* metaProjects.get({ metaProjectId: shared.metaProjectId });
+    return { entries, required: metaProject.instructionsMd.trim() !== "" };
   });
 
   const forTurn: PmTurnContext["Service"]["forTurn"] = Effect.fn("PmTurnContext.forTurn")(
     function* (input) {
-      const entries = yield* readEntries(input).pipe(
+      const { entries, required } = yield* readEntries(input).pipe(
         Effect.mapError((cause) => new PmTurnContextReadError({ threadId: input.threadId, cause })),
       );
-      if (entries.length > 0 && !APP_CONTEXT_DRIVERS.has(input.providerDriver)) {
+      if (APP_CONTEXT_DRIVERS.has(input.providerDriver)) return entries;
+      if (required) {
         return yield* new PmTurnContextUnsupportedProviderError({
           threadId: input.threadId,
           driver: input.providerDriver,
         });
       }
-      return entries;
+      return [];
     },
   );
 

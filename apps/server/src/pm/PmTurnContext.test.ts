@@ -21,6 +21,7 @@ import * as PmTurnContext from "./PmTurnContext.ts";
 const envLocal = EnvironmentId.make("env-local");
 const memberProject = ProjectId.make("proj-member");
 const soloProject = ProjectId.make("proj-solo");
+const handbookProject = ProjectId.make("proj-handbook");
 const metaProjectId = MetaProjectId.make("mp-core");
 const providerDriver = ProviderDriverKind.make("codex");
 
@@ -124,6 +125,13 @@ it.effect("rejects context-bearing turns on providers that cannot receive app co
       members: [{ environmentId: envLocal, projectId: memberProject, role: "frontend" }],
       threadLinks: [],
     });
+    yield* metaProjects.create({
+      id: MetaProjectId.make("mp-handbook"),
+      title: "Acme Docs",
+      instructionsMd: "Never push to main.",
+      members: [{ environmentId: envLocal, projectId: handbookProject, role: "docs" }],
+      threadLinks: [],
+    });
     yield* store.upsertConfig({ threadId: ThreadId.make("thread-pm"), role: "pm" });
     yield* store.upsertConfig({ threadId: ThreadId.make("thread-worker"), role: "worker" });
 
@@ -136,11 +144,13 @@ it.effect("rejects context-bearing turns on providers that cannot receive app co
 
     for (const [threadId, projectId] of [
       ["thread-pm", soloProject],
-      ["thread-member", memberProject],
+      ["thread-handbook", handbookProject],
     ] as const) {
       const error = yield* Effect.flip(forTurn(threadId, projectId));
       expect(error._tag).toBe("PmTurnContextUnsupportedProviderError");
     }
+    // Without a handbook the member context is only a repository list.
+    expect(yield* forTurn("thread-member", memberProject)).toEqual([]);
     expect(yield* forTurn("thread-solo", soloProject)).toEqual([]);
     expect(yield* forTurn("thread-worker", memberProject)).toEqual([]);
   }).pipe(Effect.provide(makeLayer())),
