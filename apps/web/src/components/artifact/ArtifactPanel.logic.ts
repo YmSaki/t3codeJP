@@ -17,7 +17,25 @@ export function buildMarkdownRevisionAction(input: {
   readonly markdown: string;
   readonly comment: string;
   readonly range: { readonly start: string; readonly end: string } | null;
+  readonly selection?: { readonly text: string; readonly version: number } | null;
 }) {
+  if (input.selection?.text.trim()) {
+    const promptText = buildMarkdownDocumentRevisionPrompt({
+      artifactId: input.artifactId,
+      title: input.title,
+      comment:
+        input.comment.trim() === ""
+          ? ""
+          : `Revise only the selected passage; keep unselected content unchanged.\nSelected rendered text from version ${input.selection.version}: ${JSON.stringify(input.selection.text)}\n\n${input.comment}`,
+    });
+    return promptText === null
+      ? null
+      : {
+          actionName: "revise_markdown_selection",
+          payload: { selectedText: input.selection.text, version: input.selection.version },
+          promptText,
+        };
+  }
   const start = input.range === null ? undefined : parseLineInput(input.range.start);
   const end = input.range === null ? undefined : parseLineInput(input.range.end);
   const startLine = start ?? end;

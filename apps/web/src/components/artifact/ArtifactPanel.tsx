@@ -98,6 +98,10 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
   }
 
   const [isBusy, setIsBusy] = useState(false);
+  const [textSelection, setTextSelection] = useState<{
+    readonly text: string;
+    readonly version: number;
+  } | null>(null);
 
   const [bridgeSecretState, setBridgeSecretState] = useState(() => ({
     artifactId: props.artifactId,
@@ -265,6 +269,15 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
       </div>
     );
   }
+
+  const captureTextSelection = (root: HTMLElement) => {
+    const selection = root.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
+    const text = selection.toString().trim();
+    if (text) setTextSelection({ text, version: version.version });
+  };
 
   const handleVersionChange = async (nextVersionText: string | null) => {
     if (nextVersionText === null) return;
@@ -518,19 +531,25 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
           ) : (
             <div className="flex h-full min-h-0 flex-col">
               <ScrollArea className="min-h-0 flex-1">
-                <ChatMarkdown
-                  text={version.content}
-                  cwd={undefined}
-                  parseRawHtml={false}
-                  className="mx-auto max-w-4xl px-6 py-5"
-                  onTaskListChange={
-                    isBusy
-                      ? undefined
-                      : (input) => {
-                          void handleToggleTask(input);
-                        }
-                  }
-                />
+                <div
+                  onPointerUp={(event) => captureTextSelection(event.currentTarget)}
+                  onDoubleClick={(event) => captureTextSelection(event.currentTarget)}
+                  onKeyUp={(event) => captureTextSelection(event.currentTarget)}
+                >
+                  <ChatMarkdown
+                    text={version.content}
+                    cwd={undefined}
+                    parseRawHtml={false}
+                    className="mx-auto max-w-4xl px-6 py-5"
+                    onTaskListChange={
+                      isBusy
+                        ? undefined
+                        : (input) => {
+                            void handleToggleTask(input);
+                          }
+                    }
+                  />
+                </div>
               </ScrollArea>
             </div>
           )
@@ -615,6 +634,8 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
             environmentId={props.environmentId}
             artifact={artifact}
             markdown={version.content}
+            selection={textSelection?.version === version.version ? textSelection : null}
+            onClearSelection={() => setTextSelection(null)}
             isBusy={isBusy}
             setIsBusy={setIsBusy}
             onSendPrompt={props.onSendPrompt}
@@ -629,6 +650,8 @@ function MarkdownRevisionForm(props: {
   readonly environmentId: EnvironmentId;
   readonly artifact: Artifact;
   readonly markdown: string;
+  readonly selection: { readonly text: string; readonly version: number } | null;
+  readonly onClearSelection: () => void;
   readonly isBusy: boolean;
   readonly setIsBusy: (busy: boolean) => void;
   readonly onSendPrompt: ArtifactPanelProps["onSendPrompt"];
@@ -647,6 +670,7 @@ function MarkdownRevisionForm(props: {
       markdown: props.markdown,
       comment: commentText,
       range: rangeOpen ? { start: rangeStart, end: rangeEnd } : null,
+      selection: props.selection,
     });
     if (action === null) {
       toastManager.add({
@@ -664,6 +688,7 @@ function MarkdownRevisionForm(props: {
     if (result._tag === "Success") {
       if (result.value.startedTurn) {
         setCommentText("");
+        props.onClearSelection();
         if (props.onSendPrompt !== undefined) {
           await props.onSendPrompt(result.value.prompt);
         }
@@ -694,6 +719,24 @@ function MarkdownRevisionForm(props: {
 
   return (
     <div className="flex flex-col gap-2 border-t border-border p-3">
+      {props.selection ? (
+        <div className="flex items-start gap-2">
+          <blockquote className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+            {props.selection.text}
+          </blockquote>
+          <Button
+            size="sm"
+            onClick={() => {
+              setRangeOpen(false);
+              setRangeStart("");
+              setRangeEnd("");
+              props.onClearSelection();
+            }}
+          >
+            {gt("Clear selection")}
+          </Button>
+        </div>
+      ) : null}
       <Textarea
         size="sm"
         aria-label={gt("Request AI revision")}
@@ -701,7 +744,13 @@ function MarkdownRevisionForm(props: {
         value={commentText}
         onChange={(event) => setCommentText(event.target.value)}
       />
-      <Collapsible open={rangeOpen} onOpenChange={setRangeOpen}>
+      <Collapsible
+        open={props.selection === null && rangeOpen}
+        onOpenChange={(open) => {
+          setRangeOpen(open);
+          if (open) props.onClearSelection();
+        }}
+      >
         <div className="flex items-center justify-between gap-2">
           <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground">
             <ChevronDownIcon
@@ -728,7 +777,10 @@ function MarkdownRevisionForm(props: {
               className="w-24"
               aria-label={gt("Start line")}
               value={rangeStart}
-              onChange={(event) => setRangeStart(event.target.value)}
+              onChange={(event) => {
+                props.onClearSelection();
+                setRangeStart(event.target.value);
+              }}
             />
             <span className="text-xs text-muted-foreground">{gt("to")}</span>
             <Input
@@ -737,7 +789,10 @@ function MarkdownRevisionForm(props: {
               className="w-24"
               aria-label={gt("End line")}
               value={rangeEnd}
-              onChange={(event) => setRangeEnd(event.target.value)}
+              onChange={(event) => {
+                props.onClearSelection();
+                setRangeEnd(event.target.value);
+              }}
             />
             <span className="text-xs text-muted-foreground">
               {gt("Line numbers are in the {tab} tab.", { tab: gt("Source") })}

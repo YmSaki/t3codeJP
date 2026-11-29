@@ -7,6 +7,19 @@ const markdown = "# Plan\r\n- [ ] first\r\n- [x] second";
 describe("buildMarkdownRevisionAction", () => {
   const base = { artifactId: "artifact-1", title: "Plan", markdown, comment: "Tighten it" };
 
+  it("quotes a rendered selection without including the rest of the document", () => {
+    const action = buildMarkdownRevisionAction({
+      ...base,
+      range: null,
+      selection: { text: "first", version: 2 },
+    });
+    expect(action?.actionName).toBe("revise_markdown_selection");
+    expect(action?.promptText).toContain("first");
+    expect(action?.promptText).toContain("version 2");
+    expect(action?.promptText).toContain("Tighten it");
+    expect(action?.promptText).not.toContain("second");
+  });
+
   it.each([
     ["collapsed inputs", null],
     ["blank inputs", { start: " ", end: "" }],

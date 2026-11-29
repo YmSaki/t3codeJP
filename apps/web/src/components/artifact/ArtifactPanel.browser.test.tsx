@@ -159,6 +159,28 @@ it("sends whole-document and optional line requests without rerendering the prev
   );
   expect(state.onSendPrompt.mock.calls[1]![0]).toContain("Request: Expand task");
   expect(state.onSendPrompt.mock.calls[1]![0]).not.toContain("Private document body");
+  const heading = screen.getByRole("heading", { name: "Plan", exact: true, level: 1 });
+  await userEvent.dragAndDrop(heading, heading, {
+    sourcePosition: { x: 1, y: 8 },
+    targetPosition: { x: 35, y: 8 },
+  });
+  const selected = window.getSelection()?.toString().trim();
+  expect(selected).toBeTruthy();
+  await expect.element(screen.getByRole("button", { name: "Clear selection" })).toBeVisible();
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Request AI revision" }),
+    "Rephrase this",
+  );
+  await screen.getByRole("button", { name: "Send revision request" }).click();
+  await vi.waitFor(() => expect(state.onSendPrompt).toHaveBeenCalledTimes(3));
+  expect(state.dispatchAction.mock.calls[2]![0].input.action).toMatchObject({
+    actionName: "revise_markdown_selection",
+    payload: { selectedText: selected, version: 1 },
+  });
+  expect(state.onSendPrompt.mock.calls[2]![0]).toContain(JSON.stringify(selected));
+  expect(state.onSendPrompt.mock.calls[2]![0]).toContain("Rephrase this");
+  expect(state.onSendPrompt.mock.calls[2]![0]).not.toContain("First task");
+  expect(screen.getByRole("button", { name: "Clear selection" }).query()).toBeNull();
 });
 
 it("sends a card revision referencing the artifact without the document body", async () => {
