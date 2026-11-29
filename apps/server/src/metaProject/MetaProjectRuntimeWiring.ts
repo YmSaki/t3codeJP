@@ -17,6 +17,7 @@ import type {
   RollupThreadStatus,
 } from "@t3tools/shared/metaProjectRollup.core";
 import * as DateTime from "effect/DateTime";
+import { compareRepositoryThreadPriority } from "@t3tools/shared/repositoryThreadPriority.core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -120,14 +121,7 @@ export function selectLocalThreadShells(
         shell.archivedAt === null &&
         isListedThreadLineage(shell.lineage),
     )
-    .toSorted((left, right) => {
-      const settledOrder = Number(left.settledAt !== null) - Number(right.settledAt !== null);
-      if (settledOrder !== 0) return settledOrder;
-      const updatedDiff =
-        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt);
-      if (updatedDiff !== 0) return updatedDiff;
-      return left.id.localeCompare(right.id);
-    })
+    .toSorted(compareRepositoryThreadPriority)
     .slice(0, limit);
 }
 

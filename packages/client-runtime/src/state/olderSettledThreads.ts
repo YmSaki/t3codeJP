@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { compareRepositoryThreadPriority } from "@t3tools/shared/repositoryThreadPriority.core";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -277,12 +278,26 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       readonly projectId: ProjectId;
       readonly before: string;
     }) {
-      const page = yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
-        before: { settledAt: input.before },
-        projectIds: [input.projectId],
-        limit: 1,
-      });
-      return page.threads[0]?.id ?? null;
+      let cursor: OrchestrationV2OlderSettledCursor = { settledAt: input.before };
+      let newest: OrchestrationV2ThreadShell | null = null;
+      // The existing endpoint pages by settlement time, which cannot bound update-time priority.
+      while (true) {
+        const page = yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
+          before: cursor,
+          projectIds: [input.projectId],
+          limit: OLDER_SETTLED_PAGE_SIZE,
+        });
+        for (const thread of page.threads) {
+          if (newest === null || compareRepositoryThreadPriority(thread, newest) < 0) {
+            newest = thread;
+          }
+        }
+        const last = page.threads.at(-1);
+        if (page.threads.length < OLDER_SETTLED_PAGE_SIZE || last?.settledAt == null) {
+          return newest?.id ?? null;
+        }
+        cursor = { settledAt: DateTime.formatIso(last.settledAt), threadId: last.id };
+      }
     }),
   });
 
@@ -498,7 +513,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     /** Their rows, for `createThreadFamilyAtoms(...).mountRows`, under `rowsKey`. */
     pageRowsAtom: (scope: OlderSettledScope, pages: number) => pageRowsAtom(pagesKey(scope, pages)),
     rowsKey: (scope: OlderSettledScope, pages: number) => `older-settled:${pagesKey(scope, pages)}`,
-    /** One project's most recently settled thread below the environment's cut, or null. */
+    /** One project's most recently updated older settled thread, or null. */
     newestAtom: (environmentId: EnvironmentId, projectId: ProjectId, before: string) =>
       newestReadAtom({ environmentId, input: { projectId, before } }),
     /** `orchestration.searchThreads` for a search that asks for older settled rows. */

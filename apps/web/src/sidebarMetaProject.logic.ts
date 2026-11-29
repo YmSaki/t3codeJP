@@ -284,11 +284,7 @@ export function resolveRepositoryNavigationTarget(
       thread.archivedAt === null &&
       isListedThreadLineage(thread.lineage),
   );
-  candidates.sort((left, right) => {
-    const settledOrder = Number(left.settledAt !== null) - Number(right.settledAt !== null);
-    if (settledOrder !== 0) return settledOrder;
-    return right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id);
-  });
+  candidates.sort(compareRepositoryThreadPriority);
   return candidates[0]?.id ?? null;
 }
 
@@ -336,3 +332,4 @@ export function isActiveMetaProjectThread(
     thread.threadId === activeThreadRef.threadId
   );
 }
+import { compareRepositoryThreadPriority } from "@t3tools/shared/repositoryThreadPriority.core";
