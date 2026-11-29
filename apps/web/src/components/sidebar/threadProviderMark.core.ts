@@ -12,19 +12,28 @@ export interface ThreadProviderMark<TEntry extends ProviderMarkEntry> {
   readonly instanceId: ProviderInstanceId;
   readonly entry: TEntry | null;
   readonly providerName: string;
-  /** Null when the thread's record does not name the model its provider ran. */
+  /** Null when the server's execution record does not name a model this provider ran. */
   readonly modelName: string | null;
 }
 
-/** Names the current provider without presenting the next-turn selection as executed history. */
+/** Names the current provider and the model the server recorded it running, never the next-turn pick. */
 export function resolveThreadProviderMark<TEntry extends ProviderMarkEntry>(
-  thread: Pick<EnvironmentThreadShell, "runtime" | "modelSelection" | "providerInstanceHistory">,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "runtime" | "modelSelection" | "providerInstanceHistory" | "lastExecution"
+  >,
   entries: ReadonlyMap<string, TEntry>,
 ): ThreadProviderMark<TEntry> {
   // The logo stack's current provider, so the label always names the logo it describes.
   const instanceId = resolveThreadProviderStack(thread).at(-1)!;
   const entry = entries.get(instanceId) ?? null;
   const providerName = entry?.displayName ?? thread.runtime?.providerName ?? instanceId;
-  // Shells expose the next-turn selection, not a confirmed executed model (including imports).
-  return { instanceId, entry, providerName, modelName: null };
+  const execution = thread.lastExecution;
+  const modelSlug =
+    execution !== null && execution.providerInstanceId === instanceId ? execution.model : null;
+  const modelName =
+    modelSlug === null
+      ? null
+      : (entry?.models.find((model) => model.slug === modelSlug)?.name ?? modelSlug);
+  return { instanceId, entry, providerName, modelName };
 }

@@ -266,6 +266,12 @@ const make = Effect.gen(function* () {
       // No native session binding: the next turn starts a fresh provider conversation.
       activeProviderThreadId: null,
       historyOrigin: "v1_import",
+      // The transcript's own record, taken before the next-turn default fills `model` above.
+      importedExecution: {
+        providerInstanceId,
+        driver,
+        model: thread.model?.trim() || null,
+      },
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
       forkedFrom: null,
       createdAt,

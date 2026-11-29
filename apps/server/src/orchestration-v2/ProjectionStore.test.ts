@@ -16,6 +16,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
+  OrchestrationV2AppThreadJson,
   NodeId,
   PlanId,
   ProjectId,
@@ -6929,6 +6930,428 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("projects what the newest started run reported running onto the shell", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:last-execution");
+      const providerThreadId = ProviderThreadId.make("provider-thread:last-execution");
+      const thread = {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId: ProjectId.make("project:last-execution"),
+        title: "Last execution",
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      } as const;
+      const runId = (ordinal: number) => RunId.make(`run:last-execution:${ordinal}`);
+      const nodeId = (ordinal: number) => NodeId.make(`node:last-execution:${ordinal}`);
+      const attemptId = (ordinal: number) => RunAttemptId.make(`attempt:last-execution:${ordinal}`);
+      const run = (ordinal: number, started: boolean) => ({
+        id: runId(ordinal),
+        threadId,
+        ordinal,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make(`message:last-execution:${ordinal}`),
+        rootNodeId: nodeId(ordinal),
+        activeAttemptId: started ? attemptId(ordinal) : null,
+        status: started ? ("running" as const) : ("queued" as const),
+        requestedAt: now,
+        startedAt: started ? now : null,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+      const shellExecution = Effect.map(
+        projectionStore.getThreadShell(threadId),
+        (shell) => shell?.lastExecution,
+      );
+      const events: Array<Parameters<typeof projectionStore.apply>[0]> = [];
+      const record = Effect.fnUntraced(function* (
+        event: Parameters<typeof projectionStore.apply>[0],
+      ) {
+        events.push(event);
+        yield* projectionStore.apply(event);
+      });
+      const startRun = Effect.fnUntraced(function* (ordinal: number) {
+        yield* record({
+          id: EventId.make(`event:last-execution:run-${ordinal}`),
+          type: "run.created",
+          threadId,
+          runId: runId(ordinal),
+          nodeId: nodeId(ordinal),
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: run(ordinal, true),
+        });
+        yield* record({
+          id: EventId.make(`event:last-execution:attempt-${ordinal}`),
+          type: "run-attempt.created",
+          threadId,
+          runId: runId(ordinal),
+          nodeId: nodeId(ordinal),
+          driver,
+          occurredAt: now,
+          payload: {
+            id: attemptId(ordinal),
+            runId: runId(ordinal),
+            attemptOrdinal: 1,
+            rootNodeId: nodeId(ordinal),
+            providerInstanceId,
+            providerThreadId,
+            providerTurnId: null,
+            reason: "initial",
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+      });
+      const reportTurn = (ordinal: number, model: string | undefined, frame = "running") =>
+        record({
+          id: EventId.make(`event:last-execution:turn-${ordinal}:${frame}`),
+          type: "provider-turn.updated",
+          threadId,
+          nodeId: nodeId(ordinal),
+          driver,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make(`provider-turn:last-execution:${ordinal}`),
+            providerThreadId,
+            nodeId: nodeId(ordinal),
+            runAttemptId: attemptId(ordinal),
+            nativeTurnRef: null,
+            ordinal,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+            ...(model === undefined ? {} : { model }),
+          },
+        });
+
+      yield* record({
+        id: EventId.make("event:last-execution:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: thread,
+      });
+      yield* record({
+        id: EventId.make("event:last-execution:provider-thread"),
+        type: "provider-thread.updated",
+        threadId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: providerThreadId,
+          driver,
+          providerInstanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "active",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      assert.strictEqual(yield* shellExecution, undefined);
+
+      yield* startRun(1);
+      // Started but not yet reported by the provider: unknown, never the requested model.
+      assert.strictEqual(yield* shellExecution, undefined);
+      yield* reportTurn(1, "gpt-5.4-reported");
+      yield* reportTurn(1, undefined, "usage");
+      assert.deepEqual(yield* shellExecution, {
+        providerInstanceId,
+        driver,
+        model: "gpt-5.4-reported",
+        source: "run",
+        runId: runId(1),
+      });
+
+      // Picking a model or queueing a run is not an execution.
+      yield* record({
+        id: EventId.make("event:last-execution:pick"),
+        type: "thread.model-selection-updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, modelSelection: { instanceId: providerInstanceId, model: "picked" } },
+      });
+      yield* record({
+        id: EventId.make("event:last-execution:queued"),
+        type: "run.created",
+        threadId,
+        runId: runId(9),
+        nodeId: nodeId(9),
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: run(9, false),
+      });
+      assert.strictEqual((yield* shellExecution)?.model, "gpt-5.4-reported");
+
+      yield* startRun(2);
+      yield* reportTurn(2, undefined);
+      assert.deepEqual(yield* shellExecution, {
+        providerInstanceId,
+        driver,
+        model: null,
+        source: "run",
+        runId: runId(2),
+      });
+      yield* reportTurn(1, "gpt-4-late", "late");
+      assert.strictEqual((yield* shellExecution)?.runId, runId(2));
+
+      // A restarted server reads the persisted summary, and replaying retained events keeps it.
+      const restarted = yield* ProjectionStore.ProjectionStoreV2.pipe(
+        Effect.provide(ProjectionStore.layer),
+      );
+      const beforeReplay = (yield* restarted.getThreadShell(threadId))?.lastExecution;
+      assert.strictEqual(beforeReplay?.runId, runId(2));
+      for (const event of events) yield* restarted.apply(event);
+      assert.deepEqual((yield* restarted.getThreadShell(threadId))?.lastExecution, beforeReplay);
+
+      // A run this column never saw (an older build ran it) leaves the model unknown.
+      yield* projectionStore.apply({
+        id: EventId.make("event:last-execution:run-3"),
+        type: "run.created",
+        threadId,
+        runId: runId(3),
+        nodeId: nodeId(3),
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: run(3, true),
+      });
+      assert.strictEqual(yield* shellExecution, undefined);
+      const snapshotThread = (yield* projectionStore.getShellSnapshot()).threads.find(
+        (candidate) => candidate.id === threadId,
+      );
+      assert.isTrue(snapshotThread !== undefined && !("lastExecution" in snapshotThread));
+    }),
+  );
+
+  it.effect("seeds an import's recorded execution only until a run starts", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const importedExecution = { providerInstanceId, driver, model: null };
+      const imported = (suffix: string) => {
+        const threadId = ThreadId.make(`thread:imported-execution:${suffix}`);
+        const thread = {
+          createdBy: "system",
+          creationSource: "server",
+          id: threadId,
+          projectId: ProjectId.make("project:imported-execution"),
+          title: "Imported",
+          providerInstanceId,
+          // The next-turn default; the import recorded no model.
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          historyOrigin: "v1_import",
+          importedExecution,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: "settled",
+          settledAt: now,
+          lastVisitedAt: null,
+          deletedAt: null,
+        } as const;
+        const created = {
+          id: EventId.make(`event:imported-execution:${suffix}:created`),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: thread,
+        } as const;
+        const runId = RunId.make(`run:imported-execution:${suffix}`);
+        const nodeId = NodeId.make(`node:imported-execution:${suffix}`);
+        const attemptId = RunAttemptId.make(`attempt:imported-execution:${suffix}`);
+        const providerThreadId = ProviderThreadId.make(
+          `provider-thread:imported-execution:${suffix}`,
+        );
+        const shell = Effect.map(projectionStore.getThreadShell(threadId), (s) => s?.lastExecution);
+        const startRun = Effect.gen(function* () {
+          yield* projectionStore.apply({
+            id: EventId.make(`event:imported-execution:${suffix}:provider-thread`),
+            type: "provider-thread.updated",
+            threadId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+          yield* projectionStore.apply({
+            id: EventId.make(`event:imported-execution:${suffix}:run`),
+            type: "run.created",
+            threadId,
+            runId,
+            nodeId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make(`message:imported-execution:${suffix}`),
+              rootNodeId: nodeId,
+              activeAttemptId: attemptId,
+              status: "running",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          });
+          yield* projectionStore.apply({
+            id: EventId.make(`event:imported-execution:${suffix}:attempt`),
+            type: "run-attempt.created",
+            threadId,
+            runId,
+            nodeId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: attemptId,
+              runId,
+              attemptOrdinal: 1,
+              rootNodeId: nodeId,
+              providerInstanceId,
+              providerThreadId,
+              providerTurnId: null,
+              reason: "initial",
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          });
+        });
+        const reportTurn = projectionStore.apply({
+          id: EventId.make(`event:imported-execution:${suffix}:turn`),
+          type: "provider-turn.updated",
+          threadId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make(`provider-turn:imported-execution:${suffix}`),
+            providerThreadId,
+            nodeId,
+            runAttemptId: attemptId,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+            model: "gpt-5.4-reported",
+          },
+        });
+        return { threadId, thread, created, runId, shell, startRun, reportTurn };
+      };
+
+      const reported = imported("reported");
+      yield* projectionStore.apply(reported.created);
+      assert.deepEqual(yield* reported.shell, { ...importedExecution, source: "import" });
+
+      // An older build decodes the stored row and event payload, ignoring the field it lacks.
+      const [row] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${reported.threadId}
+      `;
+      const olderThreadJson = Schema.fromJsonString(
+        OrchestrationV2AppThreadJson.mapFields(
+          ({ importedExecution: _omitted, ...fields }) => fields,
+        ),
+      );
+      const olderThread = yield* Schema.decodeEffect(olderThreadJson)(row!.payload_json);
+      assert.isFalse("importedExecution" in olderThread);
+      // That build rewrites the payload without it; the summary column keeps the import.
+      yield* projectionStore.apply({
+        id: EventId.make("event:imported-execution:reported:older-rewrite"),
+        type: "thread.metadata-updated",
+        threadId: reported.threadId,
+        occurredAt: now,
+        payload: { ...olderThread, title: "Renamed by an older build" },
+      });
+      assert.deepEqual(yield* reported.shell, { ...importedExecution, source: "import" });
+
+      yield* reported.startRun;
+      yield* reported.reportTurn;
+      yield* projectionStore.apply(reported.created);
+      assert.deepEqual(yield* reported.shell, {
+        providerInstanceId,
+        driver,
+        model: "gpt-5.4-reported",
+        source: "run",
+        runId: reported.runId,
+      });
+
+      // A run the column never saw a report for stays unknown; replaying the import cannot revive it.
+      const unreported = imported("unreported");
+      yield* projectionStore.apply(unreported.created);
+      yield* unreported.startRun;
+      assert.strictEqual(yield* unreported.shell, undefined);
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads SET last_execution_json = NULL
+        WHERE thread_id = ${unreported.threadId}
+      `;
+      yield* projectionStore.apply(unreported.created);
+      assert.strictEqual(yield* unreported.shell, undefined);
+    }),
+  );
+
   it.effect("shows the native goal of the active provider thread on the shell", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -7203,9 +7626,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       // The active, activity, and pending-secret lookups; walking the ordinal index instead
       // reads every run of an idle thread.
-      const activeRunLookups = plan.filter(
+      const runLookups = plan.filter(
         (detail) => detail.startsWith("SEARCH r ") && detail.includes("(thread_id=?"),
       );
+      // The newest started run walks ordinals down and stops at the first started one.
+      const startedRunLookups = runLookups.filter((detail) =>
+        detail.includes("orchestration_v2_projection_runs_thread_ordinal_idx"),
+      );
+      assert.lengthOf(startedRunLookups, 1);
+      const activeRunLookups = runLookups.filter((detail) => !startedRunLookups.includes(detail));
       assert.lengthOf(activeRunLookups, 4);
       for (const lookup of activeRunLookups) {
         assert.include(lookup, "orchestration_v2_projection_runs_thread_status_idx");

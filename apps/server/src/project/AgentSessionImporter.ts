@@ -377,6 +377,12 @@ const make = Effect.gen(function* () {
             branchPullRequest: null,
             activeProviderThreadId: providerThreadId,
             historyOrigin: "v1_import",
+            // The transcript's own record, taken before the next-turn default fills `model` above.
+            importedExecution: {
+              providerInstanceId: thread.providerInstanceId,
+              driver,
+              model: thread.model?.trim() || null,
+            },
             lineage: {
               parentThreadId: null,
               relationshipToParent: null,

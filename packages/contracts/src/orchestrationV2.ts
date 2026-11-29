@@ -472,6 +472,15 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+/** Which provider and model actually executed, as reported by the provider or a source transcript. */
+export const OrchestrationV2ExecutionIdentity = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  /** Null when the provider or transcript did not name one; never filled from the next-turn selection. */
+  model: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type OrchestrationV2ExecutionIdentity = typeof OrchestrationV2ExecutionIdentity.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -490,6 +499,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
+  /** Written once by a session import from the source transcript; read only to seed the shell summary. */
+  importedExecution: Schema.optional(OrchestrationV2ExecutionIdentity),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   lineage: OrchestrationV2AppThreadLineage,
@@ -2368,6 +2379,14 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
+/** What the provider reported running for the thread's newest started run, or what an import recorded. */
+export const OrchestrationV2ThreadLastExecution = Schema.Struct({
+  ...OrchestrationV2ExecutionIdentity.fields,
+  source: Schema.Literals(["run", "import"]),
+  runId: Schema.optional(RunId),
+});
+export type OrchestrationV2ThreadLastExecution = typeof OrchestrationV2ThreadLastExecution.Type;
+
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -2423,6 +2442,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
+  /** Absent when unknown: older servers, threads that never ran, or history this server did not record. */
+  lastExecution: Schema.optional(OrchestrationV2ThreadLastExecution),
   itemCount: NonNegativeInt,
   visibleItemCount: NonNegativeInt,
   createdAt: Schema.DateTimeUtc,

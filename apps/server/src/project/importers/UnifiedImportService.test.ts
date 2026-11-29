@@ -357,12 +357,19 @@ describe("UnifiedImportService (6-source integration)", () => {
           ]);
           expect(persisted.thread.projectId).toBe(projectId);
           expect(persisted.thread.historyOrigin).toBe("v1_import");
+          const shell = yield* projections.getThreadShell(thread.threadId);
+          // What the transcript recorded, not the next-turn default the thread starts with.
+          expect(shell?.lastExecution).toEqual({
+            providerInstanceId: thread.source,
+            driver: thread.source,
+            model: thread.model,
+            source: "import",
+          });
           if (thread.source === "codex") {
             expect(thread.model).toBeNull();
             expect(persisted.thread.modelSelection.model).toBe(
               DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")] ?? DEFAULT_MODEL,
             );
-            const shell = yield* projections.getThreadShell(thread.threadId);
             expect(shell?.latestRunId).toBeNull();
           }
           expect(persisted.messages.map((m) => `${m.role}:${m.text}`)).toEqual(
@@ -393,9 +400,17 @@ describe("UnifiedImportService (6-source integration)", () => {
         const scanAfterImport = yield* service.scanAll({ roots });
         expect(scanAfterImport.candidates[0]?.alreadyImported).toBe(true);
 
+        const shellsBefore = yield* Effect.forEach(importResult.threads, (thread) =>
+          projections.getThreadShell(thread.threadId),
+        );
         const secondImport = yield* service.importSelected({ workspaceRoot }, { roots });
         expect(secondImport.importedCount).toBe(0);
         expect(secondImport.duplicateCount).toBe(6);
+        expect(
+          (yield* Effect.forEach(importResult.threads, (thread) =>
+            projections.getThreadShell(thread.threadId),
+          )).map((shell) => shell?.lastExecution),
+        ).toEqual(shellsBefore.map((shell) => shell?.lastExecution));
 
         const selectiveReimport = yield* service.importSelected(
           {
