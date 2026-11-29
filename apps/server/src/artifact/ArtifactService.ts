@@ -52,6 +52,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { randomUuidV4 } from "@t3tools/shared/randomUuid";
 
 import * as ArtifactStore from "./ArtifactStore.ts";
 
@@ -221,16 +222,10 @@ const formatUserActionPrompt = (artifact: Artifact, action: ArtifactUserAction):
 
 const make = Effect.fn("ArtifactService.make")(function* (serviceOptions?: ArtifactServiceOptions) {
   const store = yield* ArtifactStore.ArtifactStore;
-  let nextSequence = 0;
-
-  const nextId = (prefix: string) => {
-    nextSequence += 1;
-    return `${prefix}-${nextSequence}`;
-  };
 
   const create: ArtifactService["Service"]["create"] = Effect.fn("ArtifactService.create")(
     function* (input) {
-      const id = input.id ?? ArtifactId.make(nextId("artifact"));
+      const id = input.id ?? ArtifactId.make(`artifact-${yield* randomUuidV4}`);
       const initialState = input.initialState ?? {};
       const stateProblem = validateArtifactState(initialState, ARTIFACT_STATE_MAX_BYTES);
       if (stateProblem !== null) {
@@ -392,7 +387,7 @@ const make = Effect.fn("ArtifactService.make")(function* (serviceOptions?: Artif
 
     const prompt = formatUserActionPrompt(artifact, resolvedAction);
     const record = yield* store.recordAction({
-      id: nextId("artifact-action"),
+      id: `artifact-action-${yield* randomUuidV4}`,
       artifactId: artifact.id,
       threadId: artifact.threadId,
       action: resolvedAction,

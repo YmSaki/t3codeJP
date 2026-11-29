@@ -181,6 +181,19 @@ it("sends whole-document and optional line requests without rerendering the prev
   expect(state.onSendPrompt.mock.calls[2]![0]).toContain("Rephrase this");
   expect(state.onSendPrompt.mock.calls[2]![0]).not.toContain("First task");
   expect(screen.getByRole("button", { name: "Clear selection" }).query()).toBeNull();
+  await userEvent.dragAndDrop(heading, heading, {
+    sourcePosition: { x: 1, y: 8 },
+    targetPosition: { x: 35, y: 8 },
+  });
+  await expect.element(screen.getByRole("button", { name: "Clear selection" })).toBeVisible();
+  await screen.rerender(
+    <ArtifactPanel
+      environmentId={EnvironmentId.make("another-environment")}
+      threadId={state.artifact.threadId}
+      artifactId={state.artifact.id}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Clear selection" }).query()).toBeNull();
 });
 
 it("sends a card revision referencing the artifact without the document body", async () => {

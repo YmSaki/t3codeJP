@@ -37,6 +37,35 @@ const makeServiceLayer = (options?: ArtifactService.ArtifactServiceOptions) =>
 
 const testLayer = it.layer(makeServiceLayer());
 
+it.effect("keeps generated artifact and action IDs unique after service reconstruction", () =>
+  Effect.gen(function* () {
+    const service = yield* ArtifactService.ArtifactService;
+    const input = { threadId, kind: "markdown" as const, title: "Plan", content: "# Plan" };
+    const original = yield* service.create(input);
+    const action = { actionName: "review", payload: {} };
+    const originalAction = yield* service.submitUserAction({
+      artifactId: original.artifact.id,
+      action,
+    });
+    const restarted = yield* ArtifactService.ArtifactService.pipe(
+      Effect.provide(ArtifactService.makeLayer()),
+    );
+    const created = yield* restarted.create(input).pipe(Effect.result);
+    const submitted = yield* restarted
+      .submitUserAction({
+        artifactId: original.artifact.id,
+        action,
+      })
+      .pipe(Effect.result);
+    expect(created._tag).toBe("Success");
+    expect(submitted._tag).toBe("Success");
+    if (created._tag === "Success")
+      expect(created.success.artifact.id).not.toBe(original.artifact.id);
+    if (submitted._tag === "Success")
+      expect(submitted.success.record.id).not.toBe(originalAction.record.id);
+  }).pipe(Effect.provide(makeServiceLayer())),
+);
+
 it.effect("reports startedTurn only from the turn starter's real result", () =>
   Effect.gen(function* () {
     const outcomes: Array<

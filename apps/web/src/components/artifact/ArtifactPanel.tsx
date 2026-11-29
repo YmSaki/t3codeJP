@@ -101,6 +101,8 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
   const [textSelection, setTextSelection] = useState<{
     readonly text: string;
     readonly version: number;
+    readonly artifactId: ArtifactId;
+    readonly environmentId: EnvironmentId;
   } | null>(null);
 
   const [bridgeSecretState, setBridgeSecretState] = useState(() => ({
@@ -276,13 +278,20 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     const range = selection.getRangeAt(0);
     if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
     const text = selection.toString().trim();
-    if (text) setTextSelection({ text, version: version.version });
+    if (text)
+      setTextSelection({
+        text,
+        version: version.version,
+        artifactId: props.artifactId,
+        environmentId: props.environmentId,
+      });
   };
 
   const handleVersionChange = async (nextVersionText: string | null) => {
     if (nextVersionText === null) return;
     const nextVersion = Number.parseInt(nextVersionText, 10);
     if (!Number.isInteger(nextVersion) || nextVersion < 1) return;
+    setTextSelection(null);
     setSelectedVersion(nextVersion);
     setIsBusy(true);
     const result = await commands.switchVersion({
@@ -634,7 +643,13 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
             environmentId={props.environmentId}
             artifact={artifact}
             markdown={version.content}
-            selection={textSelection?.version === version.version ? textSelection : null}
+            selection={
+              textSelection?.version === version.version &&
+              textSelection.artifactId === props.artifactId &&
+              textSelection.environmentId === props.environmentId
+                ? textSelection
+                : null
+            }
             onClearSelection={() => setTextSelection(null)}
             isBusy={isBusy}
             setIsBusy={setIsBusy}
