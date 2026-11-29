@@ -2,9 +2,16 @@ import { expect, it } from "@effect/vitest";
 import {
   AuthMcpClientAccess,
   EnvironmentId,
+  IssueTrackerKind,
+  IssueUnavailableError,
+  type IssueListEntry,
+  type OrchestrationV2ThreadShell,
   OrchestratorMcpFailure,
   type PeerLink,
   ProjectId,
+  type PullRequestListEntry,
+  SourceControlProviderKind,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -12,29 +19,35 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as MetaProjectRuntimeWiring from "./MetaProjectRuntimeWiring.ts";
 import * as MetaProjectService from "./MetaProjectService.ts";
 
+const envLocal = EnvironmentId.make("env-laptop");
 const envWorker = EnvironmentId.make("env-worker");
 const envDown = EnvironmentId.make("env-down");
 const envUnknown = EnvironmentId.make("env-unknown");
 const projApi = ProjectId.make("proj-api");
+const projWeb = ProjectId.make("proj-web");
+const projOther = ProjectId.make("proj-other");
+const epoch = DateTime.makeUnsafe("2026-11-22T00:00:00.000Z");
 
-const linkFor = (environmentId: EnvironmentId, label: string): PeerLink => {
-  const epoch = DateTime.makeUnsafe("2026-11-22T00:00:00.000Z");
-  return {
-    environmentId,
-    label,
-    urls: ["https://worker.tailnet.ts.net"],
-    access: AuthMcpClientAccess.make("full-access"),
-    linkedAt: epoch,
-    expiresAt: DateTime.add(epoch, { days: 30 }),
-    lastReachedAt: epoch,
-    lastError: null,
-  };
-};
+const linkFor = (environmentId: EnvironmentId, label: string): PeerLink => ({
+  environmentId,
+  label,
+  urls: ["https://worker.tailnet.ts.net"],
+  access: AuthMcpClientAccess.make("full-access"),
+  linkedAt: epoch,
+  expiresAt: DateTime.add(epoch, { days: 30 }),
+  lastReachedAt: epoch,
+  lastError: null,
+});
 
 const thread = (threadId: string, projectId: string, status: string, settled = false) => ({
   threadId,
@@ -46,6 +59,133 @@ const thread = (threadId: string, projectId: string, status: string, settled = f
   itemCount: 4,
 });
 
+// Only the fields the wiring reads; the rest of a row is irrelevant to the snapshot.
+const projectRow = (projectId: ProjectId, overrides: Partial<ProjectStore.ProjectRow> = {}) =>
+  ({
+    projectId,
+    title: `Project ${projectId}`,
+    workspaceRoot: `/work/${projectId}`,
+    pinnedAt: null,
+    archivedAt: null,
+    deletedAt: null,
+    ...overrides,
+  }) as ProjectStore.ProjectRow;
+
+const shell = (
+  id: string,
+  projectId: ProjectId,
+  overrides: Partial<OrchestrationV2ThreadShell> = {},
+) =>
+  ({
+    id: ThreadId.make(id),
+    projectId,
+    title: `Thread ${id}`,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ThreadId.make(id) },
+    status: "idle",
+    pendingRuntimeRequest: null,
+    settledAt: null,
+    archivedAt: null,
+    deletedAt: null,
+    updatedAt: epoch,
+    ...overrides,
+  }) as OrchestrationV2ThreadShell;
+
+const actor = (login: string) => ({ login, name: null, avatarUrl: null });
+
+const pullRequestEntry = (projectId: ProjectId, number: number): PullRequestListEntry => ({
+  provider: SourceControlProviderKind.make("github"),
+  host: "github.com",
+  projectId,
+  projectTitle: `Project ${projectId}`,
+  repository: "acme/platform",
+  number,
+  title: `PR ${number}`,
+  url: `https://github.com/acme/platform/pull/${number}`,
+  author: actor("octo"),
+  headBranch: "feature",
+  baseBranch: "main",
+  state: "open",
+  isDraft: true,
+  mergeability: "conflicting",
+  additions: 0,
+  deletions: 0,
+  createdAt: "2026-11-21T00:00:00.000Z",
+  updatedAt: "2026-11-22T00:00:00.000Z",
+  viewerReviewRequested: true,
+  labels: [],
+  checksState: "failing",
+});
+
+const issueEntry = (
+  projectId: ProjectId,
+  key: string,
+  assignees: ReadonlyArray<string>,
+): IssueListEntry => ({
+  tracker: IssueTrackerKind.make("github"),
+  host: "github.com",
+  scope: "acme/platform",
+  key,
+  displayKey: `#${key}`,
+  title: `Issue ${key}`,
+  url: `https://github.com/acme/platform/issues/${key}`,
+  author: null,
+  state: { category: "open", name: "Open" },
+  createdAt: "2026-11-21T00:00:00.000Z",
+  updatedAt: "2026-11-22T00:00:00.000Z",
+  closedAt: null,
+  assignees: assignees.map(actor),
+  labels: [{ name: "bug", color: null }],
+  commentCount: 3,
+  projectId,
+  projectTitle: `Project ${projectId}`,
+});
+
+const wiringLayer = (mocks: {
+  readonly peerCall?: PeerMcpClient.PeerMcpClient["Service"]["call"];
+  readonly peerGet?: PeerLinks.PeerLinks["Service"]["get"];
+  readonly projects?: ReadonlyArray<ProjectStore.ProjectRow>;
+  readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly listPullRequests?: PullRequestService.PullRequestService["Service"]["list"];
+  readonly listIssues?: IssueService.IssueService["Service"]["list"];
+}) =>
+  MetaProjectRuntimeWiring.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(PeerMcpClient.PeerMcpClient)(
+          mocks.peerCall === undefined ? {} : { call: mocks.peerCall },
+        ),
+        Layer.mock(PeerLinks.PeerLinks)(mocks.peerGet === undefined ? {} : { get: mocks.peerGet }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: envLocal,
+            label: "Laptop",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0-test",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          list: () => Effect.succeed(mocks.projects ?? []),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getShellSnapshot: () =>
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              threads: mocks.shells ?? [],
+              archivedThreads: [],
+            }),
+        }),
+        Layer.mock(PullRequestService.PullRequestService)(
+          mocks.listPullRequests === undefined ? {} : { list: mocks.listPullRequests },
+        ),
+        Layer.mock(IssueService.IssueService)(
+          mocks.listIssues === undefined ? {} : { list: mocks.listIssues },
+        ),
+      ),
+    ),
+  );
+
 it("maps peer thread statuses onto rollup statuses", () => {
   expect(MetaProjectRuntimeWiring.toRollupThreadStatus("running", false)).toBe("running");
   expect(MetaProjectRuntimeWiring.toRollupThreadStatus("queued", false)).toBe("running");
@@ -53,6 +193,30 @@ it("maps peer thread statuses onto rollup statuses", () => {
   expect(MetaProjectRuntimeWiring.toRollupThreadStatus("failed", false)).toBe("error");
   expect(MetaProjectRuntimeWiring.toRollupThreadStatus("completed", false)).toBe("idle");
   expect(MetaProjectRuntimeWiring.toRollupThreadStatus("idle", true)).toBe("settled");
+});
+
+it("maps local thread shells onto rollup statuses, telling approvals from questions", () => {
+  const request = (kind: "user_input" | "command") => ({
+    id: "request" as never,
+    kind,
+    createdAt: epoch,
+  });
+  const status = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+    MetaProjectRuntimeWiring.toLocalRollupThreadStatus(shell("th", projApi, overrides));
+  expect(
+    status({ settledAt: epoch, status: "running", pendingRuntimeRequest: request("command") }),
+  ).toBe("settled");
+  expect(status({ status: "waiting", pendingRuntimeRequest: request("command") })).toBe(
+    "waiting_approval",
+  );
+  expect(status({ status: "waiting", pendingRuntimeRequest: request("user_input") })).toBe(
+    "waiting_input",
+  );
+  expect(status({ status: "failed" })).toBe("error");
+  expect(status({ status: "running" })).toBe("running");
+  expect(status({ status: "waiting" })).toBe("running");
+  expect(status({ status: "completed" })).toBe("idle");
+  expect(status({ status: "idle" })).toBe("idle");
 });
 
 it.effect("fetches a linked peer's projects and threads, paging, and marks failures offline", () =>
@@ -79,36 +243,28 @@ it.effect("fetches a linked peer's projects and threads, paging, and marks failu
       ],
     };
 
-    const layer = MetaProjectRuntimeWiring.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(PeerMcpClient.PeerMcpClient)({
-            call: (input) => {
-              const cursor = input.arguments.cursor;
-              calls.push({ environmentId: input.environmentId, tool: input.tool, cursor });
-              if (input.environmentId !== envWorker) {
-                return Effect.fail(
-                  new OrchestratorMcpFailure({ code: "orchestration_error", message: "down" }),
-                );
-              }
-              const page = pages[input.tool]?.[typeof cursor === "number" ? cursor : 0];
-              // oxlint-disable-next-line t3code/no-inline-schema-compile -- the mock decodes with whatever schema each call passes in.
-              return Schema.decodeUnknownEffect(input.success)(page).pipe(Effect.orDie);
-            },
-          }),
-          Layer.mock(PeerLinks.PeerLinks)({
-            get: (environmentId) =>
-              Effect.succeed(
-                environmentId === envWorker
-                  ? Option.some(linkFor(envWorker, "Worker"))
-                  : environmentId === envDown
-                    ? Option.some(linkFor(envDown, "Sleeping Box"))
-                    : Option.none(),
-              ),
-          }),
+    const layer = wiringLayer({
+      peerCall: (input) => {
+        const cursor = input.arguments.cursor;
+        calls.push({ environmentId: input.environmentId, tool: input.tool, cursor });
+        if (input.environmentId !== envWorker) {
+          return Effect.fail(
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: "down" }),
+          );
+        }
+        const page = pages[input.tool]?.[typeof cursor === "number" ? cursor : 0];
+        // oxlint-disable-next-line t3code/no-inline-schema-compile -- the mock decodes with whatever schema each call passes in.
+        return Schema.decodeUnknownEffect(input.success)(page).pipe(Effect.orDie);
+      },
+      peerGet: (environmentId) =>
+        Effect.succeed(
+          environmentId === envWorker
+            ? Option.some(linkFor(envWorker, "Worker"))
+            : environmentId === envDown
+              ? Option.some(linkFor(envDown, "Sleeping Box"))
+              : Option.none(),
         ),
-      ),
-    );
+    });
 
     const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(Effect.provide(layer));
     const fetch = dataSource.fetchRemoteEnvironmentSnapshot!;
@@ -140,3 +296,301 @@ it.effect("fetches a linked peer's projects and threads, paging, and marks failu
     expect(yield* fetch(envUnknown, [])).toBeNull();
   }),
 );
+
+it.effect(
+  "reads local projects and listed threads without touching forges unless the rollup asks",
+  () =>
+    Effect.gen(function* () {
+      const forgeCalls: string[] = [];
+      const layer = wiringLayer({
+        projects: [
+          projectRow(projApi),
+          projectRow(projWeb, { archivedAt: "2026-11-01T00:00:00Z" }),
+        ],
+        shells: [
+          shell("th-run", projApi, { status: "running" }),
+          shell("th-ask", projApi, {
+            status: "waiting",
+            pendingRuntimeRequest: { id: "req" as never, kind: "command", createdAt: epoch },
+          }),
+          shell("th-done", projApi, { status: "completed", settledAt: epoch }),
+          shell("th-deleted", projApi, { deletedAt: epoch }),
+          shell("th-archived", projApi, { archivedAt: epoch }),
+          shell("th-sub", projApi, {
+            status: "running",
+            lineage: {
+              parentThreadId: ThreadId.make("th-run"),
+              relationshipToParent: "subagent",
+              rootThreadId: ThreadId.make("th-run"),
+            },
+          }),
+          shell("th-side", projApi, {
+            lineage: {
+              parentThreadId: ThreadId.make("th-run"),
+              relationshipToParent: null,
+              rootThreadId: ThreadId.make("th-run"),
+              sideChat: true,
+            },
+          }),
+        ],
+        listPullRequests: () => {
+          forgeCalls.push("pullRequests");
+          return Effect.die("unexpected forge read");
+        },
+        listIssues: () => {
+          forgeCalls.push("issues");
+          return Effect.die("unexpected forge read");
+        },
+      });
+      const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(
+        Effect.provide(layer),
+      );
+
+      for (const options of [undefined, { includeForgeItems: false }]) {
+        const snapshot = yield* dataSource.getLocalSnapshot!(options);
+        expect(snapshot.environment).toEqual({
+          environmentId: envLocal,
+          label: "Laptop",
+          isLocal: true,
+          online: true,
+        });
+        expect(snapshot.physicalProjects.map((p) => [p.projectId, p.archivedAt])).toEqual([
+          ["proj-api", null],
+          ["proj-web", "2026-11-01T00:00:00Z"],
+        ]);
+        expect(snapshot.threads.map((t) => [t.threadId, t.isActive, t.updatedAt])).toEqual([
+          ["th-ask", true, "2026-11-22T00:00:00.000Z"],
+          ["th-run", true, "2026-11-22T00:00:00.000Z"],
+          ["th-done", false, "2026-11-22T00:00:00.000Z"],
+        ]);
+        expect(snapshot.rollupThreads?.map((t) => [t.threadId, t.status])).toEqual([
+          ["th-ask", "waiting_approval"],
+          ["th-run", "running"],
+          ["th-done", "settled"],
+        ]);
+        expect(snapshot.pullRequests).toBeUndefined();
+        expect(snapshot.issues).toBeUndefined();
+      }
+      expect(forgeCalls).toEqual([]);
+    }),
+);
+
+it.effect("lists open forge items for the requested local members only", () =>
+  Effect.gen(function* () {
+    const pullRequestInputs: unknown[] = [];
+    const issueProjects: Array<ProjectId | undefined> = [];
+    const layer = wiringLayer({
+      projects: [projectRow(projApi), projectRow(projWeb), projectRow(projOther)],
+      listPullRequests: (input) => {
+        pullRequestInputs.push(input);
+        return Effect.succeed({
+          viewers: { "github.com": "Octo" },
+          providers: [],
+          entries: (input.projectIds ?? []).map((projectId) => pullRequestEntry(projectId, 7)),
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        });
+      },
+      listIssues: (input) => {
+        issueProjects.push(input.projectId);
+        const projectId = input.projectId ?? projApi;
+        return Effect.succeed({
+          viewers: { "github.com": "  Octo-Cat " },
+          trackers: [],
+          entries: [
+            issueEntry(projectId, `${projectId}-1`, ["octo-cat"]),
+            issueEntry(projectId, `${projectId}-2`, ["someone-else"]),
+          ],
+          errors: [],
+          nextCursors: {},
+        });
+      },
+    });
+    const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(Effect.provide(layer));
+
+    const snapshot = yield* dataSource.getLocalSnapshot!({
+      includeForgeItems: true,
+      requestedMembers: [
+        { environmentId: envLocal, projectId: projApi },
+        { environmentId: envLocal, projectId: projApi },
+        { environmentId: envWorker, projectId: projWeb },
+      ],
+    });
+
+    expect(pullRequestInputs).toEqual([{ state: "open", projectIds: [projApi], limit: 100 }]);
+    expect(issueProjects).toEqual([projApi]);
+    expect(snapshot.pullRequests).toEqual([
+      {
+        environmentId: envLocal,
+        projectId: projApi,
+        host: "github.com",
+        repository: "acme/platform",
+        number: 7,
+        title: "PR 7",
+        url: "https://github.com/acme/platform/pull/7",
+        state: "open",
+        isDraft: true,
+        checksState: "failing",
+        reviewDecision: null,
+        mergeability: "conflicting",
+        viewerReviewRequested: true,
+        updatedAt: "2026-11-22T00:00:00.000Z",
+      },
+    ]);
+    expect(snapshot.issues?.[0]).toEqual({
+      environmentId: envLocal,
+      projectId: projApi,
+      tracker: "github",
+      host: "github.com",
+      scope: "acme/platform",
+      key: "proj-api-1",
+      displayKey: "#proj-api-1",
+      title: "Issue proj-api-1",
+      url: "https://github.com/acme/platform/issues/proj-api-1",
+      stateCategory: "open",
+      isAssignedToViewer: true,
+      labels: ["bug"],
+      commentCount: 3,
+      updatedAt: "2026-11-22T00:00:00.000Z",
+    });
+    expect(snapshot.issues?.map((issue) => issue.isAssignedToViewer)).toEqual([true, false]);
+  }),
+);
+
+it.effect("keeps the local snapshot when a forge listing fails", () =>
+  Effect.gen(function* () {
+    const layer = wiringLayer({
+      projects: [projectRow(projApi), projectRow(projWeb)],
+      shells: [shell("th-run", projApi, { status: "running" })],
+      listPullRequests: () => Effect.die("forge exploded"),
+      listIssues: (input) =>
+        input.projectId === projWeb
+          ? Effect.fail(new IssueUnavailableError({ reason: "unauthenticated" }))
+          : Effect.succeed({
+              viewers: {},
+              trackers: [],
+              entries: [issueEntry(projApi, "1", ["octo"])],
+              errors: [],
+              nextCursors: {},
+            }),
+    });
+    const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(Effect.provide(layer));
+
+    const snapshot = yield* dataSource.getLocalSnapshot!({ includeForgeItems: true });
+
+    expect(snapshot.rollupThreads?.map((t) => t.threadId)).toEqual(["th-run"]);
+    expect(snapshot.pullRequests).toEqual([]);
+    expect(snapshot.issues?.map((issue) => [issue.projectId, issue.isAssignedToViewer])).toEqual([
+      ["proj-api", false],
+    ]);
+  }),
+);
+
+it.effect(
+  "falls back to same-host pull request viewers when issues.list returns empty viewers",
+  () =>
+    Effect.gen(function* () {
+      const layer = wiringLayer({
+        projects: [projectRow(projApi), projectRow(projWeb)],
+        listPullRequests: (input) =>
+          Effect.succeed({
+            viewers: { "GitHub.com": "  Octo-Cat ", "gitlab.example": "gl-pr-user" },
+            providers: [],
+            entries: (input.projectIds ?? []).map((projectId) => pullRequestEntry(projectId, 7)),
+            errors: [],
+            truncated: false,
+            nextCursors: {},
+          }),
+        listIssues: (input) => {
+          if (input.projectId === projWeb) {
+            return Effect.succeed({
+              viewers: { "gitlab.example": "Explicit-Issue-Viewer" },
+              trackers: [],
+              entries: [
+                {
+                  ...issueEntry(projWeb, "web-1", ["explicit-issue-viewer"]),
+                  host: "gitlab.example",
+                },
+                {
+                  ...issueEntry(projWeb, "web-2", ["gl-pr-user"]),
+                  host: "gitlab.example",
+                },
+              ],
+              errors: [],
+              nextCursors: {},
+            });
+          }
+          return Effect.succeed({
+            viewers: {},
+            trackers: [],
+            entries: [
+              issueEntry(projApi, "api-1", ["octo-cat"]),
+              issueEntry(projApi, "api-2", ["someone-else"]),
+            ],
+            errors: [],
+            nextCursors: {},
+          });
+        },
+      });
+      const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(
+        Effect.provide(layer),
+      );
+
+      const snapshot = yield* dataSource.getLocalSnapshot!({
+        includeForgeItems: true,
+        requestedMembers: [
+          { environmentId: envLocal, projectId: projApi },
+          { environmentId: envLocal, projectId: projWeb },
+        ],
+      });
+
+      expect(snapshot.issues?.map((issue) => [issue.key, issue.isAssignedToViewer])).toEqual([
+        ["api-1", true],
+        ["api-2", false],
+        ["web-1", true],
+        ["web-2", false],
+      ]);
+    }),
+);
+
+it("selectLocalThreadShells filters excluded lineages and prioritizes unsettled and recent shells", () => {
+  const t = (iso: string) => DateTime.makeUnsafe(iso);
+  const shells: ReadonlyArray<OrchestrationV2ThreadShell> = [
+    shell("th-deleted", projApi, { deletedAt: t("2026-11-29T00:00:00.000Z") }),
+    shell("th-archived", projApi, { archivedAt: t("2026-11-29T00:00:00.000Z") }),
+    shell("th-sub", projApi, {
+      lineage: {
+        parentThreadId: ThreadId.make("th-a"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("th-a"),
+      },
+    }),
+    shell("th-side", projApi, {
+      lineage: {
+        parentThreadId: ThreadId.make("th-a"),
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("th-a"),
+        sideChat: true,
+      },
+    }),
+    shell("th-settled-newest", projApi, {
+      updatedAt: t("2026-11-28T00:00:00.000Z"),
+      settledAt: t("2026-11-28T00:00:00.000Z"),
+    }),
+    shell("th-b", projApi, { updatedAt: t("2026-11-25T00:00:00.000Z") }),
+    shell("th-a", projApi, { updatedAt: t("2026-11-25T00:00:00.000Z") }),
+    shell("th-unsettled-old", projApi, { updatedAt: t("2026-11-20T00:00:00.000Z") }),
+  ];
+
+  expect(MetaProjectRuntimeWiring.selectLocalThreadShells(shells, 2).map((s) => s.id)).toEqual([
+    "th-a",
+    "th-b",
+  ]);
+  expect(MetaProjectRuntimeWiring.selectLocalThreadShells(shells).map((s) => s.id)).toEqual([
+    "th-a",
+    "th-b",
+    "th-unsettled-old",
+    "th-settled-newest",
+  ]);
+});

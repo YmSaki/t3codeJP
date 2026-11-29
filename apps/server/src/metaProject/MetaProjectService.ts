@@ -74,8 +74,20 @@ export interface MetaProjectEnvironmentSnapshot {
   readonly rollupThreads?: ReadonlyArray<RollupThreadInput> | undefined;
 }
 
+export interface MetaProjectLocalSnapshotOptions {
+  readonly includeForgeItems?: boolean | undefined;
+  readonly requestedMembers?:
+    | ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly projectId: ProjectId;
+      }>
+    | undefined;
+}
+
 export interface MetaProjectDataSourceShape {
-  readonly getLocalSnapshot?: (() => Effect.Effect<MetaProjectEnvironmentSnapshot>) | undefined;
+  readonly getLocalSnapshot?:
+    | ((options?: MetaProjectLocalSnapshotOptions) => Effect.Effect<MetaProjectEnvironmentSnapshot>)
+    | undefined;
   readonly fetchRemoteEnvironmentSnapshot?:
     | ((
         environmentId: EnvironmentId,
@@ -229,10 +241,21 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     "MetaProjectService.collectSnapshotsForMetaProjects",
   )(function* (
     metaProjects: ReadonlyArray<MetaProject>,
+    options?: { readonly includeForgeItems?: boolean },
   ): Effect.fn.Return<ReadonlyArray<MetaProjectEnvironmentSnapshot>> {
+    // Forge reads cost API quota, so only the rollup asks for them; the tree stays SQLite-only.
+    const localOptions: MetaProjectLocalSnapshotOptions =
+      options?.includeForgeItems === true
+        ? {
+            includeForgeItems: true,
+            requestedMembers: metaProjects.flatMap((mp) =>
+              mp.members.map((m) => ({ environmentId: m.environmentId, projectId: m.projectId })),
+            ),
+          }
+        : { includeForgeItems: false };
     const localSnapshot =
       dataSource.getLocalSnapshot !== undefined
-        ? yield* dataSource.getLocalSnapshot()
+        ? yield* dataSource.getLocalSnapshot(localOptions)
         : yield* readDefaultLocalSnapshot;
 
     const snapshots: MetaProjectEnvironmentSnapshot[] = [localSnapshot];
@@ -548,7 +571,9 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
   const getRollup: MetaProjectServiceShape["getRollup"] = Effect.fn("MetaProjectService.getRollup")(
     function* (input) {
       const { metaProject } = yield* get({ metaProjectId: input.metaProjectId });
-      const snapshots = yield* collectSnapshotsForMetaProjects([metaProject]);
+      const snapshots = yield* collectSnapshotsForMetaProjects([metaProject], {
+        includeForgeItems: true,
+      });
 
       const memberProjectKeys = new Set<string>(
         metaProject.members.map((m) => `${m.environmentId}\u0000${m.projectId}`),

@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  isListedThreadLineage,
+  type OrchestrationV2AppThreadLineage,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type {
   MetaProjectEnvironmentBadge,
   MetaProjectHierarchyTree,
@@ -252,4 +258,36 @@ export function filterMetaProjectTree(
     metaProjects,
     uncategorizedRepositories,
   };
+}
+
+export interface RepositoryNavigationThreadCandidate {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly id: ThreadId;
+  readonly lineage: OrchestrationV2AppThreadLineage;
+  readonly updatedAt: string;
+  readonly archivedAt: string | null;
+  readonly deletedAt: string | null;
+  readonly settledAt: string | null;
+}
+
+/** The thread a repository row opens: its latest unsettled listed thread, else its latest one. */
+export function resolveRepositoryNavigationTarget(
+  threads: ReadonlyArray<RepositoryNavigationThreadCandidate>,
+  target: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+): ThreadId | null {
+  const candidates = threads.filter(
+    (thread) =>
+      thread.environmentId === target.environmentId &&
+      thread.projectId === target.projectId &&
+      thread.deletedAt === null &&
+      thread.archivedAt === null &&
+      isListedThreadLineage(thread.lineage),
+  );
+  candidates.sort((left, right) => {
+    const settledOrder = Number(left.settledAt !== null) - Number(right.settledAt !== null);
+    if (settledOrder !== 0) return settledOrder;
+    return right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id);
+  });
+  return candidates[0]?.id ?? null;
 }

@@ -13,6 +13,8 @@ import {
   makeSidebarProjectDragId,
   parseMetaProjectDropId,
   parseSidebarProjectDragPayload,
+  type RepositoryNavigationThreadCandidate,
+  resolveRepositoryNavigationTarget,
   summarizeMetaProjectCounts,
   toggleMetaProjectExpanded,
   toggleUncategorizedExpanded,
@@ -172,5 +174,64 @@ describe("sidebarMetaProject.logic", () => {
     const filtered = filterMetaProjectTree(sampleTree, "sandbox");
     expect(filtered.metaProjects).toEqual([]);
     expect(filtered.uncategorizedRepositories.map((r) => r.projectId)).toEqual(["proj-solo"]);
+  });
+
+  it("opens a repository at its latest unsettled listed thread, else its latest one", () => {
+    const candidate = (
+      id: string,
+      overrides: Partial<RepositoryNavigationThreadCandidate> = {},
+    ): RepositoryNavigationThreadCandidate => ({
+      environmentId: envLocal,
+      projectId: projWeb,
+      id: id as ThreadId,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id as ThreadId },
+      updatedAt: "2026-03-01T10:00:00.000Z",
+      archivedAt: null,
+      deletedAt: null,
+      settledAt: null,
+      ...overrides,
+    });
+    const target = { environmentId: envLocal, projectId: projWeb };
+    const settledNewest = candidate("th-settled", {
+      updatedAt: "2026-03-05T00:00:00.000Z",
+      settledAt: "2026-03-05T00:00:00.000Z",
+    });
+    const excluded = [
+      candidate("th-deleted", { updatedAt: "2026-03-09T00:00:00.000Z", deletedAt: "x" }),
+      candidate("th-archived", { updatedAt: "2026-03-09T00:00:00.000Z", archivedAt: "x" }),
+      candidate("th-other-env", {
+        updatedAt: "2026-03-09T00:00:00.000Z",
+        environmentId: envRemote,
+      }),
+      candidate("th-other-project", { updatedAt: "2026-03-09T00:00:00.000Z", projectId: projApi }),
+      candidate("th-subagent", {
+        updatedAt: "2026-03-09T00:00:00.000Z",
+        lineage: {
+          parentThreadId: "th-b" as ThreadId,
+          relationshipToParent: "subagent",
+          rootThreadId: "th-b" as ThreadId,
+        },
+      }),
+    ];
+
+    expect(
+      resolveRepositoryNavigationTarget(
+        [
+          settledNewest,
+          ...excluded,
+          candidate("th-b", { updatedAt: "2026-03-02T00:00:00.000Z" }),
+          candidate("th-a", { updatedAt: "2026-03-02T00:00:00.000Z" }),
+          candidate("th-old"),
+        ],
+        target,
+      ),
+    ).toBe("th-a");
+    expect(
+      resolveRepositoryNavigationTarget(
+        [candidate("th-settled-old", { settledAt: "x" }), settledNewest, ...excluded],
+        target,
+      ),
+    ).toBe("th-settled");
+    expect(resolveRepositoryNavigationTarget(excluded, target)).toBeNull();
   });
 });
