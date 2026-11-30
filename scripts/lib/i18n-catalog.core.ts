@@ -47,12 +47,14 @@ export const placeholders = (value: unknown): Array<string> => {
           ),
         );
         for (const { key, tokens: branch } of branches) {
-          const path = `select:${element.value}/case:${key}`;
-          if (element.type === TYPE.select) tokens.add(path);
+          const path = `${element.type === TYPE.select ? "select" : "plural"}:${element.value}/case:${key}`;
+          const exactPlural = element.type === TYPE.plural && key.startsWith("=");
+          if (element.type === TYPE.select || exactPlural) tokens.add(path);
           for (const token of branch) {
             tokens.add(
               element.type === TYPE.plural || common.has(token) ? token : `${path}/${token}`,
             );
+            if (exactPlural && !common.has(token)) tokens.add(`${path}/${token}`);
           }
         }
       }

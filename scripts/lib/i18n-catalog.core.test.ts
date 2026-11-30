@@ -46,6 +46,8 @@ describe("catalog checks", () => {
     title: "Create Meta-Project",
     count: "{count} selected",
     plural: "{count, plural, one {{count} thread} other {{count} threads}}",
+    exact_plural: "{count, plural, =0 {{empty}} other {{remaining}}}",
+    exact_plural_key: "{count, plural, =0 {Empty} other {Ready}}",
     select: "{mode, select, auto {{automatic}} other {{manual}}}",
     select_key: "{mode, select, auto {Automatic} other {Manual}}",
     brand: "Codex",
@@ -66,6 +68,7 @@ describe("catalog checks", () => {
     assert.deepStrictEqual(untranslated(source, ja, {}), [
       "title",
       "count",
+      "exact_plural_key",
       "select_key",
       "brand",
       "unit",
@@ -78,15 +81,23 @@ describe("catalog checks", () => {
         brand: ["Codex", "Provider name."],
         unit: ["{size} MB", "Unit symbol."],
       }),
-      ["title", "count", "select_key", "jsx", "branch", "plural_jsx"],
+      ["title", "count", "exact_plural_key", "select_key", "jsx", "branch", "plural_jsx"],
     );
   });
 
   it("reports placeholders a translation drops, renames or breaks", () => {
     assert.deepStrictEqual(
       placeholderMismatches(
-        { key: "{name}: {mode, select, auto {Automatic} other {Manual}}" },
-        { key: "{mode, select, auto {{name}: 自動} other {{name}: 手動}}" },
+        {
+          key: "{name}: {mode, select, auto {Automatic} other {Manual}}",
+          exact: "{n, plural, =0 {{name}} one {{name}} other {{name}}}",
+          locale: "{n, plural, =0 {{a}} one {{a}} other {{b}}}",
+        },
+        {
+          key: "{mode, select, auto {{name}: 自動} other {{name}: 手動}}",
+          exact: "{name}: {n, plural, =0 {なし} other {あり}}",
+          locale: "{n, plural, =0 {{a}} other {{b}}}",
+        },
       ),
       [],
     );
@@ -94,6 +105,8 @@ describe("catalog checks", () => {
       ...source,
       count: "{件数} 件選択中",
       plural: "{count, plural, other {{count} 件のスレッド}}",
+      exact_plural: "{count, plural, =0 {{remaining}} other {{empty}}}",
+      exact_plural_key: "{count, plural, =1 {空} other {準備完了}}",
       select: "{mode, select, auto {{manual}} other {{automatic}}}",
       select_key: "{mode, select, manual {手動} other {自動}}",
       symbols: "{label}: {value",
@@ -103,7 +116,16 @@ describe("catalog checks", () => {
     };
     assert.deepStrictEqual(
       placeholderMismatches(source, ja).map(({ key }) => key),
-      ["count", "select", "select_key", "symbols", "jsx", "branch"],
+      [
+        "count",
+        "exact_plural",
+        "exact_plural_key",
+        "select",
+        "select_key",
+        "symbols",
+        "jsx",
+        "branch",
+      ],
     );
   });
 
