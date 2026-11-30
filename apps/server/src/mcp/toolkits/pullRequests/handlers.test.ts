@@ -1536,6 +1536,35 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("links the PR it opened and says when its labels were not added", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: makeThread([]),
+        git: {
+          createPullRequest: (input) =>
+            Effect.succeed({
+              status: "created" as const,
+              url: "https://github.com/t3tools/t3code/pull/43",
+              number: 43,
+              baseBranch: "main",
+              headBranch: "tools",
+              title: input.title,
+              labelsAdded: false,
+            }),
+        },
+      });
+      const result = yield* harness.call("pull_request_create", {
+        title: "Add tools",
+        body: "Adds tools.",
+        labels: ["skip"],
+      });
+      expect(result).toMatchObject({ number: 43, note: expect.stringContaining("labels") });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.link", number: 43 },
+      ]);
+    }),
+  );
+
   it.effect("reports the forge's reason for a failure as its code and keeps the message", () =>
     Effect.gen(function* () {
       const providerError = (reason: PullRequestProviderError["reason"]) =>
