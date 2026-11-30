@@ -71,6 +71,8 @@ jobs:
           import { execFileSync } from 'node:child_process';
           import { createHash } from 'node:crypto';
           const verificationFiles = new Set([
+            'scripts/probe-macos-update-a1.test.ts',
+            'scripts/probe-macos-update-a1.ts',
             'scripts/smoke-macos-installer.ts',
             'scripts/verify-macos-desktop-artifact.ts',
           ]);
@@ -80,14 +82,18 @@ jobs:
           console.log(`digest=${digest}`);
           NODE
 
+      # A1 reads the update zips and the 1.0.1 manifest, so the cache keeps them beside the DMGs.
       - name: Restore test DMGs with matching product source
         id: dmgs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          key: macos-install-dmgs-v1-${{ matrix.arch }}-${{ steps.product.outputs.digest }}
+          key: macos-install-dmgs-v2-${{ matrix.arch }}-${{ steps.product.outputs.digest }}
           path: |
             validation-1.0.0/*.dmg
+            validation-1.0.0/*.zip
             validation-1.0.1/*.dmg
+            validation-1.0.1/*.zip
+            validation-1.0.1/latest-mac*.yml
             macos-dmg-inputs.json
 
       - name: Set up Rust
@@ -119,6 +125,7 @@ jobs:
             builtFromCommit: process.env.GITHUB_SHA,
             repository: process.env.GITHUB_REPOSITORY,
             arch: process.env.TARGET_ARCH,
+            signed: process.env.T3CODE_DESKTOP_SIGNED === 'false' ? false : null,
             versions: ['1.0.0', '1.0.1'],
           }, null, 2));
           NODE
@@ -130,8 +137,28 @@ jobs:
           key: ${{ steps.dmgs.outputs.cache-primary-key }}
           path: |
             validation-1.0.0/*.dmg
+            validation-1.0.0/*.zip
             validation-1.0.1/*.dmg
+            validation-1.0.1/*.zip
+            validation-1.0.1/latest-mac*.yml
             macos-dmg-inputs.json
+
+      - name: Check test build provenance
+        id: provenance
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          PRODUCT_INPUT_DIGEST: ${{ steps.product.outputs.digest }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const provenance = JSON.parse(readFileSync('macos-dmg-inputs.json', 'utf8'));
+          assert.equal(provenance.productInputDigest, process.env.PRODUCT_INPUT_DIGEST);
+          assert.equal(provenance.repository, process.env.GITHUB_REPOSITORY);
+          assert.equal(provenance.arch, process.env.TARGET_ARCH);
+          assert.deepEqual(provenance.versions, ['1.0.0', '1.0.1']);
+          console.log(`Validating test DMGs built at ${provenance.builtFromCommit}; product source matches, excluding verification scripts.`);
+          NODE
 
       - name: Download pinned official installation
         env:
@@ -144,19 +171,8 @@ jobs:
       - name: Verify installed applications and preserved data
         env:
           TARGET_ARCH: ${{ matrix.arch }}
-          PRODUCT_INPUT_DIGEST: ${{ steps.product.outputs.digest }}
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          const provenance = JSON.parse(readFileSync('macos-dmg-inputs.json', 'utf8'));
-          assert.equal(provenance.productInputDigest, process.env.PRODUCT_INPUT_DIGEST);
-          assert.equal(provenance.repository, process.env.GITHUB_REPOSITORY);
-          assert.equal(provenance.arch, process.env.TARGET_ARCH);
-          assert.deepEqual(provenance.versions, ['1.0.0', '1.0.1']);
-          console.log(`Validating test DMGs built at ${provenance.builtFromCommit}; product source matches, excluding verification scripts.`);
-          NODE
           node scripts/smoke-macos-installer.ts \
             --baseline "$(find "$PWD/validation-1.0.0" -maxdepth 1 -name '*.dmg' -print -quit)" \
             --candidate "$(find "$PWD/validation-1.0.1" -maxdepth 1 -name '*.dmg' -print -quit)" \
@@ -177,5 +193,29 @@ jobs:
             !${{ runner.temp }}/macos-install-proof/Applications/**
             !${{ runner.temp }}/macos-install-proof/mounts/**
             ${{ runner.temp }}/macos-install-proof.log
+            macos-dmg-inputs.json
+          retention-days: 7
+
+      # Issue #143 A1: reads the signatures of the extracted update zips; launches no app.
+      - name: Record A1 signing facts (A2 not run)
+        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          node scripts/probe-macos-update-a1.ts \
+            --baseline-dir "$PWD/validation-1.0.0" --candidate-dir "$PWD/validation-1.0.1" \
+            --provenance "$PWD/macos-dmg-inputs.json" --arch "$TARGET_ARCH" \
+            --output-dir "$RUNNER_TEMP/macos-update-probe-a1" \
+            2>&1 | tee "$RUNNER_TEMP/macos-update-probe-a1.log"
+
+      - name: Upload A1 signing evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.arch }}-update-probe-a1-evidence
+          path: |
+            ${{ runner.temp }}/macos-update-probe-a1/result.json
+            ${{ runner.temp }}/macos-update-probe-a1.log
             macos-dmg-inputs.json
           retention-days: 7
