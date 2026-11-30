@@ -123,6 +123,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.worklogCreateIcalFeed]: AuthOrchestrationOperateScope,
   [WS_METHODS.worklogRotateIcalFeedToken]: AuthOrchestrationOperateScope,
   [WS_METHODS.worklogDeleteIcalFeed]: AuthOrchestrationOperateScope,
+  // Moving a thread ends its work here and starts it on the linked environment.
+  [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

@@ -200,7 +200,8 @@ export function useConnectLinkedEnvironment(
     setPrefill(prefill);
     void navigate({ to: "/settings/connections" });
   };
-  const connect = async () => {
+  /** `unasked` leaves a pairing code to the notice's button instead of opening Settings. */
+  const connect = async (options?: { readonly unasked?: boolean }) => {
     setState({ phase: "connecting" });
     const startedOn = router.state.location.href;
     // Pairing takes a moment; a user who has gone elsewhere since is not moved again.
@@ -252,7 +253,7 @@ export function useConnectLinkedEnvironment(
       host: outcome.host,
     };
     setState({ phase: "manual", prefill });
-    if (stayed()) addWithCode(prefill);
+    if (stayed() && options?.unasked !== true) addWithCode(prefill);
     return outcome;
   };
   return { state, connect, addWithCode };
