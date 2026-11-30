@@ -73,8 +73,22 @@ export const parseSigningFacts = (display: Captured, requirement: Captured) => {
   const designated = /^(# )?designated => (.*)$/m.exec(
     `${requirement.stdout}\n${requirement.stderr}`,
   );
+  const unsigned = [display, requirement].every(
+    (result) =>
+      result.exitCode === 1 &&
+      result.signal === null &&
+      /: code object is not signed at all\s*$/m.test(`${result.stdout}\n${result.stderr}`),
+  );
+  const readableSignature =
+    [display, requirement].every((result) => result.exitCode === 0 && result.signal === null) &&
+    field("Identifier") !== null &&
+    (designated?.[2]?.trim().length ?? 0) > 0;
   return {
-    signed: display.exitCode === 0,
+    signed: readableSignature ? true : unsigned ? false : null,
+    readError:
+      readableSignature || unsigned
+        ? null
+        : "Could not read both the code signature and its designated requirement.",
     identifier: field("Identifier"),
     format: field("Format"),
     signature: field("Signature"),
@@ -233,7 +247,7 @@ const main = () => {
       NodeAssert.ok(typeof executableName === "string" && !executableName.includes("/"));
       const archs = run("/usr/bin/lipo", ["-archs", `${app}/Contents/MacOS/${executableName}`]);
       NodeAssert.ok(archs.split(/\s+/).includes(arch === "x64" ? "x86_64" : "arm64"));
-      // These commands only read the bundle; their exit codes are recorded facts, not failures.
+      // Strict verification failure is a fact; display/requirement read failures invalidate A1.
       const display = capture("/usr/bin/codesign", ["-d", "--verbose=4", app]);
       const requirement = capture("/usr/bin/codesign", ["-d", "-r-", app]);
       const strict = capture("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-v", app]);
@@ -258,8 +272,11 @@ const main = () => {
         ? requirements[0] === requirements[1]
         : null,
     };
-    evidence.verdict = "a1-recorded";
-    evidence.problems = [];
+    const problems = bundles.flatMap(({ version, summary }) =>
+      summary.readError === null ? [] : [`${version}: ${summary.readError}`],
+    );
+    evidence.verdict = problems.length === 0 ? "a1-recorded" : "probe-error";
+    evidence.problems = problems;
   } catch (error) {
     evidence.verdict = "probe-error";
     evidence.problems = [error instanceof Error ? (error.stack ?? error.message) : String(error)];

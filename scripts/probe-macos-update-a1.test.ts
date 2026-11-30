@@ -69,12 +69,30 @@ releaseDate: '2026-12-01T00:00:00.000Z'
   });
 
   // Synthetic transcripts shaped after codesign's documented output, not captured on a Mac.
-  it("reads an unsigned bundle as having no signature or requirement", () => {
+  it("distinguishes unsigned bundles from unreadable signing information", () => {
     const unsigned = "/o/1.0.0/T3CodeJP.app: code object is not signed at all\n";
+    const signedDisplay = transcript(0, "", "Identifier=io.github.ymsaki.t3codejp\n");
+    const unreadable: Array<Parameters<typeof parseSigningFacts>> = [
+      [transcript(1, "", "Permission denied"), transcript(1, "", "Permission denied")],
+      [
+        { ...transcript(1, "", unsigned), exitCode: null, signal: "SIGTERM" },
+        transcript(1, "", unsigned),
+      ],
+      [signedDisplay, transcript(1, "", "Internal error")],
+      [signedDisplay, { ...transcript(1, "", ""), exitCode: null, signal: "SIGKILL" }],
+      [signedDisplay, transcript(0, "", "")],
+      [transcript(1, "", unsigned), transcript(1, "", "Permission denied")],
+    ];
+    for (const [display, requirement] of unreadable) {
+      const facts = parseSigningFacts(display, requirement);
+      assert.isNull(facts.signed);
+      assert.isNotNull(facts.readError);
+    }
     assert.deepStrictEqual(
       parseSigningFacts(transcript(1, "", unsigned), transcript(1, "", unsigned)),
       {
         signed: false,
+        readError: null,
         identifier: null,
         format: null,
         signature: null,
@@ -110,6 +128,7 @@ releaseDate: '2026-12-01T00:00:00.000Z'
       ),
     );
     assert.strictEqual(facts.signed, true);
+    assert.isNull(facts.readError);
     assert.strictEqual(facts.signature, "adhoc");
     assert.deepStrictEqual(facts.authorities, []);
     assert.match(facts.codeDirectory ?? "", /^CodeDirectory v=20400 .*adhoc/);
@@ -136,6 +155,8 @@ releaseDate: '2026-12-01T00:00:00.000Z'
         "",
       ),
     );
+    assert.strictEqual(facts.signed, true);
+    assert.isNull(facts.readError);
     assert.deepStrictEqual(facts.authorities, [
       "Developer ID Application: Example (TEAM123456)",
       "Developer ID Certification Authority",
