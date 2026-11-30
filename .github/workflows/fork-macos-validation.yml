@@ -4,6 +4,14 @@ on:
   push:
     branches: [codex/macos-install-coexistence]
   workflow_dispatch:
+    inputs:
+      arm64_runner:
+        description: Native arm64 test image; the default preserves macOS 15 coverage
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
 
 concurrency:
   group: fork-macos-validation-${{ github.ref }}
@@ -22,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: ${{ inputs.arm64_runner || 'macos-15' }}
             arch: arm64
             rust-target: aarch64-apple-darwin
           - runner: macos-26-intel
