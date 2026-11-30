@@ -19,6 +19,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { layerDelegationIsolation } from "../pm/PmService.testkit.ts";
+import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -280,7 +281,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(
-        Layer.merge(layerDelegationIsolation(), Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+        Layer.mergeAll(HandoffTestkit.layerUnused, layerDelegationIsolation(), Layer.mock(RemoteDelegation.RemoteDelegation)({})),
       ),
       Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
       Layer.provide(Layer.mock(ThreadImportService.ThreadImportService)({})),
@@ -373,7 +374,10 @@ const makeLaptop = Effect.gen(function* () {
           followUp: (_scope, _environmentId, _request, sent) => Effect.succeed(sent),
         }),
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-        Layer.mock(ThreadImportService.ThreadImportService)({}),
+        Layer.merge(
+          Layer.mock(ThreadImportService.ThreadImportService)({}),
+          HandoffTestkit.layerUnused,
+        ),
       ),
     ),
     Layer.fresh,
