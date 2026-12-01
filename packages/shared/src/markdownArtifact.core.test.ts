@@ -185,6 +185,14 @@ describe("line selections", () => {
         offset: 4,
       }),
     ).toBeNull();
+    expect(
+      resolveRenderedSelection(
+        "Same\n\nS&#97;me\n\n[link](https://example.com/Same)\n",
+        "Same\nSame\nlink\n",
+        { nodeText: "Same", nodeStart: 5, offset: 0 },
+        { nodeText: "Same", nodeStart: 5, offset: 4 },
+      ),
+    ).toBeNull();
   });
 });
 

@@ -199,6 +199,11 @@ export function resolveRenderedSelection(
   start: RenderedTextBoundary,
   end: RenderedTextBoundary,
 ): MarkdownLineSelection | null {
+  // These renderers can add or transform text, letting hidden source copies balance visible ones.
+  // Without source anchors, use the explicit line-range path instead of inferring an occurrence.
+  if (/[\\\r`<$]|~~~|!\[|\[\^|>\s*\[!|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/i.test(markdown)) {
+    return null;
+  }
   const from = sourceOffset(markdown, rendered, start);
   const to = sourceOffset(markdown, rendered, end);
   if (from === null || to === null || to <= from) return null;
