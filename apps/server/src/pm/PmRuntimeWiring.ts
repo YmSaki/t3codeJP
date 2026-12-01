@@ -274,8 +274,7 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
   const pmService = yield* PmService.PmService;
   const threads = yield* ThreadManagement.ThreadManagementService;
 
-  // Recomputed from the run's records, so an answer or an unrelated run update cannot leave it stale.
-  // Async questions ("message" mode) don't block the worker, so they outlive its run.
+  // Async questions outlive their run, so pending questions belong to the whole worker thread.
   const syncRun = Effect.fn("PmRuntimeWiring.syncWorkerRun")(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -288,26 +287,35 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
     });
     const run = runs[0];
     const status = run === undefined ? null : toPmWorkerStatus(run.status);
-    if (status === null) return;
-    // A request settled after the run ended (a stop cancels it) must not revive a finished worker.
-    if (status !== "running" && !fromRunEvent) return;
-    const open = turnItems.filter(
+    if (status === null && fromRunEvent) return;
+    const requests = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["user_input_request"],
+      turnItemStatuses: ["pending", "waiting"],
+    });
+    const open = requests.turnItems.filter(
       (item) =>
         item.type === "user_input_request" &&
         (item.status === "pending" || item.status === "waiting"),
     );
     const blocked = open.some(
-      (item) => item.type === "user_input_request" && item.responseMode !== "message",
+      (item) =>
+        item.type === "user_input_request" &&
+        item.runId === runId &&
+        item.responseMode !== "message",
     );
     const reply =
-      status === "running"
+      status === "running" || !fromRunEvent
         ? undefined
         : turnItems.findLast(
             (item) => item.type === "assistant_message" && item.text.trim() !== "",
           );
     yield* pmService.recordWorkerUpdate({
       workerThreadId: threadId,
-      status: status === "running" && blocked ? "waiting_input" : status,
+      ...(status === "running"
+        ? { status: blocked ? ("waiting_input" as const) : ("running" as const) }
+        : fromRunEvent && status !== null
+          ? { status }
+          : {}),
       pendingQuestions: open.flatMap((item) =>
         item.type === "user_input_request"
           ? item.questions.map((question) => question.question)

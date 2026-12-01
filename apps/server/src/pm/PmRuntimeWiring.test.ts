@@ -18,13 +18,17 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
+import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
+import * as PmStore from "./PmStore.ts";
 import {
   makePmRuntimeOptions,
   type PmRuntimeDeps,
@@ -297,11 +301,37 @@ it.effect("syncs worker questions from the run's open requests and its final rep
   Effect.gen(function* () {
     const worker = ThreadId.make("thread-local-worker");
     const runId = RunId.make("run-worker");
+    const otherRunId = RunId.make("run-worker-later");
+    const persistence = yield* Layer.build(
+      PmService.makeLayer().pipe(
+        Layer.provideMerge(PmStore.layer),
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    );
+    yield* migrate107.pipe(Effect.provide(persistence));
+    yield* migrate112.pipe(Effect.provide(persistence));
+    const service = yield* PmService.PmService.pipe(Effect.provide(persistence));
+    const store = yield* PmStore.PmStore.pipe(Effect.provide(persistence));
+    yield* store.putWorkerDispatch({
+      workerThreadId: worker,
+      pmThreadId,
+      clientKey: "fe",
+      environmentId: here,
+      projectId,
+      title: "Frontend drawer",
+      useWorktree: true,
+      status: "running",
+      brief: {
+        ...launchRequest().brief,
+        completionCriteria: ["The drawer shows worker progress."],
+      },
+    });
     const updates: Array<Parameters<PmService.PmService["Service"]["recordWorkerUpdate"]>[0]> = [];
     const pending: Array<OrchestrationV2DomainEvent> = [];
     let runStatus = "running";
     let requestStatus = "pending";
     let responseMode: "message" | undefined;
+    let otherRequestStatus: string | undefined;
     const request = () => ({
       type: "user_input_request",
       runId,
@@ -317,20 +347,42 @@ it.effect("syncs worker questions from the run's open requests and its final rep
       Layer.mock(Orchestrator.OrchestratorV2)({
         streamDomainEvents: Stream.suspend(() => Stream.fromIterable(pending.splice(0))),
       }),
-      Layer.mock(PmService.PmService)({
+      Layer.succeed(PmService.PmService, {
+        ...service,
         recordWorkerUpdate: (input) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             updates.push(input);
-            return {} as Effect.Success<
-              ReturnType<PmService.PmService["Service"]["recordWorkerUpdate"]>
-            >;
+            return service.recordWorkerUpdate(input);
           }),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadRecords: (() =>
-          Effect.succeed({
-            runs: [{ id: runId, status: runStatus }],
-            turnItems: [request(), ...records],
+        getThreadRecords: ((
+          ...args: Parameters<ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]>
+        ) =>
+          Effect.sync(() => {
+            const filter = args[2];
+            const otherRequests =
+              otherRequestStatus === undefined
+                ? []
+                : [
+                    {
+                      ...request(),
+                      runId: otherRunId,
+                      status: otherRequestStatus,
+                      responseMode: "message",
+                      questions: [{ question: "Which region?" }],
+                    },
+                  ];
+            return {
+              runs: [{ id: filter?.runIds?.[0] ?? runId, status: runStatus }],
+              turnItems: [request(), ...otherRequests, ...records].filter(
+                (item) =>
+                  (filter?.turnItemRunIds === undefined ||
+                    filter.turnItemRunIds.includes(item.runId)) &&
+                  (filter?.turnItemTypes === undefined ||
+                    new Set<string>(filter.turnItemTypes).has(item.type)),
+              ),
+            };
           })) as unknown as ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
       }),
     );
@@ -369,9 +421,45 @@ it.effect("syncs worker questions from the run's open requests and its final rep
       asked,
       { workerThreadId: worker, status: "running", pendingQuestions: [] },
       { workerThreadId: worker, status: "completed", pendingQuestions: [], summary },
+      { workerThreadId: worker, pendingQuestions: [] },
       { workerThreadId: worker, status: "running", pendingQuestions: [] },
       { workerThreadId: worker, status: "running", pendingQuestions: ["Which database?"] },
       { ...asked, status: "completed", summary },
     ]);
-  }),
+
+    otherRequestStatus = "pending";
+    yield* service.recordWorkerUpdate({
+      workerThreadId: worker,
+      status: "completed",
+      summary: "Newer run finished.",
+      pendingQuestions: ["Which database?", "Which region?"],
+    });
+    yield* requestUpdated("cancelled");
+    const completedBoard = yield* service.getBoardSnapshot(pmThreadId);
+    expect(completedBoard.pendingQuestions.map((entry) => entry.questions)).toEqual([
+      ["Which region?"],
+    ]);
+    expect(completedBoard.workers[0]).toMatchObject({
+      status: "completed",
+      lastMessagePreview: "Newer run finished. (Questions: Which region?)",
+    });
+
+    yield* service.recordWorkerUpdate({
+      workerThreadId: worker,
+      status: "cancelled",
+      summary: "Stopped.",
+    });
+    otherRequestStatus = "cancelled";
+    yield* deliver({
+      type: "turn-item.updated",
+      threadId: worker,
+      payload: { ...request(), runId: otherRunId },
+    });
+    const stoppedBoard = yield* service.getBoardSnapshot(pmThreadId);
+    expect(stoppedBoard.pendingQuestions).toEqual([]);
+    expect(stoppedBoard.workers[0]).toMatchObject({
+      status: "cancelled",
+      lastMessagePreview: "Stopped.",
+    });
+  }).pipe(Effect.scoped),
 );
