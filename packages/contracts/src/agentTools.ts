@@ -43,8 +43,8 @@ export type McpServerName = typeof McpServerName.Type;
 
 /**
  * An environment variable or HTTP header. A `sensitive` value moves to the secret store;
- * clients see it empty with `valueRedacted`, and sending that back keeps it. After a rename
- * the client sends `storedAs`, the names it was saved under, so the save moves the secret.
+ * clients see it empty with `valueRedacted`, and sending that back keeps it. After a variable rename
+ * the client sends `storedAs`, the original variable name on the same server.
  */
 export const McpServerVariable = Schema.Struct({
   name: TrimmedNonEmptyString,
@@ -65,10 +65,29 @@ export const McpStdioTransport = Schema.Struct({
 });
 export type McpStdioTransport = typeof McpStdioTransport.Type;
 
+/**
+ * A client the user registered with the server's OAuth provider, for servers such as Google's
+ * that don't let a client register itself. Its secret is kept like a variable's value.
+ */
+export const McpServerOAuth = Schema.Struct({
+  clientId: TrimmedNonEmptyString,
+  clientSecret: Schema.optionalKey(
+    Schema.Struct({
+      value: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+      sensitive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+      valueRedacted: Schema.optionalKey(Schema.Boolean),
+      /** Must match the current server. */
+      storedAs: Schema.optionalKey(Schema.Struct({ server: TrimmedNonEmptyString })),
+    }),
+  ),
+});
+export type McpServerOAuth = typeof McpServerOAuth.Type;
+
 export const McpHttpTransport = Schema.Struct({
   type: Schema.Literal("http"),
   url: TrimmedNonEmptyString,
   headers: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  oauth: Schema.optionalKey(McpServerOAuth),
 });
 export type McpHttpTransport = typeof McpHttpTransport.Type;
 

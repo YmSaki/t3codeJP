@@ -484,8 +484,9 @@ const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProv
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers}`, read as T3's shape. Its env and headers count
- * as secrets, so the load moves them to the secret store and rewrites the entry.
+ * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Its env, headers and
+ * OAuth client secret count as secrets, so the load moves them to the secret store and rewrites
+ * the entry.
  */
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
@@ -504,8 +505,24 @@ function readMcpServerSnippet(entry: unknown): unknown {
     const transport = { type: "stdio", command: entry.command, args, env: variables(env) };
     return { ...enabled, transport: withoutUndefined(transport) };
   }
-  if (typeof entry.url === "string") {
-    const transport = { type: "http", url: entry.url, headers: variables(entry.headers) };
+  // Google's docs and some editors write `serverUrl`.
+  const url = typeof entry.url === "string" ? entry.url : entry.serverUrl;
+  if (typeof url === "string") {
+    const { oauth } = entry;
+    const transport = {
+      type: "http",
+      url,
+      headers: variables(entry.headers),
+      oauth:
+        Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
+          ? {
+              ...oauth,
+              clientSecret: {
+                value: oauth.clientSecret,
+              },
+            }
+          : oauth,
+    };
     return { ...enabled, transport: withoutUndefined(transport) };
   }
   return entry;
@@ -537,40 +554,6 @@ function readMcpServerSnippets(file: unknown): unknown {
         )
       : projects,
   });
-}
-
-/**
- * A settings file as the server reads it: its settings, or the defaults when the file or its
- * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
- */
-function decodeSettingsFile(
-  raw: string,
-  managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
-) {
-  const parsed = decodeSettingsFileJsonExit(raw);
-  const decoded = Exit.isFailure(parsed)
-    ? parsed
-    : decodePersistedServerSettingsExit(managed.withDefaults(readMcpServerSnippets(parsed.value)));
-  const legacy = decodeLegacyProviderSettingsJsonExit(raw);
-  const failure = Exit.isFailure(decoded)
-    ? decoded.cause
-    : Exit.isFailure(legacy)
-      ? legacy.cause
-      : undefined;
-  const settings: ServerSettings =
-    Exit.isSuccess(decoded) && failure === undefined
-      ? decoded.value
-      : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
-        {
-          ...managed.defaults,
-          continueThreadsAfterServerUpdate: false,
-          usageHistoryRetentionDays: "unlimited",
-          requireConnectDeviceApproval: true,
-          enablePreviewTunnel: false,
-          enableAgentBrowserAccess: false,
-          defaultRuntimeMode: "approval-required",
-        };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -1007,7 +990,9 @@ const make = Effect.gen(function* () {
       const parsed = decodeSettingsFileJsonExit(raw);
       const decoded = Exit.isFailure(parsed)
         ? parsed
-        : decodePersistedServerSettingsExit(managed.withDefaults(parsed.value));
+        : decodePersistedServerSettingsExit(
+            managed.withDefaults(readMcpServerSnippets(parsed.value)),
+          );
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
       if (legacySettings._tag === "Success") {
         legacyProviders = legacySettings.value.providers;
