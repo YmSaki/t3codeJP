@@ -30,6 +30,17 @@ export async function runCliCommand() {
     if (mode !== "discover" && mode !== "model") throw new Error("Unknown speech worker mode.");
     const { runNativeSpeechWorker } = await import("./speech/native.ts");
     await runNativeSpeechWorker(mode, process.argv[4]);
+  } else if (command === "__opencode-service-replace") {
+    delete process.env.ELECTRON_RUN_AS_NODE;
+    const [NodeServices, { runOpenCodeServiceReplacement }] = await Promise.all([
+      import("@effect/platform-node/NodeServices"),
+      import("@t3tools/provider-opencode/server"),
+    ]);
+    try {
+      await runOpenCodeServiceReplacement(process.argv.slice(3), NodeServices.layer);
+    } catch {
+      process.exitCode = 1;
+    }
   } else if (command === "__cursor-sdk-worker") {
     const [NodeServices, { runCursorSdkWorker }] = await Promise.all([
       import("@effect/platform-node/NodeServices"),

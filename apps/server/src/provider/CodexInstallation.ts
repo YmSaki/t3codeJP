@@ -7,6 +7,7 @@ import {
 import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withoutReservedProviderEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
@@ -199,7 +200,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
-  const environment = yield* HostProcess.Environment;
+  const environment = withoutReservedProviderEnvironment(yield* HostProcess.Environment);
   const arch = yield* HostProcess.Architecture;
   const asset =
     options.releaseAsset === undefined
@@ -416,11 +417,12 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     command: string,
     args: ReadonlyArray<string>,
   ) {
-    const resolved = yield* resolveSpawnCommand(command, args).pipe(
+    const env = { env: environment, extendEnv: false } as const;
+    const resolved = yield* resolveSpawnCommand(command, args, env).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
     const child = yield* spawner.spawn(
-      ChildProcess.make(resolved.command, resolved.args, { shell: resolved.shell }),
+      ChildProcess.make(resolved.command, resolved.args, { ...env, shell: resolved.shell }),
     );
     const [output, , exitCode] = yield* Effect.all(
       [

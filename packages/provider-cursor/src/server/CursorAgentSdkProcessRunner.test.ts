@@ -49,7 +49,16 @@ rl.on("line", (line) => {
       return;
     }
     rawWrite("non-json noise that must be ignored\\n");
-    send({ type: "response", id: req.id, ok: true, result: { agentId: "agent-worker-1" } });
+    const cleanEnvironment =
+      process.env.FAKE_WORKER_VERIFY !== "1" ||
+      (process.env.T3CODE_TEST_SETTING === undefined &&
+        process.env.VITE_TEST_SETTING === undefined &&
+        process.env.FAKE_WORKER_ORDINARY === "kept" &&
+        process.env.ELECTRON_RUN_AS_NODE === "1" &&
+        process.env.T3CODE_STARTUP_PROFILE_DIR === "profiles");
+    send({ type: "response", id: req.id, ok: true, result: {
+      agentId: cleanEnvironment ? "agent-worker-1" : "unexpected-worker-environment"
+    } });
     return;
   }
   if (req.type === "send") {
@@ -269,6 +278,7 @@ describe("CursorAgentSdkProcessRunner", () => {
             resolveLaunch: Effect.succeed({
               command: executable,
               args: [scriptPath],
+              env: { FAKE_WORKER_VERIFY: "1", T3CODE_STARTUP_PROFILE_DIR: "profiles" },
               registerProcess: (pid) => {
                 registeredPids.push(pid);
                 return () => unregisteredPids.push(pid);
@@ -279,9 +289,19 @@ describe("CursorAgentSdkProcessRunner", () => {
                 protocolEvents.push(event.payload.type);
               }),
           }).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              ...(yield* HostProcess.Environment),
+              T3CODE_TEST_SETTING: "parent",
+              VITE_TEST_SETTING: "parent",
+              FAKE_WORKER_ORDINARY: "kept",
+            }),
             Effect.provideService(AgentScope, {
-              wrap: ({ command, args, name }) =>
-                Effect.succeed({ command, args, unit: `unit-${name}` }),
+              wrap: ({ command, args, name, env }) =>
+                Effect.sync(() => {
+                  assert.notProperty(env, "T3CODE_TEST_SETTING");
+                  assert.notProperty(env, "VITE_TEST_SETTING");
+                  return { command, args, unit: `unit-${name}` };
+                }),
               oomKilled: () => Effect.succeed(false),
               stop: (unit) =>
                 Effect.sync(() => {
