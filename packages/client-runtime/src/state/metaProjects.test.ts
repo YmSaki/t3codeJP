@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   type AuthSessionState,
   EnvironmentId,
+  MetaProjectError,
   MetaProjectId,
   ProjectId,
   ThreadId,
@@ -34,6 +35,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import {
   applyOptimisticMetaProjectMutation,
   createMetaProjectEnvironmentAtoms,
+  type MetaProjectTreeResult,
 } from "./metaProjects.ts";
 // @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
 import { runAtomCommand } from "./runtime.ts";
@@ -150,18 +152,38 @@ it.effect("refreshes queries and surfaces optimistic updates during metaProject 
     let serverProjects: ReadonlyArray<MetaProject> = [baseMetaProject];
     const gate = yield* Deferred.make<void>();
     const mutationStarted = yield* Deferred.make<void>();
+    let holdReads = false;
+    const readGate = yield* Deferred.make<void>();
+    let mutations = 0;
+    const awaitReadGate = Effect.suspend(() =>
+      holdReads ? Deferred.await(readGate) : Effect.void,
+    );
 
     const client = {
       [WS_METHODS.metaProjectsList]: () =>
-        Effect.sync((): MetaProjectListResult => ({
-          metaProjects: serverProjects,
-          updatedAt: "2026-03-01T00:00:00.000Z",
-        })),
+        awaitReadGate.pipe(
+          Effect.map((): MetaProjectListResult => ({
+            metaProjects: serverProjects,
+            updatedAt: "2026-03-01T00:00:00.000Z",
+          })),
+        ),
       [WS_METHODS.metaProjectsGetTree]: () =>
-        Effect.sync(() => ({
-          metaProjects: [],
-          uncategorizedRepositories: [],
-        })),
+        awaitReadGate.pipe(
+          Effect.map((): MetaProjectTreeResult => ({
+            metaProjects: serverProjects.map((item) => ({
+              metaProjectId: item.id,
+              title: item.title,
+              description: item.description ?? null,
+              appearance: item.appearance ?? null,
+              pinned: item.pinnedAt !== null,
+              archived: item.archivedAt !== null,
+              pmThreads: [],
+              crossCuttingThreads: [],
+              repositories: [],
+            })),
+            uncategorizedRepositories: [],
+          })),
+        ),
       [WS_METHODS.metaProjectsGetContext]: () => Effect.succeed(null),
       [WS_METHODS.metaProjectsGetRollup]: () =>
         Effect.sync(() => ({
@@ -204,10 +226,14 @@ it.effect("refreshes queries and surfaces optimistic updates during metaProject 
         Effect.gen(function* () {
           yield* Deferred.succeed(mutationStarted, undefined);
           yield* Deferred.await(gate);
+          if (mutation.type === "metaProject.update" && mutation.title === "Rejected") {
+            return yield* new MetaProjectError({ reason: "not_found", message: "Rejected." });
+          }
+          mutations += 1;
           serverProjects = applyOptimisticMetaProjectMutation(
             serverProjects,
             mutation,
-            "2026-03-02T00:00:00.000Z",
+            `2026-03-0${mutations + 1}T00:00:00.000Z`,
           );
           if (mutation.type === "metaProject.delete") {
             return { metaProjectId: mutation.metaProjectId, deleted: true };
@@ -305,6 +331,100 @@ it.effect("refreshes queries and surfaces optimistic updates during metaProject 
     );
     expect(AsyncResult.isSuccess(selected) ? selected.value?.members : []).toHaveLength(2);
 
+    const listAtom = atoms.list({ environmentId: envId, input: {} });
+    const getAtom = atoms.get({ environmentId: envId, input: { metaProjectId: mpId } });
+    const treeAtom = atoms.tree({ environmentId: envId, input: {} });
+    let released = false;
+    const listSeen: Array<MetaProjectListResult> = [];
+    const treeSeen: Array<MetaProjectTreeResult> = [];
+    const listSettled = yield* Queue.unbounded<MetaProjectListResult>();
+    const treeLoaded = yield* Queue.unbounded<MetaProjectTreeResult>();
+    const treeSettled = yield* Queue.unbounded<MetaProjectTreeResult>();
+    const unsubList = registry.subscribe(listAtom, (result) => {
+      if (!AsyncResult.isSuccess(result)) return;
+      listSeen.push(result.value);
+      if (released && !result.waiting) Queue.offerUnsafe(listSettled, result.value);
+    });
+    const unsubTree = registry.subscribe(
+      treeAtom,
+      (result) => {
+        if (!AsyncResult.isSuccess(result) || result.waiting) return;
+        Queue.offerUnsafe(released ? treeSettled : treeLoaded, result.value);
+      },
+      { immediate: true },
+    );
+    yield* Queue.take(treeLoaded);
+    const unsubTreeSeen = registry.subscribe(treeAtom, (result) => {
+      if (AsyncResult.isSuccess(result)) treeSeen.push(result.value);
+    });
+
+    // Refetches issued by these saves stay unanswered until the read gate opens.
+    holdReads = true;
+    const appearance = { icon: "cpu", color: "info" } as const;
+    const appearanceSave = runAtomCommand(registry, atoms.update, {
+      environmentId: envId,
+      input: { metaProjectId: mpId, appearance },
+    });
+    const titleSave = runAtomCommand(registry, atoms.update, {
+      environmentId: envId,
+      input: { metaProjectId: mpId, title: "Platform Core" },
+    });
+    expect((yield* Effect.promise(() => appearanceSave))._tag).toBe("Success");
+    expect((yield* Effect.promise(() => titleSave))._tag).toBe("Success");
+
+    const view = (list: MetaProjectListResult | null, tree: MetaProjectTreeResult | null) => ({
+      list: list?.metaProjects.map(({ title, appearance, updatedAt }) => ({
+        title,
+        appearance,
+        updatedAt,
+      })),
+      tree: tree?.metaProjects.map(({ title, appearance }) => ({ title, appearance })),
+    });
+    const confirmed = { title: "Platform Core", appearance };
+    expect({
+      ...view(
+        AsyncResult.getOrElse(registry.get(listAtom), () => null),
+        AsyncResult.getOrElse(registry.get(treeAtom), () => null),
+      ),
+      get: AsyncResult.getOrElse(registry.get(getAtom), () => null)?.updatedAt,
+    }).toEqual({
+      list: [{ ...confirmed, updatedAt: "2026-03-04T00:00:00.000Z" }],
+      tree: [confirmed],
+      get: "2026-03-04T00:00:00.000Z",
+    });
+
+    // Another writer changes the title before the refetch answers; the server's answer wins.
+    serverProjects = serverProjects.map((item) => ({ ...item, title: "Platform External" }));
+    released = true;
+    yield* Deferred.succeed(readGate, undefined);
+    const external = { title: "Platform External", appearance };
+    expect(view(yield* Queue.take(listSettled), yield* Queue.take(treeSettled))).toEqual({
+      list: [{ ...external, updatedAt: "2026-03-04T00:00:00.000Z" }],
+      tree: [external],
+    });
+    const oldAppearance = (values: ReadonlyArray<MetaProjectListResult | MetaProjectTreeResult>) =>
+      values.filter((value) => value.metaProjects[0]?.appearance?.icon !== "cpu");
+    expect({ list: oldAppearance(listSeen), tree: oldAppearance(treeSeen) }).toEqual({
+      list: [],
+      tree: [],
+    });
+
+    const rejected = yield* Effect.promise(() =>
+      runAtomCommand(
+        registry,
+        atoms.update,
+        { environmentId: envId, input: { metaProjectId: mpId, title: "Rejected" } },
+        { reportFailure: false },
+      ),
+    );
+    expect(rejected._tag).toBe("Failure");
+    expect(AsyncResult.getOrElse(registry.get(getAtom), () => null)?.title).toBe(
+      "Platform External",
+    );
+
+    unsubTreeSeen();
+    unsubTree();
+    unsubList();
     unsub();
   }).pipe(Effect.scoped),
 );
