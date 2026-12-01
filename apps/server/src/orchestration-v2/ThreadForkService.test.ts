@@ -9,6 +9,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
@@ -150,6 +151,11 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         title: "Linked parent",
       },
       historyOrigin: "v1_import",
+      importedExecution: {
+        providerInstanceId: makeSourceThread().providerInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      },
       linkOrigin,
       tags: ["private"],
     };
@@ -167,6 +173,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
+    assert.isUndefined(result.targetThread.importedExecution);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);

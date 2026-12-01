@@ -86,6 +86,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  ProviderDriverKind,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -109,6 +110,11 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import {
+  nextThreadLastExecution,
+  presentThreadLastExecution,
+  StoredThreadLastExecution,
+} from "./threadLastExecution.core.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -1284,6 +1290,8 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly last_execution_json: string | null;
+  readonly latest_started_run_id: string | null;
 };
 
 type ShellRunRow = {
@@ -1442,6 +1450,15 @@ const decodePullRequestThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PullRequestThread),
 );
 
+const encodeLastExecution = Schema.encodeEffect(Schema.fromJsonString(StoredThreadLastExecution));
+const decodeStoredLastExecution = Schema.decodeEffect(
+  Schema.fromJsonString(StoredThreadLastExecution),
+);
+// An unreadable summary is unknown, not a failed shell.
+const decodeLastExecution = (json: string | null) =>
+  json === null
+    ? Effect.succeed(null)
+    : decodeStoredLastExecution(json).pipe(Effect.orElseSucceed(() => null));
 const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
@@ -2122,6 +2139,7 @@ type ShellThreadState = {
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
+  readonly lastExecution: OrchestrationV2ThreadShell["lastExecution"];
   readonly itemCount: number;
   readonly runlessItemCount: number;
   readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
@@ -2296,6 +2314,9 @@ function shellFromState(input: {
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
+    ...(input.state.lastExecution === undefined
+      ? {}
+      : { lastExecution: input.state.lastExecution }),
     itemCount: input.state.itemCount,
     visibleItemCount: input.visibleItemCount,
     createdAt: input.state.thread.createdAt,
@@ -2572,6 +2593,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 deleted_at = excluded.deleted_at,
                 payload_json = excluded.payload_json
             `;
+              const importedExecution = event.payload.importedExecution;
+              if (
+                event.type === "thread.created" &&
+                importedExecution !== undefined &&
+                event.payload.forkedFrom === null
+              ) {
+                // Seeds only an empty summary of a thread that never started a run, so a
+                // replayed import cannot replace a run's report or revive an unknown one.
+                yield* sql`
+                  UPDATE orchestration_v2_projection_threads
+                  SET last_execution_json = ${yield* encodeLastExecution({
+                    ...importedExecution,
+                    source: "import",
+                  })}
+                  WHERE thread_id = ${event.payload.id}
+                    AND last_execution_json IS NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs run
+                      WHERE run.thread_id = ${event.payload.id} AND ${runReportedStart("run")}
+                    )
+                `;
+              }
               break;
             }
             case "run.created":
@@ -3024,6 +3067,58 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 completed_at = excluded.completed_at,
                 payload_json = excluded.payload_json
             `;
+              if (providerTurn.runAttemptId !== null && providerTurn.startedAt !== null) {
+                const execution = (yield* sql<{
+                  readonly run_id: string;
+                  readonly run_ordinal: number;
+                  readonly attempt_ordinal: number;
+                  readonly root_node_id: string;
+                  readonly provider_instance_id: string;
+                  readonly driver: string;
+                  readonly last_execution_json: string | null;
+                }>`
+                  SELECT
+                    attempt.run_id,
+                    run.ordinal AS run_ordinal,
+                    attempt.attempt_ordinal,
+                    attempt.root_node_id,
+                    json_extract(provider_thread.payload_json, '$.providerInstanceId')
+                      AS provider_instance_id,
+                    json_extract(provider_thread.payload_json, '$.driver') AS driver,
+                    thread.last_execution_json
+                  FROM orchestration_v2_projection_run_attempts attempt
+                  JOIN orchestration_v2_projection_runs run ON run.run_id = attempt.run_id
+                  JOIN orchestration_v2_projection_provider_threads provider_thread
+                    ON provider_thread.provider_thread_id = ${providerTurn.providerThreadId}
+                  JOIN orchestration_v2_projection_threads thread ON thread.thread_id = run.thread_id
+                  WHERE attempt.attempt_id = ${providerTurn.runAttemptId}
+                    AND run.thread_id = ${event.threadId}
+                  LIMIT 1
+                `)[0];
+                // Only the run's own root turn reports what the run executed; subagent turns do not.
+                if (execution !== undefined && execution.root_node_id === providerTurn.nodeId) {
+                  const next = nextThreadLastExecution(
+                    yield* decodeLastExecution(execution.last_execution_json),
+                    {
+                      providerInstanceId: ProviderInstanceId.make(execution.provider_instance_id),
+                      driver: ProviderDriverKind.make(execution.driver),
+                      model: providerTurn.model,
+                      runId: RunId.make(execution.run_id),
+                      runOrdinal: execution.run_ordinal,
+                      attemptOrdinal: execution.attempt_ordinal,
+                      providerTurnId: providerTurn.id,
+                      providerTurnOrdinal: providerTurn.ordinal,
+                    },
+                  );
+                  if (next !== null) {
+                    yield* sql`
+                      UPDATE orchestration_v2_projection_threads
+                      SET last_execution_json = ${yield* encodeLastExecution(next)}
+                      WHERE thread_id = ${event.threadId}
+                    `;
+                  }
+                }
+              }
               break;
             }
             case "runtime-request.updated": {
@@ -8305,6 +8400,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       )`;
     };
     // Mirrors isSilentRunForShell.
+    // A run actually started once its provider reported the root turn running: the fact the
+    // last-execution summary is written from, so the shell compares it with the same fact.
+    const runReportedStart = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`EXISTS (
+        SELECT 1
+        FROM orchestration_v2_projection_run_attempts started_attempt
+        CROSS JOIN orchestration_v2_projection_provider_turns started_turn
+        WHERE started_attempt.run_id = ${run}.run_id
+          AND started_turn.run_attempt_id = started_attempt.attempt_id
+          AND started_turn.node_id = started_attempt.root_node_id
+          AND started_turn.started_at IS NOT NULL
+      )`;
+    };
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
       return sql`(
@@ -8536,7 +8645,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              t.last_execution_json,
+              (
+                SELECT r.run_id
+                FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+                WHERE r.thread_id = t.thread_id AND ${runReportedStart("r")}
+                ORDER BY r.ordinal DESC
+                LIMIT 1
+              ) AS latest_started_run_id
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -9198,6 +9316,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           goal: activeProviderGoalForShell(
             providerThreadsByThreadId.get(thread.id) ?? [],
             thread.activeProviderThreadId,
+          ),
+          lastExecution: presentThreadLastExecution(
+            yield* decodeLastExecution(row.last_execution_json),
+            row.latest_started_run_id === null ? null : RunId.make(row.latest_started_run_id),
           ),
           itemCount: shellItemCountsByThreadId.get(thread.id)?.itemCount ?? 0,
           runlessItemCount: shellItemCountsByThreadId.get(thread.id)?.runlessItemCount ?? 0,

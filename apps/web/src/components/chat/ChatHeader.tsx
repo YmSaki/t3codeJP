@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ArrowRightLeftIcon, Bot, ChevronDownIcon } from "lucide-react";
+import { ArrowRightLeftIcon, Bot, ChevronDownIcon, FileDiffIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -47,6 +47,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { usePmBoard } from "../../state/pmBoard";
 import { Button } from "../ui/button";
+import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PmThreadRoleSwitch } from "../pm/PmLaunchControls";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { ThreadHandoffDialog } from "./ThreadHandoffDialog";
@@ -64,6 +65,9 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  diffOpen?: boolean | undefined;
+  /** Absent when the thread has no changes to review. */
+  onToggleDiff?: (() => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -89,6 +93,8 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  diffOpen = false,
+  onToggleDiff,
 }: ChatHeaderProps) {
   const gt = useGT();
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
@@ -418,6 +424,16 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {onToggleDiff ? (
+        <div className="flex shrink-0 [-webkit-app-region:no-drag]">
+          <Button size="xs" variant="outline" aria-pressed={diffOpen} onClick={onToggleDiff}>
+            <FileDiffIcon className="size-3.5" aria-hidden />
+            <span className="max-sm:sr-only">
+              <T>Review changes</T>
+            </span>
+          </Button>
+        </div>
+      ) : null}
       {isServerThread && canOperateThread ? (
         <>
           <Tooltip>
@@ -466,7 +482,7 @@ function PmHeaderControls(props: {
   const currentRole = optimisticRole ?? board?.role ?? "standard";
   const pendingCount = board?.pendingQuestions.length ?? 0;
 
-  return (
+  const controls = (
     <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
       <PmThreadRoleSwitch
         environmentId={props.environmentId}
@@ -495,5 +511,16 @@ function PmHeaderControls(props: {
         ) : null}
       </Button>
     </div>
+  );
+  return currentRole === "pm" || currentRole === "worker" ? (
+    controls
+  ) : (
+    <Menu>
+      <MenuTrigger render={<Button size="xs" variant="ghost" />}>
+        <T>Thread options</T>
+        <ChevronDownIcon className="size-3" aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="end">{controls}</MenuPopup>
+    </Menu>
   );
 }

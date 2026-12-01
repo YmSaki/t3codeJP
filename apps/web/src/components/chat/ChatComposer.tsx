@@ -3611,6 +3611,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {!props.permissionsShownInStrip ? (
+        <div className="px-3 py-1 text-xs text-muted-foreground">
+          {gt("Permissions: {mode}", { mode: m(runtimeModeConfig[compatibleRuntimeMode].label) })}
+        </div>
+      ) : null}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />

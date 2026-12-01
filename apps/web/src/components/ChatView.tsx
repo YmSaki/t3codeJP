@@ -2495,6 +2495,7 @@ export default function ChatView(props: ChatViewProps) {
     moveRightPanelSurfaceStable,
     onOpenToolDiffStable,
     onOpenTurnDiffStable,
+    onToggleDiffStable,
     onOpenArtifactStable,
     onOpenPmStable,
     openChangesFromThreadPanelStable,
@@ -3549,6 +3550,8 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              diffOpen={diffOpen}
+              onToggleDiff={isServerThread && diffAvailable ? onToggleDiffStable : undefined}
             />
           </header>
         )}
@@ -3762,6 +3765,15 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 px-3 py-1 text-xs text-muted-foreground">
+                      <span className="break-all">{activeWorkspaceRoot}</span>
+                      <span className="break-all">
+                        {autoEnvironmentLabel ?? activeEnvironment?.label ?? environmentId}
+                      </span>
+                      {activePendingApproval ? (
+                        <span className="break-all">{activeThread.title}</span>
+                      ) : null}
+                    </div>
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
