@@ -156,11 +156,16 @@ export async function runWorklogBackfill(input: {
   }
 }
 
-function agentWorklogEntryToCore(entry: AgentWorklogEntry): WorklogCoreEntry {
+// A server files runs under its own local id (`env-local` by default) as `wl-run-<runId>`, so two
+// machines can return the same ids. The connection that answered owns the entry on this client.
+function agentWorklogEntryToCore(
+  entry: AgentWorklogEntry,
+  sourceEnvironmentId: EnvironmentId,
+): WorklogCoreEntry {
   return {
-    id: entry.id,
+    id: `${sourceEnvironmentId}:${entry.id}`,
     source: entry.source,
-    environmentId: entry.environmentId,
+    environmentId: sourceEnvironmentId,
     projectId: entry.projectId,
     ...(entry.projectTitle !== undefined ? { projectTitle: entry.projectTitle } : {}),
     threadId: entry.threadId,
@@ -266,7 +271,10 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
 }
 
 export function mergeEnvironmentWorklogs(input: {
-  readonly entriesByEnvironment: ReadonlyArray<ReadonlyArray<AgentWorklogEntry>>;
+  readonly entriesByEnvironment: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  }>;
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly timeZone: string;
@@ -276,9 +284,9 @@ export function mergeEnvironmentWorklogs(input: {
   readonly topProjectsLimit?: number | undefined;
 }): MergedWorklogViewModel {
   const byCompositeKey = new Map<string, WorklogCoreEntry>();
-  for (const envEntries of input.entriesByEnvironment) {
-    for (const entry of envEntries) {
-      const core = agentWorklogEntryToCore(entry);
+  for (const response of input.entriesByEnvironment) {
+    for (const entry of response.entries) {
+      const core = agentWorklogEntryToCore(entry, response.environmentId);
       if (!matchesClientWorklogFilter(core, input.filter)) {
         continue;
       }

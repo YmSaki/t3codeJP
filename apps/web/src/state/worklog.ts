@@ -140,7 +140,7 @@ export function useMultiEnvironmentWorklog(params: {
         };
 
   const merged = mergeEnvironmentWorklogs({
-    entriesByEnvironment: activeStatuses.map((status) => status.entries),
+    entriesByEnvironment: activeStatuses,
     mode: params.mode,
     gapToleranceMinutes: params.gapToleranceMinutes,
     timeZone: params.timeZone,

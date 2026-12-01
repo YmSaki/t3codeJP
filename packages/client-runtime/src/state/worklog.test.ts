@@ -54,6 +54,7 @@ import {
   buildWorklogWindowRange,
   createWorklogEnvironmentAtoms,
   deriveWorklogProviderOptions,
+  isWorklogHistoryEmpty,
   mergeEnvironmentWorklogs,
   resolveWorklogBackfillEnvironmentIds,
   runWorklogBackfill,
@@ -125,19 +126,81 @@ describe("client-runtime worklog state", () => {
     });
 
     const merged = mergeEnvironmentWorklogs({
-      entriesByEnvironment: [[hubEntry, overlappingCli], [workerPcEntry]],
+      entriesByEnvironment: [
+        { environmentId: EnvironmentId.make("env-hub"), entries: [hubEntry, overlappingCli] },
+        { environmentId: EnvironmentId.make("env-laptop"), entries: [workerPcEntry] },
+      ],
       mode: "merged",
       gapToleranceMinutes: 5,
       timeZone: "UTC",
     });
 
-    expect(merged.entries.map((e) => e.id)).toEqual(["wl-hub-1", "wl-pc-1"]);
+    expect(merged.entries.map((e) => e.id)).toEqual(["env-hub:wl-hub-1", "env-laptop:wl-pc-1"]);
     expect(merged.blocks).toHaveLength(2);
     expect(merged.stats.totalEntriesCount).toBe(2);
     expect(merged.stats.maxConcurrency).toBe(2);
     expect(merged.stats.byProvider).toHaveLength(2);
     expect(merged.dayLayouts["2026-11-22"]).toHaveLength(2);
     expect(merged.dayLayouts["2026-11-22"]?.[0]?.columnCount).toBe(2);
+
+    // Servers file runs under their own local id (`env-local` by default) and `wl-run-<runId>`.
+    const laptop = EnvironmentId.make("env-laptop");
+    const desktop = EnvironmentId.make("env-desktop");
+    const sharedRun = {
+      id: WorklogEntryId.make("wl-run-shared"),
+      runId: RunId.make("run-shared"),
+      environmentId: EnvironmentId.make("env-local"),
+    };
+    const responses = [
+      {
+        environmentId: laptop,
+        entries: [makeWorklogEntry({ ...sharedRun, title: TrimmedNonEmptyString.make("Laptop") })],
+        error: null,
+        isPending: false,
+      },
+      {
+        environmentId: desktop,
+        entries: [
+          makeWorklogEntry({
+            ...sharedRun,
+            title: TrimmedNonEmptyString.make("Desktop"),
+            startedAt: "2026-11-22T04:00:00.000Z",
+            endedAt: "2026-11-22T05:00:00.000Z",
+          }),
+        ],
+        error: null,
+        isPending: false,
+      },
+    ];
+    const visible = (environmentIds: ReadonlyArray<EnvironmentId>) => {
+      const view = mergeEnvironmentWorklogs({
+        entriesByEnvironment: responses,
+        mode: "raw",
+        timeZone: "UTC",
+        filter: { environmentIds },
+      });
+      return {
+        entries: view.entries.map((entry) => [entry.environmentId, entry.title]),
+        blocks: view.blocks.map((block) => [block.environmentId, block.title]),
+      };
+    };
+    expect(visible([])).toEqual({
+      entries: [
+        [laptop, "Laptop"],
+        [desktop, "Desktop"],
+      ],
+      blocks: [
+        [laptop, "Laptop"],
+        [desktop, "Desktop"],
+      ],
+    });
+    expect(visible([laptop])).toEqual({
+      entries: [[laptop, "Laptop"]],
+      blocks: [[laptop, "Laptop"]],
+    });
+    expect(visible([desktop]).entries).toEqual([[desktop, "Desktop"]]);
+    // The empty-history notice stays hidden only while the selected response is on screen.
+    expect(isWorklogHistoryEmpty([responses[0]!], false)).toBe(false);
   });
 
   it("builds deterministic week/day windows and shifts anchor timestamps", () => {
@@ -210,45 +273,35 @@ describe("client-runtime worklog state", () => {
         let feedCount = 0;
         let backfillCount = 0;
         const failedEnvId = EnvironmentId.make("env-laptop");
+        const unselectedEnvId = EnvironmentId.make("env-idle");
+        const backfillRecipients: Array<EnvironmentId> = [];
 
-        const client = {
-          [WS_METHODS.worklogQuery]: () =>
-            Effect.succeed({
-              entries: Array.from({ length: 1 + backfillCount }, () => sampleEntry),
-              blocks: [],
-              dailySummaries: [],
-              dayLayouts: {},
-            }),
-          [WS_METHODS.worklogBackfill]: ({ environmentId }: { environmentId: EnvironmentId }) =>
-            environmentId === failedEnvId
-              ? Effect.fail(new WorklogError({ reason: "queryFailed", message: "RPC unavailable" }))
-              : Effect.sync(() => {
-                  backfillCount += 1;
-                  return { backfilledCount: 1, entries: [sampleEntry] };
-                }),
-          [WS_METHODS.worklogListIcalFeeds]: () =>
-            Effect.succeed({
-              feeds: Array.from({ length: feedCount }, (_, index) => ({
-                id: `feed-${index + 1}`,
-                name: `Feed ${index + 1}`,
-                enabled: true,
-                timeZone: "UTC",
-                gapToleranceMinutes: 5,
-                filter: {},
-                includeStatsInDescription: true,
-                includeThreadUrl: true,
-                revokedAt: null,
-                createdAt: "2026-11-22T00:00:00.000Z",
-                updatedAt: "2026-11-22T00:00:00.000Z",
-              })),
-            }),
-          [WS_METHODS.worklogCreateIcalFeed]: ({ name }: { name: string }) =>
-            Effect.sync(() => {
-              feedCount += 1;
-              return {
-                feed: {
-                  id: `feed-${feedCount}`,
-                  name,
+        const makeClient = (recipient: EnvironmentId) =>
+          ({
+            [WS_METHODS.worklogQuery]: () =>
+              Effect.succeed({
+                entries: Array.from({ length: 1 + backfillCount }, () => sampleEntry),
+                blocks: [],
+                dailySummaries: [],
+                dayLayouts: {},
+              }),
+            [WS_METHODS.worklogBackfill]: () =>
+              Effect.suspend(() => {
+                backfillRecipients.push(recipient);
+                return recipient === failedEnvId
+                  ? Effect.fail(
+                      new WorklogError({ reason: "queryFailed", message: "RPC unavailable" }),
+                    )
+                  : Effect.sync(() => {
+                      backfillCount += 1;
+                      return { backfilledCount: 1, entries: [sampleEntry] };
+                    });
+              }),
+            [WS_METHODS.worklogListIcalFeeds]: () =>
+              Effect.succeed({
+                feeds: Array.from({ length: feedCount }, (_, index) => ({
+                  id: `feed-${index + 1}`,
+                  name: `Feed ${index + 1}`,
                   enabled: true,
                   timeZone: "UTC",
                   gapToleranceMinutes: 5,
@@ -258,11 +311,29 @@ describe("client-runtime worklog state", () => {
                   revokedAt: null,
                   createdAt: "2026-11-22T00:00:00.000Z",
                   updatedAt: "2026-11-22T00:00:00.000Z",
-                },
-                rawToken: "raw-token-123",
-              };
-            }),
-        } as unknown as RpcSession["client"];
+                })),
+              }),
+            [WS_METHODS.worklogCreateIcalFeed]: ({ name }: { name: string }) =>
+              Effect.sync(() => {
+                feedCount += 1;
+                return {
+                  feed: {
+                    id: `feed-${feedCount}`,
+                    name,
+                    enabled: true,
+                    timeZone: "UTC",
+                    gapToleranceMinutes: 5,
+                    filter: {},
+                    includeStatsInDescription: true,
+                    includeThreadUrl: true,
+                    revokedAt: null,
+                    createdAt: "2026-11-22T00:00:00.000Z",
+                    updatedAt: "2026-11-22T00:00:00.000Z",
+                  },
+                  rawToken: "raw-token-123",
+                };
+              }),
+          }) as unknown as RpcSession["client"];
 
         const supervisorState = yield* SubscriptionRef.make({
           ...AVAILABLE_CONNECTION_STATE,
@@ -272,48 +343,57 @@ describe("client-runtime worklog state", () => {
           attempt: 1,
           generation: 1,
         });
-        const supervisor = EnvironmentSupervisor.of({
-          target: new PrimaryConnectionTarget({
-            environmentId: envId,
-            label: "Hub",
-            httpBaseUrl: "https://hub.example.test",
-            wsBaseUrl: "wss://hub.example.test",
-          }),
-          state: supervisorState,
-          session: yield* SubscriptionRef.make(
-            Option.some({
-              client,
-              scopes: ["orchestration.read", "orchestration.operate"],
-            } as unknown as RpcSession),
-          ),
-        } as unknown as EnvironmentSupervisor["Service"]);
-
+        const supervisors = new Map<EnvironmentId, EnvironmentSupervisor["Service"]>();
+        for (const environmentId of [envId, failedEnvId, unselectedEnvId]) {
+          supervisors.set(
+            environmentId,
+            EnvironmentSupervisor.of({
+              target: new PrimaryConnectionTarget({
+                environmentId,
+                label: environmentId,
+                httpBaseUrl: `https://${environmentId}.example.test`,
+                wsBaseUrl: `wss://${environmentId}.example.test`,
+              }),
+              state: supervisorState,
+              session: yield* SubscriptionRef.make(
+                Option.some({
+                  client: makeClient(environmentId),
+                  scopes: ["orchestration.read", "orchestration.operate"],
+                } as unknown as RpcSession),
+              ),
+            } as unknown as EnvironmentSupervisor["Service"]),
+          );
+        }
         const streamGeneration = yield* SubscriptionRef.make(0);
-        const run: EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
-          effect.pipe(
-            Effect.provideService(EnvironmentSupervisor, supervisor),
-            Effect.provideService(RpcPermissionGuard, {
-              authorize: () => Effect.void,
-            }),
-          );
-        const followStream: EnvironmentRegistry["Service"]["followStream"] = (_id, stream) =>
-          SubscriptionRef.changes(streamGeneration).pipe(
-            Stream.switchMap(() =>
-              Stream.provideService(stream, EnvironmentSupervisor, supervisor),
-            ),
-          );
+        const run: EnvironmentRegistry["Service"]["run"] = (id, effect) =>
+          Effect.suspend(() => {
+            const supervisor = supervisors.get(id);
+            return supervisor === undefined
+              ? Effect.die(`Unknown environment ${id}`)
+              : effect.pipe(
+                  Effect.provideService(EnvironmentSupervisor, supervisor),
+                  Effect.provideService(RpcPermissionGuard, {
+                    authorize: () => Effect.void,
+                  }),
+                );
+          });
+        const followStream: EnvironmentRegistry["Service"]["followStream"] = (id, stream) => {
+          const supervisor = supervisors.get(id);
+          return supervisor === undefined
+            ? Stream.die(`Unknown environment ${id}`)
+            : SubscriptionRef.changes(streamGeneration).pipe(
+                Stream.switchMap(() =>
+                  Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+                ),
+              );
+        };
         const environmentRegistry = EnvironmentRegistry.of({
           run,
           followStream,
           stateChanges: () => SubscriptionRef.changes(supervisorState),
         } as unknown as EnvironmentRegistry["Service"]);
 
-        const runtime = Atom.runtime(
-          Layer.mergeAll(
-            Layer.succeed(EnvironmentRegistry, environmentRegistry),
-            Layer.succeed(EnvironmentSupervisor, supervisor),
-          ),
-        );
+        const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry, environmentRegistry));
         const worklogAtoms = createWorklogEnvironmentAtoms(runtime);
         const registry = yield* Effect.acquireRelease(
           Effect.sync(() => AtomRegistry.make()),
@@ -357,15 +437,23 @@ describe("client-runtime worklog state", () => {
           expect(feedsAfter.feeds[0]?.name).toBe("Feed 1");
 
           for (const rejectPromise of [false, true]) {
+            backfillRecipients.length = 0;
             let backfilling = false;
             const failures: string[][] = [];
             const refresh = vi.fn();
             yield* Effect.promise(() =>
               runWorklogBackfill({
-                targets: [
-                  { environmentId: envId, label: "Hub" },
-                  { environmentId: failedEnvId, label: "Laptop" },
-                ],
+                targets: resolveWorklogBackfillEnvironmentIds(
+                  [...supervisors.keys()].map((environmentId) => ({
+                    environmentId,
+                    isConnected: true,
+                    canOperate: true,
+                  })),
+                  [envId, failedEnvId],
+                ).map((environmentId) => ({
+                  environmentId,
+                  label: environmentId === envId ? "Hub" : "Laptop",
+                })),
                 backfill: (environmentId) => {
                   expect(backfilling).toBe(true);
                   if (rejectPromise && environmentId === failedEnvId) {
@@ -386,6 +474,9 @@ describe("client-runtime worklog state", () => {
               }),
             );
             expect(backfilling).toBe(false);
+            expect(backfillRecipients.toSorted()).toEqual(
+              rejectPromise ? [envId] : [envId, failedEnvId],
+            );
             expect(failures).toEqual([["Laptop"]]);
             expect(refresh).toHaveBeenCalledOnce();
             const refreshed = yield* AtomRegistry.getResult(registry, queryAtom, {
