@@ -415,8 +415,8 @@ it.effect("lists open forge items for the requested local members only", () =>
           nextCursors: {},
         });
       },
-      listIssues: (input) => {
-        issueInputs.push(input);
+      listIssues: (input, options) => {
+        issueInputs.push([input, options]);
         const projectId = input.projectIds?.[0] ?? projOther;
         return Effect.succeed({
           viewers: { "github.com": "  Octo-Cat " },
@@ -443,7 +443,7 @@ it.effect("lists open forge items for the requested local members only", () =>
 
     expect(pullRequestInputs).toEqual([{ state: "open", projectIds: [projApi], limit: 100 }]);
     expect(issueInputs).toEqual([
-      { state: "open", projectIds: [projApi], limit: 100, includeViewers: true },
+      [{ state: "open", projectIds: [projApi], limit: 100 }, { includeViewers: true }],
     ]);
     expect(snapshot.pullRequests).toEqual([
       {

@@ -230,7 +230,7 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
     // The RPC's project-count limit does not apply to this internal read: one evaluation
     // lets IssueService deduplicate shared scopes globally under its concurrency cap.
     const result = yield* issues
-      .list({ state: "open", projectIds, limit: FORGE_LIST_LIMIT, includeViewers: true })
+      .list({ state: "open", projectIds, limit: FORGE_LIST_LIMIT }, { includeViewers: true })
       .pipe(
         Effect.catch((error) =>
           Effect.logDebug("meta project issues unavailable", { error }).pipe(
