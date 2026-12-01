@@ -40,27 +40,6 @@ export interface IcalFeedGenerationOptions {
   readonly includeThreadUrl?: boolean | undefined;
 }
 
-export function worklogBlocksToIcalEvents(
-  blocks: ReadonlyArray<MergedWorklogCoreBlock>,
-  primaryEnvironmentId: string | null,
-): ReadonlyArray<IcalWorklogEventInput> {
-  if (primaryEnvironmentId === null) {
-    throw new Error("Worklog export requires the configured primary environment identity.");
-  }
-  return blocks.map((block) => {
-    if (block.originalId === undefined) {
-      throw new Error("Worklog export requires the original block identity.");
-    }
-    return {
-      ...block,
-      id:
-        block.environmentId === primaryEnvironmentId
-          ? block.originalId
-          : `${block.environmentId}:${block.originalId}`,
-    };
-  });
-}
-
 function utf8ByteLengthOfCodePoint(codePoint: number): number {
   if (codePoint <= 0x7f) return 1;
   if (codePoint <= 0x7ff) return 2;
@@ -276,4 +255,25 @@ export function generateWorklogIcalFeed(
   rawLines.push("END:VCALENDAR");
 
   return `${rawLines.map((line) => foldIcalLine(line, ICAL_MAX_LINE_OCTETS)).join(ICAL_CRLF)}${ICAL_CRLF}`;
+}
+
+export function worklogBlocksToIcalEvents(
+  blocks: ReadonlyArray<MergedWorklogCoreBlock>,
+  primaryEnvironmentId: string | null,
+): ReadonlyArray<IcalWorklogEventInput> {
+  if (primaryEnvironmentId === null) {
+    throw new Error("Worklog export requires the configured primary environment identity.");
+  }
+  return blocks.map((block) => {
+    if (block.originalId === undefined) {
+      throw new Error("Worklog export requires the original block identity.");
+    }
+    return {
+      ...block,
+      id:
+        block.environmentId === primaryEnvironmentId
+          ? block.originalId
+          : `${block.environmentId}:${block.originalId}`,
+    };
+  });
 }
