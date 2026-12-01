@@ -103,6 +103,10 @@
       "types": "./src/httpObservability.ts",
       "import": "./src/httpObservability.ts"
     },
+    "./environmentHttpApiClient": {
+      "types": "./src/environmentHttpApiClient.ts",
+      "import": "./src/environmentHttpApiClient.ts"
+    },
     "./editor": {
       "types": "./src/editor.ts",
       "import": "./src/editor.ts"
@@ -383,6 +387,18 @@
       "types": "./src/HostProcess.ts",
       "import": "./src/HostProcess.ts"
     },
+    "./collectStreamText": {
+      "types": "./src/collectStreamText.ts",
+      "import": "./src/collectStreamText.ts"
+    },
+    "./randomUuid": {
+      "types": "./src/randomUuid.ts",
+      "import": "./src/randomUuid.ts"
+    },
+    "./spawnAndCollect": {
+      "types": "./src/spawnAndCollect.ts",
+      "import": "./src/spawnAndCollect.ts"
+    },
     "./testing/gitRepositoryEnv": {
       "types": "./src/testing/gitRepositoryEnv.ts",
       "import": "./src/testing/gitRepositoryEnv.ts"
@@ -494,6 +510,14 @@
     "./providerAuthReturnUrl": {
       "types": "./src/providerAuthReturnUrl.ts",
       "import": "./src/providerAuthReturnUrl.ts"
+    },
+    "./productConfig": {
+      "types": "./src/productConfig.ts",
+      "import": "./src/productConfig.ts"
+    },
+    "./hostedApp": {
+      "types": "./src/hostedApp.ts",
+      "import": "./src/hostedApp.ts"
     },
     "./codexAuthCallback": {
       "types": "./src/codexAuthCallback.ts",

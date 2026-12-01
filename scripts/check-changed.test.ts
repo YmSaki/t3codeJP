@@ -21,6 +21,7 @@ import {
   docReaderTests,
   gitLines,
   ignoredCheckInputs,
+  packageReaderTests,
   runSteps,
   splitTests,
   type Step,
@@ -47,6 +48,43 @@ describe("check:changed", () => {
       "apps/server/src/cloud/ConnectReachability.test.ts",
     ]);
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
+  });
+
+  it.each([
+    "apps/marketing/src/lib/site.ts",
+    "apps/marketing/src/pages/95.astro",
+    "infra/relay/src/monitoring.ts",
+    "infra/task-cache/scripts/install-ci.ts",
+  ])("runs the scripts tests that scan %s", (file) => {
+    const { affected, outputs } = decide([file], readWorkspace(), false);
+    assert.include(outputs.test_packages.split(" "), "@t3tools/scripts");
+    assert.include(packageReaderTests(affected), "scripts/architecture-boundaries.test.ts");
+  });
+
+  // The release smoke runs the preflights from each workflow's pre-install checkout.
+  it.each([
+    "scripts/release/fork-release-preflight.ts",
+    "packages/shared/src/productConfig.ts",
+    ".github/scripts/fork-release-web.cjs",
+    ".github/workflows/fork-release.yml",
+    ".github/workflows/fork-hosted-web.yml",
+    ".github/workflows/deploy-relay.yml",
+  ])("runs the scripts tests and the release smoke for %s", (file) => {
+    const { outputs } = decide([file], readWorkspace(), false);
+    assert.isTrue(outputs.release_smoke);
+    // Empty means every package.
+    const tested = outputs.test_packages.split(" ");
+    assert.isTrue(
+      outputs.test_packages === "" || tested.includes("@t3tools/scripts"),
+      tested.join(),
+    );
+  });
+
+  it("runs the desktop tests that drive the compile cache afterPack hook", () => {
+    assert.include(
+      decide(["scripts/prepare-server-compile-cache.cjs"], readWorkspace(), false).affected,
+      "@t3tools/desktop",
+    );
   });
 
   it.effect(

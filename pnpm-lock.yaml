@@ -1391,9 +1391,6 @@ importers:
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
-      '@t3tools/client-runtime':
-        specifier: workspace:*
-        version: link:../../packages/client-runtime
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -2086,9 +2083,6 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
       '@t3tools/secret-provider-core':
         specifier: workspace:*
         version: link:../secret-provider-core
@@ -2248,9 +2242,6 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
@@ -2307,9 +2298,6 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
@@ -2365,9 +2353,6 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
@@ -2399,9 +2384,6 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
@@ -2433,9 +2415,6 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@t3tools/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../shared
