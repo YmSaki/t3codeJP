@@ -3,6 +3,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  ARTIFACT_PROMPT_TEXT_MAX_LENGTH,
+  ArtifactStateConflictError,
   type Artifact,
   type ArtifactId,
   type ArtifactVersionSummary,
@@ -17,7 +19,14 @@ import {
   verifyArtifactBridgeMessage,
 } from "@t3tools/shared/artifactBridge.core";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
-import { buildUnifiedDiff, listMarkdownLines } from "@t3tools/shared/markdownArtifact.core";
+import {
+  buildUnifiedDiff,
+  listMarkdownLines,
+  resolveRenderedSelection,
+  type MarkdownLineRange,
+  type RenderedTextBoundary,
+} from "@t3tools/shared/markdownArtifact.core";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckIcon,
@@ -58,8 +67,44 @@ export interface ArtifactPanelProps {
   readonly onClose?: (() => void) | undefined;
 }
 
+const isArtifactStateConflict = Schema.is(ArtifactStateConflictError);
+
 function createBridgeSecret(artifactId: ArtifactId, version: number): string {
   return `${artifactId}:${version}:${randomUUID()}`;
+}
+
+/**
+ * The non-blank text node a selection edge falls in, so a boundary on an element, between
+ * blocks, or at the very start of the next block lands on the text it actually covers.
+ */
+function renderedTextBoundary(
+  root: HTMLElement,
+  container: Node,
+  offset: number,
+  edge: "start" | "end",
+): RenderedTextBoundary | null {
+  const prefix = root.ownerDocument.createRange();
+  prefix.setStart(root, 0);
+  prefix.setEnd(container, offset);
+  const position = prefix.toString().length;
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let found: RenderedTextBoundary | null = null;
+  let nodeStart = 0;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const nodeText = node.nodeValue ?? "";
+    const nodeEnd = nodeStart + nodeText.length;
+    if (edge === "end" && nodeStart >= position) break;
+    if (nodeText.trim() !== "") {
+      if (edge === "start" && nodeEnd > position) {
+        return { nodeText, nodeStart, offset: Math.max(0, position - nodeStart) };
+      }
+      if (edge === "end") {
+        found = { nodeText, nodeStart, offset: Math.min(nodeText.length, position - nodeStart) };
+      }
+    }
+    nodeStart = nodeEnd;
+  }
+  return found;
 }
 
 function formatErrorDescription(error: unknown, fallback: string): string {
@@ -101,6 +146,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
   const [textSelection, setTextSelection] = useState<{
     readonly text: string;
     readonly version: number;
+    readonly lines: MarkdownLineRange | null;
     readonly artifactId: ArtifactId;
     readonly environmentId: EnvironmentId;
   } | null>(null);
@@ -278,13 +324,21 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     const range = selection.getRangeAt(0);
     if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
     const text = selection.toString().trim();
-    if (text)
-      setTextSelection({
-        text,
-        version: version.version,
-        artifactId: props.artifactId,
-        environmentId: props.environmentId,
-      });
+    if (!text) return;
+    const start = renderedTextBoundary(root, range.startContainer, range.startOffset, "start");
+    const end = renderedTextBoundary(root, range.endContainer, range.endOffset, "end");
+    const resolved =
+      start === null || end === null
+        ? null
+        : resolveRenderedSelection(version.content, root.textContent ?? "", start, end);
+    setTextSelection({
+      text,
+      version: version.version,
+      lines:
+        resolved === null ? null : { startLine: resolved.startLine, endLine: resolved.endLine },
+      artifactId: props.artifactId,
+      environmentId: props.environmentId,
+    });
   };
 
   const handleVersionChange = async (nextVersionText: string | null) => {
@@ -311,6 +365,12 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     }
   };
 
+  // Another client's save is not pushed here, so a rejected write reloads the version that won.
+  const showLatestVersion = () => {
+    setSelectedVersion(undefined);
+    artifactQuery.refresh();
+  };
+
   const handleToggleTask = async (input: { markerOffset: number; checked: boolean }) => {
     const revision = reviseMarkdownTask(version.content, input.markerOffset, input.checked);
     if (revision === null) return;
@@ -322,14 +382,17 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
         content: revision.content,
         author: "user",
         summary: revision.summary,
+        expectedVersion: version.version,
       },
     });
     setIsBusy(false);
     if (result._tag === "Success") {
+      setTextSelection(null);
       setSelectedVersion(undefined);
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
+      showLatestVersion();
       toastManager.add({
         type: "error",
         title: gt("Could not update checkbox"),
@@ -643,14 +706,15 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
             environmentId={props.environmentId}
             artifact={artifact}
             markdown={version.content}
+            displayedVersion={version.version}
             selection={
-              textSelection?.version === version.version &&
-              textSelection.artifactId === props.artifactId &&
+              textSelection?.artifactId === props.artifactId &&
               textSelection.environmentId === props.environmentId
                 ? textSelection
                 : null
             }
             onClearSelection={() => setTextSelection(null)}
+            onStaleVersion={showLatestVersion}
             isBusy={isBusy}
             setIsBusy={setIsBusy}
             onSendPrompt={props.onSendPrompt}
@@ -665,8 +729,14 @@ function MarkdownRevisionForm(props: {
   readonly environmentId: EnvironmentId;
   readonly artifact: Artifact;
   readonly markdown: string;
-  readonly selection: { readonly text: string; readonly version: number } | null;
+  readonly displayedVersion: number;
+  readonly selection: {
+    readonly text: string;
+    readonly version: number;
+    readonly lines: MarkdownLineRange | null;
+  } | null;
   readonly onClearSelection: () => void;
+  readonly onStaleVersion: () => void;
   readonly isBusy: boolean;
   readonly setIsBusy: (busy: boolean) => void;
   readonly onSendPrompt: ArtifactPanelProps["onSendPrompt"];
@@ -678,26 +748,45 @@ function MarkdownRevisionForm(props: {
   const [rangeStart, setRangeStart] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
   const [commentText, setCommentText] = useState("");
+  const staleGuidance = gt(
+    "This document has a newer version. Open the latest version and select the passage again.",
+  );
   const handleSendRevisionComment = async () => {
-    const action = buildMarkdownRevisionAction({
+    const built = buildMarkdownRevisionAction({
       artifactId: props.artifact.id,
       title: props.artifact.title,
       markdown: props.markdown,
       comment: commentText,
+      displayedVersion: props.displayedVersion,
+      currentVersion: props.artifact.currentVersion,
       range: rangeOpen ? { start: rangeStart, end: rangeEnd } : null,
       selection: props.selection,
     });
-    if (action === null) {
-      toastManager.add({
-        type: "warning",
-        title: gt("Invalid line range or empty instruction"),
-      });
+    if (!built.ok) {
+      toastManager.add(
+        built.reason === "invalid"
+          ? { type: "warning", title: gt("Invalid line range or empty instruction") }
+          : {
+              type: "warning",
+              title: gt("Could not send revision request"),
+              description:
+                built.reason === "stale"
+                  ? staleGuidance
+                  : built.reason === "unresolved"
+                    ? gt(
+                        "This passage could not be found in the document source. Select a longer passage or use a line range.",
+                      )
+                    : gt("Use {max} characters or fewer.", {
+                        max: ARTIFACT_PROMPT_TEXT_MAX_LENGTH,
+                      }),
+            },
+      );
       return;
     }
     setIsBusy(true);
     const result = await commands.dispatchAction({
       environmentId: props.environmentId,
-      input: { artifactId: props.artifact.id, action },
+      input: { artifactId: props.artifact.id, action: built.action },
     });
     setIsBusy(false);
     if (result._tag === "Success") {
@@ -721,13 +810,13 @@ function MarkdownRevisionForm(props: {
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      const stale = isArtifactStateConflict(failure);
+      if (stale) props.onStaleVersion();
       toastManager.add({
-        type: "error",
+        type: stale ? "warning" : "error",
         title: gt("Could not send revision request"),
-        description: formatErrorDescription(
-          squashAtomCommandFailure(result),
-          gt("Request failed."),
-        ),
+        description: stale ? staleGuidance : formatErrorDescription(failure, gt("Request failed.")),
       });
     }
   };

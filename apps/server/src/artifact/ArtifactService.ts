@@ -44,6 +44,7 @@ import {
 } from "@t3tools/shared/artifactState.core";
 import {
   type MarkdownLineComment,
+  MARKDOWN_SELECTION_REVISION_ACTION,
   buildMarkdownRevisionPrompt,
   buildUnifiedDiff,
   toggleTaskCheckbox,
@@ -385,6 +386,23 @@ const make = Effect.fn("ArtifactService.make")(function* (serviceOptions?: Artif
       return yield* new ArtifactArchivedError({ artifactId: input.artifactId });
     }
 
+    // Older clients send no version; one that is sent pins the lines it quotes to that version.
+    const quotedVersion =
+      artifact.kind === "markdown" &&
+      resolvedAction.actionName === MARKDOWN_SELECTION_REVISION_ACTION
+        ? resolvedAction.payload.version
+        : undefined;
+    const expectedVersion =
+      typeof quotedVersion === "number" && Number.isSafeInteger(quotedVersion) && quotedVersion > 0
+        ? quotedVersion
+        : undefined;
+    if (quotedVersion !== undefined && expectedVersion === undefined) {
+      return yield* new ArtifactInvalidStateError({
+        artifactId: input.artifactId,
+        detail: "A selection revision's payload.version must be a positive integer.",
+      });
+    }
+
     const prompt = formatUserActionPrompt(artifact, resolvedAction);
     const record = yield* store.recordAction({
       id: `artifact-action-${yield* randomUuidV4}`,
@@ -392,6 +410,7 @@ const make = Effect.fn("ArtifactService.make")(function* (serviceOptions?: Artif
       threadId: artifact.threadId,
       action: resolvedAction,
       stateVersion: artifact.stateVersion,
+      expectedVersion,
     });
 
     const turnStarter = serviceOptions?.turnStarter;

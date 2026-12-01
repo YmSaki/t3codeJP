@@ -1,12 +1,15 @@
 import {
   ArtifactId,
+  ArtifactStateConflictError,
   EnvironmentId,
   ProjectId,
   ThreadId,
   type Artifact,
   type ArtifactResult,
+  type ArtifactReviseInput,
   type ArtifactUserActionInput,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -19,7 +22,12 @@ const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   commands: vi.fn(),
   markdownRender: vi.fn(),
+  toast: vi.fn(),
 }));
+vi.mock(import("../ui/toast"), async (original) => {
+  const actual = await original();
+  return { ...actual, toastManager: { ...actual.toastManager, add: mocks.toast } };
+});
 vi.mock(import("../../state/artifacts"), () => ({
   useArtifact: mocks.query,
   useArtifactVersions: () => ({ data: { versions: [] } }) as never,
@@ -43,6 +51,7 @@ function setup() {
   mocks.query.mockReset();
   mocks.commands.mockReset();
   mocks.markdownRender.mockClear();
+  mocks.toast.mockReset();
   const artifact: Artifact = {
     id: ArtifactId.make("artifact-plan"),
     environmentId: EnvironmentId.make("env"),
@@ -57,18 +66,25 @@ function setup() {
     updatedAt: "2026-11-01T00:00:00.000Z",
     archivedAt: null,
   };
-  const content = "# Plan\n- [ ] First task\nPrivate document body\n";
-  let data: ArtifactResult = {
-    artifact,
+  const content =
+    "# Plan\n- [ ] First task\nPrivate document body\n\nRepeated note\n\nRepeated note\n";
+  const saved = (version: number, text: string, author: "agent" | "user"): ArtifactResult => ({
+    artifact: { ...artifact, currentVersion: version },
     version: {
       artifactId: artifact.id,
-      version: 1,
-      author: "agent",
-      content,
+      version,
+      author,
+      content: text,
       createdAt: artifact.createdAt,
     },
-  };
+  });
+  let latest = saved(1, content, "agent");
+  let data = latest;
   const listeners = new Set<() => void>();
+  const showLatest = () => {
+    data = latest;
+    listeners.forEach((listener) => listener());
+  };
   mocks.query.mockImplementation(() => {
     const snapshot = useSyncExternalStore(
       (listener) => {
@@ -77,26 +93,61 @@ function setup() {
       },
       () => data,
     );
-    return { data: snapshot, isPending: false, error: null };
+    return { data: snapshot, isPending: false, error: null, refresh: showLatest };
   });
-  const revise = vi.fn(async ({ input }: { input: { content: string } }) => {
-    data = {
-      artifact: { ...artifact, currentVersion: 2 },
-      version: { ...data.version, version: 2, content: input.content },
-    };
-    listeners.forEach((listener) => listener());
-    return { _tag: "Success", value: data };
+  const saveFromAnotherClient = (text: string) => {
+    latest = saved(latest.artifact.currentVersion + 1, text, "agent");
+  };
+  // Mirrors ArtifactStore.revise: a stale expectedVersion is rejected, a missing one is not checked.
+  const revise = vi.fn(async ({ input }: { input: ArtifactReviseInput }) => {
+    const actualVersion = latest.artifact.currentVersion;
+    if (input.expectedVersion !== undefined && input.expectedVersion !== actualVersion) {
+      return {
+        _tag: "Failure",
+        cause: Cause.fail(
+          new ArtifactStateConflictError({
+            artifactId: artifact.id,
+            expectedVersion: input.expectedVersion,
+            actualVersion,
+          }),
+        ),
+      };
+    }
+    latest = saved(actualVersion + 1, input.content, "user");
+    showLatest();
+    return { _tag: "Success", value: latest };
   });
-  const dispatchAction = vi.fn(async ({ input }: { input: ArtifactUserActionInput }) => ({
-    _tag: "Success",
-    value: { startedTurn: true, prompt: input.action.promptText },
-  }));
+  // Mirrors ArtifactService: a selection quoting another version than the active one is rejected.
+  const dispatchAction = vi.fn(async ({ input }: { input: ArtifactUserActionInput }) => {
+    const quoted = input.action.payload.version;
+    const actualVersion = latest.artifact.currentVersion;
+    return typeof quoted === "number" && quoted !== actualVersion
+      ? {
+          _tag: "Failure",
+          cause: Cause.fail(
+            new ArtifactStateConflictError({
+              artifactId: artifact.id,
+              expectedVersion: quoted,
+              actualVersion,
+            }),
+          ),
+        }
+      : { _tag: "Success", value: { startedTurn: true, prompt: input.action.promptText } };
+  });
   const commands = { revise, dispatchAction };
   mocks.commands.mockReturnValue(commands);
-  return { artifact, content, revise, dispatchAction, onSendPrompt: vi.fn() };
+  return {
+    artifact,
+    content,
+    revise,
+    dispatchAction,
+    onSendPrompt: vi.fn(),
+    latest: () => latest,
+    saveFromAnotherClient,
+  };
 }
 
-it("saves a preview task click as a new artifact version", async () => {
+it("saves a preview task click as a new version of the displayed one, never over a newer save", async () => {
   const state = setup();
   await using screen = await render(
     <ArtifactPanel
@@ -114,11 +165,27 @@ it("saves a preview task click as a new artifact version", async () => {
         content: state.content.replace("[ ]", "[x]"),
         author: "user",
         summary: 'Checked "First task"',
+        expectedVersion: 1,
       },
     }),
   );
   await expect.element(screen.getByRole("checkbox")).toBeChecked();
   await expect.element(screen.getByText("v2", { exact: true })).toBeVisible();
+
+  const elsewhere = "# Plan\n- [x] First task\nEdited elsewhere\n";
+  state.saveFromAnotherClient(elsewhere);
+  await screen.getByRole("checkbox").click();
+  await vi.waitFor(() =>
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "Could not update checkbox" }),
+    ),
+  );
+  expect(state.revise).toHaveBeenLastCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ expectedVersion: 2 }) }),
+  );
+  expect(state.latest().version.content).toBe(elsewhere);
+  await expect.element(screen.getByText("v3", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("checkbox")).toBeChecked();
 });
 
 it("sends whole-document and optional line requests without rerendering the preview on typing", async () => {
@@ -135,8 +202,8 @@ it("sends whole-document and optional line requests without rerendering the prev
   await userEvent.type(screen.getByRole("textbox", { name: "Request AI revision" }), "Shorten it");
   expect(mocks.markdownRender).toHaveBeenCalledTimes(renders);
   await screen.getByRole("button", { name: "Source", exact: true }).click();
-  await expect.element(screen.getByText("3", { exact: true })).toBeVisible();
-  expect(screen.getByText("4", { exact: true }).query()).toBeNull();
+  await expect.element(screen.getByText("7", { exact: true })).toBeVisible();
+  expect(screen.getByText("8", { exact: true }).query()).toBeNull();
   await screen.getByRole("button", { name: "Preview", exact: true }).click();
   await expect
     .element(screen.getByRole("textbox", { name: "Request AI revision" }))
@@ -159,11 +226,13 @@ it("sends whole-document and optional line requests without rerendering the prev
   );
   expect(state.onSendPrompt.mock.calls[1]![0]).toContain("Request: Expand task");
   expect(state.onSendPrompt.mock.calls[1]![0]).not.toContain("Private document body");
-  const heading = screen.getByRole("heading", { name: "Plan", exact: true, level: 1 });
-  await userEvent.dragAndDrop(heading, heading, {
-    sourcePosition: { x: 1, y: 8 },
-    targetPosition: { x: 35, y: 8 },
-  });
+  const secondRepeat = screen.getByText("Repeated note", { exact: true }).nth(1);
+  const dragAcrossSecondRepeat = () =>
+    userEvent.dragAndDrop(secondRepeat, secondRepeat, {
+      sourcePosition: { x: 1, y: 8 },
+      targetPosition: { x: 60, y: 8 },
+    });
+  await dragAcrossSecondRepeat();
   const selected = window.getSelection()?.toString().trim();
   expect(selected).toBeTruthy();
   await expect.element(screen.getByRole("button", { name: "Clear selection" })).toBeVisible();
@@ -175,16 +244,34 @@ it("sends whole-document and optional line requests without rerendering the prev
   await vi.waitFor(() => expect(state.onSendPrompt).toHaveBeenCalledTimes(3));
   expect(state.dispatchAction.mock.calls[2]![0].input.action).toMatchObject({
     actionName: "revise_markdown_selection",
-    payload: { selectedText: selected, version: 1 },
+    payload: { startLine: 7, endLine: 7, version: 1 },
   });
+  expect(state.onSendPrompt.mock.calls[2]![0]).toContain(
+    "1. line 7\n```markdown\nRepeated note\n```",
+  );
   expect(state.onSendPrompt.mock.calls[2]![0]).toContain(JSON.stringify(selected));
   expect(state.onSendPrompt.mock.calls[2]![0]).toContain("Rephrase this");
   expect(state.onSendPrompt.mock.calls[2]![0]).not.toContain("First task");
   expect(screen.getByRole("button", { name: "Clear selection" }).query()).toBeNull();
-  await userEvent.dragAndDrop(heading, heading, {
-    sourcePosition: { x: 1, y: 8 },
-    targetPosition: { x: 35, y: 8 },
+
+  await dragAcrossSecondRepeat();
+  await expect.element(screen.getByRole("button", { name: "Clear selection" })).toBeVisible();
+  state.saveFromAnotherClient(`${state.content}\nAdded elsewhere\n`);
+  await userEvent.type(screen.getByRole("textbox", { name: "Request AI revision" }), "Shorten");
+  const staleGuidance = expect.objectContaining({
+    title: "Could not send revision request",
+    description:
+      "This document has a newer version. Open the latest version and select the passage again.",
   });
+  await screen.getByRole("button", { name: "Send revision request" }).click();
+  await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(staleGuidance));
+  expect(state.dispatchAction).toHaveBeenCalledTimes(4);
+  expect(state.onSendPrompt).toHaveBeenCalledTimes(3);
+  await expect.element(screen.getByText("v2", { exact: true })).toBeVisible();
+  mocks.toast.mockClear();
+  await screen.getByRole("button", { name: "Send revision request" }).click();
+  await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(staleGuidance));
+  expect(state.dispatchAction).toHaveBeenCalledTimes(4);
   await expect.element(screen.getByRole("button", { name: "Clear selection" })).toBeVisible();
   await screen.rerender(
     <ArtifactPanel

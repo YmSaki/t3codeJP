@@ -8,6 +8,7 @@ import {
   listTaskCheckboxes,
   listMarkdownLines,
   normalizeLineRange,
+  resolveRenderedSelection,
   toggleTaskCheckbox,
 } from "./markdownArtifact.core.ts";
 
@@ -143,6 +144,47 @@ describe("line selections", () => {
       endLine: 3,
       text: "two\nthree",
     });
+  });
+
+  it("finds the source lines of a rendered selection, failing closed when they are ambiguous", () => {
+    const source = "# Plan\n\nSame line\n\n- item **bold** text\n\nSame line\n";
+    const rendered = "Plan\nSame line\nitem bold text\nSame line\n";
+    const at = (nodeText: string, occurrence: number, offset: number) => {
+      let nodeStart = -1;
+      for (let seen = 0; seen < occurrence; seen++) {
+        nodeStart = rendered.indexOf(nodeText, nodeStart + 1);
+      }
+      return { nodeText, nodeStart, offset };
+    };
+    const resolve = (start: ReturnType<typeof at>, end: ReturnType<typeof at>) =>
+      resolveRenderedSelection(source, rendered, start, end);
+
+    expect(resolve(at("Same line", 2, 0), at("Same line", 2, 9))).toEqual({
+      startLine: 7,
+      endLine: 7,
+      text: "Same line",
+    });
+    expect(resolve(at("item ", 1, 0), at("bold", 1, 4))?.startLine).toBe(5);
+    expect(resolve(at("Plan", 1, 0), at("Same line", 1, 4))).toMatchObject({
+      startLine: 1,
+      endLine: 3,
+    });
+    const repeated = { nodeText: "to be or not to be", nodeStart: 0 };
+    expect(
+      resolveRenderedSelection(
+        "to be or not to be\n",
+        repeated.nodeText,
+        { ...repeated, offset: 13 },
+        { ...repeated, offset: 18 },
+      ),
+    ).toBeNull();
+    expect(
+      resolveRenderedSelection("Same\n\n[link](Same)\n", "Same\nlink", at("Same", 1, 0), {
+        nodeText: "Same",
+        nodeStart: 0,
+        offset: 4,
+      }),
+    ).toBeNull();
   });
 });
 

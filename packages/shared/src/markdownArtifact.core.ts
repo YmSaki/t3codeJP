@@ -160,6 +160,57 @@ export function extractLineSelection(
   };
 }
 
+/** Its payload's `version` is the content version the quoted lines were taken from. */
+export const MARKDOWN_SELECTION_REVISION_ACTION = "revise_markdown_selection";
+
+/** A selection boundary inside one rendered text node; offsets count UTF-16 units. */
+export interface RenderedTextBoundary {
+  readonly nodeText: string;
+  /** Where the node starts in the rendered text of the whole document. */
+  readonly nodeStart: number;
+  readonly offset: number;
+}
+
+function occurrences(haystack: string, needle: string): Array<number> {
+  const found: Array<number> = [];
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+    found.push(at);
+  }
+  return found;
+}
+
+function sourceOffset(markdown: string, rendered: string, boundary: RenderedTextBoundary) {
+  if (boundary.nodeText === "") return null;
+  const renderedAt = occurrences(rendered, boundary.nodeText);
+  const sourceAt = occurrences(markdown, boundary.nodeText);
+  const ordinal = renderedAt.indexOf(boundary.nodeStart);
+  // Markup can hide or add copies of the text, and then the n-th copies need not match.
+  if (ordinal < 0 || renderedAt.length !== sourceAt.length) return null;
+  return sourceAt[ordinal]! + boundary.offset;
+}
+
+/**
+ * The source lines of a selection made in rendered Markdown, or `null` when either boundary's
+ * text cannot be placed in the source, or the selected source repeats within those lines.
+ */
+export function resolveRenderedSelection(
+  markdown: string,
+  rendered: string,
+  start: RenderedTextBoundary,
+  end: RenderedTextBoundary,
+): MarkdownLineSelection | null {
+  const from = sourceOffset(markdown, rendered, start);
+  const to = sourceOffset(markdown, rendered, end);
+  if (from === null || to === null || to <= from) return null;
+  const lines = scanLines(markdown);
+  const startIndex = lines.findLastIndex((line) => line.start <= from);
+  const endIndex = lines.findLastIndex((line) => line.start < to);
+  const last = lines[endIndex]!;
+  const quoted = markdown.slice(lines[startIndex]!.start, last.start + last.text.length);
+  if (occurrences(quoted, markdown.slice(from, to)).length !== 1) return null;
+  return extractLineSelection(markdown, { startLine: startIndex + 1, endLine: endIndex + 1 });
+}
+
 function fenceFor(text: string): string {
   const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   return "`".repeat(Math.max(3, longestRun + 1));
