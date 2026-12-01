@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isActiveRunStatus,
   type EnvironmentId,
   MetaProjectId,
   type OrchestrationV2DomainEvent,
@@ -9,6 +10,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import {
+  pendingRequestKindForUser,
+  turnItemCanChangeUserWait,
+} from "@t3tools/shared/agentAwareness";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,7 +35,7 @@ export interface PmRuntimeDeps {
   readonly hereEnvironmentId: EnvironmentId;
   readonly threads: Pick<
     ThreadManagement.ThreadManagementServiceShape,
-    "getThreadRecords" | "dispatch"
+    "getThreadRecords" | "getThreadShell" | "dispatch"
   >;
   readonly threadLaunch: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
   readonly remote: Pick<RemoteDelegation.RemoteDelegation["Service"], "delegate" | "cancel">;
@@ -127,7 +132,19 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
           undefined,
         )
       : undefined;
-    const status = (latestRun ? toPmWorkerStatus(latestRun.status) : null) ?? "running";
+    let status = (latestRun ? toPmWorkerStatus(latestRun.status) : null) ?? "running";
+    if (latestRun !== undefined && isActiveRunStatus(latestRun.status)) {
+      const shell = yield* threads
+        .getThreadShell(launched.threadId)
+        .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+      if (shell === null)
+        return yield* failWith("The resumed worker thread is unavailable.", request.clientKey);
+      status =
+        toPmWorkerStatus(
+          shell.activityRunStatus ?? shell.status,
+          pendingRequestKindForUser(shell),
+        ) ?? "running";
+    }
     return { workerThreadId: launched.threadId, status } as const;
   });
 
@@ -238,7 +255,10 @@ export const layer = Layer.unwrap(
 
 const STREAM_RETRY_DELAY = Duration.seconds(5);
 
-function toPmWorkerStatus(runStatus: string): PmWorkerStatus | null {
+function toPmWorkerStatus(
+  runStatus: string,
+  requestKind: ReturnType<typeof pendingRequestKindForUser> = null,
+): PmWorkerStatus | null {
   switch (runStatus) {
     case "completed":
       return "completed";
@@ -247,33 +267,56 @@ function toPmWorkerStatus(runStatus: string): PmWorkerStatus | null {
     case "cancelled":
     case "interrupted":
       return "cancelled";
+    case "preparing":
+    case "starting":
+    case "running":
     case "waiting":
-      return "waiting_input";
+      return requestKind === "approval"
+        ? "waiting_approval"
+        : requestKind === "user_input"
+          ? "waiting_input"
+          : "running";
     default:
       return null;
   }
 }
 
-/** Syncs PM worker slot status from `run.updated` domain events so completed/failed workers free concurrency slots. */
+// Requests can appear or clear without changing the run's status.
 const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusSync")(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const pmService = yield* PmService.PmService;
 
-  const handle = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
-    if (event.type !== "run.updated") return;
-    const status = toPmWorkerStatus(event.payload.status);
+  // Per-event filtering shares the recordWorkerUpdate span for actual worker changes.
+  const sync = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+    if (
+      event.type !== "run.updated" &&
+      event.type !== "runtime-request.updated" &&
+      !(event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload))
+    )
+      return;
+    const config = yield* pmService.getConfig(event.threadId);
+    if (config.role !== "worker") return;
+    const shell = yield* orchestrator.getThreadShell(event.threadId);
+    if (shell === null) return;
+    const status = toPmWorkerStatus(
+      shell.activityRunStatus ?? shell.status,
+      pendingRequestKindForUser(shell),
+    );
     if (status === null) return;
-    yield* pmService.recordWorkerUpdate({ workerThreadId: event.threadId, status }).pipe(
+    yield* pmService.recordWorkerUpdate({ workerThreadId: event.threadId, status });
+  });
+
+  const handle = (event: OrchestrationV2DomainEvent) =>
+    sync(event).pipe(
       Effect.catchTags({ PmThreadNotFoundError: () => Effect.void }),
       Effect.catchCause((cause) =>
         Effect.logWarning("failed to sync PM worker status", {
           threadId: event.threadId,
-          status,
+          eventType: event.type,
           cause,
         }),
       ),
     );
-  });
 
   yield* Stream.runForEach(orchestrator.streamDomainEvents, handle).pipe(
     Effect.tapError((error) =>
