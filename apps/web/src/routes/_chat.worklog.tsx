@@ -472,7 +472,7 @@ function WorklogCalendarPage() {
 
       <WorklogIcalDialog
         blocks={worklog.merged.blocks}
-        defaultEnvironmentId={primaryEnvironmentId}
+        primaryEnvironmentId={primaryEnvironmentId}
         environments={worklog.environmentStatuses}
         nowMs={nowMs}
         open={icalOpen}

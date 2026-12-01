@@ -24,6 +24,7 @@ export interface WorklogCoreStats {
 
 export interface WorklogCoreEntry {
   readonly id: string;
+  readonly originalId?: string | undefined;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
   readonly projectId: string | null;
@@ -47,6 +48,7 @@ export interface WorklogCoreEntry {
 
 export interface MergedWorklogCoreBlock {
   readonly id: string;
+  readonly originalId?: string | undefined;
   readonly entryIds: ReadonlyArray<string>;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
@@ -400,6 +402,14 @@ function buildBlockFromCluster(
 
   return {
     id: blockId,
+    ...(first.entry.originalId !== undefined
+      ? {
+          originalId:
+            cluster.length === 1
+              ? first.entry.originalId
+              : `merged:${first.entry.originalId}:${cluster.length}`,
+        }
+      : {}),
     entryIds,
     source: first.entry.source,
     environmentId: first.entry.environmentId,

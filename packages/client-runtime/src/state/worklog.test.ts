@@ -17,6 +17,10 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import {
+  generateWorklogIcalFeed,
+  worklogBlocksToIcalEvents,
+} from "@t3tools/shared/icalGenerator.core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -184,6 +188,59 @@ describe("client-runtime worklog state", () => {
         blocks: view.blocks.map((block) => [block.environmentId, block.title]),
       };
     };
+    const single = mergeEnvironmentWorklogs({
+      entriesByEnvironment: [responses[0]!],
+      mode: "raw",
+      timeZone: "UTC",
+    });
+    expect(
+      generateWorklogIcalFeed(worklogBlocksToIcalEvents(single.blocks, laptop), { generatedAt: 0 }),
+    ).toContain("UID:wl-run-shared@t3.codes");
+    for (const mode of ["raw", "merged"] as const) {
+      const exportResponses = responses.map((response) => ({
+        ...response,
+        entries:
+          mode === "raw"
+            ? response.entries
+            : [
+                response.entries[0]!,
+                makeWorklogEntry({
+                  ...response.entries[0]!,
+                  id: WorklogEntryId.make("wl-run-next"),
+                  runId: RunId.make("run-next"),
+                  startedAt: response.entries[0]!.endedAt,
+                  endedAt:
+                    response.environmentId === laptop
+                      ? "2026-11-22T02:30:00.000Z"
+                      : "2026-11-22T05:30:00.000Z",
+                }),
+              ],
+      }));
+      const originalId = mode === "raw" ? "wl-run-shared" : "merged:wl-run-shared:2";
+      for (const selected of [[], [laptop], [desktop]]) {
+        const subset = exportResponses.filter(
+          (response) => selected.length === 0 || selected.includes(response.environmentId),
+        );
+        for (const entriesByEnvironment of [subset, subset.toReversed()]) {
+          const view = mergeEnvironmentWorklogs({ entriesByEnvironment, mode, timeZone: "UTC" });
+          const events = worklogBlocksToIcalEvents(view.blocks, laptop);
+          expect(
+            events.map((event, index) => [view.blocks[index]!.environmentId, event.id]),
+          ).toEqual(
+            subset.map((response) => [
+              response.environmentId,
+              response.environmentId === laptop ? originalId : `${desktop}:${originalId}`,
+            ]),
+          );
+          const ics = generateWorklogIcalFeed(events, { generatedAt: 0 });
+          for (const event of events) expect(ics).toContain(`UID:${event.id}@t3.codes`);
+          expect(new Set(events.map((event) => event.id)).size).toBe(events.length);
+          expect(() => worklogBlocksToIcalEvents(view.blocks, null)).toThrow(
+            "primary environment identity",
+          );
+        }
+      }
+    }
     expect(visible([])).toEqual({
       entries: [
         [laptop, "Laptop"],

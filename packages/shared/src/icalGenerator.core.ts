@@ -2,6 +2,7 @@ import * as DateTime from "effect/DateTime";
 
 import { formatAgentSummaryTitle, getAgentShortCode } from "./worklogLayout.core.ts";
 import type {
+  MergedWorklogCoreBlock,
   WorklogCoreEntryStatus,
   WorklogCoreSource,
   WorklogCoreStats,
@@ -37,6 +38,27 @@ export interface IcalFeedGenerationOptions {
   readonly uidDomain?: string | undefined;
   readonly includeStatsInDescription?: boolean | undefined;
   readonly includeThreadUrl?: boolean | undefined;
+}
+
+export function worklogBlocksToIcalEvents(
+  blocks: ReadonlyArray<MergedWorklogCoreBlock>,
+  primaryEnvironmentId: string | null,
+): ReadonlyArray<IcalWorklogEventInput> {
+  if (primaryEnvironmentId === null) {
+    throw new Error("Worklog export requires the configured primary environment identity.");
+  }
+  return blocks.map((block) => {
+    if (block.originalId === undefined) {
+      throw new Error("Worklog export requires the original block identity.");
+    }
+    return {
+      ...block,
+      id:
+        block.environmentId === primaryEnvironmentId
+          ? block.originalId
+          : `${block.environmentId}:${block.originalId}`,
+    };
+  });
 }
 
 function utf8ByteLengthOfCodePoint(codePoint: number): number {
