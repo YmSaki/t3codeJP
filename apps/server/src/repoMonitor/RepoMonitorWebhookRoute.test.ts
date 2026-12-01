@@ -1,14 +1,19 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
-import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  NonNegativeInt,
+  ProjectId,
+  RepoMonitorError,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 
-import { RepoMonitorSnapshotSource } from "./RepoMonitorRuntimeWiring.ts";
+import { RepoMonitorSnapshotSource, runRepoMonitorPollCycle } from "./RepoMonitorRuntimeWiring.ts";
 import { RepoMonitorService, make as makeService } from "./RepoMonitorService.ts";
 import { makeRepoMonitorWebhookHandler } from "./RepoMonitorWebhookRoute.ts";
 
@@ -172,13 +177,15 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       let deliveries = 0;
       const attempted = yield* Deferred.make<void>();
+      const releaseDelivery = yield* Deferred.make<void>();
       const service = yield* makeService({
         onActionTriggered: () =>
           Effect.sync(() => {
             deliveries++;
           }).pipe(
             Effect.andThen(Deferred.succeed(attempted, undefined)),
-            Effect.andThen(Effect.never),
+            Effect.andThen(Deferred.await(releaseDelivery)),
+            Effect.as({ dispatchedThreadId: null }),
           ),
       });
       yield* service.upsertRule({
@@ -193,7 +200,11 @@ it.effect(
       });
       const runtimeLayer = Layer.mergeAll(
         Layer.succeed(RepoMonitorService, service),
-        Layer.mock(RepoMonitorSnapshotSource)({ lastSelfAccountLogins: () => Effect.succeed([]) }),
+        Layer.mock(RepoMonitorSnapshotSource)({
+          lastSelfAccountLogins: () => Effect.succeed([]),
+          observe: () =>
+            Effect.fail(new RepoMonitorError({ message: "Fixture observation failure" })),
+        }),
         PlatformNodeCrypto.layer,
         repositoryLayer,
       );
@@ -226,12 +237,19 @@ it.effect(
         expect(response?.status).toBe(200);
         expect(yield* store.listPendingActions(ProjectId.make("proj:1"))).toHaveLength(1);
         expect(deliveries).toBe(0);
+        yield* runRepoMonitorPollCycle().pipe(Effect.provide(ctx), Effect.forkChild);
+        yield* Deferred.await(attempted);
+        const concurrent = yield* Effect.promise(() => handler(request("while-delivering"), ctx));
+        expect(concurrent.status).toBe(200);
+        expect(yield* store.listPendingActions(ProjectId.make("proj:1"))).toHaveLength(2);
+        expect(deliveries).toBe(1);
         yield* sql`CREATE TEMP TRIGGER fail_admission BEFORE INSERT ON repo_monitor_pending_actions BEGIN SELECT RAISE(ABORT, 'fixture admission failure'); END`;
         const failure = yield* Effect.promise(() => handler(request("failed"), ctx));
         expect(failure.status).toBe(500);
-        expect(yield* store.listPendingActions(ProjectId.make("proj:1"))).toHaveLength(1);
-        expect(deliveries).toBe(0);
+        expect(yield* store.listPendingActions(ProjectId.make("proj:1"))).toHaveLength(2);
+        expect(deliveries).toBe(1);
       } finally {
+        yield* Deferred.succeed(releaseDelivery, undefined);
         yield* Effect.promise(() => dispose());
       }
     }).pipe(

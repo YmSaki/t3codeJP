@@ -130,6 +130,7 @@ export class RepoMonitorService extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<RepoMonitorDryRunResult>, RepoMonitorError>;
     readonly pollProject: (
       input: RepoMonitorPollProjectInput,
+      options?: { readonly deferDelivery: boolean },
     ) => Effect.Effect<RepoMonitorPollResult, RepoMonitorError>;
     readonly ingestWebhookEvent: (
       input: RepoMonitorWebhookIngestInput,
@@ -613,7 +614,7 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
 
   const pollProject: RepoMonitorService["Service"]["pollProject"] = Effect.fn(
     "RepoMonitorService.pollProject",
-  )(function* (input) {
+  )(function* (input, options) {
     const now = yield* DateTime.now;
     const nowIso = DateTime.formatIso(now);
     const globalKillSwitch = yield* resolveKillSwitch(input.globalKillSwitch);
@@ -658,7 +659,9 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
         };
       }),
     );
-    const delivered = yield* retryPendingActions(input.projectId, input.globalKillSwitch);
+    const delivered = options?.deferDelivery
+      ? []
+      : yield* lock.withPermits(1)(retryPendingActions(input.projectId, input.globalKillSwitch));
     const recordedEvents = [...admitted.recordedEvents, ...delivered];
 
     return {
@@ -786,13 +789,9 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
     ),
     listEvents: store.listEvents,
     dryRunProject,
-    pollProject: Effect.fn("RepoMonitorService.pollProject.locked")(
-      (...args: Parameters<typeof pollProject>) => lock.withPermits(1)(pollProject(...args)),
-    ),
-    ingestWebhookEvent: Effect.fn("RepoMonitorService.ingestWebhookEvent.locked")(
-      (...args: Parameters<typeof ingestWebhookEvent>) =>
-        lock.withPermits(1)(ingestWebhookEvent(...args)),
-    ),
+    // SQLite serializes admission; external delivery must not delay webhook acknowledgements.
+    pollProject,
+    ingestWebhookEvent,
     retryPendingActions: Effect.fn("RepoMonitorService.retryPendingActions.locked")(
       (...args: Parameters<typeof retryPendingActions>) =>
         lock.withPermits(1)(retryPendingActions(...args)),

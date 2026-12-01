@@ -600,25 +600,31 @@ export const runRepoMonitorPollCycle = Effect.fn("RepoMonitorRuntimeWiring.pollC
         source.observe(projectId).pipe(
           Effect.matchEffect({
             onSuccess: (observed) =>
-              service.pollProject({
-                projectId,
-                snapshot: observed.snapshot,
-                selfAccountLogins: observed.selfAccountLogins,
-              }),
+              service.pollProject(
+                {
+                  projectId,
+                  snapshot: observed.snapshot,
+                  selfAccountLogins: observed.selfAccountLogins,
+                },
+                { deferDelivery: true },
+              ),
             onFailure: (error) =>
               Effect.logWarning("repo monitor observation failed; retrying retained actions", {
                 projectId,
                 error,
-              }).pipe(
-                Effect.andThen(service.retryPendingActions(projectId)),
-                Effect.map((triggeredEvents) => ({ triggeredEvents })),
-              ),
+              }).pipe(Effect.as({ triggeredEvents: [] })),
           }),
-          Effect.tap((result) => Effect.sync(() => triggered.push(...result.triggeredEvents))),
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) => Effect.logWarning("repo monitor poll failed", { projectId, cause }),
-          ),
+        ),
+      ).pipe(
+        Effect.flatMap((result) =>
+          service
+            .retryPendingActions(projectId)
+            .pipe(Effect.map((delivered) => [...result.triggeredEvents, ...delivered])),
+        ),
+        Effect.tap((delivered) => Effect.sync(() => triggered.push(...delivered))),
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) => Effect.logWarning("repo monitor poll failed", { projectId, cause }),
         ),
       );
     }
