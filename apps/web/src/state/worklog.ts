@@ -189,8 +189,7 @@ export function useWorklogIcalFeeds(environmentId: EnvironmentId | null) {
     refreshFeeds: feedsQuery.refresh,
     httpBaseUrl,
     canManage,
-    backfill: (envId: EnvironmentId) =>
-      backfill({ environmentId: envId, input: { environmentId: envId } }),
+    backfill: (envId: EnvironmentId) => backfill({ environmentId: envId, input: {} }),
     createFeed: (
       envId: EnvironmentId,
       input: {

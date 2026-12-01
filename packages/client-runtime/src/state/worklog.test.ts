@@ -518,7 +518,7 @@ describe("client-runtime worklog state", () => {
                   }
                   return runAtomCommand(registry, worklogAtoms.backfill, {
                     environmentId,
-                    input: { environmentId },
+                    input: {},
                   });
                 },
                 refresh,
