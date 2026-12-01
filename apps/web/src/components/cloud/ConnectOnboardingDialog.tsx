@@ -18,7 +18,7 @@ import {
   EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
 } from "~/cloud/connectOnboarding";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "~/cloud/publicConfig";
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
@@ -176,9 +176,20 @@ function ConfiguredConnectOnboardingDialog() {
     setExposeEnvironment(initial.exposeEnvironment);
     setPublishAgentActivity(initial.publishAgentActivity);
   }
-  const relayDestination = formatRelayDestination(
-    linkStateData?.relayUrl ?? resolveCloudPublicConfig().relayUrl,
-  );
+  const desired = { managedTunnel: exposeEnvironment, publish: publishAgentActivity };
+  const publishPlan = controller.resolvePublishPlan(desired);
+  const publishUnavailable = (desired.managedTunnel || desired.publish) && publishPlan === null;
+  const canApplyPublishSelection =
+    canManageRelay &&
+    linkStateData !== null &&
+    controller.linkState.error === null &&
+    !publishUnavailable;
+  const exposurePlan = desired.managedTunnel
+    ? publishPlan
+    : controller.resolvePublishPlan({ ...desired, managedTunnel: true });
+  const activityPlan = desired.publish
+    ? publishPlan
+    : controller.resolvePublishPlan({ ...desired, publish: true });
 
   const complete = () => {
     if (isApplying) return;
@@ -194,7 +205,7 @@ function ConfiguredConnectOnboardingDialog() {
   };
 
   const applyPublishSelection = async () => {
-    if (isApplying) return;
+    if (isApplying || !canApplyPublishSelection) return;
     // Onboarding only turns approval on; turning it off stays in Settings. Publishing waits
     // for the save, so a failed save cannot leave the machine reachable without approval.
     if (requireDeviceApproval && !deviceApprovalRequired) {
@@ -212,17 +223,13 @@ function ConfiguredConnectOnboardingDialog() {
       setStep("devices");
       return;
     }
-    if (linkStateData === null || controller.linkState.error !== null) return;
     // Onboarding only enables links; both toggles off must preserve existing links.
-    if (!exposeEnvironment && !publishAgentActivity) {
+    if (publishPlan === null) {
       setStep("devices");
       return;
     }
     setIsApplying(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: exposeEnvironment,
-      publish: publishAgentActivity,
-    });
+    const ok = await controller.reconcileCloudState(desired, publishPlan.relayUrl);
     setIsApplying(false);
     if (!ok) return;
     toastManager.add({
@@ -279,7 +286,8 @@ function ConfiguredConnectOnboardingDialog() {
             <PublishStep
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
-              relayDestination={relayDestination}
+              exposureDestination={formatRelayDestination(exposurePlan?.relayUrl)}
+              activityDestination={formatRelayDestination(activityPlan?.relayUrl)}
               requireDeviceApproval={
                 canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
               }
@@ -317,7 +325,7 @@ function ConfiguredConnectOnboardingDialog() {
                 <T>Not now</T>
               </Button>
               <Button
-                disabled={isApplying || !canManageRelay || linkStateData === null}
+                disabled={isApplying || !canApplyPublishSelection}
                 onClick={() => void applyPublishSelection()}
               >
                 {isApplying ? gt("Enabling…") : gt("Continue")}
@@ -344,7 +352,8 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 function PublishStep({
   exposeEnvironment,
   publishAgentActivity,
-  relayDestination,
+  exposureDestination,
+  activityDestination,
   requireDeviceApproval,
   requireDeviceApprovalLocked,
   onRequireDeviceApprovalChange,
@@ -357,7 +366,8 @@ function PublishStep({
 }: {
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
-  readonly relayDestination: string | null;
+  readonly exposureDestination: string | null;
+  readonly activityDestination: string | null;
   /** Null when this session cannot change who may connect. */
   readonly requireDeviceApproval: boolean | null;
   readonly requireDeviceApprovalLocked: boolean;
@@ -370,17 +380,18 @@ function PublishStep({
   readonly onPublishAgentActivityChange: (enabled: boolean) => void;
 }) {
   const gt = useGT();
+  const unavailable = gt("The T3 Connect relay destination is unavailable.");
   return (
     <div className="space-y-3">
       <div className="rounded-lg border">
         <OnboardingToggleRow
           title={gt("Publish this environment")}
           description={
-            relayDestination
+            exposureDestination
               ? gt("Expose this environment to your other devices through {relayDestination}.", {
-                  relayDestination,
+                  relayDestination: exposureDestination,
                 })
-              : gt("Make this environment available to your other devices through T3 Connect.")
+              : unavailable
           }
           checked={exposeEnvironment}
           disabled={disabled}
@@ -389,14 +400,12 @@ function PublishStep({
         <OnboardingToggleRow
           title={gt("Publish agent activity")}
           description={
-            relayDestination
+            activityDestination
               ? gt(
                   "Send project and thread titles, model names, activity status, and environment and thread IDs to {relayDestination} for mobile notifications and Live Activities.",
-                  { relayDestination },
+                  { relayDestination: activityDestination },
                 )
-              : gt(
-                  "Send project and thread titles, model names, activity status, and environment and thread IDs through T3 Connect for mobile notifications and Live Activities.",
-                )
+              : unavailable
           }
           checked={publishAgentActivity}
           disabled={disabled}

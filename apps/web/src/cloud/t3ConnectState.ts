@@ -3,6 +3,7 @@ import type {
   RelayManagedEndpoint,
   RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { parseUrl } from "@t3tools/shared/url";
 
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
@@ -33,6 +34,20 @@ export function cloudChangeReplacesLink(
       linkState.linkRevoked === true ||
       isManagedTunnelActive(linkState, relayProviderKind) !== desired.managedTunnel)
   );
+}
+
+export function resolveCloudPublishPlan(
+  linkState: EnvironmentCloudLinkStateResult | null,
+  relayProviderKind: RelayManagedEndpointProviderKind | undefined,
+  desired: { readonly managedTunnel: boolean; readonly publish: boolean },
+  configuredRelayUrl: string | null,
+) {
+  if (linkState === null || (!desired.managedTunnel && !desired.publish)) return null;
+  const replacesLink = cloudChangeReplacesLink(linkState, relayProviderKind, desired);
+  const relayUrl = replacesLink
+    ? configuredRelayUrl
+    : normalizeSecureRelayUrl(linkState.relayUrl ?? "");
+  return relayUrl === null ? null : { replacesLink, relayUrl };
 }
 
 // The URL ends up in commands people paste into a shell, so only plain DNS names pass.
