@@ -251,37 +251,65 @@ describe("ConnectOnboardingDialog", () => {
     expect(preferences).toHaveBeenCalledExactlyOnceWith({ target, publishAgentActivity });
   });
 
-  it("restores preferences and discloses the saved relay when keeping the existing tunnel", async () => {
-    setup(linkedState);
-    await using _screen = await render(<ConnectOnboardingDialog />);
-    await signIn();
+  it.each([
+    { account: "user-1", keepsLink: true },
+    { account: "user-2", keepsLink: false },
+  ])(
+    "publishes through the signed-in account when the saved link belongs to $account",
+    async ({ account, keepsLink }) => {
+      setup({ ...linkedState, cloudUserId: account });
+      await using _screen = await render(<ConnectOnboardingDialog />);
+      await signIn();
 
-    await expect
-      .element(page.getByRole("switch", { name: "Publish this environment" }))
-      .toBeChecked();
-    const activitySwitch = page.getByRole("switch", { name: "Publish agent activity" });
-    await expect.element(activitySwitch).not.toBeChecked();
-    await expect
-      .element(
-        page.getByText(
-          /Expose this environment to your other devices through custom-relay\.example\.test\./,
-        ),
-      )
-      .toBeInTheDocument();
-    await expect
-      .element(page.getByText(/environment and thread IDs to custom-relay\.example\.test/))
-      .toBeInTheDocument();
+      const publishSwitch = page.getByRole("switch", { name: "Publish this environment" });
+      if (keepsLink) {
+        await expect.element(publishSwitch).toBeChecked();
+      } else {
+        await expect.element(publishSwitch).not.toBeChecked();
+        (publishSwitch.element() as HTMLElement).focus();
+        await userEvent.keyboard(" ");
+      }
+      const activitySwitch = page.getByRole("switch", { name: "Publish agent activity" });
+      await expect.element(activitySwitch).not.toBeChecked();
+      await expect
+        .element(
+          page.getByText(
+            keepsLink
+              ? /Expose this environment to your other devices through custom-relay\.example\.test\./
+              : /Expose this environment to your other devices through relay\.example\.test\./,
+          ),
+        )
+        .toBeInTheDocument();
+      await expect
+        .element(
+          page.getByText(
+            keepsLink
+              ? /environment and thread IDs to custom-relay\.example\.test/
+              : /environment and thread IDs to relay\.example\.test/,
+          ),
+        )
+        .toBeInTheDocument();
 
-    (activitySwitch.element() as HTMLElement).focus();
-    await userEvent.keyboard(" ");
-    await userEvent.click(page.getByRole("button", { name: "Continue" }));
-    await expect.element(page.getByTestId("devices-list")).toBeInTheDocument();
-    expect(link).not.toHaveBeenCalled();
-    expect(preferences).toHaveBeenCalledExactlyOnceWith({
-      target,
-      publishAgentActivity: true,
-    });
-  });
+      (activitySwitch.element() as HTMLElement).focus();
+      await userEvent.keyboard(" ");
+      await userEvent.click(page.getByRole("button", { name: "Continue" }));
+      await expect.element(page.getByTestId("devices-list")).toBeInTheDocument();
+      if (keepsLink) {
+        expect(link).not.toHaveBeenCalled();
+      } else {
+        expect(link).toHaveBeenCalledExactlyOnceWith({
+          target,
+          clerkToken: "clerk-token",
+          mode: "managed",
+          relayUrl: configuredRelay,
+        });
+      }
+      expect(preferences).toHaveBeenCalledExactlyOnceWith({
+        target,
+        publishAgentActivity: true,
+      });
+    },
+  );
 
   it("discloses the configured relay when switching an existing tunnel to activity only", async () => {
     setup({ ...linkedState, publishAgentActivity: true });

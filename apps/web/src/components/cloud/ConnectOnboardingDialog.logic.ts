@@ -1,4 +1,5 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import { isCloudLinkForAccount } from "../../cloud/t3ConnectState";
 
 export interface ConnectOnboardingSelection {
   readonly exposeEnvironment: boolean;
@@ -9,13 +10,7 @@ export function resolveInitialConnectOnboardingSelection(
   linkState: EnvironmentCloudLinkStateResult | null,
   accountId: string | null,
 ): ConnectOnboardingSelection {
-  if (
-    linkState !== null &&
-    linkState.linked &&
-    linkState.linkRevoked !== true &&
-    accountId !== null &&
-    linkState.cloudUserId === accountId
-  ) {
+  if (linkState !== null && isCloudLinkForAccount(linkState, accountId)) {
     return {
       exposeEnvironment: linkState.managedTunnelActive ?? linkState.linked,
       publishAgentActivity: linkState.publishAgentActivity,

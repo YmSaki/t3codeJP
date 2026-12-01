@@ -58,7 +58,8 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 }
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isSignedIn, userId } = useAuth();
+  const accountId = userId ?? null;
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -117,11 +118,11 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const needsRelayConfiguration = (desired: CloudLinkDesiredState) =>
     !canConfigureRelay &&
     linkData !== null &&
-    cloudChangeReplacesLink(linkData, relayProviderKind, desired);
+    cloudChangeReplacesLink(linkData, relayProviderKind, desired, accountId);
 
   const configuredRelayUrl = resolveCloudPublicConfig().relayUrl;
   const resolvePublishPlan = (desired: CloudLinkDesiredState) =>
-    resolveCloudPublishPlan(linkData, relayProviderKind, desired, configuredRelayUrl);
+    resolveCloudPublishPlan(linkData, relayProviderKind, desired, configuredRelayUrl, accountId);
 
   const reconcileCloudState = async (
     desired: CloudLinkDesiredState,
@@ -197,6 +198,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         relayProviderKind,
         desired,
         configuredRelayUrl,
+        accountId,
       );
       if (plan === null) {
         reportUpdateFailure(new Error(m(msg("The T3 Connect relay destination is unavailable."))));
