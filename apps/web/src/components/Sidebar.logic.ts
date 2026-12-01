@@ -821,43 +821,48 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** A viewed project or an unambiguous sidebar scope can start without the project picker. */
-export function shouldCreateNewThreadInCurrentProject(
-  shiftKey: boolean,
-  openProjectGroupCount: number,
-  projectGroupCount: number,
-  hasViewedProject = false,
-): boolean {
-  return hasViewedProject || shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
-}
+export type NewThreadStart<TRef> =
+  | { readonly kind: "project"; readonly projectRef: TRef }
+  | { readonly kind: "current" }
+  | { readonly kind: "picker" };
 
 /**
- * A sidebar filtered to one project already says where the next thread belongs,
- * so New skips the picker there. A project grouped across environments keeps the
- * viewed thread's environment when that thread belongs to the group.
+ * Where the sidebar's New thread button and `chat.new` start. A sidebar filtered to
+ * one project names it, keeping the viewed thread's environment when that thread is
+ * a member; the folder sidebar has no filter. Otherwise a viewed project, Shift, or a
+ * single open project starts in the current context, and anything else picks.
  */
-export function resolveScopedNewThreadProjectRef<
+export function resolveNewThreadStart<
   TRef extends { readonly environmentId: string; readonly projectId: string },
 >(input: {
   shiftKey: boolean;
+  boringSidebar: boolean;
+  projectGroups: readonly { readonly archived: boolean }[];
   scopedProjectGroups: readonly {
     readonly environmentId: string;
     readonly id: string;
     readonly memberProjectRefs: readonly TRef[];
   }[];
   viewed: { readonly environmentId: string; readonly projectId: string } | null | undefined;
-}): TRef | null {
-  const [group, ...otherGroups] = input.scopedProjectGroups;
-  if (input.shiftKey || !group || otherGroups.length > 0) return null;
-  const memberAt = (environmentId: string, projectId: string) =>
-    group.memberProjectRefs.find(
-      (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
-    );
-  return (
-    (input.viewed && memberAt(input.viewed.environmentId, input.viewed.projectId)) ??
-    memberAt(group.environmentId, group.id) ??
-    null
-  );
+}): NewThreadStart<TRef> {
+  const [group, ...otherGroups] = input.boringSidebar ? [] : input.scopedProjectGroups;
+  if (!input.shiftKey && group && otherGroups.length === 0) {
+    const memberAt = (environmentId: string, projectId: string) =>
+      group.memberProjectRefs.find(
+        (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
+      );
+    const projectRef =
+      (input.viewed && memberAt(input.viewed.environmentId, input.viewed.projectId)) ??
+      memberAt(group.environmentId, group.id);
+    if (projectRef) return { kind: "project", projectRef };
+  }
+  const openProjectGroupCount = input.projectGroups.filter((group) => !group.archived).length;
+  return input.viewed ||
+    input.shiftKey ||
+    openProjectGroupCount === 1 ||
+    input.projectGroups.length === 0
+    ? { kind: "current" }
+    : { kind: "picker" };
 }
 
 export function orderItemsByPreferredIds<TItem, TId>(input: {

@@ -7,8 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
-  shouldCreateNewThreadInCurrentProject,
-  resolveScopedNewThreadProjectRef,
+  resolveNewThreadStart,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
@@ -1739,19 +1738,7 @@ describe("resolveSidebarFolderDot", () => {
   });
 });
 
-describe("shouldCreateNewThreadInCurrentProject", () => {
-  it("opens the picker when several projects are open, or only archived ones exist", () => {
-    expect(shouldCreateNewThreadInCurrentProject(false, 2, 3)).toBe(false);
-    expect(shouldCreateNewThreadInCurrentProject(false, 0, 2)).toBe(false);
-    expect(shouldCreateNewThreadInCurrentProject(false, 1, 3)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(false, 0, 0)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(false, 2, 3, true)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(false, 0, 2, true)).toBe(true);
-  });
-});
-
-describe("resolveScopedNewThreadProjectRef", () => {
+describe("resolveNewThreadStart", () => {
   const local = { environmentId: "env-local", projectId: "api" };
   const remote = { environmentId: "env-remote", projectId: "api-remote" };
   const api = { environmentId: "env-local", id: "api", memberProjectRefs: [local, remote] };
@@ -1761,55 +1748,57 @@ describe("resolveScopedNewThreadProjectRef", () => {
     memberProjectRefs: [{ environmentId: "env-local", projectId: "web" }],
   };
   const viewedWeb = { environmentId: "env-local", projectId: "web" };
+  const groups = (open: number, archived = 0) => [
+    ...Array.from({ length: open }, () => ({ archived: false })),
+    ...Array.from({ length: archived }, () => ({ archived: true })),
+  ];
+  const start = (input: Partial<Parameters<typeof resolveNewThreadStart<typeof local>>[0]> = {}) =>
+    resolveNewThreadStart({
+      shiftKey: false,
+      boringSidebar: false,
+      projectGroups: groups(2),
+      scopedProjectGroups: [],
+      viewed: null,
+      ...input,
+    });
+
+  it("opens the picker when several projects are open, or only archived ones exist", () => {
+    expect(start({ projectGroups: groups(2, 1) })).toEqual({ kind: "picker" });
+    expect(start({ projectGroups: groups(0, 2) })).toEqual({ kind: "picker" });
+    expect(start({ projectGroups: groups(1, 2) })).toEqual({ kind: "current" });
+    expect(start({ projectGroups: groups(0) })).toEqual({ kind: "current" });
+    expect(start({ shiftKey: true, projectGroups: groups(2) })).toEqual({ kind: "current" });
+    expect(start({ projectGroups: groups(2, 1), viewed: viewedWeb })).toEqual({
+      kind: "current",
+    });
+    expect(start({ projectGroups: groups(0, 2), viewed: viewedWeb })).toEqual({
+      kind: "current",
+    });
+  });
 
   it("starts in the one scoped project even while another project's thread is open", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: viewedWeb,
-      }),
-    ).toBe(local);
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: null,
-      }),
-    ).toBe(local);
+    expect(start({ scopedProjectGroups: [api], viewed: viewedWeb })).toEqual({
+      kind: "project",
+      projectRef: local,
+    });
+    expect(start({ scopedProjectGroups: [api] })).toEqual({ kind: "project", projectRef: local });
   });
 
   it("keeps the viewed thread's environment when that thread is in the scoped project", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: { environmentId: "env-remote", projectId: "api-remote" },
-      }),
-    ).toBe(remote);
+    expect(start({ scopedProjectGroups: [api], viewed: remote })).toEqual({
+      kind: "project",
+      projectRef: remote,
+    });
   });
 
-  it("leaves Shift+click, no scope and several scoped projects to the existing rule", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: true,
-        scopedProjectGroups: [api],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api, web],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
+  it("leaves Shift+click, no scope, several scoped projects and the folder sidebar to the existing rule", () => {
+    expect(start({ shiftKey: true, scopedProjectGroups: [api], viewed: viewedWeb })).toEqual({
+      kind: "current",
+    });
+    expect(start({ viewed: viewedWeb })).toEqual({ kind: "current" });
+    expect(start({ scopedProjectGroups: [api, web] })).toEqual({ kind: "picker" });
+    expect(start({ boringSidebar: true, scopedProjectGroups: [api] })).toEqual({
+      kind: "picker",
+    });
   });
 });

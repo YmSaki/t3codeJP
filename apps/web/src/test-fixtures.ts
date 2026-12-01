@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import type { ChatMessage, Thread } from "./types";
+import type { ChatMessage, Project, Thread } from "./types";
 
 const DEFAULT_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 
@@ -248,6 +248,89 @@ export function makeStreamingWorkTimelineFixture(kind: "reasoning" | "proposed_p
   );
   return { ...fixture, visibleTurnItems, streamingItemId: streamingItem.id };
 }
+
+function workspaceFixture(environmentId: string, id: string, repository?: string): Project {
+  return {
+    id: ProjectId.make(id),
+    environmentId: EnvironmentId.make(environmentId),
+    title: id,
+    workspaceRoot: `/projects/${id}`,
+    repositoryIdentity: repository
+      ? {
+          canonicalKey: repository,
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl: "" },
+        }
+      : null,
+    defaultModelSelection: null,
+    createdAt: DEFAULT_TIMESTAMP,
+    updatedAt: DEFAULT_TIMESTAMP,
+    scripts: [],
+  };
+}
+
+const ref = (environmentId: string, projectId: string) => ({
+  environmentId: EnvironmentId.make(environmentId),
+  projectId: ProjectId.make(projectId),
+});
+
+/**
+ * The sidebar's New thread button and `chat.new` both run these, so each entry
+ * point must land on the same environment and project, or open the picker.
+ */
+export const NEW_THREAD_DESTINATION_SCENARIOS = [
+  {
+    name: "same-named copies, filter on the remote copy, nothing open",
+    projects: [workspaceFixture("local", "api"), workspaceFixture("remote", "api")],
+    scopeKeys: ["remote:/projects/api"],
+    viewed: null,
+    manualProjectOrder: null,
+    lands: ref("remote", "api"),
+  },
+  {
+    name: "filter on one copy while the other copy's thread is open",
+    projects: [
+      workspaceFixture("local", "api"),
+      workspaceFixture("remote", "api"),
+      workspaceFixture("local", "web"),
+    ],
+    scopeKeys: ["local:/projects/api"],
+    viewed: ref("remote", "api"),
+    manualProjectOrder: null,
+    lands: ref("local", "api"),
+  },
+  {
+    name: "grouped copies keep the open thread's environment",
+    projects: [
+      workspaceFixture("local", "api", "github.com/acme/api"),
+      workspaceFixture("remote", "api", "github.com/acme/api"),
+      workspaceFixture("local", "web"),
+    ],
+    scopeKeys: ["github.com/acme/api"],
+    viewed: ref("remote", "api"),
+    manualProjectOrder: null,
+    lands: ref("remote", "api"),
+  },
+  {
+    name: "grouped copies follow the sidebar's manual project order",
+    projects: [
+      workspaceFixture("laptop", "api", "github.com/acme/api"),
+      workspaceFixture("remote", "api", "github.com/acme/api"),
+      workspaceFixture("local", "web"),
+    ],
+    scopeKeys: ["github.com/acme/api"],
+    viewed: null,
+    manualProjectOrder: ["remote:/projects/api"],
+    lands: ref("remote", "api"),
+  },
+  {
+    name: "filter on a copy whose environment is gone asks instead of switching",
+    projects: [workspaceFixture("local", "api"), workspaceFixture("remote", "api")],
+    scopeKeys: ["laptop:/projects/api"],
+    viewed: null,
+    manualProjectOrder: null,
+    lands: "picker",
+  },
+] as const;
 
 /** One coalesced provider flush: only the streamed text and `updatedAt` change. */
 export function withStreamedText(

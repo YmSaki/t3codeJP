@@ -10,19 +10,20 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { isBrowserSurfaceFocused } from "../lib/previewFocus";
-import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
+import { resolveNewThreadStart } from "../components/Sidebar.logic";
 import {
   createNewThreadHandler,
   readLastUsedProjectKey,
   resolveDefaultProjectRef,
 } from "../hooks/useHandleNewThread";
 import { createScratchProjectActions } from "../hooks/useScratchProject";
+import { buildSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { resolveSidebarProjectScopeGroups } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
@@ -96,15 +97,32 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       handleNewThread,
     };
   };
-  // Grouped like the sidebar, so the shortcut and the New thread button agree.
-  const readProjectGroups = () =>
-    buildSidebarProjectSnapshots({
+  // Read like the sidebar's New thread button, so both start in the same project.
+  const readNewThreadStart = () => {
+    const clientSettings = getClientSettings();
+    const settings = selectProjectGroupingSettings(clientSettings);
+    const uiState = useUiStateStore.getState();
+    const projectGroups = buildSidebarProjectGroups({
       projects: readProjects(),
-      groupScratchProjects: true,
-      settings: selectProjectGroupingSettings(getClientSettings()),
+      projectOrder: uiState.projectOrder,
+      sortOrder: clientSettings.sidebarProjectSortOrder,
+      settings,
       primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
       resolveEnvironmentLabel: () => null,
     });
+    const { activeThread, activeDraftThread } = readThreadContext();
+    return resolveNewThreadStart({
+      shiftKey: false,
+      boringSidebar: clientSettings.boringSidebarEnabled,
+      projectGroups,
+      scopedProjectGroups: resolveSidebarProjectScopeGroups({
+        groups: projectGroups,
+        keys: uiState.sidebarProjectScopeKeys,
+        settings,
+      }),
+      viewed: activeThread ?? activeDraftThread,
+    });
+  };
   const canOperatePreview = (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthPreviewOperateScope);
 
@@ -149,21 +167,14 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
-        const groups = readProjectGroups();
-        const context = readThreadContext();
-        if (
-          !shouldCreateNewThreadInCurrentProject(
-            false,
-            groups.filter((group) => !group.archived).length,
-            groups.length,
-            Boolean(context.activeThread ?? context.activeDraftThread),
-          )
-        ) {
-          claim(event);
-          openCommandPalette({ open: "new-thread-in" });
+        const start = readNewThreadStart();
+        if (start.kind === "current") {
+          startNewLocal(event);
           return;
         }
-        startNewLocal(event);
+        claim(event);
+        if (start.kind === "project") void handleNewThread(start.projectRef);
+        else openCommandPalette({ open: "new-thread-in" });
       },
       "preview.toggle": (event) => {
         claim(event);
