@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { mobile, type DeviceProvider } from "@e2e-dev/mobile";
 import { web } from "@e2e-dev/web";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 import { createAgentDeviceClient } from "agent-device";
 import type { E2EConfig } from "e2e";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ const resolved = await Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const scripts = yield* path.fromFileUrl(new URL(".", import.meta.url));
   const home = path.resolve(scripts, "../.t3/scenarios");
+  const webPort = yield* (yield* NetService.NetService).reserveLoopbackPort();
   // A pooled device reaches this machine over the tailnet, not localhost.
   const host = yield* run("tailscale", ["ip", "-4"]).pipe(
     Effect.map((result) => result.stdout.trim().split("\n")[0] ?? ""),
@@ -30,6 +32,7 @@ const resolved = await Effect.gen(function* () {
     /** The checkout whose app runs. `prove-scenario.ts` points it at a base or head worktree. */
     appDir: path.resolve(scripts, env.T3_SCENARIO_APP_DIR ?? ".."),
     home,
+    webPort,
     startApp: path.join(scripts, "scenarios/start-app.ts"),
     // e2e gives the app only PATH, HOME and the temp directory. A scenario that needs more names
     // it here: exact names or prefixes ending in `*`, separated by commas.
@@ -44,7 +47,7 @@ const resolved = await Effect.gen(function* () {
       metroPort: Number(env.T3_SCENARIO_METRO_PORT ?? 8_190),
     },
   };
-}).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
+}).pipe(Effect.provide([NodeServices.layer, NetService.layer]), Effect.runPromise);
 
 export const APP_DIR = resolved.appDir;
 /** T3 homes only scenarios use, recreated on every run. `.t3` is gitignored. */
@@ -154,7 +157,7 @@ export default {
       name: "web",
       engine: web({ viewport: { width: 1280, height: 800 } }),
       app: {
-        url: `http://${LOOPBACK}:0`,
+        url: `http://${LOOPBACK}:${resolved.webPort}`,
         // Lets a scenario put an image on the clipboard for a real keyboard paste.
         permissions: { "clipboard-write": "grant" },
         // Vite answers before the server does; this path is proxied to the server.
