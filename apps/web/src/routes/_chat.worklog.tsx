@@ -471,7 +471,8 @@ function WorklogCalendarPage() {
       />
 
       <WorklogIcalDialog
-        blocks={worklog.merged.blocks}
+        entries={worklog.merged.entries}
+        groupingOptions={{ mode, gapToleranceMinutes }}
         primaryEnvironmentId={primaryEnvironmentId}
         environments={worklog.environmentStatuses}
         nowMs={nowMs}

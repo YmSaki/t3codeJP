@@ -19,7 +19,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   generateWorklogIcalFeed,
-  worklogBlocksToIcalEvents,
+  worklogEntriesToIcalEvents,
 } from "@t3tools/shared/icalGenerator.core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -194,7 +194,9 @@ describe("client-runtime worklog state", () => {
       timeZone: "UTC",
     });
     expect(
-      generateWorklogIcalFeed(worklogBlocksToIcalEvents(single.blocks, laptop), { generatedAt: 0 }),
+      generateWorklogIcalFeed(worklogEntriesToIcalEvents(single.entries, laptop, { mode: "raw" }), {
+        generatedAt: 0,
+      }),
     ).toContain("UID:wl-run-shared@t3.codes");
     for (const mode of ["raw", "merged"] as const) {
       const exportResponses = responses.map((response) => ({
@@ -223,7 +225,10 @@ describe("client-runtime worklog state", () => {
         );
         for (const entriesByEnvironment of [subset, subset.toReversed()]) {
           const view = mergeEnvironmentWorklogs({ entriesByEnvironment, mode, timeZone: "UTC" });
-          const events = worklogBlocksToIcalEvents(view.blocks, laptop);
+          const events = worklogEntriesToIcalEvents(view.entries, laptop, {
+            mode,
+            gapToleranceMinutes: 5,
+          });
           expect(
             events.map((event, index) => [view.blocks[index]!.environmentId, event.id]),
           ).toEqual(
@@ -235,9 +240,75 @@ describe("client-runtime worklog state", () => {
           const ics = generateWorklogIcalFeed(events, { generatedAt: 0 });
           for (const event of events) expect(ics).toContain(`UID:${event.id}@t3.codes`);
           expect(new Set(events.map((event) => event.id)).size).toBe(events.length);
-          expect(() => worklogBlocksToIcalEvents(view.blocks, null)).toThrow(
+          expect(() => worklogEntriesToIcalEvents(view.entries, null, { mode })).toThrow(
             "primary environment identity",
           );
+        }
+      }
+    }
+    const mixed = [
+      {
+        id: "wl-run-one",
+        environmentId: "env-local",
+        startedAt: "2026-11-22T01:00:00.000Z",
+        endedAt: "2026-11-22T01:01:00.000Z",
+      },
+      {
+        id: "wl-run-two",
+        environmentId: laptop,
+        startedAt: "2026-11-22T01:02:00.000Z",
+        endedAt: "2026-11-22T01:03:00.000Z",
+      },
+      {
+        id: "wl-run-three",
+        environmentId: "env-local",
+        startedAt: "2026-11-22T01:04:00.000Z",
+        endedAt: "2026-11-22T01:05:00.000Z",
+      },
+    ].map((entry) =>
+      makeWorklogEntry({
+        ...entry,
+        id: WorklogEntryId.make(entry.id),
+        environmentId: EnvironmentId.make(entry.environmentId),
+        threadId: ThreadId.make("same-primary-thread"),
+      }),
+    );
+    for (const count of [2, 3]) {
+      for (const mode of ["raw", "merged"] as const) {
+        for (const gapToleranceMinutes of [0, 5, null]) {
+          const entries = mixed.slice(0, count);
+          for (const inputEntries of [entries, entries.toReversed()]) {
+            const view = mergeEnvironmentWorklogs({
+              entriesByEnvironment: [{ environmentId: laptop, entries: inputEntries }],
+              mode,
+              gapToleranceMinutes,
+              timeZone: "UTC",
+            });
+            const events = worklogEntriesToIcalEvents(view.entries, laptop, {
+              mode,
+              gapToleranceMinutes,
+            });
+            const expected =
+              mode === "merged" && gapToleranceMinutes === 5 && count === 3
+                ? ["merged:wl-run-one:2", "wl-run-two"]
+                : entries.map((entry) => entry.id);
+            expect(events.map((event) => event.id)).toEqual(expected);
+            const ics = generateWorklogIcalFeed(events, { generatedAt: 0 });
+            for (const id of expected) expect(ics).toContain(`UID:${id}@t3.codes`);
+            const nonPrimary = worklogEntriesToIcalEvents(view.entries, desktop, {
+              mode,
+              gapToleranceMinutes,
+            });
+            expect(nonPrimary.map((event) => event.id)).toEqual(
+              mode === "merged" && gapToleranceMinutes === 5
+                ? [`${laptop}:merged:wl-run-one:${count}`]
+                : entries.map((entry) => `${laptop}:${entry.id}`),
+            );
+            expect(view.blocks.every((block) => block.environmentId === laptop)).toBe(true);
+            expect(view.blocks).toHaveLength(
+              mode === "merged" && gapToleranceMinutes === 5 ? 1 : count,
+            );
+          }
         }
       }
     }

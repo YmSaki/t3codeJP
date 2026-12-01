@@ -25,6 +25,7 @@ export interface WorklogCoreStats {
 export interface WorklogCoreEntry {
   readonly id: string;
   readonly originalId?: string | undefined;
+  readonly originalEnvironmentId?: string | undefined;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
   readonly projectId: string | null;
@@ -84,6 +85,7 @@ export interface DeduplicateWorklogResult {
 }
 
 export interface GroupWorklogEntriesOptions {
+  readonly primaryExportEnvironmentId?: string | undefined;
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly deduplicateImported?: boolean | undefined;
@@ -480,7 +482,11 @@ export function groupWorklogEntries(
       standaloneBlocks.push(buildBlockFromCluster([item], gapToleranceMinutes));
       continue;
     }
-    const key = `${item.entry.environmentId}\0${item.entry.provider}\0${item.entry.threadId}`;
+    const originalEnvironmentId =
+      item.entry.environmentId === options?.primaryExportEnvironmentId
+        ? item.entry.originalEnvironmentId
+        : undefined;
+    const key = `${item.entry.environmentId}\0${originalEnvironmentId ?? ""}\0${item.entry.provider}\0${item.entry.threadId}`;
     const bucket = groupsByThreadKey.get(key);
     if (bucket) {
       bucket.push(item);

@@ -2,10 +2,12 @@ import { type EnvironmentId, type IcalFeedId } from "@t3tools/contracts";
 import {
   formatWorklogDurationLabel,
   generateWorklogIcalFeed,
-  worklogBlocksToIcalEvents,
+  worklogEntriesToIcalEvents,
 } from "@t3tools/shared/icalGenerator.core";
 import {
   type MergedWorklogCoreBlock,
+  type WorklogCoreEntry,
+  type GroupWorklogEntriesOptions,
   type WorklogDaySlice,
 } from "@t3tools/shared/worklogGrouping.core";
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
@@ -403,7 +405,8 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
 
 export interface WorklogIcalDialogProps {
   readonly open: boolean;
-  readonly blocks: ReadonlyArray<MergedWorklogCoreBlock>;
+  readonly entries: ReadonlyArray<WorklogCoreEntry>;
+  readonly groupingOptions: Pick<GroupWorklogEntriesOptions, "mode" | "gapToleranceMinutes">;
   readonly timeZone: string;
   readonly nowMs: number;
   readonly environments: ReadonlyArray<EnvironmentWorklogStatus>;
@@ -427,15 +430,18 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const [latestIssuedUrl, setLatestIssuedUrl] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
+  const downloadEvents =
+    props.open && props.primaryEnvironmentId !== null
+      ? worklogEntriesToIcalEvents(props.entries, props.primaryEnvironmentId, props.groupingOptions)
+      : null;
+
   const handleDownloadIcs = () => {
-    const ics = generateWorklogIcalFeed(
-      worklogBlocksToIcalEvents(props.blocks, props.primaryEnvironmentId),
-      {
-        calendarName: "T3 Code Agent Worklog",
-        timeZone: props.timeZone,
-        generatedAt: props.nowMs,
-      },
-    );
+    if (downloadEvents === null) return;
+    const ics = generateWorklogIcalFeed(downloadEvents, {
+      calendarName: "T3 Code Agent Worklog",
+      timeZone: props.timeZone,
+      generatedAt: props.nowMs,
+    });
     triggerIcsDownload("t3-agent-worklog.ics", ics);
   };
 
@@ -494,7 +500,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
               <div className="text-sm font-medium">{gt("One-click .ics Export")}</div>
               <div className="text-xs text-muted-foreground">
                 {gt("Includes {count} worklog blocks in RFC 5545 format.", {
-                  count: props.blocks.length,
+                  count: downloadEvents?.length ?? 0,
                 })}
               </div>
             </div>
@@ -502,7 +508,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
               size="sm"
               variant="default"
               onClick={handleDownloadIcs}
-              disabled={props.primaryEnvironmentId === null}
+              disabled={downloadEvents === null}
             >
               <DownloadIcon className="size-4" />
               {gt("Download .ics")}

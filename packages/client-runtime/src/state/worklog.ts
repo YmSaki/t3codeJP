@@ -165,6 +165,7 @@ function agentWorklogEntryToCore(
   return {
     id: `${sourceEnvironmentId}:${entry.id}`,
     originalId: entry.id,
+    originalEnvironmentId: entry.environmentId,
     source: entry.source,
     environmentId: sourceEnvironmentId,
     projectId: entry.projectId,
