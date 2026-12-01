@@ -3141,10 +3141,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
 
-  const newThreadOpensPicker = resolveSidebarNewThreadStart(false).kind === "picker";
+  const newThreadStartKind = resolveSidebarNewThreadStart(false).kind;
+  // chat.newLocal starts in the current context, so it stands in only when the button does too.
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
-    (newThreadOpensPicker ? undefined : shortcutLabelForCommand(keybindings, "chat.newLocal"));
+    (newThreadStartKind === "current"
+      ? shortcutLabelForCommand(keybindings, "chat.newLocal")
+      : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
@@ -3378,7 +3381,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={newThreadOpensPicker}
+              showNewThreadInProjectHint={newThreadStartKind === "picker"}
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
