@@ -382,7 +382,7 @@ export const makeNotifyPm = (
         projectId: input.rule.projectId,
         monitorRuleName: input.rule.name,
         findingSummary: input.event.title,
-        occurredAt: input.event.occurredAt,
+        occurredAt: DateTime.formatIso(yield* DateTime.now),
       })
       .pipe(
         Effect.mapError(toRepoMonitorError("Could not notify.")),
@@ -413,7 +413,10 @@ export interface RepoMonitorLaunchDeps {
     ProviderRegistry.ProviderRegistry["Service"],
     "getProviders" | "refreshWorkspaceSnapshot"
   >;
-  readonly threadLaunch: Pick<ThreadLaunchService.ThreadLaunchService["Service"], "launch">;
+  readonly threadLaunch: Pick<
+    ThreadLaunchService.ThreadLaunchService["Service"],
+    "launch" | "getAcceptedLaunch"
+  >;
 }
 
 /**
@@ -424,6 +427,13 @@ export const makeLaunchThread = (
   deps: RepoMonitorLaunchDeps,
 ): RepoMonitorDispatchPorts["launchThread"] =>
   Effect.fn("RepoMonitorDispatch.launchThread")(function* (input) {
+    const acceptedThreadId = yield* deps.threadLaunch
+      .getAcceptedLaunch({
+        projectId: input.rule.projectId,
+        commandId: commandIdFor(input),
+      })
+      .pipe(Effect.mapError(toRepoMonitorError("Could not recover the rule's accepted launch.")));
+    if (acceptedThreadId !== null) return acceptedThreadId;
     const project = Option.getOrNull(
       yield* deps.projects
         .get(input.rule.projectId)
@@ -568,19 +578,33 @@ export const runRepoMonitorPollCycle = Effect.fn("RepoMonitorRuntimeWiring.pollC
     const service = yield* RepoMonitorService;
     const source = yield* RepoMonitorSnapshotSource;
     const rules = yield* store.listRules();
-    const projectIds = [...new Set(rules.filter((r) => r.enabled).map((r) => r.projectId))];
+    const projectIds = [
+      ...new Set([
+        ...rules.filter((r) => r.enabled).map((r) => r.projectId),
+        ...(yield* store.listPendingProjectIds),
+      ]),
+    ];
     const triggered: RepoMonitorEventRecord[] = [];
     for (const projectId of projectIds) {
       yield* withProjectLock(
         projectId,
         source.observe(projectId).pipe(
-          Effect.flatMap((observed) =>
-            service.pollProject({
-              projectId,
-              snapshot: observed.snapshot,
-              selfAccountLogins: observed.selfAccountLogins,
-            }),
-          ),
+          Effect.matchEffect({
+            onSuccess: (observed) =>
+              service.pollProject({
+                projectId,
+                snapshot: observed.snapshot,
+                selfAccountLogins: observed.selfAccountLogins,
+              }),
+            onFailure: (error) =>
+              Effect.logWarning("repo monitor observation failed; retrying retained actions", {
+                projectId,
+                error,
+              }).pipe(
+                Effect.andThen(service.retryPendingActions(projectId)),
+                Effect.map((triggeredEvents) => ({ triggeredEvents })),
+              ),
+          }),
           Effect.tap((result) => Effect.sync(() => triggered.push(...result.triggeredEvents))),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),

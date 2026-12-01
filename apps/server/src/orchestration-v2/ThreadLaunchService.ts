@@ -231,6 +231,10 @@ export class ThreadLaunchNotRepositoryError extends Schema.TaggedError<ThreadLau
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
+    readonly getAcceptedLaunch: (input: {
+      readonly commandId: CommandId;
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<ThreadId | null, ThreadLaunchError>;
     readonly launch: (
       input: ThreadLaunchInput,
     ) => Effect.Effect<
@@ -356,6 +360,26 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
+
+  const getAcceptedLaunch = Effect.fn("ThreadLaunchService.getAcceptedLaunch")(function* (input: {
+    readonly commandId: CommandId;
+    readonly projectId: ProjectId;
+  }) {
+    const failure = (cause: unknown) =>
+      new ThreadLaunchError({ ...input, operation: "read-receipt", cause });
+    const receipt = yield* receipts.getByCommandId(input.commandId).pipe(Effect.mapError(failure));
+    if (Option.isNone(receipt)) return null;
+    if (receipt.value.status !== "accepted" || receipt.value.commandType !== "thread.create") {
+      return yield* failure("Command is not an accepted launch.");
+    }
+    const shell = yield* threads
+      .getThreadShell(receipt.value.threadId)
+      .pipe(Effect.mapError(failure));
+    if (shell === null || shell.projectId !== input.projectId) {
+      return yield* failure("Accepted launch project identity changed.");
+    }
+    return receipt.value.threadId;
+  });
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
     input: ThreadLaunchInput,
@@ -1696,6 +1720,7 @@ const make = Effect.gen(function* () {
   });
 
   return ThreadLaunchService.of({
+    getAcceptedLaunch,
     launch,
     checkWorktreeBase,
     isNonGitProject,

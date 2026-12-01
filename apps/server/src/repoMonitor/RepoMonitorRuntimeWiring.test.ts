@@ -20,6 +20,11 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import {
+  buildPushNotificationDedupeKey,
+  evaluatePushNotificationPolicy,
+  type PushNotificationCandidateEvent,
+} from "@t3tools/shared/pushNotificationPolicy.core";
 import type {
   RepoMonitorBranchSnapshot,
   RepoMonitorIssueSnapshot,
@@ -38,6 +43,7 @@ import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchServi
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
 import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
+import Migration0116 from "../persistence/Migrations/116_RepoMonitorPendingActions.ts";
 import * as PmStore from "../pm/PmStore.ts";
 import * as RepoMonitorRuntimeWiring from "./RepoMonitorRuntimeWiring.ts";
 import type { RepoMonitorActionDispatchInput } from "./RepoMonitorService.ts";
@@ -77,6 +83,7 @@ const makeHarness = () => {
     viewers: null as ReadonlyArray<string> | null,
     issues: [] as ReadonlyArray<RepoMonitorIssueSnapshot>,
     failLaunch: false,
+    failObserve: false,
   };
   const dispatched: Array<{ kind: string; input: RepoMonitorActionDispatchInput }> = [];
   const ports: RepoMonitorRuntimeWiring.RepoMonitorDispatchPorts = {
@@ -92,7 +99,10 @@ const makeHarness = () => {
   };
   const source = RepoMonitorRuntimeWiring.makeSnapshotSource({
     workspaceRoot: (projectId) => Effect.succeed(projectId === PROJECT_ID ? "/work/repo" : null),
-    branches: () => Effect.sync(() => state.heads),
+    branches: () =>
+      state.failObserve
+        ? Effect.fail(new RepoMonitorError({ message: "fixture observation unavailable" }))
+        : Effect.sync(() => state.heads),
     pullRequests: () =>
       state.viewers === null
         ? Effect.fail(new RepoMonitorError({ message: "gh is not signed in" }))
@@ -201,9 +211,12 @@ describe("RepoMonitorRuntimeWiring", () => {
         deliveredCount: 1,
         failSend: false,
         failPush: false,
+        checkPolicy: false,
+        lastSentAt: null as string | number | null,
       };
       const sent: Array<ThreadManagementService.ThreadManagementSendInput> = [];
       const pushed: string[] = [];
+      const pushTimes: Array<string | number | undefined> = [];
       const notifyPm = RepoMonitorRuntimeWiring.makeNotifyPm({
         hereEnvironmentId: HERE,
         metaProjects: {
@@ -252,13 +265,36 @@ describe("RepoMonitorRuntimeWiring", () => {
                 )) as unknown as ThreadManagementService.ThreadManagementServiceShape["sendToThread"],
         },
         push: {
-          notifyEvent: ((event: { readonly monitorRuleName?: string }) =>
+          notifyEvent: ((event: PushNotificationCandidateEvent) =>
             state.failPush
               ? Effect.fail(new RepoMonitorError({ message: "push is down" }))
               : Effect.sync(() => {
                   pushed.push(event.monitorRuleName ?? "");
+                  pushTimes.push(event.occurredAt);
+                  const decision = evaluatePushNotificationPolicy({
+                    event,
+                    settings: {
+                      enabled: true,
+                      quietHours: {
+                        enabled: state.checkPolicy,
+                        startTime: "04:00",
+                        endTime: "04:01",
+                        timeZone: "UTC",
+                      },
+                    },
+                    history:
+                      state.lastSentAt === null
+                        ? []
+                        : [
+                            {
+                              dedupeKey: buildPushNotificationDedupeKey(event),
+                              sentAt: state.lastSentAt,
+                            },
+                          ],
+                  });
                   return {
-                    deliveredCount: state.deliveredCount,
+                    deliveredCount:
+                      state.checkPolicy && !decision.shouldSend ? 0 : state.deliveredCount,
                     failedCount: state.deliveredCount === 0 ? 1 : 0,
                     prunedSubscriptionIds: [],
                     decision: { shouldSend: true },
@@ -353,8 +389,10 @@ describe("RepoMonitorRuntimeWiring", () => {
       state.deliveredCount = 0;
       assert.include((yield* Effect.flip(notifyPm(input))).message, "Could not notify");
       yield* Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115));
+        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
         yield* TestClock.adjust(Duration.hours(100));
+        state.checkPolicy = true;
+        state.deliveredCount = 1;
         const service = yield* RepoMonitorService.make({
           onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
             notifyPm,
@@ -363,24 +401,32 @@ describe("RepoMonitorRuntimeWiring", () => {
           }),
         });
         yield* service.upsertRule(input.rule);
-        assert.include(
-          (yield* service
-            .ingestWebhookEvent({
-              projectId: PROJECT_ID,
-              event: input.event,
-              selfAccountLogins: [],
-            })
-            .pipe(Effect.flip)).message,
-          "Could not notify",
+        assert.deepStrictEqual(
+          yield* service.ingestWebhookEvent({
+            projectId: PROJECT_ID,
+            event: input.event,
+            selfAccountLogins: [],
+          }),
+          [],
         );
         assert.lengthOf(yield* service.listEvents({ projectId: PROJECT_ID }), 0);
+        const suppressedAt = pushTimes.at(-1);
+        yield* TestClock.adjust(Duration.minutes(2));
         state.deliveredCount = 1;
-        const delivered = yield* service.ingestWebhookEvent({
+        const delivered = yield* service.retryPendingActions(PROJECT_ID);
+        assert.strictEqual(delivered[0]!.outcome, "triggered");
+        assert.notStrictEqual(pushTimes.at(-1), suppressedAt);
+        assert.strictEqual(pushTimes.at(-1), "1970-01-05T04:02:00.000Z");
+        state.lastSentAt = pushTimes.at(-1)!;
+        const debounced = yield* service.ingestWebhookEvent({
           projectId: PROJECT_ID,
-          event: input.event,
+          event: { ...input.event, commitSha: "sha-after-debounce" },
           selfAccountLogins: [],
         });
-        assert.strictEqual(delivered[0]!.outcome, "triggered");
+        assert.lengthOf(debounced, 0);
+        yield* TestClock.adjust(Duration.minutes(2));
+        assert.lengthOf(yield* service.retryPendingActions(PROJECT_ID), 1);
+        assert.strictEqual(pushTimes.at(-1), "1970-01-05T04:04:00.000Z");
       }).pipe(
         Effect.provide(
           repoMonitorStoreLayer.pipe(
@@ -548,6 +594,7 @@ describe("RepoMonitorRuntimeWiring", () => {
             })),
           },
           threadLaunch: {
+            getAcceptedLaunch: () => Effect.succeed(null),
             launch: (input) =>
               Effect.sync(() => {
                 launches.push(input);
@@ -739,7 +786,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115));
+        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule(pushRule);
@@ -754,7 +801,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         harness.state.heads = [{ name: "main", headSha: "sha-2" }];
         harness.state.failLaunch = true;
         const second = yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
-        assert.lengthOf(second, 0);
+        assert.lengthOf(second, 1);
         // The failed launch does not starve the PM notification behind it.
         assert.deepStrictEqual(
           harness.dispatched.map((dispatch) => dispatch.kind),
@@ -762,6 +809,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         );
 
         harness.state.failLaunch = false;
+        harness.state.failObserve = true;
         const retried = yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
         assert.deepStrictEqual(
           retried.map((record) => record.ruleId),
@@ -773,6 +821,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         );
         assert.lengthOf(yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle(), 0);
         assert.lengthOf(harness.dispatched, 2);
+        harness.state.failObserve = false;
       }).pipe(Effect.provide(harness.layer));
     },
   );
@@ -782,7 +831,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115));
+        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -881,7 +930,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         );
       };
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115));
+        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({
@@ -915,7 +964,7 @@ describe("RepoMonitorRuntimeWiring", () => {
   it.effect("skips authored webhooks until the forge identity is known", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      yield* Migration0109.pipe(Effect.andThen(Migration0115));
+      yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService.RepoMonitorService;
       yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -994,7 +1043,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       );
 
       yield* Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115));
+        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
         yield* TestClock.adjust(Duration.hours(100));
         const repoService = yield* RepoMonitorService.RepoMonitorService;
         yield* repoService.upsertRule({ ...pushRule, actionKind: "notify_pm" });

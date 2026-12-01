@@ -13,10 +13,16 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
 import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
-import { RepoMonitorStore, layer as repoMonitorStoreLayer } from "./RepoMonitorStore.ts";
+import Migration0116 from "../persistence/Migrations/116_RepoMonitorPendingActions.ts";
+import {
+  RepoMonitorStore,
+  type RepoMonitorPendingAction,
+  layer as repoMonitorStoreLayer,
+} from "./RepoMonitorStore.ts";
 
 const testLayer = repoMonitorStoreLayer.pipe(
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
@@ -57,6 +63,7 @@ describe("RepoMonitorStore", () => {
     Effect.gen(function* () {
       yield* Migration0109;
       yield* Migration0115;
+      yield* Migration0116;
       const store = yield* RepoMonitorStore;
 
       yield* store.putRule(sampleRule);
@@ -99,6 +106,8 @@ describe("RepoMonitorStore", () => {
     () =>
       Effect.gen(function* () {
         yield* Migration0109;
+        yield* Migration0115;
+        yield* Migration0116;
         const store = yield* RepoMonitorStore;
 
         const event1: RepoMonitorEventRecord = {
@@ -148,6 +157,83 @@ describe("RepoMonitorStore", () => {
         assert.strictEqual(stats.lastTriggeredAt, "2026-11-22T10:30:00Z");
         assert.strictEqual(stats.countInWindow, 1);
         assert.deepStrictEqual(stats.recentTriggeredAt, ["2026-11-22T10:30:00Z"]);
+        const sql = yield* SqlClient.SqlClient;
+        yield* store.putRule(sampleRule);
+        const pending: RepoMonitorPendingAction = {
+          rule: sampleRule,
+          event: {
+            kind: "pr_comment",
+            projectId: PROJECT_ID,
+            title: "Comment",
+            body: "Untrusted body",
+            authorLogin: "alice",
+            isBot: false,
+            labels: [],
+            branch: "feature/a",
+            headBranch: "feature/a",
+            baseBranch: "main",
+            previousCommitSha: null,
+            commitSha: null,
+            pullRequestNumber: 10,
+            issueKey: null,
+            commentId: "c-4",
+            path: null,
+            url: null,
+            occurredAt: "2026-11-22T10:40:00Z",
+          },
+          record: {
+            ...event1,
+            id: RepoMonitorEventId.make("evt-pending"),
+            dedupeKey: TrimmedNonEmptyString.make("pending"),
+            occurredAt: "2026-11-22T10:40:00Z",
+          },
+        };
+        yield* store.putPendingAction(pending);
+        yield* store.putPendingAction(pending);
+        yield* Migration0116;
+        assert.deepStrictEqual(yield* store.listPendingActions(PROJECT_ID), [pending]);
+        assert.isTrue(yield* store.hasDedupeKey(RULE_ID, "pending"));
+        assert.strictEqual(
+          (yield* store.getTriggerWindowStats({
+            ruleId: RULE_ID,
+            sinceIso: "2026-11-22T10:15:00Z",
+          })).countInWindow,
+          2,
+        );
+
+        yield* sql`CREATE TEMP TRIGGER fail_completion BEFORE DELETE ON repo_monitor_pending_actions BEGIN SELECT RAISE(ABORT, 'fixture completion failure'); END`;
+        assert.strictEqual(
+          (yield* store.completePendingAction(pending.record).pipe(Effect.flip))._tag,
+          "RepoMonitorError",
+        );
+        assert.isNull(yield* store.getRecordedEvent(RULE_ID, "pending"));
+        assert.strictEqual(yield* store.countPendingActions(RULE_ID), 1);
+        yield* sql`DROP TRIGGER fail_completion`;
+        yield* store.completePendingAction(pending.record);
+        assert.lengthOf(yield* store.listPendingActions(PROJECT_ID), 0);
+        assert.strictEqual(
+          (yield* store.getTriggerWindowStats({
+            ruleId: RULE_ID,
+            sinceIso: "2026-11-22T10:15:00Z",
+          })).countInWindow,
+          2,
+        );
+
+        yield* store.putPendingAction(pending);
+        yield* sql`UPDATE repo_monitor_pending_actions SET payload_json = 'invalid json'`;
+        assert.strictEqual(
+          (yield* store.listPendingActions(PROJECT_ID).pipe(Effect.flip))._tag,
+          "RepoMonitorError",
+        );
+        assert.strictEqual(yield* store.countPendingActions(RULE_ID), 1);
+        yield* sql`UPDATE repo_monitor_pending_actions SET payload_json = ${JSON.stringify(pending)}`;
+        assert.deepStrictEqual(yield* store.listPendingActions(PROJECT_ID), [pending]);
+        yield* store.completePendingAction(pending.record);
+        assert.lengthOf(yield* store.listPendingActions(PROJECT_ID), 0);
+        assert.lengthOf(
+          (yield* store.listEvents()).filter((event) => event.dedupeKey === "pending"),
+          1,
+        );
       }).pipe(Effect.provide(testLayer)),
   );
 });
