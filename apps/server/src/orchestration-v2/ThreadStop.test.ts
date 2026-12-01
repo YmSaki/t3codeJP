@@ -24,6 +24,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -57,22 +58,68 @@ const adapter = {
   openSession: () => Effect.die("Runs here never reach a provider"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-const layerTest = ThreadManagementService.layer.pipe(
-  Layer.provideMerge(
-    Layer.mergeAll(
-      layerDatabase,
-      ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
-      EventStore.layer.pipe(Layer.provide(layerDatabase)),
-      EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
-      ProviderReplayHarness.layerWithRegistry(
-        { name: "thread-stop" },
-        ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+const layerWithThreadManagement = <E, R>(
+  threadManagement: Layer.Layer<ThreadManagementService.ThreadManagementService, E, R>,
+) =>
+  threadManagement.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerDatabase,
+        ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+        EventStore.layer.pipe(Layer.provide(layerDatabase)),
+        EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "thread-stop" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        ),
       ),
     ),
-  ),
-  Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+  );
+const layerTest = layerWithThreadManagement(ThreadManagementService.layer);
+// The board reads a linked environment's task, then its follower reports the run there finished.
+const layerRemoteTaskFinishesAfterBoardRead = Layer.effect(
+  Orchestrator.OrchestratorV2,
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const reported = yield* Ref.make(false);
+    return Orchestrator.OrchestratorV2.of({
+      ...orchestrator,
+      getThreadRecords: (threadId, fields, filter) =>
+        orchestrator.getThreadRecords(threadId, fields, filter).pipe(
+          Effect.tap(() =>
+            filter?.subagentIds === undefined
+              ? Effect.void
+              : orchestrator.getThreadRecords(threadId, ["subagents"], filter).pipe(
+                  Effect.flatMap(({ subagents }) => {
+                    const task = subagents.find(
+                      (candidate) =>
+                        candidate.remoteChild !== undefined && candidate.result === null,
+                    );
+                    if (task === undefined) return Effect.void;
+                    return Ref.getAndSet(reported, true).pipe(
+                      Effect.flatMap((done) =>
+                        done
+                          ? Effect.void
+                          : orchestrator.dispatch({
+                              type: "delegated_task.remote.complete",
+                              commandId: CommandId.make(`remote-task-complete:${task.id}`),
+                              parentThreadId: threadId,
+                              taskId: task.id,
+                              status: "completed",
+                              result: "Finished there.",
+                              stoppedThere: "ran-out",
+                            }),
+                      ),
+                    );
+                  }),
+                ),
+          ),
+        ),
+    });
+  }),
 );
 
 const encodeEffectRequest = Schema.encodeSync(Schema.fromJsonString(OrchestrationEffectRequestV2));
@@ -1359,7 +1406,7 @@ it.effect.each(["no parent run", "bound child"] as const)(
 );
 
 it.effect(
-  "the board's stop of chosen tasks disposes delivery first and drops only its queued turn",
+  "the board's stop of chosen tasks disposes their delivery and drops only its queued turn",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1535,9 +1582,9 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "the board's stop leaves another turn in the child running and a finished task's wake intact",
-  () =>
+it.effect.each(["user", "monitor"] as const)(
+  "the board's stop leaves another %s turn in the child running and a finished task's wake intact",
+  (otherWork) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1558,7 +1605,28 @@ it.effect(
         payload: { ...spawnRun, status: "completed", startedAt: now, completedAt: now },
       });
       yield* orchestrator.recoverDelegatedTask(childThreadId, { sourceRunId: spawnRun.id });
-      yield* send(childThreadId, "other work", "start_immediately");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("board-owned:other-work"),
+        threadId: childThreadId,
+        messageId: MessageId.make("message:board-owned:other-work"),
+        text: "other work",
+        attachments: [],
+        dispatchMode: {
+          type: otherWork === "monitor" ? "queue_after_active" : "start_immediately",
+        },
+        createdBy: otherWork === "monitor" ? "agent" : "user",
+        creationSource: otherWork === "monitor" ? "server" : "web",
+        ...(otherWork === "monitor"
+          ? {
+              notification: {
+                source: { kind: "monitor" as const },
+                outcome: "updated" as const,
+                summary: "Other background work updated",
+              },
+            }
+          : {}),
+      });
       yield* send(childThreadId, "queued work", "queue_after_active");
       yield* send(childThreadId, "finished work", "queue_after_active");
       const [, otherRun, queuedRun, finishedRun] = (yield* orchestrator.getThreadProjection(
@@ -1648,6 +1716,107 @@ it.effect(
       );
       assert.notInclude(delivering, queued.id);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["active", "finished after the board read it"] as const)(
+  "the board stops a linked environment's task only while its result is owed (%s)",
+  (state) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const parentThreadId = ThreadId.make(`thread:board-remote:${state}`);
+      yield* createWatchingThread(parentThreadId, 25);
+      yield* send(parentThreadId, "work", "start_immediately");
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make(`board-remote:${state}:request`),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "board remote task",
+        driver: ProviderDriverKind.make("codex"),
+        modelSelection,
+        remoteChild: {
+          environmentId: EnvironmentId.make("environment:board-remote"),
+          threadId: ThreadId.make("thread:board-remote:there"),
+          label: "Remote",
+        },
+        completionWake: "always",
+      });
+      const readTask = Effect.map(orchestrator.getThreadProjection(parentThreadId), (projection) =>
+        projection.subagents.find((task) => task.remoteChild !== undefined)!,
+      );
+      const requested = yield* readTask;
+      const parentRunsBefore = (yield* orchestrator.getThreadProjection(parentThreadId)).runs
+        .length;
+      const afterSequence = yield* eventStore.latestSequence({ threadId: parentThreadId });
+
+      const stopped = yield* threads.cancelDelegatedTasks({
+        parentThreadId,
+        taskIds: [requested.id],
+        commandId: CommandId.make(`board-remote:${state}`),
+        reason: "Stopped from the PM board.",
+      });
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* worker.drain();
+      const task = yield* readTask;
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const updates = yield* eventStore
+        .read({ afterSequence, threadId: parentThreadId, eventType: "subagent.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) => event.type === "subagent.updated" && event.payload.id === requested.id,
+          ),
+          Stream.runCollect,
+        );
+      const observed = {
+        cancelled: stopped.cancelled,
+        failed: stopped.failed.map(({ cause }) => (cause as { reason: string }).reason),
+        status: task.status,
+        delivery: task.completionDelivery?.state,
+        remoteChild: task.remoteChild,
+        commits: new Set(Array.from(updates, (stored) => stored.commandId)).size,
+        woken: parent.runs.some((run) =>
+          run.delegatedCompletion?.delivery?.taskIds.includes(requested.id),
+        ),
+      };
+      if (state === "active") {
+        // One commit stops it here and drops its wake; the follower then stops the run there.
+        assert.deepEqual(observed, {
+          cancelled: [requested.id],
+          failed: [],
+          status: "interrupted",
+          delivery: "disposed",
+          remoteChild: requested.remoteChild,
+          commits: 1,
+          woken: false,
+        });
+        assert.equal(parent.runs.length, parentRunsBefore);
+      } else {
+        // Its result came first: it keeps its wake and owes no stop there.
+        assert.deepEqual(observed, {
+          cancelled: [],
+          failed: ["no_run"],
+          status: "completed",
+          delivery: "claimed",
+          remoteChild: { ...requested.remoteChild!, stoppedThere: true },
+          commits: 1,
+          woken: true,
+        });
+      }
+    }).pipe(
+      Effect.provide(
+        layerWithThreadManagement(
+          state === "active"
+            ? ThreadManagementService.layer
+            : ThreadManagementService.layer.pipe(
+                Layer.provide(layerRemoteTaskFinishesAfterBoardRead),
+              ),
+        ),
+      ),
+    ),
 );
 
 it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is refused", () =>

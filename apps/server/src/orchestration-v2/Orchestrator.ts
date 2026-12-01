@@ -435,6 +435,17 @@ export interface OrchestratorV2Shape {
   readonly cancelOwnedDelegatedTaskRuns: <E, R>(
     input: DelegatedTaskCancelInput<E, R>,
   ) => Effect.Effect<boolean, E | OrchestratorV2Error, R>;
+  /**
+   * Ends a linked environment's task as interrupted with its delivery disposed, in one commit,
+   * while its result is still owed. That records the stop here; its follower stops the run there
+   * afterwards. False, with nothing committed, once its result has arrived.
+   */
+  readonly cancelRemoteDelegatedTask: (input: {
+    readonly parentThreadId: ThreadId;
+    readonly taskId: NodeId;
+    readonly commandId: CommandId;
+    readonly result: string;
+  }) => Effect.Effect<boolean, OrchestratorV2Error>;
   readonly delegatedTaskResultPending: (
     childThreadId: ThreadId,
     taskId?: NodeId,
@@ -10530,6 +10541,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { readonly type: "delegated_task.remote.complete" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    disposeCompletion: boolean,
   ) {
     // Delivery planning reads only this task and the undelivered tasks of the queued delivery;
     // the task's own node and turn item are all it updates besides.
@@ -10611,6 +10623,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: command.status,
       result: command.result,
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
+      // A disposed delivery plans no wake.
+      ...(disposeCompletion
+        ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
+        : {}),
       completedAt: now,
       updatedAt: now,
     };
@@ -15645,6 +15661,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId>,
+    disposeRemoteCompletion: boolean,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -16074,7 +16091,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchRemoteDelegatedTaskRequest(command, events);
         break;
       case "delegated_task.remote.complete":
-        yield* dispatchRemoteDelegatedTaskComplete(command, events);
+        yield* dispatchRemoteDelegatedTaskComplete(command, events, disposeRemoteCompletion);
         break;
       case "delegated_task.remote.stop":
         yield* dispatchRemoteDelegatedTaskStop(command, events);
@@ -16165,6 +16182,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
+    disposeRemoteCompletion = false,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -16217,7 +16235,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    const plan = yield* dispatchOnce(command, sideChatIds, disposeRemoteCompletion).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -17027,7 +17045,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (ownedRunsOnly) {
               if (!unsettled) return false;
               ownedQueuedRuns = own(child).runs.filter((run) => run.status === "queued");
-              const active = liveRun(child);
+              const active = child.runs
+                .filter(isLiveRun)
+                .toSorted((a, b) => b.ordinal - a.ordinal)[0];
               if (active !== undefined && !owns(active)) {
                 // Another turn holds the child: cancel only the task's queued turns, not Stop it.
                 const first = ownedQueuedRuns[0];
@@ -17092,6 +17112,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* cancelDelegatedTaskUnderLocks(input, true);
     });
 
+  const cancelRemoteDelegatedTask: OrchestratorV2Shape["cancelRemoteDelegatedTask"] = Effect.fn(
+    "Orchestrator.cancelRemoteDelegatedTask",
+  )(function* (input) {
+    const command = {
+      type: "delegated_task.remote.complete",
+      commandId: input.commandId,
+      parentThreadId: input.parentThreadId,
+      taskId: input.taskId,
+      status: "interrupted",
+      result: input.result,
+    } as const;
+    // The follower's report takes this lock too, so the recheck and the stop see one result.
+    return yield* threadDispatch.withLock(
+      input.parentThreadId,
+      Effect.gen(function* () {
+        const { subagents } = yield* projectionStore
+          .getThreadRecords(input.parentThreadId, ["subagents"], { subagentIds: [input.taskId] })
+          .pipe(mapDispatchError(command));
+        const owed = subagents.some(
+          (task) =>
+            task.id === input.taskId &&
+            task.origin === "app_owned" &&
+            task.remoteChild !== undefined &&
+            task.result === null &&
+            isOrchestrationV2WorkActive(task.status),
+        );
+        if (!owed) return false;
+        yield* dispatchWithReceiptEffect(command, [], undefined, true);
+        return true;
+      }),
+    );
+  });
+
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
@@ -17101,6 +17154,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTask,
     cancelDelegatedTask,
     cancelOwnedDelegatedTaskRuns,
+    cancelRemoteDelegatedTask,
     delegatedTaskResultPending,
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {

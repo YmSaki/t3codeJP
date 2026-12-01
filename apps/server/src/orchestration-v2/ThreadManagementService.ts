@@ -1845,18 +1845,20 @@ const make = Effect.gen(function* () {
         });
       }
       if (task.childThreadId === null) {
-        if (task.completionDelivery?.state !== "disposed") {
-          yield* dispatch({
-            type: "delegated_task.completion-delivery.dispose",
-            commandId: taskCommandId("dispose"),
+        // Its follower stops the thread there under the parent's own link.
+        const stopped = yield* orchestrator.cancelRemoteDelegatedTask({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          commandId: taskCommandId("stop"),
+          result: input.reason,
+        });
+        if (!stopped) {
+          return yield* new ThreadManagementDelegatedTaskStopError({
             parentThreadId: input.parentThreadId,
             taskId,
+            reason: "no_run",
           });
         }
-        // Its follower stops the thread there under the parent's own link.
-        yield* dispatch(
-          remoteTaskStopCommand(input.parentThreadId, task, taskCommandId("stop"), input.reason),
-        );
         return true;
       }
       const childThreadId = task.childThreadId;
