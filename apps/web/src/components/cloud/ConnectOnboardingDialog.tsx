@@ -8,6 +8,7 @@ import {
   type AuthSessionState,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -113,8 +114,8 @@ function ConfiguredConnectOnboardingDialog() {
   const [requestedAccount, setRequestedAccount] = useState<string | null>(null);
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
   const [step, setStep] = useState<OnboardingStep>("devices");
-  const [exposeEnvironment, setExposeEnvironment] = useState(true);
-  const [publishAgentActivity, setPublishAgentActivity] = useState(true);
+  const [exposeEnvironment, setExposeEnvironment] = useState(false);
+  const [publishRelayConsent, setPublishRelayConsent] = useState<string | null>(null);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -156,8 +157,8 @@ function ConfiguredConnectOnboardingDialog() {
     } else if (sessionScopesKnown && publishStepDecided) {
       setRequestedAccount(null);
       setPrefilledFromLinkState(false);
-      setExposeEnvironment(true);
-      setPublishAgentActivity(true);
+      setExposeEnvironment(false);
+      setPublishRelayConsent(null);
       setRequireDeviceApproval(false);
       setDontShowAgain(false);
       setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
@@ -166,6 +167,15 @@ function ConfiguredConnectOnboardingDialog() {
   }
 
   const linkStateData = controller.linkState.data;
+  const publishingRelayUrl = controller.publicationRelayUrl({
+    managedTunnel: exposeEnvironment,
+    publish: true,
+  });
+  const publishingRelayHost = publishingRelayUrl
+    ? (parseUrl(publishingRelayUrl)?.host ?? null)
+    : null;
+  const publishAgentActivity =
+    publishingRelayUrl !== null && publishingRelayUrl === publishRelayConsent;
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
     setPrefilledFromLinkState(true);
     if (
@@ -174,7 +184,7 @@ function ConfiguredConnectOnboardingDialog() {
       linkStateData.cloudUserId === openForAccount
     ) {
       setExposeEnvironment(linkStateData.managedTunnelActive ?? linkStateData.linked);
-      setPublishAgentActivity(linkStateData.publishAgentActivity);
+      setPublishRelayConsent(linkStateData.publishAgentActivity ? linkStateData.relayUrl : null);
     }
   }
 
@@ -217,10 +227,10 @@ function ConfiguredConnectOnboardingDialog() {
       return;
     }
     setIsApplying(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: exposeEnvironment,
-      publish: publishAgentActivity,
-    });
+    const ok = await controller.reconcileCloudState(
+      { managedTunnel: exposeEnvironment, publish: publishAgentActivity },
+      publishingRelayUrl ?? undefined,
+    );
     setIsApplying(false);
     if (!ok) return;
     toastManager.add({
@@ -277,6 +287,7 @@ function ConfiguredConnectOnboardingDialog() {
             <PublishStep
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
+              publishingRelayHost={publishingRelayHost}
               requireDeviceApproval={
                 canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
               }
@@ -290,7 +301,9 @@ function ConfiguredConnectOnboardingDialog() {
                 if (canPublishOnEnvironment(primaryEnvironmentId)) setExposeEnvironment(enabled);
               }}
               onPublishAgentActivityChange={(enabled) => {
-                if (canPublishOnEnvironment(primaryEnvironmentId)) setPublishAgentActivity(enabled);
+                if (canPublishOnEnvironment(primaryEnvironmentId)) {
+                  setPublishRelayConsent(enabled ? publishingRelayUrl : null);
+                }
               }}
             />
           ) : (
@@ -314,7 +327,12 @@ function ConfiguredConnectOnboardingDialog() {
                 <T>Not now</T>
               </Button>
               <Button
-                disabled={isApplying || !canManageRelay || linkStateData === null}
+                disabled={
+                  isApplying ||
+                  !canManageRelay ||
+                  linkStateData === null ||
+                  (publishAgentActivity && !publishingRelayHost)
+                }
                 onClick={() => void applyPublishSelection()}
               >
                 {isApplying ? gt("Enabling…") : gt("Continue")}
@@ -341,6 +359,7 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 function PublishStep({
   exposeEnvironment,
   publishAgentActivity,
+  publishingRelayHost,
   requireDeviceApproval,
   requireDeviceApprovalLocked,
   onRequireDeviceApprovalChange,
@@ -353,6 +372,7 @@ function PublishStep({
 }: {
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
+  readonly publishingRelayHost: string | null;
   /** Null when this session cannot change who may connect. */
   readonly requireDeviceApproval: boolean | null;
   readonly requireDeviceApprovalLocked: boolean;
@@ -379,11 +399,16 @@ function PublishStep({
         />
         <OnboardingToggleRow
           title={gt("Publish agent activity")}
-          description={gt(
-            "Send activity from this environment to your mobile clients for push notifications and Live Activities.",
-          )}
+          description={
+            publishingRelayHost
+              ? gt(
+                  "This environment will share project and thread titles, model names, activity status, and environment and thread IDs with {relay}.",
+                  { relay: publishingRelayHost },
+                )
+              : gt("Relay URL is not configured.")
+          }
           checked={publishAgentActivity}
-          disabled={disabled}
+          disabled={disabled || !publishingRelayHost}
           onCheckedChange={onPublishAgentActivityChange}
         />
         {requireDeviceApproval !== null ? (

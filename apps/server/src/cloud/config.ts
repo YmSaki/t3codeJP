@@ -1,3 +1,4 @@
+import type { EnvironmentCloudActivityDestination } from "@t3tools/contracts";
 import {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
@@ -40,39 +41,59 @@ export const decodeConfirmedOrigin = Schema.decodeUnknownOption(
   Schema.fromJsonString(ManagedEndpointConfirmedOrigin),
 );
 
-export function isAgentActivityPublishingEnabledValue(value: string | null): boolean {
-  return value === "true";
+export function encodeActivityDestination(
+  destination: EnvironmentCloudActivityDestination,
+): string {
+  return JSON.stringify([destination.relayUrl, destination.cloudUserId]);
 }
 
-/**
- * Mirrors the per-publish gate in AgentAwarenessRelay, so the descriptor
-    capability never advertises publishing that the publisher would skip.
- */
-export const readAgentActivityPublishingActive: (
+export const readActivityPublication = Effect.fn("config.readActivityPublication")(function* (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
-) => Effect.Effect<boolean> = Effect.fn("config.readAgentActivityPublishingActive")(
-  function* (secrets: ServerSecretStore.ServerSecretStore["Service"]) {
-    const readSecretString = (name: string) =>
-      secrets
-        .get(name)
-        .pipe(
-          Effect.map((bytes) =>
-            Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : null,
-          ),
-        );
-    const [enabled, url, environmentCredential] = yield* Effect.all([
-      readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET),
-      readSecretString(RELAY_URL_SECRET),
-      readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-    ]);
-    // Match the publisher, which treats empty strings as unconfigured.
-    return (
-      isAgentActivityPublishingEnabledValue(enabled) &&
-      url !== null &&
-      url !== "" &&
-      environmentCredential !== null &&
-      environmentCredential !== ""
+) {
+  const read = (name: string) =>
+    secrets.get(name).pipe(
+      Effect.map(
+        Option.match({
+          onNone: () => null,
+          onSome: (bytes) => new TextDecoder().decode(bytes),
+        }),
+      ),
     );
+  const environmentCredential = yield* read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+  if (!environmentCredential) return null;
+  const [relayUrl, cloudUserId, issuer, revoked, preference, currentCredential] = yield* Effect.all(
+    [
+      read(RELAY_URL_SECRET),
+      read(CLOUD_LINKED_USER_ID),
+      read(RELAY_ISSUER_SECRET),
+      secrets.get(CLOUD_LINK_REVOKED),
+      read(PUBLISH_AGENT_ACTIVITY_SECRET),
+      read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+    ],
+  );
+  if (
+    !relayUrl ||
+    !cloudUserId ||
+    currentCredential !== environmentCredential ||
+    Option.isSome(revoked)
+  ) {
+    return null;
+  }
+  const destination = { relayUrl, cloudUserId };
+  return {
+    destination,
+    url: relayUrl,
+    issuer: issuer ?? relayUrl,
+    environmentCredential,
+    enabled: preference === "true" || preference === encodeActivityDestination(destination),
+  };
+});
+
+export const readAgentActivityPublishingActive = Effect.fn(
+  "config.readAgentActivityPublishingActive",
+)(
+  function* (secrets: ServerSecretStore.ServerSecretStore["Service"]) {
+    return (yield* readActivityPublication(secrets))?.enabled === true;
   },
   Effect.orElseSucceed(() => false),
 );

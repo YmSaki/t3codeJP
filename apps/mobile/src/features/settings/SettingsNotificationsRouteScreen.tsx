@@ -4,6 +4,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   AuthRelayConfigureScope,
+  AuthRelayReadScope,
   AuthRelayWriteScope,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -106,12 +107,12 @@ const saveLocalPreference = (liveActivitiesEnabled: boolean) =>
 
 const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")(function* (
   environmentId: EnvironmentId,
-  input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
+  input: Parameters<typeof linkEnvironmentToCloudWithPreference>[0],
 ) {
   const exit = yield* Effect.exit(
     linkLiveActivityEnvironment.run(appAtomRegistry, { environmentId, input }),
   );
-  if (Exit.isSuccess(exit)) return;
+  if (Exit.isSuccess(exit)) return exit.value;
   return yield* toCloudEnvironmentLinkError(
     Cause.squash(exit.cause),
     resolveMessage(msg("Could not configure environment relay access.")),
@@ -124,7 +125,7 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
  */
 function canManageConnect(
   environmentId: EnvironmentId,
-  scope: typeof AuthRelayConfigureScope | typeof AuthRelayWriteScope,
+  scope: typeof AuthRelayConfigureScope | typeof AuthRelayReadScope | typeof AuthRelayWriteScope,
 ) {
   const policy = appAtomRegistry.get(
     serverEnvironment.configValueAtom(environmentId),
@@ -219,7 +220,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { getToken, isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
@@ -389,12 +390,28 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           linkEnvironment: linkEnvironmentWithPreference,
           saveLocalPreference,
           canConfigureEnvironment: (id) =>
+            canManageConnect(id, AuthRelayReadScope) &&
             canManageConnect(id, AuthRelayConfigureScope) &&
             canManageConnect(id, AuthRelayWriteScope),
           canUpdateEnvironment: (id) => canManageConnect(id, AuthRelayWriteScope),
           enabled: true,
           previousEnabled: liveActivitiesPreferenceEnabled,
           clerkToken: tokenResult.value,
+          ...(userId ? { cloudUserId: userId } : {}),
+          confirmPublishing: (environment, relay) =>
+            new Promise((resolve) =>
+              Dialog.confirm({
+                title: gt("Publish agent activity from {environment}?", { environment }),
+                message: gt(
+                  "This environment will share project and thread titles, model names, activity status, and environment and thread IDs with {relay}.",
+                  { relay },
+                ),
+                confirmText: gt("Publish agent activity"),
+                cancelText: gt("Skip"),
+                onConfirm: () => resolve(true),
+                onCancel: () => resolve(false),
+              }),
+            ),
           connections,
         }),
       ),
@@ -521,11 +538,17 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   function reportPartialEnvironmentUpdate(error: unknown): boolean {
     if (!isLiveActivityEnvironmentUpdateError(error)) return false;
     refreshManagedRelayEnvironments();
+    const detail = errorDisplayMessage(error.cause, m);
     Dialog.alert(
       gt("Some environments were updated"),
-      gt("The device setting was not saved. The new setting was applied to: {environments}.", {
-        environments: error.updatedEnvironments.join(", "),
-      }),
+      [
+        gt("The device setting was not saved. The new setting was applied to: {environments}.", {
+          environments: error.updatedEnvironments.join(", "),
+        }),
+        detail ? `${error.failedEnvironment}\n${detail}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     );
     return true;
   }

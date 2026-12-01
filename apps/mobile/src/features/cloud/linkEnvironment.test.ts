@@ -144,12 +144,13 @@ const linkedSupervisor = Effect.gen(function* () {
   });
 });
 
-const linkPreparedEnvironment = (liveActivitiesEnabled: boolean) =>
+const linkPreparedEnvironment = (confirmPublishing = () => Promise.resolve(true)) =>
   Effect.flatMap(linkedSupervisor, (supervisor) =>
     withCloudServices(
       linkEnvironmentToCloudWithPreference({
         clerkToken: "clerk-token",
-        liveActivitiesEnabled,
+        cloudUserId: "user_123",
+        confirmPublishing,
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor)),
     ),
   );
@@ -175,13 +176,14 @@ function validLinkResponse(environmentId = "env-1") {
   };
 }
 
-function linkStateResponse() {
+function linkStateResponse(linked: boolean, publishAgentActivity: boolean) {
   return {
-    linked: false,
-    cloudUserId: null,
-    relayUrl: null,
-    relayIssuer: null,
-    publishAgentActivity: true,
+    linked,
+    cloudUserId: linked ? "user_123" : null,
+    relayUrl: linked ? "https://relay.example.test" : null,
+    relayIssuer: linked ? "https://relay.example.test" : null,
+    scopedActivityPublishing: true,
+    publishAgentActivity,
   };
 }
 
@@ -194,6 +196,71 @@ function validLinkChallengeResponse() {
 
 function requestBodyText(body: BodyInit | null | undefined): string {
   return body instanceof Uint8Array ? new TextDecoder().decode(body) : String(body ?? "");
+}
+
+function installLinkFixture(options: {
+  readonly initialPreference?: boolean;
+  readonly failStage?: "relay-registration" | "configure-host" | "save-preferences";
+  readonly mismatchedEnvironment?: boolean;
+  readonly onChallenge?: () => void;
+}) {
+  const paths: string[] = [];
+  let linked = false;
+  let publish = options.initialPreference ?? false;
+  let failStage = options.failStage;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    paths.push(path);
+    switch (path) {
+      case "/api/connect/link-state":
+        return Response.json(linkStateResponse(linked, publish));
+      case "/api/connect/link-proof":
+        return Response.json(validLinkProof());
+      case "/v1/client/environment-link-challenges":
+        if (options.onChallenge) {
+          options.onChallenge();
+          return new Promise<Response>((_, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            }),
+          );
+        }
+        return Response.json(validLinkChallengeResponse());
+      case "/v1/client/environment-links":
+        return failStage === "relay-registration"
+          ? new Response("unavailable", { status: 503 })
+          : Response.json(validLinkResponse(options.mismatchedEnvironment ? "other" : "env-1"));
+      case "/api/connect/relay-config":
+        if (failStage === "configure-host") return new Response("unavailable", { status: 500 });
+        linked = true;
+        return Response.json({ ok: true, endpointRuntimeStatus: { status: "disabled" } });
+      case "/api/connect/preferences": {
+        expect(linked).toBe(true);
+        expect(JSON.parse(requestBodyText(init?.body))).toEqual({
+          publishAgentActivity: true,
+          expectedActivityDestination: {
+            relayUrl: "https://relay.example.test",
+            cloudUserId: "user_123",
+          },
+        });
+        if (failStage === "save-preferences") return new Response("unavailable", { status: 500 });
+        publish = true;
+        return Response.json(linkStateResponse(linked, publish));
+      }
+      default:
+        throw new Error(`Unexpected request: ${path}`);
+    }
+  });
+  return {
+    paths,
+    preference: () => publish,
+    changePreference: (value: boolean) => {
+      publish = value;
+    },
+    allowAllRequests: () => {
+      failStage = undefined;
+    },
+  };
 }
 
 describe("mobile cloud link environment client", () => {
@@ -229,264 +296,76 @@ describe("mobile cloud link environment client", () => {
     }),
   );
 
-  it.effect(
-    "rejects relay link credentials for a different environment before persisting relay config",
-    () =>
+  it.effect.each([false, true])(
+    "keeps host publication at %s when the relay rejects the link",
+    (initialPreference) =>
       Effect.gen(function* () {
-        const fetchMock = vi.fn((url: string | URL) => {
-          if (String(url).endsWith("/api/connect/preferences")) {
-            return Promise.resolve(Response.json(linkStateResponse()));
-          }
-          if (String(url).endsWith("/v1/client/environment-link-challenges")) {
-            return Promise.resolve(Response.json(validLinkChallengeResponse()));
-          }
-          if (String(url).endsWith("/api/connect/link-proof")) {
-            return Promise.resolve(Response.json(validLinkProof()));
-          }
-          return Promise.resolve(Response.json(validLinkResponse("env-other")));
-        });
-        vi.stubGlobal("fetch", fetchMock);
-
-        const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
-        expect(error).toMatchObject({
-          _tag: "CloudEnvironmentLinkError",
-          message: "Relay returned credentials for a different environment.",
-        });
-        expect(fetchMock).toHaveBeenCalledTimes(3);
-        expect(
-          fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/connect/preferences")),
-        ).toBe(false);
+        const fixture = installLinkFixture({ initialPreference, failStage: "relay-registration" });
+        const failure = yield* linkPreparedEnvironment().pipe(Effect.flip);
+        expect(failure.linkProgress).toBeUndefined();
+        expect(fixture.preference()).toBe(initialPreference);
+        expect(fixture.paths).not.toContain("/api/connect/preferences");
       }),
   );
 
-  it.effect("rejects relay link credentials for a different managed endpoint provider", () =>
+  it.effect("skips host and Relay mutations when the user declines activity publishing", () =>
     Effect.gen(function* () {
-      const fetchMock = vi.fn((url: string | URL) => {
-        if (String(url).endsWith("/api/connect/preferences")) {
-          return Promise.resolve(Response.json(linkStateResponse()));
-        }
-        if (String(url).endsWith("/v1/client/environment-link-challenges")) {
-          return Promise.resolve(Response.json(validLinkChallengeResponse()));
-        }
-        if (String(url).endsWith("/api/connect/link-proof")) {
-          return Promise.resolve(Response.json(validLinkProof()));
-        }
-        return Promise.resolve(
-          Response.json({
-            ...validLinkResponse(),
-            endpoint: {
-              ...validLinkResponse().endpoint,
-              providerKind: "cloudflare_tunnel",
-            },
-          }),
-        );
-      });
-      vi.stubGlobal("fetch", fetchMock);
-
-      const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
-      expect(error).toMatchObject({
-        _tag: "CloudEnvironmentLinkError",
-        message: "Relay returned credentials for a different endpoint provider.",
-      });
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(
-        fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/connect/preferences")),
-      ).toBe(false);
+      const fixture = installLinkFixture({});
+      yield* linkPreparedEnvironment(() => Promise.resolve(false));
+      expect(fixture.paths).toEqual(["/api/connect/link-state"]);
     }),
   );
 
-  it.effect("preserves disabled Live Activity preferences when linking an environment", () =>
+  it.effect("does not apply credentials issued for a different environment", () =>
     Effect.gen(function* () {
-      const urls: Array<string> = [];
-      const bodies: Array<unknown> = [];
-      const fetchMock = vi.fn((url: string | URL, init?: RequestInit) => {
-        urls.push(String(url));
-        if (init?.body) {
-          bodies.push(JSON.parse(requestBodyText(init.body)));
-        }
-        if (String(url).endsWith("/v1/client/environment-link-challenges")) {
-          return Promise.resolve(Response.json(validLinkChallengeResponse()));
-        }
-        if (String(url).endsWith("/api/connect/link-proof")) {
-          return Promise.resolve(Response.json(validLinkProof()));
-        }
-        if (String(url).endsWith("/v1/client/environment-links")) {
-          return Promise.resolve(Response.json(validLinkResponse()));
-        }
-        if (String(url).endsWith("/api/connect/preferences")) {
-          return Promise.resolve(Response.json(linkStateResponse()));
-        }
-        return Promise.resolve(
-          Response.json({ ok: true, endpointRuntimeStatus: { status: "configured" } }),
-        );
-      });
-      vi.stubGlobal("fetch", fetchMock);
+      const fixture = installLinkFixture({ mismatchedEnvironment: true });
+      const failure = yield* linkPreparedEnvironment().pipe(Effect.flip);
+      expect(failure.cause).toMatchObject({ stage: "invalid-registration" });
+      expect(fixture.paths).not.toContain("/api/connect/relay-config");
+      expect(fixture.preference()).toBe(false);
+    }),
+  );
 
-      yield* linkPreparedEnvironment(false);
+  it.effect("leaves host publication off when the host did not confirm the link", () =>
+    Effect.gen(function* () {
+      const fixture = installLinkFixture({ failStage: "configure-host" });
+      const failure = yield* linkPreparedEnvironment().pipe(Effect.flip);
+      expect(failure.linkProgress).toBe("relay-registered");
+      expect(fixture.paths).not.toContain("/api/connect/preferences");
+      expect(fixture.preference()).toBe(false);
+    }),
+  );
 
-      expect(urls.map((url) => new URL(url).pathname)).toEqual([
-        "/v1/client/environment-link-challenges",
-        "/api/connect/link-proof",
-        "/v1/client/environment-links",
-        "/api/connect/relay-config",
+  it.effect("retries just the activity setting after the host has confirmed its link", () =>
+    Effect.gen(function* () {
+      const fixture = installLinkFixture({ failStage: "save-preferences" });
+      const failure = yield* linkPreparedEnvironment().pipe(Effect.flip);
+      expect(failure.linkProgress).toBe("host-linked");
+      expect(fixture.preference()).toBe(false);
+      expect(fixture.paths).toContain("/api/connect/relay-config");
+      fixture.paths.length = 0;
+      fixture.allowAllRequests();
+
+      expect(yield* linkPreparedEnvironment()).toBe("existing");
+      expect(fixture.paths).toEqual([
+        "/api/connect/link-state",
+        "/api/connect/link-state",
         "/api/connect/preferences",
       ]);
-      expect(bodies[1]).toMatchObject({
-        endpoint: {
-          httpBaseUrl: "https://desktop.example.test/",
-          wsBaseUrl: "wss://desktop.example.test/ws",
-          providerKind: "manual",
-        },
-        origin: {
-          localHttpHost: "127.0.0.1",
-          localHttpPort: 443,
-        },
-      });
-      expect(bodies[2]).toMatchObject({
-        deviceId: "device-1",
-        notificationsEnabled: true,
-        liveActivitiesEnabled: false,
-        managedTunnelsEnabled: false,
-      });
-      expect(bodies[3]).toMatchObject({
-        cloudUserId: "user_123",
-        environmentCredential: "environment-credential",
-      });
-      expect(bodies[4]).toEqual({ publishAgentActivity: true });
+      expect(fixture.preference()).toBe(true);
     }),
   );
 
-  it.effect(
-    "leaves host activity publishing unchanged when a pre-commit link step fails and enables it on a successful retry",
-    () =>
-      Effect.gen(function* () {
-        let hostPublishAgentActivity = false;
-        let failChallenge = true;
-        const fetchMock = vi.fn((url: string | URL, init?: RequestInit) => {
-          const target = String(url);
-          if (target.endsWith("/v1/client/environment-link-challenges")) {
-            if (failChallenge) {
-              return Promise.resolve(
-                Response.json({ message: "Relay unavailable" }, { status: 503 }),
-              );
-            }
-            return Promise.resolve(Response.json(validLinkChallengeResponse()));
-          }
-          if (target.endsWith("/api/connect/link-proof")) {
-            return Promise.resolve(Response.json(validLinkProof()));
-          }
-          if (target.endsWith("/v1/client/environment-links")) {
-            return Promise.resolve(Response.json(validLinkResponse()));
-          }
-          if (target.endsWith("/api/connect/relay-config")) {
-            return Promise.resolve(
-              Response.json({ ok: true, endpointRuntimeStatus: { status: "configured" } }),
-            );
-          }
-          if (target.endsWith("/api/connect/preferences")) {
-            const payload = JSON.parse(requestBodyText(init?.body)) as {
-              readonly publishAgentActivity: boolean;
-            };
-            hostPublishAgentActivity = payload.publishAgentActivity;
-            return Promise.resolve(Response.json(linkStateResponse()));
-          }
-          return Promise.reject(new Error(`Unexpected URL: ${target}`));
-        });
-        vi.stubGlobal("fetch", fetchMock);
-
-        const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
-        expect(error._tag).toBe("CloudEnvironmentLinkError");
-        expect(error.relayLinkCommitted).toBeUndefined();
-        expect(hostPublishAgentActivity).toBe(false);
-        expect(
-          fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/connect/preferences")),
-        ).toBe(false);
-
-        // An already-enabled host setting is also preserved on failure.
-        hostPublishAgentActivity = true;
-        const secondError = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
-        expect(secondError._tag).toBe("CloudEnvironmentLinkError");
-        expect(hostPublishAgentActivity).toBe(true);
-        expect(
-          fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/connect/preferences")),
-        ).toBe(false);
-
-        failChallenge = false;
-        hostPublishAgentActivity = false;
-        yield* linkPreparedEnvironment(true);
-        expect(hostPublishAgentActivity).toBe(true);
-      }),
-  );
-
-  it.effect(
-    "does not touch or revert concurrent host activity settings when linking is cancelled mid-flight",
-    () =>
-      Effect.gen(function* () {
-        let hostPublishAgentActivity = false;
-        const challengeStarted = Promise.withResolvers<void>();
-        const releaseChallenge = Promise.withResolvers<Response>();
-        const fetchMock = vi.fn((url: string | URL, init?: RequestInit) => {
-          const target = String(url);
-          if (target.endsWith("/v1/client/environment-link-challenges")) {
-            challengeStarted.resolve();
-            return releaseChallenge.promise;
-          }
-          if (target.endsWith("/api/connect/preferences")) {
-            const payload = JSON.parse(requestBodyText(init?.body)) as {
-              readonly publishAgentActivity: boolean;
-            };
-            hostPublishAgentActivity = payload.publishAgentActivity;
-            return Promise.resolve(Response.json(linkStateResponse()));
-          }
-          return Promise.reject(new Error(`Unexpected URL: ${target}`));
-        });
-        vi.stubGlobal("fetch", fetchMock);
-
-        const fiber = yield* linkPreparedEnvironment(true).pipe(Effect.forkChild);
-        yield* Effect.promise(() => challengeStarted.promise);
-        // Simulate a concurrent legitimate host preference update while the link is in flight.
-        hostPublishAgentActivity = true;
-        yield* Fiber.interrupt(fiber);
-        releaseChallenge.resolve(Response.json(validLinkChallengeResponse()));
-
-        expect(hostPublishAgentActivity).toBe(true);
-        expect(
-          fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/connect/preferences")),
-        ).toBe(false);
-      }),
-  );
-
-  it.effect(
-    "marks relayLinkCommitted when persisting host preferences fails after relay-config",
-    () =>
-      Effect.gen(function* () {
-        const fetchMock = vi.fn((url: string | URL) => {
-          const target = String(url);
-          if (target.endsWith("/v1/client/environment-link-challenges")) {
-            return Promise.resolve(Response.json(validLinkChallengeResponse()));
-          }
-          if (target.endsWith("/api/connect/link-proof")) {
-            return Promise.resolve(Response.json(validLinkProof()));
-          }
-          if (target.endsWith("/v1/client/environment-links")) {
-            return Promise.resolve(Response.json(validLinkResponse()));
-          }
-          if (target.endsWith("/api/connect/relay-config")) {
-            return Promise.resolve(
-              Response.json({ ok: true, endpointRuntimeStatus: { status: "configured" } }),
-            );
-          }
-          return Promise.resolve(
-            Response.json({ message: "Host preferences failed" }, { status: 500 }),
-          );
-        });
-        vi.stubGlobal("fetch", fetchMock);
-
-        const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
-        expect(error).toMatchObject({
-          _tag: "CloudEnvironmentLinkError",
-          relayLinkCommitted: true,
-        });
-      }),
+  it.effect("does not overwrite a concurrent preference change on cancellation", () =>
+    Effect.gen(function* () {
+      const challengeStarted = Promise.withResolvers<void>();
+      const fixture = installLinkFixture({ onChallenge: challengeStarted.resolve });
+      const linking = yield* linkPreparedEnvironment().pipe(Effect.forkChild);
+      yield* Effect.promise(() => challengeStarted.promise);
+      fixture.changePreference(true);
+      yield* Fiber.interrupt(linking);
+      expect(fixture.paths).not.toContain("/api/connect/preferences");
+      expect(fixture.preference()).toBe(true);
+    }),
   );
 });

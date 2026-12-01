@@ -15,6 +15,8 @@ import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  CLOUD_LINKED_USER_ID,
+  encodeActivityDestination,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
@@ -356,8 +358,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         expect(emptyUrl.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
+        yield* secrets.set(CLOUD_LINKED_USER_ID, encode("account"));
         const linked = yield* serverEnvironment.getDescriptor;
         expect(linked.capabilities.agentActivityPublishing).toBe(true);
+
+        yield* secrets.set(
+          PUBLISH_AGENT_ACTIVITY_SECRET,
+          encode(
+            encodeActivityDestination({
+              relayUrl: "https://relay.example",
+              cloudUserId: "account",
+            }),
+          ),
+        );
+        yield* secrets.set(RELAY_URL_SECRET, encode("https://different-relay.example"));
+        const differentDestination = yield* serverEnvironment.getDescriptor;
+        expect(differentDestination.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
         const disabled = yield* serverEnvironment.getDescriptor;
