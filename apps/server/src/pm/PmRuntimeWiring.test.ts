@@ -27,6 +27,7 @@ import type * as ThreadManagement from "../orchestration-v2/ThreadManagementServ
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as PmService from "./PmService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { DEFAULT_PM_WORKER_POLICY } from "./PmStore.ts";
 import {
   makePmRuntimeOptions,
@@ -318,6 +319,11 @@ it.effect("syncs PM worker waits from current requests and clears them without a
       { type: "run.updated", status: "waiting", pending: null },
       { type: "runtime-request.updated", status: "running", pending: request("dynamic_tool_call") },
       { type: "runtime-request.updated", status: "running", pending: request("auth_refresh") },
+      {
+        type: "runtime-request.updated",
+        status: "running",
+        pending: { ...request("user_input"), blocking: false },
+      },
       { type: "runtime-request.updated", status: "running", pending: request("user_input") },
       {
         type: "turn-item.updated",
@@ -352,6 +358,7 @@ it.effect("syncs PM worker waits from current requests and clears them without a
       }),
     );
     const dependencies = Layer.mergeAll(
+      Layer.mock(ServerEnvironment.ServerEnvironment)({ getEnvironmentId: Effect.succeed(here) }),
       Layer.mock(Orchestrator.OrchestratorV2)({
         streamDomainEvents: stream,
         getThreadShell: () =>
@@ -365,6 +372,7 @@ it.effect("syncs PM worker waits from current requests and clears them without a
           ),
       }),
       Layer.mock(PmService.PmService)({
+        workerRegistrations: Stream.empty,
         getConfig: (threadId) =>
           Effect.succeed({
             threadId,
@@ -390,6 +398,7 @@ it.effect("syncs PM worker waits from current requests and clears them without a
     expect(updates.map(({ status }) => status)).toEqual([
       "running",
       "waiting_approval",
+      "running",
       "running",
       "waiting_input",
       "waiting_input",

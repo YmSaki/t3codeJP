@@ -5,6 +5,7 @@ import {
   MetaProjectId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
   PmDispatchError,
   type PmWorkerStatus,
   type ThreadId,
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -140,10 +142,8 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       if (shell === null)
         return yield* failWith("The resumed worker thread is unavailable.", request.clientKey);
       status =
-        toPmWorkerStatus(
-          shell.activityRunStatus ?? shell.status,
-          pendingRequestKindForUser(shell),
-        ) ?? "running";
+        toPmWorkerStatus(shell.activityRunStatus ?? shell.status, blockingRequestKind(shell)) ??
+        "running";
     }
     return { workerThreadId: launched.threadId, status } as const;
   });
@@ -255,6 +255,9 @@ export const layer = Layer.unwrap(
 
 const STREAM_RETRY_DELAY = Duration.seconds(5);
 
+const blockingRequestKind = (shell: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">) =>
+  shell.pendingRuntimeRequest?.blocking === false ? null : pendingRequestKindForUser(shell);
+
 function toPmWorkerStatus(
   runStatus: string,
   requestKind: ReturnType<typeof pendingRequestKindForUser> = null,
@@ -285,44 +288,56 @@ function toPmWorkerStatus(
 const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusSync")(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const pmService = yield* PmService.PmService;
+  const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const lock = yield* Semaphore.make(1);
 
   // Per-event filtering shares the recordWorkerUpdate span for actual worker changes.
-  const sync = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
-    if (
-      event.type !== "run.updated" &&
-      event.type !== "runtime-request.updated" &&
-      !(event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload))
-    )
-      return;
-    const config = yield* pmService.getConfig(event.threadId);
+  const sync = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const config = yield* pmService.getConfig(threadId);
     if (config.role !== "worker") return;
-    const shell = yield* orchestrator.getThreadShell(event.threadId);
+    const shell = yield* orchestrator.getThreadShell(threadId);
     if (shell === null) return;
     const status = toPmWorkerStatus(
       shell.activityRunStatus ?? shell.status,
-      pendingRequestKindForUser(shell),
+      blockingRequestKind(shell),
     );
     if (status === null) return;
-    yield* pmService.recordWorkerUpdate({ workerThreadId: event.threadId, status });
+    yield* pmService.recordWorkerUpdate({ workerThreadId: threadId, status });
   });
 
-  const handle = (event: OrchestrationV2DomainEvent) =>
-    sync(event).pipe(
+  const handle = (threadId: ThreadId) =>
+    lock.withPermit(sync(threadId)).pipe(
       Effect.catchTags({ PmThreadNotFoundError: () => Effect.void }),
       Effect.catchCause((cause) =>
         Effect.logWarning("failed to sync PM worker status", {
-          threadId: event.threadId,
-          eventType: event.type,
+          threadId,
           cause,
         }),
       ),
     );
 
-  yield* Stream.runForEach(orchestrator.streamDomainEvents, handle).pipe(
-    Effect.tapError((error) =>
-      Effect.logWarning("PM worker status sync stream failed; resubscribing", { error }),
+  const events = orchestrator.streamDomainEvents.pipe(
+    Stream.filter(
+      (event: OrchestrationV2DomainEvent) =>
+        event.type === "run.updated" ||
+        event.type === "runtime-request.updated" ||
+        (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)),
     ),
-    Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
+  );
+  // Both sources hold the same permit from shell read through persistence, so stale reads cannot win.
+  yield* Effect.all(
+    [
+      Stream.runForEach(pmService.workerRegistrations, (registration) =>
+        registration.environmentId === here ? handle(registration.threadId) : Effect.void,
+      ),
+      Stream.runForEach(events, (event) => handle(event.threadId)).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("PM worker status sync stream failed; resubscribing", { error }),
+        ),
+        Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
+      ),
+    ],
+    { concurrency: 2, discard: true },
   );
 });
 
