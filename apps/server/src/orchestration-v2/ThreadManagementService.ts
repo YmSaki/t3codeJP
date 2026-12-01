@@ -596,8 +596,8 @@ export interface ThreadManagementServiceShape {
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
   /**
-   * Cancels these app-owned tasks of the thread as task_cancel does, with the user's authority.
-   * Each one's completion delivery is disposed first, so a stopped task cannot wake the thread.
+   * Cancels these app-owned tasks of the thread with the user's authority. Only each task's own
+   * turn is stopped, and its completion delivery is disposed with that cancellation.
    * Every task is attempted; `cancelled` holds those whose commands all committed.
    */
   readonly cancelDelegatedTasks: (input: {
@@ -664,27 +664,6 @@ export function latestActiveRun(
   return projection.runs
     .filter(isActiveRun)
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-}
-
-/** The child run a task started: the one tagged with it, else the run its spawn transfer names. */
-export function delegatedTaskRun(
-  childProjection: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
-  task: OrchestrationV2Subagent,
-): OrchestrationV2Run | undefined {
-  const taskRun = childProjection.runs.find((run) => run.delegatedTaskId === task.id);
-  if (taskRun !== undefined) return taskRun;
-  const spawnTransfer = childProjection.contextTransfers.find(
-    (transfer) =>
-      transfer.type === "subagent_spawn" &&
-      transfer.sourceThreadId === task.threadId &&
-      transfer.targetThreadId === task.childThreadId,
-  );
-  if (spawnTransfer === undefined) {
-    return childProjection.runs[0];
-  }
-  return spawnTransfer.targetRunId === null
-    ? undefined
-    : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
 function latestSteerableRun(
@@ -1865,17 +1844,15 @@ const make = Effect.gen(function* () {
           reason: "no_target",
         });
       }
-      const disposeCompletionDelivery =
-        task.completionDelivery?.state === "disposed"
-          ? Effect.void
-          : dispatch({
-              type: "delegated_task.completion-delivery.dispose",
-              commandId: taskCommandId("dispose"),
-              parentThreadId: input.parentThreadId,
-              taskId,
-            });
       if (task.childThreadId === null) {
-        yield* disposeCompletionDelivery;
+        if (task.completionDelivery?.state !== "disposed") {
+          yield* dispatch({
+            type: "delegated_task.completion-delivery.dispose",
+            commandId: taskCommandId("dispose"),
+            parentThreadId: input.parentThreadId,
+            taskId,
+          });
+        }
         // Its follower stops the thread there under the parent's own link.
         yield* dispatch(
           remoteTaskStopCommand(input.parentThreadId, task, taskCommandId("stop"), input.reason),
@@ -1883,32 +1860,10 @@ const make = Effect.gen(function* () {
         return true;
       }
       const childThreadId = task.childThreadId;
-      const child = yield* orchestrator.getThreadRecords(
-        childThreadId,
-        ["runs", "contextTransfers", "subagents"],
-        { omitSettledSubagents: true },
-      );
-      const childRun = delegatedTaskRun(child, task);
-      const ownsRun = (run: OrchestrationV2Run) =>
-        run.delegatedTaskId === taskId || run.id === childRun?.id;
-      const interruptible =
-        latestActiveRun(child) !== undefined ||
-        child.runs.some((run) => run.status === "queued" && ownsRun(run)) ||
-        child.subagents.some(
-          (subtask) =>
-            subtask.origin === "app_owned" && isOrchestrationV2WorkActive(subtask.status),
-        );
-      if (!interruptible && (task.runId === null || hasBoundDelegatedTaskRun(taskId, child))) {
-        return yield* new ThreadManagementDelegatedTaskStopError({
-          parentThreadId: input.parentThreadId,
-          taskId,
-          reason: "no_run",
-        });
-      }
-      // Validate first, then dispose before the stop can enqueue a completion wake.
-      yield* disposeCompletionDelivery;
-      if (!interruptible && task.runId !== null) {
-        // A follow-up that lost its child run stays running here; stopping it on the parent ends it.
+      const child = yield* orchestrator.getThreadRecords(childThreadId, ["runs"]);
+      if (task.runId !== null && !hasBoundDelegatedTaskRun(taskId, child)) {
+        // A follow-up that lost its child run stays running here; stopping it on the parent
+        // cancels it with its delivery disposed.
         yield* dispatch({
           type: "subagent.stop",
           commandId: taskCommandId("orphan"),
@@ -1933,7 +1888,7 @@ const make = Effect.gen(function* () {
         return true;
       }
       const stopCommandId = taskCommandId("stop");
-      yield* orchestrator.cancelDelegatedTask({
+      const cancelled = yield* orchestrator.cancelOwnedDelegatedTaskRuns({
         parentThreadId: input.parentThreadId,
         taskId,
         command: {
@@ -1951,15 +1906,11 @@ const make = Effect.gen(function* () {
             remoteDispatch,
           }),
       });
-      const stopped = yield* orchestrator.getThreadRecords(childThreadId, ["runs"]);
-      for (const run of stopped.runs) {
-        if (run.status !== "queued" || !ownsRun(run)) continue;
-        // Stop keeps the queue for Resume; cancelling the task also drops its queued turn.
-        yield* dispatch({
-          type: "queued-run.cancel",
-          commandId: CommandId.make(`${input.commandId}:queued:${taskId}:${run.id}`),
-          threadId: childThreadId,
-          runId: run.id,
+      if (!cancelled) {
+        return yield* new ThreadManagementDelegatedTaskStopError({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          reason: "no_run",
         });
       }
       return true;

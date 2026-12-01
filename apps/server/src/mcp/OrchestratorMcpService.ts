@@ -113,6 +113,7 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { delegatedTaskRun } from "../orchestration-v2/delegatedTaskCancellation.core.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -674,7 +675,7 @@ function taskResultTransfer(
   child: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
   task: OrchestrationV2Subagent,
 ) {
-  const originalRun = ThreadManagementService.delegatedTaskRun(child, task);
+  const originalRun = delegatedTaskRun(child, task);
   const resultRunIds = new Set(
     child.runs
       .filter(
@@ -708,7 +709,7 @@ function pageIncludesTerminalTaskResult(input: {
   if (transfer === undefined) return false;
   const run =
     transfer.sourcePoint.runId === undefined
-      ? ThreadManagementService.delegatedTaskRun(input.target, input.task)
+      ? delegatedTaskRun(input.target, input.task)
       : input.target.runs.find((run) => run.id === transfer.sourcePoint.runId);
   if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) return false;
 
@@ -1826,7 +1827,7 @@ const make = Effect.gen(function* () {
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
       .pipe(Effect.mapError(threadManagementFailure));
-    const childRun = ThreadManagementService.delegatedTaskRun(childControls, task);
+    const childRun = delegatedTaskRun(childControls, task);
     const progress = delegatedTaskProgress(childControls);
     const followupRuns =
       childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
@@ -3586,9 +3587,7 @@ const make = Effect.gen(function* () {
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
-          const resultRunId =
-            transfer?.sourcePoint.runId ??
-            ThreadManagementService.delegatedTaskRun(target, task)?.id;
+          const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
           const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
           const resultRecords = yield* threadManagement
             .getThreadRecords(target.thread.id, ["messages", "turnItems"], {

@@ -1535,6 +1535,121 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "the board's stop leaves another turn in the child running and a finished task's wake intact",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const parentThreadId = ThreadId.make("thread:board-owned");
+      yield* createWatchingThread(parentThreadId, 24);
+      yield* send(parentThreadId, "work", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "board owned task");
+      const original = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+      const now = yield* DateTime.now;
+      const spawnRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      yield* projections.apply({
+        id: EventId.make("event:board-owned:original"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: spawnRun.id,
+        occurredAt: now,
+        payload: { ...spawnRun, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* orchestrator.recoverDelegatedTask(childThreadId, { sourceRunId: spawnRun.id });
+      yield* send(childThreadId, "other work", "start_immediately");
+      yield* send(childThreadId, "queued work", "queue_after_active");
+      yield* send(childThreadId, "finished work", "queue_after_active");
+      const [, otherRun, queuedRun, finishedRun] = (yield* orchestrator.getThreadProjection(
+        childThreadId,
+      )).runs;
+      const followUp = (id: string, status: "pending" | "running") => ({
+        ...original,
+        id: NodeId.make(`node:board-owned:${id}`),
+        status,
+        result: null,
+        completedAt: null,
+        completionDelivery: { state: "pending" as const, observedByRunId: null },
+      });
+      const queued = followUp("queued", "pending");
+      // Its run ended after the board read it as active; its parent row is not settled yet.
+      const finished = followUp("finished", "running");
+      for (const task of [queued, finished]) {
+        yield* projections.apply({
+          id: EventId.make(`event:board-owned:${task.id}`),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          runId: original.runId!,
+          nodeId: task.id,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: task,
+        });
+      }
+      for (const [run, payload] of [
+        [queuedRun!, { ...queuedRun!, delegatedTaskId: queued.id }],
+        [
+          finishedRun!,
+          {
+            ...finishedRun!,
+            delegatedTaskId: finished.id,
+            status: "completed" as const,
+            startedAt: now,
+            completedAt: now,
+          },
+        ],
+      ] as const) {
+        yield* projections.apply({
+          id: EventId.make(`event:board-owned:${run.id}`),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: run.id,
+          occurredAt: now,
+          payload,
+        });
+      }
+      const otherStatus = otherRun!.status;
+      assert.include(["preparing", "starting", "running"], otherStatus);
+
+      const stopped = yield* threads.cancelDelegatedTasks({
+        parentThreadId,
+        taskIds: [finished.id, queued.id],
+        commandId: CommandId.make("board-owned"),
+        reason: "Stopped from the PM board.",
+      });
+      assert.deepEqual(stopped.cancelled, [queued.id]);
+      assert.deepEqual(
+        stopped.failed.map(({ taskId, cause }) => [taskId, (cause as { reason: string }).reason]),
+        [[finished.id, "no_run"]],
+      );
+      // Only the selected task's queued turn ended; the other turn in its child kept running.
+      assert.deepEqual((yield* threadState(childThreadId)).runs, [
+        "completed",
+        otherStatus,
+        "cancelled",
+        "completed",
+      ]);
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* worker.drain();
+      const task = (id: NodeId) =>
+        Effect.map(orchestrator.getThreadProjection(parentThreadId), (projection) =>
+          projection.subagents.find((candidate) => candidate.id === id)!,
+        );
+      assert.equal((yield* task(queued.id)).status, "cancelled");
+      assert.equal((yield* task(queued.id)).completionDelivery?.state, "disposed");
+      // The finished task still settles normally, with its wake.
+      yield* orchestrator.recoverDelegatedTask(childThreadId, { sourceRunId: finishedRun!.id });
+      assert.equal((yield* task(finished.id)).status, "completed");
+      assert.equal((yield* task(finished.id)).cancelledRunId, undefined);
+      assert.include(["pending", "claimed"], (yield* task(finished.id)).completionDelivery?.state);
+      const delivering = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.flatMap(
+        (run) => run.delegatedCompletion?.delivery?.taskIds ?? [],
+      );
+      assert.notInclude(delivering, queued.id);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is refused", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
