@@ -1,5 +1,8 @@
 import {
   EnvironmentId,
+  isDelegatedAppThread,
+  isListedThreadLineage,
+  isUnfinishedRunStatus,
   type MetaProject,
   type MetaProjectAddMemberInput,
   type MetaProjectAddMemberResult,
@@ -62,7 +65,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { listedThreadStatus } from "../orchestration-v2/threadListStatus.core.ts";
 import * as MetaProjectStore from "./MetaProjectStore.ts";
 
 export interface MetaProjectEnvironmentSnapshot {
@@ -174,6 +179,7 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
   const contextDataSource = yield* Effect.serviceOption(MetaProjectDataSource);
   const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
   const projectStore = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+  const projectionStore = yield* Effect.serviceOption(ProjectionStoreV2.ProjectionStoreV2);
 
   const dataSource: MetaProjectDataSourceShape =
     explicitDataSource ?? (Option.isSome(contextDataSource) ? contextDataSource.value : {});
@@ -190,8 +196,37 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     return MetaProjectId.make(`mp-${epochMs}-${generatedCounter}`);
   });
 
-  const readDefaultLocalSnapshot = Effect.gen(
-    function* (): Effect.fn.Return<MetaProjectEnvironmentSnapshot> {
+  /** Mirrors a linked environment's snapshot: listed threads of the projects the MetaProjects reach. */
+  const readLocalThreads = Effect.fn("MetaProjectService.readLocalThreads")(function* (
+    environmentId: EnvironmentId,
+    projectIds: ReadonlySet<ProjectId>,
+  ) {
+    if (Option.isNone(projectionStore) || projectIds.size === 0) return [];
+    const threads: MetaProjectThreadInput[] = [];
+    for (const projectId of projectIds) {
+      const snapshot = yield* projectionStore.value.getShellSnapshot({
+        location: "active",
+        projectId,
+      });
+      for (const shell of snapshot.threads) {
+        if (!isListedThreadLineage(shell.lineage) || isDelegatedAppThread(shell)) continue;
+        threads.push({
+          environmentId,
+          projectId: shell.projectId,
+          threadId: shell.id,
+          title: shell.title,
+          updatedAt: DateTime.formatIso(shell.updatedAt),
+          isActive: isUnfinishedRunStatus(listedThreadStatus(shell)),
+        });
+      }
+    }
+    return threads;
+  });
+
+  const readDefaultLocalSnapshot = Effect.fn("MetaProjectService.readDefaultLocalSnapshot")(
+    function* (
+      metaProjects: ReadonlyArray<MetaProject>,
+    ): Effect.fn.Return<MetaProjectEnvironmentSnapshot> {
       const descriptor = Option.isSome(serverEnvironment)
         ? yield* serverEnvironment.value.getDescriptor.pipe(Effect.orElseSucceed(() => null))
         : null;
@@ -212,6 +247,23 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
         deletedAt: row.deletedAt,
       }));
 
+      const reachedProjectIds = new Set<ProjectId>();
+      for (const mp of metaProjects) {
+        for (const member of mp.members) {
+          if (member.environmentId === localEnvironmentId) reachedProjectIds.add(member.projectId);
+        }
+        for (const link of mp.threadLinks) {
+          if (link.environmentId === localEnvironmentId && link.projectId != null) {
+            reachedProjectIds.add(link.projectId);
+          }
+        }
+      }
+      const threads = yield* readLocalThreads(localEnvironmentId, reachedProjectIds).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("local MetaProject threads unavailable", { cause }).pipe(Effect.as([])),
+        ),
+      );
+
       return {
         environment: {
           environmentId: localEnvironmentId,
@@ -220,7 +272,7 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
           online: true,
         },
         physicalProjects,
-        threads: [],
+        threads,
       };
     },
   );
@@ -233,7 +285,7 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     const localSnapshot =
       dataSource.getLocalSnapshot !== undefined
         ? yield* dataSource.getLocalSnapshot()
-        : yield* readDefaultLocalSnapshot;
+        : yield* readDefaultLocalSnapshot(metaProjects);
 
     const snapshots: MetaProjectEnvironmentSnapshot[] = [localSnapshot];
     if (dataSource.fetchRemoteEnvironmentSnapshot === undefined) {
