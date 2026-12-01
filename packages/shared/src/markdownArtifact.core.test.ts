@@ -147,8 +147,8 @@ describe("line selections", () => {
   });
 
   it("finds the source lines of a rendered selection, failing closed when they are ambiguous", () => {
-    const source = "# Plan\n\nSame line\n\n- item **bold** text\n\nSame line\n";
-    const rendered = "Plan\nSame line\nitem bold text\nSame line\n";
+    const source = "# Plan\n\nSame line\n\n- item **bold** text\n\nSame line\n\n- [ ] task\n";
+    const rendered = "Plan\nSame line\nitem bold text\nSame line\ntask\n";
     const at = (nodeText: string, occurrence: number, offset: number) => {
       let nodeStart = -1;
       for (let seen = 0; seen < occurrence; seen++) {
@@ -185,6 +185,20 @@ describe("line selections", () => {
         offset: 4,
       }),
     ).toBeNull();
+    for (const linked of [
+      "[a](url)**b**\n\nab\n\n[x](ab)",
+      "[a][first]**b**\n\nab\n\n[x][last]\n\n[first]: url\n[last]: ab",
+      "[a]**b**\n\nab\n\n[x]\n\n[a]: url\n[x]: ab",
+    ]) {
+      expect(
+        resolveRenderedSelection(
+          linked,
+          "ab\nab\nx",
+          { nodeText: "ab", nodeStart: 3, offset: 0 },
+          { nodeText: "ab", nodeStart: 3, offset: 2 },
+        ),
+      ).toBeNull();
+    }
     expect(
       resolveRenderedSelection(
         "Same\n\nS&#97;me\n\n[link](https://example.com/Same)\n",
