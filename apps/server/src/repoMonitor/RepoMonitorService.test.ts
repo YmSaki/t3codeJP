@@ -190,13 +190,15 @@ describe("RepoMonitorService", () => {
         };
         failing = true;
         yield* service.ingestWebhookEvent({ projectId: PROJECT_ID, event });
+        yield* service.retryPendingActions(PROJECT_ID);
         failing = false;
         assert.deepStrictEqual(
           (yield* service.ingestWebhookEvent({ projectId: PROJECT_ID, event })).map(
             (record) => record.outcome,
           ),
-          ["skipped_dedupe", "skipped_dedupe", "triggered"],
+          ["skipped_dedupe", "skipped_dedupe"],
         );
+        yield* service.retryPendingActions(PROJECT_ID);
         assert.deepStrictEqual(
           dispatched.map((input) => input.rule.name),
           ["Also notify", "Also notify", "Notify", "Notify", "Also notify", "Notify"],

@@ -773,7 +773,7 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
         return results.filter((record) => record !== null);
       }),
     );
-    return [...admitted, ...(yield* retryPendingActions(input.projectId, input.globalKillSwitch))];
+    return admitted;
   });
 
   return RepoMonitorService.of({

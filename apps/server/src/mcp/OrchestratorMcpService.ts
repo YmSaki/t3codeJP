@@ -269,6 +269,7 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
       return failure("invalid_request", error.message);
     case "ThreadManagementThreadNotInterruptibleError":
       return failure("thread_not_interruptible", error.message);
+    case "ThreadManagementAcceptedSendError":
     case "ThreadManagementProjectionLoadError":
     case "ThreadManagementProjectThreadsListError":
     case "ThreadManagementDurableRunProjectionError":

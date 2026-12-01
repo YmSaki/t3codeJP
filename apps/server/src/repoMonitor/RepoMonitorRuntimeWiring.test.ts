@@ -246,6 +246,7 @@ describe("RepoMonitorRuntimeWiring", () => {
             ) as unknown as ReturnType<PmStore.PmStore["Service"]["listPmThreadsByMetaProject"]>,
         },
         threads: {
+          getAcceptedSend: () => Effect.succeed(null),
           getThreadRecords: ((threadId: ThreadId) =>
             threadId === "pm-gone"
               ? Effect.fail(new RepoMonitorError({ message: "no such thread" }))
@@ -410,6 +411,7 @@ describe("RepoMonitorRuntimeWiring", () => {
           [],
         );
         assert.lengthOf(yield* service.listEvents({ projectId: PROJECT_ID }), 0);
+        yield* service.retryPendingActions(PROJECT_ID);
         const suppressedAt = pushTimes.at(-1);
         yield* TestClock.adjust(Duration.minutes(2));
         state.deliveredCount = 1;
@@ -424,6 +426,7 @@ describe("RepoMonitorRuntimeWiring", () => {
           selfAccountLogins: [],
         });
         assert.lengthOf(debounced, 0);
+        yield* service.retryPendingActions(PROJECT_ID);
         yield* TestClock.adjust(Duration.minutes(2));
         assert.lengthOf(yield* service.retryPendingActions(PROJECT_ID), 1);
         assert.strictEqual(pushTimes.at(-1), "1970-01-05T04:04:00.000Z");
@@ -471,6 +474,7 @@ describe("RepoMonitorRuntimeWiring", () => {
           metaProjects,
           pmStore,
           threads: {
+            getAcceptedSend: () => Effect.succeed(null),
             getThreadRecords: (() =>
               Effect.succeed({
                 thread,
@@ -874,6 +878,8 @@ describe("RepoMonitorRuntimeWiring", () => {
 
         const accepted = yield* deliver(pushBy("alice", "sha-9"));
         assert.strictEqual(accepted.status, "accepted");
+        assert.lengthOf(harness.dispatched, 0);
+        yield* service.retryPendingActions(PROJECT_ID);
         assert.deepStrictEqual(
           harness.dispatched.map(({ kind, input }) => [kind, input.event.commitSha]),
           [["notify_pm", "sha-9"]],
@@ -901,6 +907,7 @@ describe("RepoMonitorRuntimeWiring", () => {
           (yield* deliver(inline, undefined, "pull_request_review_comment")).status,
           "accepted",
         );
+        yield* service.retryPendingActions(PROJECT_ID);
         assert.strictEqual(harness.dispatched.at(-1)!.input.event.kind, "pr_comment");
         assert.strictEqual(harness.dispatched.at(-1)!.input.event.path, "src/app.ts");
         assert.deepStrictEqual(yield* deliver(JSON.stringify({ zen: "hi" }), undefined, "ping"), {

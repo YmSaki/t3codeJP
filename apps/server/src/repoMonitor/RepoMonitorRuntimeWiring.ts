@@ -277,7 +277,7 @@ export interface RepoMonitorPmNotifyDeps {
   readonly pmStore: Pick<PmStore.PmStore["Service"], "listPmThreadsByMetaProject">;
   readonly threads: Pick<
     ThreadManagementService.ThreadManagementServiceShape,
-    "getThreadRecords" | "sendToThread"
+    "getThreadRecords" | "sendToThread" | "getAcceptedSend"
   >;
   readonly push: Pick<WebPushService.WebPushService["Service"], "notifyEvent">;
 }
@@ -339,6 +339,14 @@ export const makeNotifyPm = (
 
   return Effect.fn("RepoMonitorDispatch.notifyPm")(function* (input) {
     const annotations = { ruleId: input.rule.id, projectId: input.rule.projectId };
+    const accepted = yield* deps.threads
+      .getAcceptedSend({
+        commandId: commandIdFor(input),
+        messageId: messageIdFor(input),
+        ...(input.rule.targetThreadId == null ? {} : { threadId: input.rule.targetThreadId }),
+      })
+      .pipe(Effect.mapError(toRepoMonitorError("Could not recover the accepted PM send.")));
+    if (accepted !== null) return accepted.threadId;
     const pmThread = yield* findPmThread(input).pipe(
       Effect.catch((error) =>
         Effect.logWarning("repo monitor could not look up the PM thread", {
@@ -429,6 +437,7 @@ export const makeLaunchThread = (
   Effect.fn("RepoMonitorDispatch.launchThread")(function* (input) {
     const acceptedThreadId = yield* deps.threadLaunch
       .getAcceptedLaunch({
+        initialMessageId: messageIdFor(input),
         projectId: input.rule.projectId,
         commandId: commandIdFor(input),
       })
