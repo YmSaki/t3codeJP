@@ -416,13 +416,17 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const runCommand = Effect.fn("CodexInstallation.runCommand")(function* (
     command: string,
     args: ReadonlyArray<string>,
+    env?: NodeJS.ProcessEnv,
   ) {
-    const env = { env: environment, extendEnv: false } as const;
-    const resolved = yield* resolveSpawnCommand(command, args, env).pipe(
+    const spawnOptions = env === undefined ? {} : { env, extendEnv: false };
+    const resolved = yield* resolveSpawnCommand(command, args, spawnOptions).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
     const child = yield* spawner.spawn(
-      ChildProcess.make(resolved.command, resolved.args, { ...env, shell: resolved.shell }),
+      ChildProcess.make(resolved.command, resolved.args, {
+        ...spawnOptions,
+        shell: resolved.shell,
+      }),
     );
     const [output, , exitCode] = yield* Effect.all(
       [
@@ -541,10 +545,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         Effect.orElseSucceed(() => null),
       );
       const probe = Effect.gen(function* () {
-        const output = yield* runCommand(executablePath, ["--version"]);
+        const output = yield* runCommand(executablePath, ["--version"], environment);
         const version = /^codex-cli (\d+\.\d+\.\d+)$/u.exec(output.trim())?.[1];
         if (!version) return null;
-        yield* runCommand(executablePath, ["app-server", "--help"]);
+        yield* runCommand(executablePath, ["app-server", "--help"], environment);
         if (persists)
           yield* fs.makeDirectory(path.dirname(localProbePath), { recursive: true }).pipe(
             Effect.andThen(encodeLocalProbe({ executablePath, fingerprint, version })),
@@ -605,7 +609,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     options.validate ??
     Effect.fn("CodexInstallation.validate")(
       function* (executable: CodexExecutable, version: string) {
-        const output = yield* runCommand(executable.executablePath, ["--version"]);
+        const output = yield* runCommand(executable.executablePath, ["--version"], environment);
         if (output.trim() !== `codex-cli ${version}`)
           return yield* installationError(
             "verify",
