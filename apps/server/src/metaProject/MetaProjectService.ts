@@ -112,6 +112,11 @@ export interface MetaProjectServiceShape {
   readonly listMembers: (
     metaProjectId: MetaProjectId,
   ) => Effect.Effect<ReadonlyArray<MetaProjectMember>, MetaProjectError>;
+  /** Meta-projects, archived ones left out, that hold this project as a member. */
+  readonly findByMemberProject: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }) => Effect.Effect<ReadonlyArray<MetaProject>, MetaProjectError>;
   readonly create: (
     input: MetaProjectCreateInput,
   ) => Effect.Effect<MetaProjectCreateResult, MetaProjectError>;
@@ -675,6 +680,7 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     list,
     get,
     listMembers,
+    findByMemberProject: store.findByMemberProject,
     create,
     update,
     delete: remove,

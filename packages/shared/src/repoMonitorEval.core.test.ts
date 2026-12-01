@@ -9,8 +9,10 @@ import {
   type RepoMonitorCandidateEvent,
   type RepoMonitorCursorState,
   type RepoMonitorEvalRule,
+  type RepoMonitorEventKindValue,
   type RepoMonitorSnapshot,
 } from "./repoMonitorEval.core.ts";
+import { isRepoMonitorWebhookOnlyEventKind } from "./repoMonitorWebhook.core.ts";
 
 const PROJECT_ID = "proj-1" as ProjectId;
 
@@ -199,6 +201,32 @@ describe("evaluateRepoMonitorSnapshot", () => {
     });
     expect(secondPass.candidateEvents).toEqual([]);
     expect(secondPass.matches).toEqual([]);
+  });
+
+  it("yields every kind but the webhook-only ones from a listing that carries no comments", () => {
+    const listed: RepoMonitorSnapshot = {
+      ...sampleSnapshot,
+      pullRequests: sampleSnapshot.pullRequests.map((pr) => ({ ...pr, comments: [] })),
+      issues: sampleSnapshot.issues.map((issue) => ({ ...issue, comments: [] })),
+    };
+    const polled = new Set(
+      evaluateRepoMonitorSnapshot({
+        previousCursor: baseCursor,
+        snapshot: listed,
+        rules: [],
+      }).candidateEvents.map((event) => event.kind),
+    );
+    const kinds: ReadonlyArray<RepoMonitorEventKindValue> = [
+      "branch_push",
+      "pr_opened",
+      "pr_merged",
+      "pr_comment",
+      "issue_opened",
+      "issue_comment",
+    ];
+    expect(kinds.filter((kind) => !polled.has(kind))).toEqual(
+      kinds.filter(isRepoMonitorWebhookOnlyEventKind),
+    );
   });
 
   it("seeds baseline cursor without emitting historical events when previousCursor is null", () => {

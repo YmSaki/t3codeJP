@@ -759,9 +759,17 @@
       "types": "./src/repoMonitorPresets.core.ts",
       "import": "./src/repoMonitorPresets.core.ts"
     },
+    "./repoMonitorPresetsCopy": {
+      "types": "./src/repoMonitorPresetsCopy.ts",
+      "import": "./src/repoMonitorPresetsCopy.ts"
+    },
     "./repoMonitorPrompt.core": {
       "types": "./src/repoMonitorPrompt.core.ts",
       "import": "./src/repoMonitorPrompt.core.ts"
+    },
+    "./repoMonitorWebhook.core": {
+      "types": "./src/repoMonitorWebhook.core.ts",
+      "import": "./src/repoMonitorWebhook.core.ts"
     },
     "./selfHostUiPolicy.core": {
       "types": "./src/selfHostUiPolicy.core.ts",

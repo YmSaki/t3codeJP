@@ -933,6 +933,7 @@ const layerRepoMonitor = RepoMonitorRuntimeWiring.layer.pipe(
   Layer.provide(layerRepoMonitorSnapshotSource),
   Layer.provide(layerWebPush),
   Layer.provide(layerPmStore),
+  Layer.provide(layerMetaProject),
 );
 const layerUnifiedImport = UnifiedImportService.layer.pipe(
   Layer.provide(ExtendedAgentSessionScanner.layer()),

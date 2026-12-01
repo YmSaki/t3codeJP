@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IsoDateTime,
+  ModelSelection,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -26,6 +27,39 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
+const CandidateEvent = Schema.Struct({
+  kind: RepoMonitorEventKind,
+  projectId: ProjectId,
+  title: Schema.String,
+  body: Schema.String,
+  authorLogin: Schema.NullOr(Schema.String),
+  isBot: Schema.Boolean,
+  labels: Schema.Array(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  headBranch: Schema.NullOr(Schema.String),
+  baseBranch: Schema.NullOr(Schema.String),
+  previousCommitSha: Schema.NullOr(Schema.String),
+  commitSha: Schema.NullOr(Schema.String),
+  pullRequestNumber: Schema.NullOr(Schema.Number),
+  issueKey: Schema.NullOr(Schema.String),
+  commentId: Schema.NullOr(Schema.String),
+  path: Schema.NullOr(Schema.String),
+  url: Schema.NullOr(Schema.String),
+  occurredAt: Schema.String,
+});
+
+const PendingAction = Schema.Struct({
+  rule: RepoMonitorRule,
+  event: CandidateEvent,
+  record: RepoMonitorEventRecord,
+});
+export type RepoMonitorPendingAction = typeof PendingAction.Type;
+const PendingActionJson = Schema.fromJsonString(PendingAction);
+const encodePendingAction = Schema.encodeEffect(PendingActionJson);
+const decodePendingAction = Schema.decodeEffect(PendingActionJson);
+const decodeProjectIds = Schema.decodeEffect(Schema.Array(ProjectId));
+const isRepoMonitorError = Schema.is(RepoMonitorError);
+
 export interface RepoMonitorEventQueryFilter {
   readonly projectId?: ProjectId | undefined;
   readonly ruleId?: RepoMonitorRuleId | undefined;
@@ -41,6 +75,26 @@ export interface RepoMonitorTriggerWindowStats {
 export class RepoMonitorStore extends Context.Service<
   RepoMonitorStore,
   {
+    readonly transaction: <A, R>(
+      operation: Effect.Effect<A, RepoMonitorError, R>,
+    ) => Effect.Effect<A, RepoMonitorError, R>;
+    readonly putPendingAction: (
+      action: RepoMonitorPendingAction,
+    ) => Effect.Effect<void, RepoMonitorError>;
+    readonly listPendingActions: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<RepoMonitorPendingAction>, RepoMonitorError>;
+    readonly listPendingProjectIds: Effect.Effect<ReadonlyArray<ProjectId>, RepoMonitorError>;
+    readonly countPendingActions: (
+      ruleId: RepoMonitorRuleId,
+    ) => Effect.Effect<number, RepoMonitorError>;
+    readonly completePendingAction: (
+      record: RepoMonitorEventRecord,
+    ) => Effect.Effect<RepoMonitorEventRecord, RepoMonitorError>;
+    readonly getRecordedEvent: (
+      ruleId: RepoMonitorRuleId,
+      dedupeKey: string,
+    ) => Effect.Effect<RepoMonitorEventRecord | null, RepoMonitorError>;
     readonly listRules: (
       projectId?: ProjectId | undefined,
     ) => Effect.Effect<ReadonlyArray<RepoMonitorRule>, RepoMonitorError>;
@@ -79,6 +133,7 @@ const EventKindsJsonSchema = Schema.fromJsonString(
   Schema.Array(RepoMonitorEventKind).check(Schema.isMinLength(1)),
 );
 const FilterJsonSchema = Schema.fromJsonString(RepoMonitorFilter);
+const ModelSelectionJsonSchema = Schema.NullOr(Schema.fromJsonString(ModelSelection));
 const BranchHeadsJsonSchema = Schema.fromJsonString(
   Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
 );
@@ -87,6 +142,7 @@ const StringArrayJsonSchema = Schema.fromJsonString(Schema.Array(TrimmedNonEmpty
 
 const encodeEventKinds = Schema.encodeEffect(EventKindsJsonSchema);
 const encodeFilter = Schema.encodeEffect(FilterJsonSchema);
+const encodeModelSelection = Schema.encodeEffect(ModelSelectionJsonSchema);
 const encodeBranchHeads = Schema.encodeEffect(BranchHeadsJsonSchema);
 const encodePositiveIntArray = Schema.encodeEffect(PositiveIntArrayJsonSchema);
 const encodeStringArray = Schema.encodeEffect(StringArrayJsonSchema);
@@ -103,6 +159,7 @@ const RuleRowSchema = Schema.Struct({
   actionKind: RepoMonitorActionKind,
   targetThreadId: Schema.NullOr(ThreadId),
   runtimeMode: Schema.NullOr(RuntimeMode),
+  modelSelection: ModelSelectionJsonSchema,
   promptTemplate: TrimmedNonEmptyString,
   cooldownSec: NonNegativeInt,
   maxTriggersPerHour: PositiveInt,
@@ -158,6 +215,7 @@ function rowToRule(row: RuleRow): RepoMonitorRule {
     actionKind: row.actionKind,
     targetThreadId: row.targetThreadId,
     ...(row.runtimeMode === null ? {} : { runtimeMode: row.runtimeMode }),
+    ...(row.modelSelection === null ? {} : { modelSelection: row.modelSelection }),
     promptTemplate: row.promptTemplate,
     cooldownSec: row.cooldownSec,
     maxTriggersPerHour: row.maxTriggersPerHour,
@@ -201,6 +259,79 @@ const make = Effect.gen(function* () {
         cause,
       });
 
+  const transaction: RepoMonitorStore["Service"]["transaction"] = (operation) =>
+    sql
+      .withTransaction(operation)
+      .pipe(
+        Effect.mapError((cause) =>
+          isRepoMonitorError(cause)
+            ? cause
+            : toStoreError("Repo monitor transaction failed")(cause),
+        ),
+      );
+
+  const putPendingAction = Effect.fn("RepoMonitorStore.putPendingAction")(function* (
+    action: RepoMonitorPendingAction,
+  ) {
+    const payload = yield* encodePendingAction(action).pipe(
+      Effect.mapError(toStoreError("Invalid pending repo monitor action", action.rule.id)),
+    );
+    yield* sql`
+      INSERT INTO repo_monitor_pending_actions (rule_id, dedupe_key, project_id, admitted_at, payload_json)
+      VALUES (${action.rule.id}, ${action.record.dedupeKey}, ${action.rule.projectId}, ${action.record.occurredAt}, ${payload})
+      ON CONFLICT (rule_id, dedupe_key) DO NOTHING
+    `.pipe(Effect.mapError(toStoreError("Failed to retain repo monitor action", action.rule.id)));
+  });
+
+  const listPendingActions = Effect.fn("RepoMonitorStore.listPendingActions")(function* (
+    projectId: ProjectId,
+  ) {
+    const rows = yield* sql<{
+      readonly rule_id: string;
+      readonly dedupe_key: string;
+      readonly admitted_at: string;
+      readonly payload_json: string;
+    }>`
+      SELECT rule_id, dedupe_key, admitted_at, payload_json FROM repo_monitor_pending_actions
+      WHERE project_id = ${projectId} ORDER BY admitted_at, rowid
+    `.pipe(Effect.mapError(toStoreError("Failed to read pending repo monitor actions")));
+    return yield* Effect.forEach(rows, (row) =>
+      decodePendingAction(row.payload_json).pipe(
+        Effect.filterOrFail(
+          (action) =>
+            action.rule.id === row.rule_id &&
+            action.record.ruleId === row.rule_id &&
+            action.record.dedupeKey === row.dedupe_key &&
+            action.rule.projectId === projectId &&
+            action.event.projectId === projectId &&
+            action.record.projectId === projectId &&
+            action.record.occurredAt === row.admitted_at &&
+            action.record.eventKind === action.event.kind &&
+            action.record.renderedPrompt !== null &&
+            action.record.outcome === "triggered",
+          () => new RepoMonitorError({ message: "Pending repo monitor action identity mismatch" }),
+        ),
+        Effect.mapError(toStoreError("Invalid pending repo monitor action")),
+      ),
+    );
+  });
+
+  const listPendingProjectIds = sql<{ readonly project_id: string }>`
+    SELECT DISTINCT project_id FROM repo_monitor_pending_actions
+  `.pipe(
+    Effect.flatMap((rows) => decodeProjectIds(rows.map((row) => row.project_id))),
+    Effect.mapError(toStoreError("Failed to read pending repo monitor projects")),
+  );
+
+  const countPendingActions = Effect.fn("RepoMonitorStore.countPendingActions")(function* (
+    ruleId: RepoMonitorRuleId,
+  ) {
+    const rows = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM repo_monitor_pending_actions WHERE rule_id = ${ruleId}
+    `.pipe(Effect.mapError(toStoreError("Failed to count pending repo monitor actions", ruleId)));
+    return rows[0]?.count ?? 0;
+  });
+
   const ruleColumns = sql`
     id,
     project_id AS "projectId",
@@ -213,6 +344,7 @@ const make = Effect.gen(function* () {
     action_kind AS "actionKind",
     target_thread_id AS "targetThreadId",
     runtime_mode AS "runtimeMode",
+    model_selection_json AS "modelSelection",
     prompt_template AS "promptTemplate",
     cooldown_sec AS "cooldownSec",
     max_triggers_per_hour AS "maxTriggersPerHour",
@@ -367,13 +499,16 @@ const make = Effect.gen(function* () {
       const filterJson = yield* encodeFilter(rule.filter).pipe(
         Effect.mapError(toStoreError("Failed to encode rule filter", rule.id)),
       );
+      const modelSelectionJson = yield* encodeModelSelection(rule.modelSelection ?? null).pipe(
+        Effect.mapError(toStoreError("Failed to encode rule modelSelection", rule.id)),
+      );
 
       yield* sql`
         INSERT INTO repo_monitor_rules (
           id, project_id, environment_id, name, description, enabled,
           event_kinds_json, filter_json, action_kind, target_thread_id,
-          runtime_mode, prompt_template, cooldown_sec, max_triggers_per_hour,
-          preset_id, created_at, updated_at
+          runtime_mode, model_selection_json, prompt_template, cooldown_sec,
+          max_triggers_per_hour, preset_id, created_at, updated_at
         ) VALUES (
           ${rule.id},
           ${rule.projectId},
@@ -386,6 +521,7 @@ const make = Effect.gen(function* () {
           ${rule.actionKind},
           ${rule.targetThreadId ?? null},
           ${rule.runtimeMode ?? null},
+          ${modelSelectionJson},
           ${rule.promptTemplate},
           ${rule.cooldownSec},
           ${rule.maxTriggersPerHour},
@@ -404,6 +540,7 @@ const make = Effect.gen(function* () {
           action_kind = excluded.action_kind,
           target_thread_id = excluded.target_thread_id,
           runtime_mode = excluded.runtime_mode,
+          model_selection_json = excluded.model_selection_json,
           prompt_template = excluded.prompt_template,
           cooldown_sec = excluded.cooldown_sec,
           max_triggers_per_hour = excluded.max_triggers_per_hour,
@@ -418,12 +555,25 @@ const make = Effect.gen(function* () {
   const deleteRule: RepoMonitorStore["Service"]["deleteRule"] = Effect.fn(
     "RepoMonitorStore.deleteRule",
   )(function* (id) {
-    const existing = yield* getRule(id);
-    if (existing === null) return false;
-    yield* sql`DELETE FROM repo_monitor_rules WHERE id = ${id}`.pipe(
-      Effect.mapError(toStoreError("Failed to delete repo monitor rule", id)),
+    return yield* transaction(
+      Effect.gen(function* () {
+        const existing = yield* getRule(id);
+        if (existing === null) return false;
+        const cancelledCount = yield* countPendingActions(id);
+        yield* sql`DELETE FROM repo_monitor_pending_actions WHERE rule_id = ${id}`.pipe(
+          Effect.mapError(toStoreError("Failed to cancel pending repo monitor actions", id)),
+        );
+        yield* sql`DELETE FROM repo_monitor_rules WHERE id = ${id}`.pipe(
+          Effect.mapError(toStoreError("Failed to delete repo monitor rule", id)),
+        );
+        yield* Effect.logInfo("repo monitor pending actions cancelled", {
+          ruleId: id,
+          cancelledCount,
+          reason: "rule_deleted",
+        });
+        return true;
+      }),
     );
-    return true;
   });
 
   const getCursor: RepoMonitorStore["Service"]["getCursor"] = Effect.fn(
@@ -496,7 +646,43 @@ const make = Effect.gen(function* () {
     const existing = yield* findEventByRuleAndDedupe({ ruleId, dedupeKey }).pipe(
       Effect.mapError(toStoreError("Failed to query repo monitor event dedupeKey", ruleId)),
     );
-    return Option.isSome(existing);
+    if (Option.isSome(existing)) return true;
+    const pending = yield* sql`
+      SELECT 1 FROM repo_monitor_pending_actions WHERE rule_id = ${ruleId} AND dedupe_key = ${dedupeKey} LIMIT 1
+    `.pipe(Effect.mapError(toStoreError("Failed to query pending repo monitor dedupe", ruleId)));
+    return pending.length > 0;
+  });
+
+  const getRecordedEvent = Effect.fn("RepoMonitorStore.getRecordedEvent")(function* (
+    ruleId: RepoMonitorRuleId,
+    dedupeKey: string,
+  ) {
+    const result = yield* findEventByRuleAndDedupe({ ruleId, dedupeKey }).pipe(
+      Effect.mapError(toStoreError("Failed to read recorded repo monitor action", ruleId)),
+    );
+    return Option.isSome(result) ? rowToEvent(result.value) : null;
+  });
+
+  const completePendingAction = Effect.fn("RepoMonitorStore.completePendingAction")(function* (
+    record: RepoMonitorEventRecord,
+  ) {
+    return yield* transaction(
+      Effect.gen(function* () {
+        const persisted = yield* recordEvent(record);
+        if (persisted.event.outcome !== "triggered") {
+          return yield* new RepoMonitorError({
+            message: "Pending action conflicts with a rejected event",
+            ruleId: record.ruleId,
+          });
+        }
+        yield* sql`DELETE FROM repo_monitor_pending_actions WHERE rule_id = ${record.ruleId} AND dedupe_key = ${record.dedupeKey}`.pipe(
+          Effect.mapError(
+            toStoreError("Failed to finish pending repo monitor action", record.ruleId),
+          ),
+        );
+        return persisted.event;
+      }),
+    );
   });
 
   const recordEvent: RepoMonitorStore["Service"]["recordEvent"] = Effect.fn(
@@ -570,15 +756,21 @@ const make = Effect.gen(function* () {
     "RepoMonitorStore.getTriggerWindowStats",
   )(function* ({ ruleId, sinceIso }) {
     const latestRows = yield* sql<{ readonly occurred_at: string }>`
-      SELECT occurred_at FROM repo_monitor_events
-      WHERE rule_id = ${ruleId} AND outcome = 'triggered'
+      SELECT occurred_at FROM (
+        SELECT occurred_at FROM repo_monitor_events WHERE rule_id = ${ruleId} AND outcome = 'triggered'
+        UNION ALL
+        SELECT admitted_at AS occurred_at FROM repo_monitor_pending_actions WHERE rule_id = ${ruleId}
+      )
       ORDER BY occurred_at DESC
       LIMIT 1
     `.pipe(Effect.mapError(toStoreError("Failed to read latest triggered event", ruleId)));
 
     const windowRows = yield* sql<{ readonly occurred_at: string }>`
-      SELECT occurred_at FROM repo_monitor_events
-      WHERE rule_id = ${ruleId} AND outcome = 'triggered' AND occurred_at > ${sinceIso}
+      SELECT occurred_at FROM (
+        SELECT occurred_at FROM repo_monitor_events WHERE rule_id = ${ruleId} AND outcome = 'triggered'
+        UNION ALL
+        SELECT admitted_at AS occurred_at FROM repo_monitor_pending_actions WHERE rule_id = ${ruleId}
+      ) WHERE occurred_at > ${sinceIso}
       ORDER BY occurred_at DESC
     `.pipe(Effect.mapError(toStoreError("Failed to read trigger window stats", ruleId)));
 
@@ -591,6 +783,13 @@ const make = Effect.gen(function* () {
   });
 
   return RepoMonitorStore.of({
+    transaction,
+    putPendingAction,
+    listPendingActions,
+    listPendingProjectIds,
+    countPendingActions,
+    completePendingAction,
+    getRecordedEvent,
     listRules,
     getRule,
     putRule,

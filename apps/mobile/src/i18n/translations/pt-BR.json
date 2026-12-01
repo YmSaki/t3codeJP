@@ -5529,5 +5529,13 @@
   "da143293b2d69fad": "Tempo dos agentes",
   "5b2b9f7296cddea8": "Blocos",
   "980ced59ef134a1a": "Nenhum trabalho de agentes neste dia.",
-  "d0ef8003cb23e7b6": "Permissões: {mode}"
+  "d0ef8003cb23e7b6": "Permissões: {mode}",
+  "80225b1cad3ff121": "Responder a comentários de pull requests",
+  "5e1e2c1bc40630d3": "Notificar a thread de PM sobre novas issues",
+  "2d599d8f9777f577": "Verificar merges na main",
+  "0e6249654243896c": "Revisar pushes em branches de feature",
+  "4c3f0343dfb79cf8": "Inicia uma thread na pasta do projeto para revisar cada novo comentário de pull request e fazer a correção.",
+  "2ef6c75b3f653e8f": "Coloca cada nova issue na fila da thread de PM do projeto para triagem e envia uma notificação push. Sem uma thread de PM, apenas a notificação push é enviada.",
+  "f8d2ee7af7839e39": "Inicia uma thread para executar o build e os testes de regressão depois que um pull request é mesclado na main.",
+  "f12e56acd9935e1d": "Inicia uma thread para revisar o diff de cada novo push em branches que correspondam a feature/** ou fix/**."
 }

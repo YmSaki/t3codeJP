@@ -29,6 +29,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { withWorkspaceModels } from "../../../provider/providerModels.core.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
@@ -320,7 +321,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const requireModel = (
             providers: ReadonlyArray<ServerProvider>,
           ): Effect.Effect<void, OrchestratorMcpFailure> => {
-            const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+            const provider = withWorkspaceModels(providers, cwd).find(
               (candidate) => candidate.instanceId === instanceId,
             );
             return provider === undefined

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   buildRepoMonitorRuleToggleInput,
@@ -16,6 +17,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   type EnvironmentId,
+  type ModelSelection,
   type ProjectId,
   type RepoMonitorActionKind,
   type RepoMonitorEventKind,
@@ -24,7 +26,16 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { listRepoMonitorPresets } from "@t3tools/shared/repoMonitorPresets.core";
-import { useGT } from "gt-react";
+import {
+  repoMonitorPresetDescription,
+  repoMonitorPresetName,
+} from "@t3tools/shared/repoMonitorPresetsCopy";
+import {
+  REPO_MONITOR_WEBHOOK_SECRET_ENV,
+  isRepoMonitorWebhookOnlyEventKind,
+  repoMonitorWebhookPath,
+} from "@t3tools/shared/repoMonitorWebhook.core";
+import { useGT, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   PencilIcon,
@@ -33,18 +44,20 @@ import {
   PowerOffIcon,
   RadarIcon,
   Trash2Icon,
+  WebhookIcon,
   ZapIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { m as resolveMessage } from "../../i18n/messages";
-import { useProjects } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import {
   repoMonitorEnvironment,
   useRepoMonitorPresets,
   useRepoMonitorRules,
 } from "../../state/repoMonitors";
+import { primaryServerSettingsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOptionalSettingsScope } from "../settings/SettingsScopeContext";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
@@ -71,6 +84,14 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { RepoMonitorDryRunAndLogs } from "./RepoMonitorDryRunAndLogs";
+import {
+  repoMonitorLaunchModel,
+  repoMonitorRuleDraftProblem,
+  repoMonitorRuleModelSelectionInput,
+  repoMonitorTargetThreads,
+  type RepoMonitorRuleDraftProblem,
+} from "./RepoMonitorPanel.logic";
+import { RepoMonitorRuleModelField } from "./RepoMonitorRuleModelField";
 
 export interface RepoMonitorPanelProps {
   readonly environmentId?: EnvironmentId | null | undefined;
@@ -120,6 +141,7 @@ interface RuleFormDraft {
   readonly actionKind: RepoMonitorActionKind;
   readonly targetThreadId: string;
   readonly runtimeMode: RuntimeMode;
+  readonly modelSelection: ModelSelection | null;
   readonly promptTemplate: string;
   readonly cooldownSec: string;
   readonly maxTriggersPerHour: string;
@@ -141,6 +163,7 @@ function createEmptyRuleDraft(): RuleFormDraft {
     actionKind: "launch_thread",
     targetThreadId: "",
     runtimeMode: "auto-accept-edits",
+    modelSelection: null,
     promptTemplate: "Event {{title}} by {{author}}:\n{{body}}",
     cooldownSec: "60",
     maxTriggersPerHour: "20",
@@ -165,10 +188,32 @@ function ruleToDraft(rule: RepoMonitorRule): RuleFormDraft {
     actionKind: rule.actionKind,
     targetThreadId: rule.targetThreadId ?? "",
     runtimeMode: rule.runtimeMode ?? "auto-accept-edits",
+    modelSelection: rule.modelSelection ?? null,
     promptTemplate: rule.promptTemplate,
     cooldownSec: String(rule.cooldownSec),
     maxTriggersPerHour: String(rule.maxTriggersPerHour),
   };
+}
+
+function RepoMonitorWebhookGuide({ projectId }: { readonly projectId: ProjectId }) {
+  const gt = useGT();
+  return (
+    <Alert variant="info">
+      <WebhookIcon />
+      <AlertTitle>{gt("Comment events need a GitHub webhook")}</AlertTitle>
+      <AlertDescription>
+        <p>
+          {gt(
+            "Polling does not read comments. Add a webhook to the GitHub repository that sends both issue comment (issue_comment) and pull request review comment (pull_request_review_comment) events as application/json to this path on the environment's server, and use the value of the server's {secretEnv} environment variable as its secret.",
+            { secretEnv: REPO_MONITOR_WEBHOOK_SECRET_ENV },
+          )}
+        </p>
+        <code className="font-mono text-xs break-all">
+          POST {repoMonitorWebhookPath(projectId)}
+        </code>
+      </AlertDescription>
+    </Alert>
+  );
 }
 
 export function RepoMonitorPanel({
@@ -177,10 +222,12 @@ export function RepoMonitorPanel({
   onOpenThread,
 }: RepoMonitorPanelProps) {
   const gt = useGT();
+  const messages = useMessages();
   const settingsScope = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const projects = useProjects();
+  const threadShells = useQuietThreadShells();
 
   const scopeEnvId =
     settingsScope?.environment?.environmentId ??
@@ -215,6 +262,28 @@ export function RepoMonitorPanel({
     scopeProjectId ??
     envProjects[0]?.id ??
     null;
+
+  const environmentSettings = useAtomValue(
+    activeEnvironmentId === null
+      ? primaryServerSettingsAtom
+      : serverEnvironment.settingsValueAtom(activeEnvironmentId),
+  );
+  const launchModel = repoMonitorLaunchModel(
+    environmentSettings,
+    envProjects.find((project) => project.id === activeProjectId) ?? null,
+  );
+  const serverConfigs = useServerConfigs();
+  const serverStoresRuleModel =
+    activeEnvironmentId !== null &&
+    serverConfigs.get(activeEnvironmentId)?.environment.capabilities
+      .repoMonitorRuleModelSelection === true;
+  const targetThreads =
+    activeEnvironmentId === null || activeProjectId === null
+      ? []
+      : repoMonitorTargetThreads(threadShells, {
+          environmentId: activeEnvironmentId,
+          projectId: activeProjectId,
+        });
 
   const [activeTab, setActiveTab] = useState<"rules" | "logs">("rules");
   const [selectedRuleId, setSelectedRuleId] = useState<RepoMonitorRuleId | null>(null);
@@ -299,6 +368,23 @@ export function RepoMonitorPanel({
     }
   };
 
+  const draftProblemMessage = (problem: RepoMonitorRuleDraftProblem): string => {
+    switch (problem) {
+      case "name_required":
+        return gt("Rule name is required.");
+      case "event_kind_required":
+        return gt("Select at least one event kind.");
+      case "prompt_required":
+        return gt("Prompt template is required.");
+      case "target_thread_required":
+        return gt("Choose the thread this rule sends to.");
+      case "default_model_required":
+        return gt(
+          "This project has no default model, so the rule could not launch a thread. Set a default model in Settings first.",
+        );
+    }
+  };
+
   const handleToggleKillSwitch = async (nextActive: boolean) => {
     if (activeEnvironmentId === null || killSwitchDisabled) return;
     setIsTogglingKillSwitch(true);
@@ -330,11 +416,19 @@ export function RepoMonitorPanel({
     if (activeEnvironmentId === null || activeProjectId === null || creatingPresetId !== null) {
       return;
     }
+    if (preset.actionKind === "launch_thread" && launchModel === null) {
+      toastManager.add({ type: "error", title: draftProblemMessage("default_model_required") });
+      return;
+    }
     setCreatingPresetId(preset.id);
     const result = await createRule({
       environmentId: activeEnvironmentId,
       input: buildRepoMonitorRuleUpsertFromPreset({
-        preset,
+        preset: {
+          ...preset,
+          name: repoMonitorPresetName(preset, messages),
+          description: repoMonitorPresetDescription(preset, messages),
+        },
         projectId: activeProjectId,
         environmentId: activeEnvironmentId,
       }),
@@ -360,6 +454,14 @@ export function RepoMonitorPanel({
 
   const handleToggleRuleEnabled = async (rule: RepoMonitorRule, nextEnabled: boolean) => {
     if (activeEnvironmentId === null || togglingRuleId !== null) return;
+    const problem = repoMonitorRuleDraftProblem(
+      { ...ruleToDraft(rule), enabled: nextEnabled },
+      launchModel,
+    );
+    if (problem !== null) {
+      toastManager.add({ type: "error", title: draftProblemMessage(problem) });
+      return;
+    }
     setTogglingRuleId(rule.id);
     const result = await updateRule({
       environmentId: activeEnvironmentId,
@@ -434,20 +536,13 @@ export function RepoMonitorPanel({
 
   const handleSaveRule = async () => {
     if (activeEnvironmentId === null || activeProjectId === null || isSaving) return;
+    const problem = repoMonitorRuleDraftProblem(draft, launchModel);
+    if (problem !== null) {
+      setFormError(draftProblemMessage(problem));
+      return;
+    }
     const trimmedName = draft.name.trim();
     const trimmedPrompt = draft.promptTemplate.trim();
-    if (trimmedName.length === 0) {
-      setFormError(gt("Rule name is required."));
-      return;
-    }
-    if (draft.eventKinds.length === 0) {
-      setFormError(gt("Select at least one event kind."));
-      return;
-    }
-    if (trimmedPrompt.length === 0) {
-      setFormError(gt("Prompt template is required."));
-      return;
-    }
 
     const parsedCooldown = Number.parseInt(draft.cooldownSec, 10);
     const cooldownSec = Number.isFinite(parsedCooldown) && parsedCooldown >= 0 ? parsedCooldown : 0;
@@ -461,7 +556,6 @@ export function RepoMonitorPanel({
     const allowedAuthors = parseRepoMonitorCommaList(draft.allowedAuthors);
     const excludedAuthors = parseRepoMonitorCommaList(draft.excludedAuthors);
     const keywords = parseRepoMonitorCommaList(draft.keywords);
-    const trimmedThreadId = draft.targetThreadId.trim();
 
     setFormError(null);
     setIsSaving(true);
@@ -486,8 +580,17 @@ export function RepoMonitorPanel({
           ...(keywords === undefined ? {} : { keywords }),
         },
         actionKind: draft.actionKind,
-        targetThreadId: trimmedThreadId.length > 0 ? ThreadId.make(trimmedThreadId) : null,
+        targetThreadId:
+          draft.targetThreadId.trim().length > 0 &&
+          (draft.actionKind === "send_to_thread" || draft.actionKind === "notify_pm")
+            ? ThreadId.make(draft.targetThreadId.trim())
+            : null,
         runtimeMode: draft.runtimeMode,
+        ...repoMonitorRuleModelSelectionInput(
+          draft.actionKind,
+          draft.modelSelection,
+          serverStoresRuleModel,
+        ),
         promptTemplate: TrimmedNonEmptyString.make(trimmedPrompt),
         cooldownSec: NonNegativeInt.make(cooldownSec),
         maxTriggersPerHour: PositiveInt.make(maxTriggersPerHour),
@@ -665,12 +768,16 @@ export function RepoMonitorPanel({
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">{preset.name}</span>
+                      <span className="text-sm font-medium text-foreground">
+                        {repoMonitorPresetName(preset, messages)}
+                      </span>
                       <Badge variant="outline" size="sm">
                         {actionKindLabel(preset.actionKind)}
                       </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">{preset.description}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {repoMonitorPresetDescription(preset, messages)}
+                    </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap gap-1">
@@ -679,6 +786,11 @@ export function RepoMonitorPanel({
                           {eventKindLabel(kind)}
                         </Badge>
                       ))}
+                      {preset.eventKinds.some(isRepoMonitorWebhookOnlyEventKind) ? (
+                        <Badge variant="info" size="sm">
+                          {gt("Webhook only")}
+                        </Badge>
+                      ) : null}
                     </div>
                     <Button
                       size="xs"
@@ -698,6 +810,11 @@ export function RepoMonitorPanel({
               ))}
             </div>
           </div>
+
+          {activeProjectId !== null &&
+          rules.some((rule) => rule.eventKinds.some(isRepoMonitorWebhookOnlyEventKind)) ? (
+            <RepoMonitorWebhookGuide projectId={activeProjectId} />
+          ) : null}
 
           {rulesQuery.error ? (
             <Alert variant="error">
@@ -752,6 +869,11 @@ export function RepoMonitorPanel({
                             {eventKindLabel(kind)}
                           </Badge>
                         ))}
+                        {rule.eventKinds.some(isRepoMonitorWebhookOnlyEventKind) ? (
+                          <Badge variant="info" size="sm">
+                            {gt("Webhook only")}
+                          </Badge>
+                        ) : null}
                         {rule.filter.branchGlobs && rule.filter.branchGlobs.length > 0 ? (
                           <Badge variant="outline" size="sm">
                             {gt("Branches")}: {rule.filter.branchGlobs.join(", ")}
@@ -879,10 +1001,20 @@ export function RepoMonitorPanel({
                         onCheckedChange={(checked) => toggleDraftEventKind(kind, checked === true)}
                       />
                       <span className="text-xs font-normal">{eventKindLabel(kind)}</span>
+                      {isRepoMonitorWebhookOnlyEventKind(kind) ? (
+                        <Badge variant="info" size="sm">
+                          {gt("Webhook only")}
+                        </Badge>
+                      ) : null}
                     </Label>
                   ))}
                 </div>
               </div>
+
+              {activeProjectId !== null &&
+              draft.eventKinds.some(isRepoMonitorWebhookOnlyEventKind) ? (
+                <RepoMonitorWebhookGuide projectId={activeProjectId} />
+              ) : null}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
@@ -891,7 +1023,11 @@ export function RepoMonitorPanel({
                     value={draft.actionKind}
                     onValueChange={(value) => {
                       if (value !== null) {
-                        setDraft({ ...draft, actionKind: value as RepoMonitorActionKind });
+                        setDraft({
+                          ...draft,
+                          actionKind: value as RepoMonitorActionKind,
+                          targetThreadId: value === draft.actionKind ? draft.targetThreadId : "",
+                        });
                       }
                     }}
                   >
@@ -932,12 +1068,58 @@ export function RepoMonitorPanel({
                 </div>
               </div>
 
-              {draft.actionKind !== "launch_thread" ? (
+              {draft.actionKind === "launch_thread" ? (
+                <RepoMonitorRuleModelField
+                  environmentId={activeEnvironmentId}
+                  projectId={activeProjectId}
+                  value={draft.modelSelection}
+                  projectDefault={launchModel}
+                  editable={serverStoresRuleModel}
+                  onChange={(modelSelection) => setDraft({ ...draft, modelSelection })}
+                />
+              ) : null}
+
+              {draft.actionKind === "launch_thread" &&
+              draft.modelSelection === null &&
+              launchModel === null ? (
+                <Alert variant="warning">
+                  <AlertTriangleIcon />
+                  <AlertDescription>
+                    {draftProblemMessage("default_model_required")}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              {draft.actionKind === "send_to_thread" ? (
                 <div className="space-y-1.5">
-                  <Label>{gt("Target thread ID (optional)")}</Label>
+                  <Label>{gt("Target thread")}</Label>
+                  {targetThreads.length > 0 ? (
+                    <Select
+                      value={draft.targetThreadId}
+                      onValueChange={(value) => {
+                        if (value !== null) setDraft({ ...draft, targetThreadId: value });
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue>
+                          {targetThreads.find((thread) => thread.id === draft.targetThreadId)
+                            ?.title ||
+                            draft.targetThreadId ||
+                            gt("Choose a thread")}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {targetThreads.map((thread) => (
+                          <SelectItem key={thread.id} value={thread.id}>
+                            {thread.title || thread.id}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  ) : null}
                   <Input
                     value={draft.targetThreadId}
-                    placeholder={gt("Leave empty to resolve PM thread automatically")}
+                    placeholder={gt("Or paste a thread ID")}
                     onChange={(event) => setDraft({ ...draft, targetThreadId: event.target.value })}
                   />
                 </div>

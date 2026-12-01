@@ -7,6 +7,7 @@ import {
   getRepoMonitorPreset,
   listRepoMonitorPresets,
 } from "./repoMonitorPresets.core.ts";
+import { repoMonitorPresetDescription, repoMonitorPresetName } from "./repoMonitorPresetsCopy.ts";
 
 const PROJECT_ID = "proj-1" as ProjectId;
 const THREAD_ID = "thread-pm-1" as ThreadId;
@@ -31,6 +32,15 @@ describe("repoMonitorPresets", () => {
       "fix/**",
     ]);
     expect(getRepoMonitorPreset("non_existent")).toBeUndefined();
+
+    // The translatable copy has to stay the English the server sends.
+    for (const preset of presets) {
+      expect(repoMonitorPresetName(preset)).toBe(preset.name);
+      expect(repoMonitorPresetDescription(preset)).toBe(preset.description);
+    }
+    const unknown = { id: "from_a_newer_server", name: "Newer", description: "Newer preset" };
+    expect(repoMonitorPresetName(unknown)).toBe("Newer");
+    expect(repoMonitorPresetDescription(unknown)).toBe("Newer preset");
   });
 
   it("creates rules from presets, applies overrides, and isolates filter arrays", () => {
@@ -51,7 +61,7 @@ describe("repoMonitorPresets", () => {
     expect(rule).toMatchObject({
       id: "rule-issue-1",
       projectId: PROJECT_ID,
-      name: "新規IssueをPMへ起票通知",
+      name: "Notify the PM thread of new issues",
       enabled: true,
       eventKinds: ["issue_opened"],
       actionKind: "notify_pm",

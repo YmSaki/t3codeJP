@@ -118,6 +118,10 @@ export class PmStore extends Context.Service<
     readonly getConfig: (
       threadId: ThreadId,
     ) => Effect.Effect<PmThreadConfigRecord | null, PmStoreError>;
+    /** Threads acting as PM for a meta-project, most recently updated first. */
+    readonly listPmThreadsByMetaProject: (
+      metaProjectId: string,
+    ) => Effect.Effect<ReadonlyArray<PmThreadConfigRecord>, PmStoreError>;
     readonly upsertConfig: (
       input: PmUpsertThreadConfigInput,
     ) => Effect.Effect<PmThreadConfigRecord, PmStoreError>;
@@ -245,6 +249,16 @@ const make = Effect.gen(function* () {
     `,
   });
 
+  const listPmConfigRowsByMetaProject = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: PmThreadConfigRow,
+    execute: (metaProjectId) => sql`
+      SELECT ${configColumns} FROM pm_thread_configs
+      WHERE meta_project_id = ${metaProjectId} AND role = 'pm'
+      ORDER BY updated_at DESC, thread_id ASC
+    `,
+  });
+
   const findWorkerRows = SqlSchema.findAll({
     Request: ThreadId,
     Result: PmWorkerDispatchRow,
@@ -273,6 +287,14 @@ const make = Effect.gen(function* () {
       return rows[0] ?? null;
     },
   );
+
+  const listPmThreadsByMetaProject: PmStore["Service"]["listPmThreadsByMetaProject"] = Effect.fn(
+    "PmStore.listPmThreadsByMetaProject",
+  )(function* (metaProjectId) {
+    return yield* listPmConfigRowsByMetaProject(metaProjectId).pipe(
+      Effect.mapError(readFailed(`Could not list PM threads of meta-project '${metaProjectId}'.`)),
+    );
+  });
 
   const upsertConfig: PmStore["Service"]["upsertConfig"] = Effect.fn("PmStore.upsertConfig")(
     function* (input) {
@@ -501,6 +523,7 @@ const make = Effect.gen(function* () {
 
   return PmStore.of({
     getConfig,
+    listPmThreadsByMetaProject,
     upsertConfig,
     setThreadKillSwitch,
     getGlobalKillSwitch: Ref.get(globalKillSwitchRef),

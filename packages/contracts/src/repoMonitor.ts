@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
 export const RepoMonitorRuleId = TrimmedNonEmptyString.pipe(Schema.brand("RepoMonitorRuleId"));
@@ -58,6 +59,8 @@ export const RepoMonitorRule = Schema.Struct({
   actionKind: RepoMonitorActionKind,
   targetThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   runtimeMode: Schema.optional(RuntimeMode),
+  /** Model a launched thread starts on. Absent: the project's default, resolved at launch. */
+  modelSelection: Schema.optional(ModelSelection),
   promptTemplate: TrimmedNonEmptyString,
   cooldownSec: NonNegativeInt,
   maxTriggersPerHour: PositiveInt,
@@ -147,6 +150,8 @@ export const RepoMonitorRuleUpsertInput = Schema.Struct({
   actionKind: RepoMonitorActionKind,
   targetThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   runtimeMode: Schema.optional(RuntimeMode),
+  /** Omitted keeps the saved selection, so older clients cannot clear it; null clears it. */
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   promptTemplate: TrimmedNonEmptyString,
   cooldownSec: Schema.optional(NonNegativeInt),
   maxTriggersPerHour: Schema.optional(PositiveInt),

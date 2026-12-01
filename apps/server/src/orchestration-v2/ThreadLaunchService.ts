@@ -231,6 +231,11 @@ export class ThreadLaunchNotRepositoryError extends Schema.TaggedError<ThreadLau
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
+    readonly getAcceptedLaunch: (input: {
+      readonly initialMessageId?: MessageId;
+      readonly commandId: CommandId;
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<ThreadId | null, ThreadLaunchError>;
     readonly launch: (
       input: ThreadLaunchInput,
     ) => Effect.Effect<
@@ -356,6 +361,54 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
+
+  const getAcceptedLaunch = Effect.fn("ThreadLaunchService.getAcceptedLaunch")(function* (input: {
+    readonly initialMessageId?: MessageId;
+    readonly commandId: CommandId;
+    readonly projectId: ProjectId;
+  }) {
+    const failure = (cause: unknown) =>
+      new ThreadLaunchError({ ...input, operation: "read-receipt", cause });
+    const receipt = yield* receipts.getByCommandId(input.commandId).pipe(Effect.mapError(failure));
+    if (Option.isNone(receipt)) return null;
+    if (receipt.value.status !== "accepted" || receipt.value.commandType !== "thread.create") {
+      return yield* failure("Command is not an accepted launch.");
+    }
+    const shell = yield* threads
+      .getThreadShell(receipt.value.threadId)
+      .pipe(Effect.mapError(failure));
+    if (shell === null || shell.projectId !== input.projectId) {
+      return yield* failure("Accepted launch project identity changed.");
+    }
+    const records = yield* threads
+      .getThreadRecords(receipt.value.threadId, ["runs"])
+      .pipe(Effect.mapError(failure));
+    const initialRun = records.runs.find(
+      (run) => run.ordinal === 1 && run.userMessageId === input.initialMessageId,
+    );
+    if (input.initialMessageId !== undefined && initialRun === undefined) {
+      return yield* failure("Accepted launch initial message identity changed.");
+    }
+    if (initialRun?.status === "preparing" && initialRun.workspacePreparation === undefined) {
+      return yield* failure("Accepted launch preparation strategy is missing.");
+    }
+    if (
+      initialRun?.status === "preparing" &&
+      initialRun.workspacePreparation !== undefined &&
+      (yield* reservePreparation(input.commandId))
+    ) {
+      yield* scheduleRunPreparation(
+        { commandId: input.commandId, threadId: receipt.value.threadId, runId: initialRun.id },
+        records.thread,
+        initialRun,
+        initialRun.workspacePreparation,
+      ).pipe(
+        Effect.onError(() => releasePreparation(input.commandId)),
+        Effect.mapError(failure),
+      );
+    }
+    return receipt.value.threadId;
+  }, Effect.uninterruptible);
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
     input: ThreadLaunchInput,
@@ -1696,6 +1749,7 @@ const make = Effect.gen(function* () {
   });
 
   return ThreadLaunchService.of({
+    getAcceptedLaunch,
     launch,
     checkWorktreeBase,
     isNonGitProject,

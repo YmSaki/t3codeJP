@@ -5535,5 +5535,13 @@
   "da143293b2d69fad": "Agenttid",
   "5b2b9f7296cddea8": "Block",
   "980ced59ef134a1a": "Inget agentarbete den här dagen.",
-  "d0ef8003cb23e7b6": "Behörigheter: {mode}"
+  "d0ef8003cb23e7b6": "Behörigheter: {mode}",
+  "80225b1cad3ff121": "Svara på kommentarer i pull requests",
+  "5e1e2c1bc40630d3": "Meddela PM-tråden om nya ärenden",
+  "2d599d8f9777f577": "Verifiera merges till main",
+  "0e6249654243896c": "Granska pushar till feature-grenar",
+  "4c3f0343dfb79cf8": "Startar en tråd i projektmappen som granskar varje ny kommentar i en pull request och gör rättningen.",
+  "2ef6c75b3f653e8f": "Köar varje nytt ärende till projektets PM-tråd för triage och skickar en push-avisering. Utan PM-tråd skickas bara push-aviseringen.",
+  "f8d2ee7af7839e39": "Startar en tråd som kör bygget och regressionstesterna efter att en pull request har mergats till main.",
+  "f12e56acd9935e1d": "Startar en tråd som granskar diffen för varje ny push till grenar som matchar feature/** eller fix/**."
 }

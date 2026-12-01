@@ -40,6 +40,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { type RepoMonitorEventQueryFilter, RepoMonitorStore } from "./RepoMonitorStore.ts";
@@ -129,9 +130,14 @@ export class RepoMonitorService extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<RepoMonitorDryRunResult>, RepoMonitorError>;
     readonly pollProject: (
       input: RepoMonitorPollProjectInput,
+      options?: { readonly deferDelivery: boolean },
     ) => Effect.Effect<RepoMonitorPollResult, RepoMonitorError>;
     readonly ingestWebhookEvent: (
       input: RepoMonitorWebhookIngestInput,
+    ) => Effect.Effect<ReadonlyArray<RepoMonitorEventRecord>, RepoMonitorError>;
+    readonly retryPendingActions: (
+      projectId: ProjectId,
+      globalKillSwitch?: boolean,
     ) => Effect.Effect<ReadonlyArray<RepoMonitorEventRecord>, RepoMonitorError>;
     readonly listPresets: Effect.Effect<ReadonlyArray<RepoMonitorPreset>>;
   }
@@ -251,6 +257,7 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
 ) {
   const store = yield* RepoMonitorStore;
   const random = yield* SecureRandom.SecureRandom;
+  const lock = Semaphore.makeUnsafe(1);
 
   const nextFrameId = Effect.map(random.uuidV4(), (uuid) => uuid.replaceAll("-", "").slice(0, 12));
 
@@ -368,30 +375,6 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
         frameId,
       );
 
-      let dispatchedThreadId: ThreadId | null = null;
-      if (guard.allowed && options?.onActionTriggered !== undefined) {
-        // One rule's failed action must not abort the poll: the cursor would never advance and
-        // every rule on the project would retry the same match forever. A redelivered webhook retries it.
-        const dispatchResult = yield* options
-          .onActionTriggered({
-            rule: input.rule,
-            event: input.event,
-            dedupeKey: guard.dedupeKey,
-            renderedPrompt: rendered.prompt,
-          })
-          .pipe(
-            Effect.catchTags({
-              RepoMonitorError: (error) =>
-                Effect.logWarning("repo monitor action failed", {
-                  ruleId: input.rule.id,
-                  error,
-                }).pipe(Effect.as(null)),
-            }),
-          );
-        if (dispatchResult === null) return null;
-        dispatchedThreadId = dispatchResult.dispatchedThreadId ?? null;
-      }
-
       const eventId = RepoMonitorEventId.make(`rm-evt:${yield* random.uuidV4()}`);
       const record: RepoMonitorEventRecord = {
         id: eventId,
@@ -412,11 +395,21 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
         commentId: optTrimmed(input.event.commentId),
         url: optTrimmed(input.event.url),
         outcome: guard.outcome,
-        dispatchedThreadId,
+        dispatchedThreadId: null,
         renderedPrompt: rendered.prompt,
         occurredAt: DateTime.formatIso(input.now),
       };
 
+      if (yield* store.hasDedupeKey(input.rule.id, guard.dedupeKey)) {
+        return { ...record, outcome: "skipped_dedupe" as const };
+      }
+      if (guard.allowed) {
+        if ((yield* store.countPendingActions(input.rule.id)) < input.rule.maxTriggersPerHour) {
+          yield* store.putPendingAction({ rule: input.rule, event: input.event, record });
+          return null;
+        }
+        return (yield* store.recordEvent({ ...record, outcome: "skipped_rate_limit" })).event;
+      }
       const persisted = yield* store.recordEvent(record);
       if (!persisted.inserted) {
         return {
@@ -427,6 +420,53 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
       return persisted.event;
     },
   );
+
+  const retryPendingActions = Effect.fn("RepoMonitorService.retryPendingActions")(function* (
+    projectId: ProjectId,
+    explicitKillSwitch?: boolean,
+  ) {
+    if (yield* resolveKillSwitch(explicitKillSwitch)) return [];
+    const pending = yield* store.listPendingActions(projectId);
+    const delivered: RepoMonitorEventRecord[] = [];
+    for (const action of pending) {
+      if (yield* resolveKillSwitch(explicitKillSwitch)) break;
+      const currentRule = yield* store.getRule(action.rule.id);
+      if (currentRule === null || !currentRule.enabled) continue;
+      const result = yield* Effect.gen(function* () {
+        const recorded = yield* store.getRecordedEvent(action.rule.id, action.record.dedupeKey);
+        if (recorded !== null) {
+          yield* store.completePendingAction(recorded);
+          return null;
+        }
+        if (options?.onActionTriggered === undefined) {
+          return yield* new RepoMonitorError({
+            message: "Repo monitor dispatcher unavailable",
+            ruleId: action.rule.id,
+          });
+        }
+        const dispatched = yield* options.onActionTriggered({
+          rule: action.rule,
+          event: action.event,
+          dedupeKey: action.record.dedupeKey,
+          renderedPrompt: action.record.renderedPrompt ?? "",
+        });
+        return yield* store.completePendingAction({
+          ...action.record,
+          dispatchedThreadId: dispatched.dispatchedThreadId ?? null,
+        });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("repo monitor action retained for retry", {
+            ruleId: action.rule.id,
+            dedupeKey: action.record.dedupeKey,
+            error,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      if (result !== null) delivered.push(result);
+    }
+    return delivered;
+  });
 
   const upsertRule: RepoMonitorService["Service"]["upsertRule"] = Effect.fn(
     "RepoMonitorService.upsertRule",
@@ -445,12 +485,22 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
       eventKinds: input.eventKinds,
       filter: input.filter,
       actionKind: input.actionKind,
-      targetThreadId: input.targetThreadId ?? existing?.targetThreadId ?? null,
+      targetThreadId:
+        input.targetThreadId === undefined
+          ? (existing?.targetThreadId ?? null)
+          : input.targetThreadId,
       ...(input.runtimeMode !== undefined
         ? { runtimeMode: input.runtimeMode }
         : existing?.runtimeMode !== undefined
           ? { runtimeMode: existing.runtimeMode }
           : {}),
+      ...(input.modelSelection === undefined
+        ? existing?.modelSelection === undefined
+          ? {}
+          : { modelSelection: existing.modelSelection }
+        : input.modelSelection === null
+          ? {}
+          : { modelSelection: input.modelSelection }),
       promptTemplate: input.promptTemplate,
       cooldownSec: input.cooldownSec ?? existing?.cooldownSec ?? NonNegativeInt.make(60),
       maxTriggersPerHour:
@@ -564,50 +614,63 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
 
   const pollProject: RepoMonitorService["Service"]["pollProject"] = Effect.fn(
     "RepoMonitorService.pollProject",
-  )(function* (input) {
+  )(function* (input, options) {
     const now = yield* DateTime.now;
     const nowIso = DateTime.formatIso(now);
     const globalKillSwitch = yield* resolveKillSwitch(input.globalKillSwitch);
     const snapshot = yield* resolveSnapshot(input.projectId, input.snapshot, nowIso);
-    const previousCursor = yield* store.getCursor(input.projectId);
-    const rules = yield* store.listRules(input.projectId);
+    const admitted = yield* store.transaction(
+      Effect.gen(function* () {
+        const previousCursor = yield* store.getCursor(input.projectId);
+        const rules = yield* store.listRules(input.projectId);
 
-    const evalResult = evaluateRepoMonitorSnapshot({
-      previousCursor,
-      snapshot,
-      rules: rules.map((r) => ({ ...r, enabled: true })),
-      ...(input.emitOnInitialCursor === undefined
-        ? {}
-        : { emitOnInitialCursor: input.emitOnInitialCursor }),
-    });
+        const evalResult = evaluateRepoMonitorSnapshot({
+          previousCursor,
+          snapshot,
+          rules: rules.map((r) => ({ ...r, enabled: true })),
+          ...(input.emitOnInitialCursor === undefined
+            ? {}
+            : { emitOnInitialCursor: input.emitOnInitialCursor }),
+        });
 
-    const ruleById = new Map(rules.map((r) => [r.id as string, r]));
-    const recordedEvents: RepoMonitorEventRecord[] = [];
+        const ruleById = new Map(rules.map((r) => [r.id as string, r]));
+        const recordedEvents = yield* Effect.forEach(
+          evalResult.matches.flatMap((match) => {
+            const rule = ruleById.get(match.ruleId);
+            return rule === undefined ? [] : [{ rule, event: match.event }];
+          }),
+          ({ rule, event }) =>
+            processEventForRule({
+              rule,
+              event,
+              globalKillSwitch,
+              selfAccountLogins: input.selfAccountLogins,
+              managedAgentLogins: input.managedAgentLogins,
+              now,
+            }),
+        );
 
-    for (const match of evalResult.matches) {
-      const rule = ruleById.get(match.ruleId);
-      if (!rule) continue;
-      const record = yield* processEventForRule({
-        rule,
-        event: match.event,
-        globalKillSwitch,
-        selfAccountLogins: input.selfAccountLogins,
-        managedAgentLogins: input.managedAgentLogins,
-        now,
-      });
-      if (record !== null) recordedEvents.push(record);
-    }
-
-    const nextCursor = toContractCursor(evalResult.nextCursor);
-    yield* store.putCursor(nextCursor);
+        const nextCursor = toContractCursor(evalResult.nextCursor);
+        yield* store.putCursor(nextCursor);
+        return {
+          evalResult,
+          nextCursor,
+          recordedEvents: recordedEvents.filter((record) => record !== null),
+        };
+      }),
+    );
+    const delivered = options?.deferDelivery
+      ? []
+      : yield* lock.withPermits(1)(retryPendingActions(input.projectId, input.globalKillSwitch));
+    const recordedEvents = [...admitted.recordedEvents, ...delivered];
 
     return {
       projectId: input.projectId,
       evaluatedAt: nowIso,
-      candidateCount: evalResult.candidateEvents.length,
+      candidateCount: admitted.evalResult.candidateEvents.length,
       events: recordedEvents,
       triggeredEvents: recordedEvents.filter((e) => e.outcome === "triggered"),
-      nextCursor,
+      nextCursor: admitted.nextCursor,
     };
   });
 
@@ -616,106 +679,123 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
   )(function* (input) {
     const now = yield* DateTime.now;
     const globalKillSwitch = yield* resolveKillSwitch(input.globalKillSwitch);
-    const allRules = yield* store.listRules(input.projectId);
-    const targetRules =
-      input.ruleId === undefined ? allRules : allRules.filter((rule) => rule.id === input.ruleId);
+    const admitted = yield* store.transaction(
+      Effect.gen(function* () {
+        const allRules = yield* store.listRules(input.projectId);
+        const targetRules =
+          input.ruleId === undefined
+            ? allRules
+            : allRules.filter((rule) => rule.id === input.ruleId);
 
-    const results: RepoMonitorEventRecord[] = [];
-    for (const rule of targetRules) {
-      if (!rule.eventKinds.includes(input.event.kind)) continue;
-      if (!matchesRepoMonitorFilter(input.event, rule.filter)) continue;
+        const results = yield* Effect.forEach(
+          targetRules.filter(
+            (rule) =>
+              rule.eventKinds.includes(input.event.kind) &&
+              matchesRepoMonitorFilter(input.event, rule.filter),
+          ),
+          (rule) =>
+            processEventForRule({
+              rule,
+              event: input.event,
+              globalKillSwitch,
+              selfAccountLogins: input.selfAccountLogins,
+              managedAgentLogins: input.managedAgentLogins,
+              now,
+            }),
+        );
 
-      const record = yield* processEventForRule({
-        rule,
-        event: input.event,
-        globalKillSwitch,
-        selfAccountLogins: input.selfAccountLogins,
-        managedAgentLogins: input.managedAgentLogins,
-        now,
-      });
-      if (record !== null) results.push(record);
-    }
+        const previousCursor = yield* store.getCursor(input.projectId);
+        if (previousCursor !== null) {
+          const updatedCursorState = buildNextRepoMonitorCursor(previousCursor, {
+            projectId: input.projectId,
+            observedAt: DateTime.formatIso(now),
+            branches:
+              input.event.kind === "branch_push" &&
+              input.event.branch !== null &&
+              input.event.commitSha !== null
+                ? [{ name: input.event.branch, headSha: input.event.commitSha }]
+                : [],
+            pullRequests:
+              input.event.pullRequestNumber !== null
+                ? [
+                    {
+                      number: input.event.pullRequestNumber,
+                      title: input.event.title,
+                      state: input.event.kind === "pr_merged" ? "merged" : "open",
+                      headBranch: input.event.headBranch ?? input.event.branch ?? "unknown",
+                      baseBranch: input.event.baseBranch ?? "main",
+                      authorLogin: input.event.authorLogin,
+                      labels: input.event.labels,
+                      createdAt: input.event.occurredAt,
+                      updatedAt: input.event.occurredAt,
+                      ...(input.event.kind === "pr_comment" && input.event.commentId !== null
+                        ? {
+                            comments: [
+                              {
+                                id: input.event.commentId,
+                                authorLogin: input.event.authorLogin,
+                                body: input.event.body,
+                                createdAt: input.event.occurredAt,
+                              },
+                            ],
+                          }
+                        : {}),
+                    },
+                  ]
+                : [],
+            issues:
+              input.event.issueKey !== null
+                ? [
+                    {
+                      key: input.event.issueKey,
+                      title: input.event.title,
+                      stateCategory: "open",
+                      authorLogin: input.event.authorLogin,
+                      labels: input.event.labels,
+                      createdAt: input.event.occurredAt,
+                      updatedAt: input.event.occurredAt,
+                      ...(input.event.kind === "issue_comment" && input.event.commentId !== null
+                        ? {
+                            comments: [
+                              {
+                                id: input.event.commentId,
+                                authorLogin: input.event.authorLogin,
+                                body: input.event.body,
+                                createdAt: input.event.occurredAt,
+                              },
+                            ],
+                          }
+                        : {}),
+                    },
+                  ]
+                : [],
+          });
+          yield* store.putCursor(toContractCursor(updatedCursorState));
+        }
 
-    const previousCursor = yield* store.getCursor(input.projectId);
-    if (previousCursor !== null) {
-      const updatedCursorState = buildNextRepoMonitorCursor(previousCursor, {
-        projectId: input.projectId,
-        observedAt: DateTime.formatIso(now),
-        branches:
-          input.event.kind === "branch_push" &&
-          input.event.branch !== null &&
-          input.event.commitSha !== null
-            ? [{ name: input.event.branch, headSha: input.event.commitSha }]
-            : [],
-        pullRequests:
-          input.event.pullRequestNumber !== null
-            ? [
-                {
-                  number: input.event.pullRequestNumber,
-                  title: input.event.title,
-                  state: input.event.kind === "pr_merged" ? "merged" : "open",
-                  headBranch: input.event.headBranch ?? input.event.branch ?? "unknown",
-                  baseBranch: input.event.baseBranch ?? "main",
-                  authorLogin: input.event.authorLogin,
-                  labels: input.event.labels,
-                  createdAt: input.event.occurredAt,
-                  updatedAt: input.event.occurredAt,
-                  ...(input.event.kind === "pr_comment" && input.event.commentId !== null
-                    ? {
-                        comments: [
-                          {
-                            id: input.event.commentId,
-                            authorLogin: input.event.authorLogin,
-                            body: input.event.body,
-                            createdAt: input.event.occurredAt,
-                          },
-                        ],
-                      }
-                    : {}),
-                },
-              ]
-            : [],
-        issues:
-          input.event.issueKey !== null
-            ? [
-                {
-                  key: input.event.issueKey,
-                  title: input.event.title,
-                  stateCategory: "open",
-                  authorLogin: input.event.authorLogin,
-                  labels: input.event.labels,
-                  createdAt: input.event.occurredAt,
-                  updatedAt: input.event.occurredAt,
-                  ...(input.event.kind === "issue_comment" && input.event.commentId !== null
-                    ? {
-                        comments: [
-                          {
-                            id: input.event.commentId,
-                            authorLogin: input.event.authorLogin,
-                            body: input.event.body,
-                            createdAt: input.event.occurredAt,
-                          },
-                        ],
-                      }
-                    : {}),
-                },
-              ]
-            : [],
-      });
-      yield* store.putCursor(toContractCursor(updatedCursorState));
-    }
-
-    return results;
+        return results.filter((record) => record !== null);
+      }),
+    );
+    return admitted;
   });
 
   return RepoMonitorService.of({
     listRules,
-    upsertRule,
-    deleteRule,
+    upsertRule: Effect.fn("RepoMonitorService.upsertRule.locked")(
+      (...args: Parameters<typeof upsertRule>) => lock.withPermits(1)(upsertRule(...args)),
+    ),
+    deleteRule: Effect.fn("RepoMonitorService.deleteRule.locked")(
+      (...args: Parameters<typeof deleteRule>) => lock.withPermits(1)(deleteRule(...args)),
+    ),
     listEvents: store.listEvents,
     dryRunProject,
+    // SQLite serializes admission; external delivery must not delay webhook acknowledgements.
     pollProject,
     ingestWebhookEvent,
+    retryPendingActions: Effect.fn("RepoMonitorService.retryPendingActions.locked")(
+      (...args: Parameters<typeof retryPendingActions>) =>
+        lock.withPermits(1)(retryPendingActions(...args)),
+    ),
     listPresets: Effect.succeed(listRepoMonitorPresets()),
   });
 });

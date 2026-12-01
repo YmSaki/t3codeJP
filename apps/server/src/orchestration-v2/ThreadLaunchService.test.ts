@@ -21,8 +21,12 @@ import {
   EnvironmentId,
   GitCommandError,
   MessageId,
+  MetaProjectId,
   RunId,
   ProjectId,
+  RepoMonitorError,
+  NonNegativeInt,
+  TrimmedNonEmptyString,
   ProviderDriverKind,
   ProviderInstanceId,
   OrchestrationV2ThreadProjectionJson,
@@ -80,6 +84,9 @@ import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as RepoMonitorService from "../repoMonitor/RepoMonitorService.ts";
+import * as RepoMonitorStore from "../repoMonitor/RepoMonitorStore.ts";
+import * as RepoMonitorRuntimeWiring from "../repoMonitor/RepoMonitorRuntimeWiring.ts";
 
 const projectId = ProjectId.make("project:launch-test");
 const otherProjectId = ProjectId.make("project:launch-other");
@@ -157,6 +164,10 @@ interface HarnessOptions {
     command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
+  readonly getThreadRecords?: (
+    input: Parameters<ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]>,
+    read: ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
+  ) => ReturnType<ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
 }
 
@@ -270,7 +281,7 @@ function makeHarness(options: HarnessOptions = {}) {
   );
   const interceptDispatch = options.dispatch;
   const layerLaunchThreads =
-    interceptDispatch === undefined
+    interceptDispatch === undefined && options.getThreadRecords === undefined
       ? layerThreadManagement
       : Layer.effect(
           ThreadManagement.ThreadManagementService,
@@ -278,7 +289,14 @@ function makeHarness(options: HarnessOptions = {}) {
             const threads = yield* ThreadManagement.ThreadManagementService;
             return ThreadManagement.ThreadManagementService.of({
               ...threads,
-              dispatch: (command) => interceptDispatch(command, threads.dispatch),
+              dispatch: (command) =>
+                interceptDispatch
+                  ? interceptDispatch(command, threads.dispatch)
+                  : threads.dispatch(command),
+              getThreadRecords: (...args) =>
+                options.getThreadRecords
+                  ? options.getThreadRecords(args, threads.getThreadRecords)
+                  : threads.getThreadRecords(...args),
             });
           }),
         ).pipe(Layer.provide(layerThreadManagement));
@@ -340,6 +358,7 @@ function makeHarness(options: HarnessOptions = {}) {
       layerThreadManagement,
       layerTitleRegeneration,
       layerOutbox,
+      layerReceipts,
       layerDatabase,
       layerExternalServices,
     ),
@@ -2274,6 +2293,179 @@ it.effect("replays an accepted launch after the project disables the instance", 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect(
+  "finishes a retained monitor launch from its receipt after provider or default removal",
+  () => {
+    let failBeforePreparation = false;
+    let preparationReads = 0;
+    const harness = makeHarness({
+      getThreadRecords: (args, read) => {
+        if (args[1].includes("runs")) preparationReads++;
+        if (failBeforePreparation && args[1].includes("runs")) {
+          failBeforePreparation = false;
+          return Effect.fail(
+            new Orchestrator.OrchestratorProjectionError({
+              threadId: args[0],
+              cause: "fixture read before preparation",
+            }),
+          );
+        }
+        return read(...args);
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* RepoMonitorStore.RepoMonitorStore;
+      let enabled = true;
+      const dispatches: Array<ThreadId> = [];
+      const failures: Array<string> = [];
+      const providers = Effect.sync(
+        () =>
+          [
+            {
+              instanceId: modelSelection.instanceId,
+              enabled,
+              models: [{ slug: modelSelection.model }],
+            },
+          ] as unknown as ReadonlyArray<ServerProvider>,
+      );
+      const launchThread = RepoMonitorRuntimeWiring.makeLaunchThread({
+        projects: {
+          get: () =>
+            Effect.succeedSome({
+              ...project,
+              projectId,
+              defaultModelSelection: null,
+              defaultThreadEnvMode: null,
+            } as unknown as ProjectStore.ProjectRow),
+        },
+        settings,
+        providers: { getProviders: providers, refreshWorkspaceSnapshot: () => providers },
+        threadLaunch: launches,
+      });
+      const service = yield* RepoMonitorService.make({
+        onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+          launchThread: (input) =>
+            launchThread(input).pipe(
+              Effect.tap((id) => Effect.sync(() => dispatches.push(id))),
+              Effect.tapError((error) => Effect.sync(() => failures.push(String(error.cause)))),
+            ),
+          notifyPm: () => Effect.die("unexpected notify"),
+          sendToThread: () => Effect.die("unexpected send"),
+        }),
+      });
+      for (const failurePoint of [
+        "completion-explicit",
+        "completion-default",
+        "preparation",
+      ] as const) {
+        const explicit = failurePoint !== "completion-default";
+        enabled = true;
+        yield* settings.updateSettings({
+          defaultModelSelection: modelSelection,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: true } } },
+          },
+        });
+        const rule = yield* service.upsertRule({
+          projectId,
+          name: TrimmedNonEmptyString.make(`Receipt ${failurePoint}`),
+          enabled: true,
+          eventKinds: ["branch_push"],
+          filter: {},
+          actionKind: "launch_thread",
+          cooldownSec: NonNegativeInt.make(0),
+          promptTemplate: TrimmedNonEmptyString.make("Only once"),
+          ...(explicit ? { modelSelection } : {}),
+        });
+        const snapshot = {
+          projectId,
+          observedAt: "2026-11-22T00:00:00.000Z",
+          branches: [{ name: "main", headSha: `base-${failurePoint}` }],
+          pullRequests: [],
+          issues: [],
+        };
+        yield* service.pollProject({
+          projectId,
+          snapshot,
+          emitOnInitialCursor: false,
+          globalKillSwitch: true,
+        });
+        yield* sql`CREATE TEMP TRIGGER fail_monitor_completion BEFORE DELETE ON repo_monitor_pending_actions BEGIN SELECT RAISE(ABORT, 'fixture crash after launch'); END`;
+        failBeforePreparation = failurePoint === "preparation";
+        yield* service.pollProject({
+          projectId,
+          snapshot: { ...snapshot, branches: [{ name: "main", headSha: `head-${failurePoint}` }] },
+        });
+        const [pending] = (yield* store.listPendingActions(projectId)).filter(
+          (action) => action.rule.id === rule.id,
+        );
+        assert.isDefined(pending);
+        const commandId = CommandId.make(`repo-monitor:${pending!.record.dedupeKey}`);
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const receipt = yield* receipts.getByCommandId(commandId);
+        assert.isTrue(Option.isSome(receipt));
+        const acceptedThreadId = Option.getOrThrow(receipt).threadId;
+        assert.isNotNull(acceptedThreadId, JSON.stringify({ dispatches, failures }));
+        const before = yield* threads.getThreadProjection(acceptedThreadId!);
+        assert.lengthOf(before.messages, 1);
+        assert.lengthOf(before.runs, 1);
+        if (failurePoint === "preparation") assert.strictEqual(before.runs[0]!.status, "preparing");
+        assert.strictEqual(
+          (yield* launches
+            .getAcceptedLaunch({ commandId, projectId: otherProjectId })
+            .pipe(Effect.flip))._tag,
+          "ThreadLaunchError",
+        );
+        const threadCount =
+          yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads`;
+        enabled = false;
+        yield* settings.updateSettings({
+          defaultModelSelection: null,
+          projectSettingsOverrides: {
+            [projectId]: {
+              providerInstances: {
+                [modelSelection.instanceId]: { enabled: failurePoint === "preparation" },
+              },
+            },
+          },
+        });
+        yield* sql`DROP TRIGGER fail_monitor_completion`;
+        const readsBeforeRecovery = preparationReads;
+        const recovered = yield* service.retryPendingActions(projectId);
+        assert.deepStrictEqual(
+          recovered.map((event) => event.dispatchedThreadId),
+          [acceptedThreadId],
+        );
+        assert.lengthOf(yield* store.listPendingActions(projectId), 0);
+        const after = yield* threads.getThreadProjection(acceptedThreadId!);
+        assert.lengthOf(after.messages, before.messages.length);
+        assert.lengthOf(after.runs, before.runs.length);
+        if (failurePoint === "preparation") {
+          assert.isAbove(preparationReads, readsBeforeRecovery);
+          const settled = yield* preparationSettled(acceptedThreadId!);
+          assert.strictEqual(settled.runs[0]!.id, before.runs[0]!.id);
+          assert.strictEqual(settled.runs[0]!.status, "starting");
+        }
+        assert.deepStrictEqual(
+          yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads`,
+          threadCount,
+        );
+        yield* service.deleteRule(rule.id);
+      }
+    }).pipe(
+      Effect.provide(
+        RepoMonitorStore.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(harness.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+  },
+);
+
 it.effect("an agent's launch never starts work above the modes it asks for", () => {
   const harness = makeHarness();
   return Effect.gen(function* () {
@@ -2763,6 +2955,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     };
     const failed = yield* ThreadMessageIntake.launchThread(input).pipe(
       Effect.provideService(ThreadLaunch.ThreadLaunchService, {
+        getAcceptedLaunch: launches.getAcceptedLaunch,
         launch: (request) =>
           launches.launch(request).pipe(
             Effect.andThen(
@@ -3751,3 +3944,160 @@ it.effect("replays an accepted send after the project disables the instance", ()
     }
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
 });
+
+it.effect.each([{ actionKind: "send_to_thread" as const }, { actionKind: "notify_pm" as const }])(
+  "completes retained $actionKind after archive and PM replacement using the original receipt",
+  ({ actionKind }) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const store = yield* RepoMonitorStore.RepoMonitorStore;
+      const sql = yield* SqlClient.SqlClient;
+      const target = yield* launches.launch(
+        launchInput({ command: `create:${actionKind}`, thread: `target:${actionKind}` }),
+      );
+      const replacement = yield* launches.launch(
+        launchInput({
+          command: `replacement:${actionKind}`,
+          thread: `replacement:${actionKind}`,
+        }),
+      );
+      let pmId = target.threadId;
+      const here = EnvironmentId.make("here");
+      const notifyPm = RepoMonitorRuntimeWiring.makeNotifyPm({
+        hereEnvironmentId: here,
+        threads,
+        metaProjects: {
+          findByMemberProject: () =>
+            Effect.succeed([
+              {
+                id: MetaProjectId.make("monitor-pm"),
+                threadLinks: [],
+                members: [{ environmentId: here, projectId }],
+              },
+            ]) as unknown as ReturnType<
+              RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["metaProjects"]["findByMemberProject"]
+            >,
+        },
+        pmStore: {
+          listPmThreadsByMetaProject: () =>
+            Effect.succeed([{ threadId: pmId, role: "pm" }]) as unknown as ReturnType<
+              RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["pmStore"]["listPmThreadsByMetaProject"]
+            >,
+        },
+        push: {
+          notifyEvent: () =>
+            Effect.succeed({ deliveredCount: 0 }) as unknown as ReturnType<
+              RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["push"]["notifyEvent"]
+            >,
+        },
+      });
+      const service = yield* RepoMonitorService.make({
+        onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+          notifyPm,
+          launchThread: () => Effect.die("unexpected launch"),
+          sendToThread: (input) =>
+            threads
+              .sendToThread({
+                projectId,
+                threadId: input.threadId,
+                commandId: CommandId.make(`repo-monitor:${input.dedupeKey}`),
+                messageId: MessageId.make(`repo-monitor-message:${input.dedupeKey}`),
+                text: input.renderedPrompt,
+                attachments: [],
+                mode: "queue",
+                createdBy: "system",
+                creationSource: "server",
+              })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) => new RepoMonitorError({ message: "Could not send fixture.", cause }),
+                ),
+              ),
+        }),
+      });
+      const rule = yield* service.upsertRule({
+        projectId,
+        name: TrimmedNonEmptyString.make(actionKind),
+        enabled: true,
+        eventKinds: ["branch_push"],
+        filter: {},
+        actionKind,
+        runtimeMode: "full-access",
+        ...(actionKind === "send_to_thread" ? { targetThreadId: target.threadId } : {}),
+        cooldownSec: NonNegativeInt.make(0),
+        promptTemplate: TrimmedNonEmptyString.make("Finding"),
+      });
+      const snapshot = {
+        projectId,
+        observedAt: "2026-11-22T00:00:00Z",
+        branches: [{ name: "main", headSha: "base" }],
+        pullRequests: [],
+        issues: [],
+      };
+      yield* service.pollProject({
+        projectId,
+        snapshot,
+        emitOnInitialCursor: false,
+        globalKillSwitch: true,
+      });
+      yield* sql`CREATE TEMP TRIGGER fail_send_completion BEFORE DELETE ON repo_monitor_pending_actions BEGIN SELECT RAISE(ABORT, 'fixture crash after send'); END`;
+      yield* service.pollProject({
+        projectId,
+        snapshot: { ...snapshot, branches: [{ name: "main", headSha: `head:${actionKind}` }] },
+      });
+      assert.lengthOf(yield* store.listPendingActions(projectId), 1);
+      const before = yield* threads.getThreadProjection(target.threadId);
+      assert.lengthOf(before.messages, 1);
+      assert.lengthOf(before.runs, 1);
+      yield* threads.dispatch({
+        type: "thread.archive",
+        threadId: target.threadId,
+        commandId: CommandId.make(`archive:${actionKind}`),
+      });
+      pmId = replacement.threadId;
+      yield* sql`DROP TRIGGER fail_send_completion`;
+      const recovered = yield* service.retryPendingActions(projectId);
+      assert.deepStrictEqual(
+        recovered.map((event) => event.dispatchedThreadId),
+        [target.threadId],
+      );
+      assert.lengthOf(yield* store.listPendingActions(projectId), 0);
+      const after = yield* threads.getThreadProjection(target.threadId);
+      assert.deepStrictEqual(
+        after.messages.map((message) => message.id),
+        before.messages.map((message) => message.id),
+      );
+      assert.deepStrictEqual(
+        after.runs.map((run) => run.id),
+        before.runs.map((run) => run.id),
+      );
+      assert.lengthOf((yield* threads.getThreadProjection(replacement.threadId)).messages, 0);
+      if (actionKind === "send_to_thread") {
+        const fresh = yield* threads
+          .sendToThread({
+            projectId,
+            threadId: target.threadId,
+            commandId: CommandId.make("fresh:archived"),
+            messageId: MessageId.make("fresh:archived"),
+            text: "new",
+            attachments: [],
+            mode: "queue",
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(fresh._tag, "ThreadManagementThreadArchivedError");
+      }
+      yield* service.deleteRule(rule.id);
+    }).pipe(
+      Effect.provide(
+        RepoMonitorStore.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(harness.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+  },
+);

@@ -5535,5 +5535,13 @@
   "da143293b2d69fad": "Agentenzeit",
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
-  "d0ef8003cb23e7b6": "Berechtigungen: {mode}"
+  "d0ef8003cb23e7b6": "Berechtigungen: {mode}",
+  "80225b1cad3ff121": "Auf Pull-Request-Kommentare reagieren",
+  "5e1e2c1bc40630d3": "PM-Thread über neue Issues benachrichtigen",
+  "2d599d8f9777f577": "Merges in main prüfen",
+  "0e6249654243896c": "Pushes auf Feature-Branches reviewen",
+  "4c3f0343dfb79cf8": "Startet im Projektordner einen Thread, der jeden neuen Pull-Request-Kommentar prüft und die Korrektur vornimmt.",
+  "2ef6c75b3f653e8f": "Stellt jedes neue Issue zur Triage in die Warteschlange des PM-Threads des Projekts und sendet eine Push-Benachrichtigung. Ohne PM-Thread wird nur die Push-Benachrichtigung gesendet.",
+  "f8d2ee7af7839e39": "Startet einen Thread, der Build und Regressionstests ausführt, nachdem ein Pull Request in main gemergt wurde.",
+  "f12e56acd9935e1d": "Startet einen Thread, der den Diff jedes neuen Pushes auf Branches prüft, die auf feature/** oder fix/** passen."
 }
