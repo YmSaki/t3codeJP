@@ -69,7 +69,10 @@ function currentControl(action: DesktopWindowInputRequest["action"]): (() => boo
       return;
     const viewports = [...document.querySelectorAll("[data-thread-sidebar-list]")]
       .map((element) => element.closest<HTMLElement>('[data-slot="scroll-area-viewport"]'))
-      .filter((element) => element?.checkVisibility() && element.clientHeight > 0);
+      .filter(
+        (element) =>
+          element?.checkVisibility() && element.clientHeight > 0 && !element.closest("[inert]"),
+      );
     const [viewport] = viewports;
     if (viewports.length !== 1 || !viewport) return;
     return () => {

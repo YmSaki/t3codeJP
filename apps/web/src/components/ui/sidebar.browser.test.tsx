@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { runWindowControl } from "../desktop/WindowInputCoordinator";
+import { ScrollArea } from "./scroll-area";
 import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "./sidebar";
 
 function CollapseFromInside() {
@@ -35,6 +37,38 @@ function Harness(props: { readonly onResize?: (width: number) => void }) {
 }
 
 describe("Sidebar", () => {
+  it("only scrolls the thread list through window input while the sidebar is open", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <SidebarProvider defaultOpen>
+        <Sidebar collapsible="offcanvas">
+          <ScrollArea className="h-24">
+            <div data-thread-sidebar-list="" className="h-96" />
+          </ScrollArea>
+          <CollapseFromInside />
+        </Sidebar>
+      </SidebarProvider>,
+      { router: false /* no routes involved */ },
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!;
+    const scroll = { _tag: "scroll", direction: "down", pixels: 50 } as const;
+    const allow = async () => true;
+    expect(await runWindowControl(scroll, allow)).toBe(true);
+    const scrollTop = viewport.scrollTop;
+    expect(scrollTop).toBe(50);
+
+    const claim = Promise.withResolvers<boolean>();
+    const pending = runWindowControl(scroll, () => claim.promise);
+    await userEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    claim.resolve(true);
+
+    expect(await pending).toBe(false);
+    expect(await runWindowControl(scroll, allow)).toBe(false);
+    expect(viewport.scrollTop).toBe(scrollTop);
+  });
+
   it("hands focus to the outside trigger when it collapses around the focused control", async () => {
     await page.viewport(1280, 800);
     await using screen = await render(<Harness />, { router: false /* no routes involved */ });
