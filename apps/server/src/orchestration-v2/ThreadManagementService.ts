@@ -75,10 +75,6 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
-import {
-  hasBoundDelegatedTaskRun,
-  ownedDelegatedTaskRuns,
-} from "./delegatedTaskCancellation.core.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
@@ -592,7 +588,6 @@ export interface ThreadManagementServiceShape {
   >;
   readonly stopDelegatedTasks: (input: {
     readonly remoteDispatch?: Orchestrator.OrchestratorV2["Service"]["dispatch"];
-    readonly sourceRunIds?: ReadonlySet<RunId> | undefined;
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
@@ -1762,17 +1757,12 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
     const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
-    const tasks = subagents.filter(
-      (task) =>
-        task.origin === "app_owned" &&
-        (input.sourceRunIds === undefined ||
-          (task.runId !== null && input.sourceRunIds.has(task.runId))),
-    );
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
     const stoppedChildThreadIds = new Set<ThreadId>();
-    for (const task of tasks) {
+    for (const task of subagents) {
+      if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
@@ -1802,19 +1792,6 @@ const make = Effect.gen(function* () {
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
       yield* Effect.gen(function* () {
-        const child =
-          input.sourceRunIds === undefined
-            ? undefined
-            : yield* orchestrator.getThreadRecords(threadId, ["runs", "contextTransfers"]);
-        const sourceRunIds =
-          child === undefined
-            ? undefined
-            : new Set(
-                tasks
-                  .filter((candidate) => candidate.childThreadId === threadId)
-                  .flatMap((candidate) => ownedDelegatedTaskRuns(child, candidate))
-                  .map((run) => run.id),
-              );
         yield* dispatch({
           type: "thread.stop",
           commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
@@ -1826,7 +1803,6 @@ const make = Effect.gen(function* () {
           threadId,
           commandId: input.commandId,
           reason: input.reason,
-          sourceRunIds,
         });
       }).pipe(
         Effect.catch((error) =>
@@ -1890,33 +1866,6 @@ const make = Effect.gen(function* () {
         return true;
       }
       const childThreadId = task.childThreadId;
-      const child = yield* orchestrator.getThreadRecords(childThreadId, ["runs"]);
-      if (task.runId !== null && !hasBoundDelegatedTaskRun(taskId, child)) {
-        // A follow-up that lost its child run stays running here; stopping it on the parent
-        // cancels it with its delivery disposed.
-        yield* dispatch({
-          type: "subagent.stop",
-          commandId: taskCommandId("orphan"),
-          threadId: input.parentThreadId,
-          runId: task.runId,
-          subagentId: task.id,
-        });
-        const after = yield* orchestrator.getThreadRecords(input.parentThreadId, ["subagents"], {
-          subagentIds: [taskId],
-        });
-        if (
-          !after.subagents.some(
-            (candidate) => candidate.id === taskId && candidate.status === "cancelled",
-          )
-        ) {
-          return yield* new ThreadManagementDelegatedTaskStopError({
-            parentThreadId: input.parentThreadId,
-            taskId,
-            reason: "no_run",
-          });
-        }
-        return true;
-      }
       const stopCommandId = taskCommandId("stop");
       const cancelled = yield* orchestrator.cancelOwnedDelegatedTaskRuns({
         parentThreadId: input.parentThreadId,
@@ -1928,14 +1877,6 @@ const make = Effect.gen(function* () {
           stopDelegatedTasks: false,
           reason: input.reason,
         },
-        stopDescendants: (remoteDispatch, sourceRunIds) =>
-          stopDelegatedTasks({
-            threadId: childThreadId,
-            commandId: stopCommandId,
-            reason: input.reason,
-            remoteDispatch,
-            sourceRunIds,
-          }),
       });
       if (!cancelled) {
         return yield* new ThreadManagementDelegatedTaskStopError({
