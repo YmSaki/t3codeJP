@@ -22,6 +22,7 @@ const WindowElement = Schema.Struct({
     "radio",
     "scrollbar",
     "slider",
+    "spinbutton",
     "tab",
     "treeitem",
     "window",

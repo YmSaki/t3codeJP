@@ -18,6 +18,8 @@ const RUNS_EVERYTHING = [
   /^apps\/mobile\/deps\//,
 ];
 
+const WINDOWS_CAPTURE = /^native\/window-capture\//;
+
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
@@ -27,6 +29,7 @@ const EXTRA_OWNERS = [
   // apps/desktop/src/serverCompileCache.test.ts runs the electron-builder hook.
   [/^scripts\/prepare-server-compile-cache\.cjs$/, ["@t3tools/desktop"]],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
+  [WINDOWS_CAPTURE, ["@t3tools/desktop", "@t3tools/scripts"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
@@ -190,6 +193,7 @@ function decide(files, packages, full) {
       test_web: has("@t3tools/web"),
       test_server: has("t3"),
       rust: everything || rust,
+      windows_capture: everything || files.some((file) => WINDOWS_CAPTURE.test(file)),
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),
     },
