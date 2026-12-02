@@ -20,7 +20,7 @@ vi.mock("electron", () => ({}));
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopWindowCaptureResponse));
 
-it.effect("stops an in-flight capture when the owner revokes its window share", () =>
+it.effect("stops an in-flight element observation when the owner revokes its window share", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -75,31 +75,32 @@ it.effect("stops an in-flight capture when the owner revokes its window share", 
         Effect.forkScoped({ startImmediately: true }),
       );
       const connection = { authSessionId: "oauth", mcpSessionId: "session" };
-      const capture = (requestId: string) =>
+      const capture = (requestId: string, operation: "capture" | "observe") =>
         service.command(
           JSON.stringify({
             _tag: "capture",
+            operation,
             requestId,
             connection,
             clientLabel: "Fixture client",
           }),
         );
-      yield* capture("request");
+      yield* capture("request", "capture");
       const shares = yield* service.list(7);
       const approvalRequired = {
         _tag: "approval_required",
         approvalCode: shares[0]!.approvalCode,
       };
       expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
-      yield* capture("retry");
+      yield* capture("retry", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
       yield* service.approve(shares[0]!.id, 7);
-      yield* capture("image");
+      yield* capture("elements", "observe");
       yield* Deferred.await(started);
       yield* service.stop(shares[0]!.id, 7);
       yield* Deferred.await(interrupted);
       expect(yield* Queue.take(responses)).toEqual({
-        requestId: "image",
+        requestId: "elements",
         result: { _tag: "share_ended" },
       });
       expect(yield* service.list(7)).toEqual([]);

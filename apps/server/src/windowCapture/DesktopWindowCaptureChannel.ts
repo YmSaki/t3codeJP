@@ -4,6 +4,7 @@ import {
   DesktopWindowCaptureResponse,
   type DesktopWindowCaptureCommand,
   type DesktopWindowCaptureResult,
+  type WindowObservationKind,
   type WindowShareConnection,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -34,6 +35,7 @@ export class DesktopWindowCaptureChannel extends Context.Service<
     readonly capture: (
       connection: WindowShareConnection,
       clientLabel: string,
+      operation: WindowObservationKind,
     ) => Effect.Effect<DesktopWindowCaptureResult>;
     readonly endShare: (connection: WindowShareConnection) => Effect.Effect<void>;
   }
@@ -129,33 +131,35 @@ const make = Effect.gen(function* () {
 
   return DesktopWindowCaptureChannel.of({
     available: true,
-    capture: Effect.fn("DesktopWindowCaptureChannel.capture")(function* (connection, clientLabel) {
-      if (!connected || pending.size >= 8) return unavailable;
-      const requestId = NodeCrypto.randomUUID();
-      const response = yield* Deferred.make<DesktopWindowCaptureResult>();
-      pending.set(requestId, { connection, response });
-      const wait = Effect.gen(function* () {
-        if (!(yield* post({ _tag: "capture", requestId, connection, clientLabel }))) {
-          return unavailable;
-        }
-        return yield* Deferred.await(response);
-      });
-      return yield* wait.pipe(
-        Effect.timeoutOption("7 seconds"),
-        Effect.flatMap(
-          Option.match({
-            onSome: Effect.succeed,
-            onNone: () => post({ _tag: "cancel", requestId }).pipe(Effect.as(unavailable)),
-          }),
-        ),
-        Effect.onInterrupt(() => post({ _tag: "cancel", requestId }).pipe(Effect.asVoid)),
-        Effect.ensuring(
-          Effect.sync(() => {
-            pending.delete(requestId);
-          }),
-        ),
-      );
-    }),
+    capture: Effect.fn("DesktopWindowCaptureChannel.capture")(
+      function* (connection, clientLabel, operation) {
+        if (!connected || pending.size >= 8) return unavailable;
+        const requestId = NodeCrypto.randomUUID();
+        const response = yield* Deferred.make<DesktopWindowCaptureResult>();
+        pending.set(requestId, { connection, response });
+        const wait = Effect.gen(function* () {
+          if (!(yield* post({ _tag: "capture", requestId, connection, clientLabel, operation }))) {
+            return unavailable;
+          }
+          return yield* Deferred.await(response);
+        });
+        return yield* wait.pipe(
+          Effect.timeoutOption("7 seconds"),
+          Effect.flatMap(
+            Option.match({
+              onSome: Effect.succeed,
+              onNone: () => post({ _tag: "cancel", requestId }).pipe(Effect.as(unavailable)),
+            }),
+          ),
+          Effect.onInterrupt(() => post({ _tag: "cancel", requestId }).pipe(Effect.asVoid)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              pending.delete(requestId);
+            }),
+          ),
+        );
+      },
+    ),
     endShare: Effect.fn("DesktopWindowCaptureChannel.endShare")(function* (connection) {
       yield* cancelPending(
         (entry) =>

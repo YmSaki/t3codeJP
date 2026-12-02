@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "console")]
 
 #[cfg(windows)]
+mod elements;
+
+#[cfg(windows)]
 use std::{error::Error, io};
 #[cfg(windows)]
 use windows_capture::{
@@ -75,12 +78,23 @@ fn run() -> Result<(), CaptureError> {
         .next()
         .ok_or("missing window owner")?
         .parse::<u32>()?;
+    let operation = arguments.next();
     if hwnd == 0 || owner_pid == 0 || arguments.next().is_some() {
         return Err("invalid window target".into());
     }
     let window = Window::from_raw_hwnd(hwnd as *mut std::ffi::c_void);
     let target = Capture { window, owner_pid };
     target.verify_owner()?;
+    match operation.as_deref() {
+        Some("--elements") => {
+            let snapshot = elements::read(hwnd)?;
+            target.verify_owner()?;
+            serde_json::to_writer(io::stdout().lock(), &snapshot)?;
+            return Ok(());
+        }
+        None => (),
+        Some(_) => return Err("invalid observation operation".into()),
+    }
     Capture::start(Settings::new(
         window,
         CursorCaptureSettings::WithoutCursor,

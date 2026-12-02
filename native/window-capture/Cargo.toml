@@ -7,6 +7,9 @@ publish = false
 
 [target.'cfg(windows)'.dependencies]
 png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "=0.62.2", features = ["Win32_System_Com", "Win32_UI_Accessibility"] }
 windows-capture = "=2.0.1"
 
 [profile.release]

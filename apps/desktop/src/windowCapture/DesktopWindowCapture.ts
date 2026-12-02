@@ -4,9 +4,11 @@ import * as NodeCrypto from "node:crypto";
 import {
   DesktopWindowCaptureCommand,
   MAX_WINDOW_CAPTURE_PNG_BYTES,
+  WindowElementList,
   type DesktopWindowCaptureResponse,
   type DesktopWindowCaptureResult,
   type DesktopWindowShare,
+  type WindowObservationKind,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -26,7 +28,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { WINDOW_CAPTURE_CHANGED_CHANNEL } from "../ipc/channels.ts";
 import {
   approveWindowShare,
-  canReleaseWindowImage,
+  canReleaseWindowObservation,
   liveWindowShares,
   requestWindowShare,
   sameConnection,
@@ -37,6 +39,7 @@ const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const decodeCommand = Schema.decodeUnknownOption(
   Schema.fromJsonString(DesktopWindowCaptureCommand),
 );
+const decodeElements = Schema.decodeUnknownOption(Schema.fromJsonString(WindowElementList));
 const unavailable = { _tag: "window_unavailable" } as const;
 const shareEnded = { _tag: "share_ended" } as const;
 
@@ -54,26 +57,49 @@ export class DesktopWindowCapture extends Context.Service<
 >()("@t3tools/desktop/windowCapture/DesktopWindowCapture") {}
 
 const captureWithHelper = Effect.fn("DesktopWindowCapture.captureWithHelper")(
-  (helperPath: string, hwnd: string) =>
+  (helperPath: string, hwnd: string, operation: WindowObservationKind) =>
     Effect.callback<DesktopWindowCaptureResult>((resume, signal) => {
       NodeChildProcess.execFile(
         helperPath,
-        [hwnd, String(process.pid)],
+        [hwnd, String(process.pid), ...(operation === "observe" ? ["--elements"] : [])],
         {
           windowsHide: true,
           timeout: 5_000,
-          maxBuffer: MAX_WINDOW_CAPTURE_PNG_BYTES,
+          maxBuffer: operation === "observe" ? 512 * 1024 : MAX_WINDOW_CAPTURE_PNG_BYTES,
           encoding: "buffer",
           signal,
         },
-        (error, png) =>
+        (error, output) => {
+          if (error) return resume(Effect.succeed(unavailable));
+          if (operation === "observe") {
+            return resume(
+              Effect.succeed(
+                Option.match(decodeElements(output.toString("utf8")), {
+                  onNone: () => unavailable,
+                  onSome: (snapshot) => {
+                    const observationId = NodeCrypto.randomUUID();
+                    return {
+                      _tag: "elements",
+                      observationId,
+                      truncated: snapshot.truncated,
+                      elements: snapshot.elements.map((element, index) => ({
+                        ...element,
+                        ref: `${observationId}:${index}`,
+                      })),
+                    };
+                  },
+                }),
+              ),
+            );
+          }
           resume(
             Effect.succeed(
-              error || !png.subarray(0, pngHeader.length).equals(pngHeader)
-                ? unavailable
-                : { _tag: "image", png: png.toString("base64") },
+              output.subarray(0, pngHeader.length).equals(pngHeader)
+                ? { _tag: "image", png: output.toString("base64") }
+                : unavailable,
             ),
-          ),
+          );
+        },
       );
     }),
 );
@@ -82,6 +108,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
   captureNative: (
     helperPath: string,
     hwnd: string,
+    operation: WindowObservationKind,
   ) => Effect.Effect<DesktopWindowCaptureResult> = captureWithHelper,
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -127,7 +154,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     }
     shares = next;
     const revoked = [...captures.values()].filter(
-      ({ grant }) => !canReleaseWindowImage(next, grant, now),
+      ({ grant }) => !canReleaseWindowObservation(next, grant, now),
     );
     yield* Effect.forEach(revoked, ({ canceled }) => Deferred.succeed(canceled, undefined), {
       discard: true,
@@ -288,7 +315,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       const canceled = yield* Deferred.make<void>();
       captures.set(command.requestId, { grant, canceled });
       yield* Effect.gen(function* () {
-        const result = yield* captureNative(helperPath, hwnd.toString()).pipe(
+        const result = yield* captureNative(helperPath, hwnd.toString(), command.operation).pipe(
           Effect.raceFirst(Deferred.await(canceled).pipe(Effect.as(shareEnded))),
         );
         const completedAt = yield* Clock.currentTimeMillis;
@@ -296,7 +323,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
           !main.isDestroyed() &&
           main.isVisible() &&
           !main.isMinimized() &&
-          canReleaseWindowImage(shares, grant, completedAt);
+          canReleaseWindowObservation(shares, grant, completedAt);
         yield* reply(valid ? result : shareEnded);
       }).pipe(
         Effect.ensuring(
