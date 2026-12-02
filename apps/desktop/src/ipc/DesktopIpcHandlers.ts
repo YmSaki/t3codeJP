@@ -106,7 +106,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(WindowCaptureIpc.approveWindowShare);
   yield* ipc.handle(WindowCaptureIpc.stopWindowShare);
   yield* ipc.handle(WindowCaptureIpc.approveWindowInput);
-  yield* ipc.handle(WindowCaptureIpc.claimInputAction);
+  yield* ipc.handleSync(WindowCaptureIpc.claimInputAction);
   yield* ipc.handle(WindowCaptureIpc.finishInputAction);
 
   yield* ipc.handleSync(takeLegacyLocalStorage);

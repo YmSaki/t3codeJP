@@ -54,18 +54,16 @@ describe("Sidebar", () => {
       '[data-slot="scroll-area-viewport"]',
     )!;
     const scroll = { _tag: "scroll", direction: "down", pixels: 50 } as const;
-    const allow = async () => true;
-    expect(await runWindowControl(scroll, allow)).toBe(true);
+    const allow = () => true;
+    expect(runWindowControl(scroll, () => false)).toBe(false);
+    expect(viewport.scrollTop).toBe(0);
+    expect(runWindowControl(scroll, allow)).toBe(true);
     const scrollTop = viewport.scrollTop;
     expect(scrollTop).toBe(50);
 
-    const claim = Promise.withResolvers<boolean>();
-    const pending = runWindowControl(scroll, () => claim.promise);
     await userEvent.click(screen.getByRole("button", { name: "Collapse" }));
-    claim.resolve(true);
 
-    expect(await pending).toBe(false);
-    expect(await runWindowControl(scroll, allow)).toBe(false);
+    expect(runWindowControl(scroll, allow)).toBe(false);
     expect(viewport.scrollTop).toBe(scrollTop);
   });
 

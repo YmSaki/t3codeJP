@@ -252,7 +252,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     approve: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_APPROVE_CHANNEL, id),
     stop: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_STOP_CHANNEL, id),
     approveInput: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_INPUT_APPROVE_CHANNEL, id),
-    claimInputAction: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_INPUT_CLAIM_CHANNEL, id),
+    claimInputAction: (id) => ipcRenderer.sendSync(IpcChannels.WINDOW_INPUT_CLAIM_CHANNEL, id),
     finishInputAction: (reply) =>
       ipcRenderer.invoke(IpcChannels.WINDOW_INPUT_FINISH_CHANNEL, reply),
     onInputAction: (listener) => {

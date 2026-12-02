@@ -349,7 +349,7 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
-  it.each(["before the request", "while waiting for approval"])(
+  it.each(["before the request", "at the final commit check"])(
     "keeps the workspace of a stored draft that gained whitespace %s",
     async (timing) => {
       const draft = {
@@ -361,23 +361,17 @@ describe("useNewThreadHandler", () => {
         worktreePath: "/user/worktree",
       };
       testState.reset(draft);
-      const approval = Promise.withResolvers<boolean>();
-      const claimEntered = Promise.withResolvers<void>();
       if (timing === "before the request") testState.giveUserText(draft.draftId, " \n");
       const opened = useNewThreadHandler()(
         { environmentId: "environment-ssh", projectId: "project-remote" } as never,
         {
           beforeCommit: () => {
-            claimEntered.resolve();
-            return approval.promise;
+            testState.giveUserText(draft.draftId, " \n");
+            return true;
           },
         },
       );
       testState.completeProjectFileRead(null);
-      await claimEntered.promise;
-      testState.giveUserText(draft.draftId, " \n");
-      approval.resolve(true);
-
       await expect(opened).resolves.toBeNull();
       expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
       expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalledWith(

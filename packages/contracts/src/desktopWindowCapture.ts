@@ -161,6 +161,7 @@ export const DesktopWindowCaptureCommand = Schema.Union([
     requestId: RequestId,
     connection: ShareConnection,
     action: DesktopWindowInputAction,
+    expiresAt: Schema.Int,
   }),
   Schema.TaggedStruct("endShare", { connection: ShareConnection }),
   Schema.TaggedStruct("endClient", { authSessionId: SessionId }),
@@ -214,7 +215,7 @@ export interface DesktopWindowCaptureBridge {
   readonly approve: (id: string) => Promise<void>;
   readonly stop: (id: string) => Promise<void>;
   readonly approveInput: (id: string) => Promise<void>;
-  readonly claimInputAction: (id: string) => Promise<boolean>;
+  readonly claimInputAction: (id: string) => number | undefined;
   readonly finishInputAction: (reply: DesktopWindowInputReply) => Promise<void>;
   readonly onInputAction: (listener: (request: DesktopWindowInputRequest) => void) => () => void;
   readonly onChanged: (listener: (shares: ReadonlyArray<DesktopWindowShare>) => void) => () => void;

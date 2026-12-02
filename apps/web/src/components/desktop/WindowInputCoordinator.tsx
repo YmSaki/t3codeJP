@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { WINDOW_PALETTE_CLOSE_ID, type DesktopWindowInputRequest } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { runWindowDraftAction } from "./WindowDraftCoordinator";
+import { claimBackgroundWindowInput, runWindowDraftAction } from "./WindowDraftCoordinator";
 import { isCommandPaletteOpen, openCommandPalette } from "../../commandPaletteBus";
 import {
   dispatchCommandPalette,
@@ -86,10 +86,10 @@ function currentControl(action: DesktopWindowInputRequest["action"]): (() => boo
   }
 }
 
-export async function runWindowControl(
+export function runWindowControl(
   action: DesktopWindowInputRequest["action"],
-  claim: () => Promise<boolean>,
-): Promise<boolean> {
+  claim: () => boolean,
+): boolean {
   if (!currentControl(action)) return false;
   const viewport = () => [
     window.screenX,
@@ -99,7 +99,7 @@ export async function runWindowControl(
     window.devicePixelRatio,
   ];
   const before = action._tag === "paletteClose" && action.target ? viewport() : undefined;
-  if (!(await claim())) return false;
+  if (!claim()) return false;
   if (before && viewport().some((value, index) => value !== before[index])) return false;
   return currentControl(action)?.() === true;
 }
@@ -109,10 +109,10 @@ export function WindowInputCoordinator() {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge?.windowCapture;
   const run = useStableCallback(async ({ id, draftId, action }: DesktopWindowInputRequest) => {
     if (!bridge) return;
-    const claim = async () =>
-      !document.hasFocus() && (await bridge.claimInputAction(id)) && !document.hasFocus();
     if (action._tag !== "openDraft" && action._tag !== "fillDraft") {
-      const controlApplied = await runWindowControl(action, claim);
+      const controlApplied = runWindowControl(action, () =>
+        claimBackgroundWindowInput(bridge, id, () => document.hasFocus()),
+      );
       await bridge.finishInputAction({ id, controlApplied });
       return;
     }

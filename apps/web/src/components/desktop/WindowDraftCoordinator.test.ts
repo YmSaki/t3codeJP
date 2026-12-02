@@ -36,7 +36,9 @@ function routerAt(pathname: string, params: Record<string, string> = {}) {
 }
 
 function fixture() {
-  const claimInputAction = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+  const claimInputAction = vi
+    .fn<() => number | undefined>()
+    .mockReturnValue(Number.POSITIVE_INFINITY);
   const finishInputAction = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   return {
     claimInputAction,
@@ -121,7 +123,7 @@ describe("window draft input", () => {
     },
   );
 
-  it.each(["already present", "entered while input is being claimed"])(
+  it.each(["already present", "detected at the final commit check"])(
     "preserves a whitespace-only prompt %s",
     async (scenario) => {
       using _environment = mockEnvironment();
@@ -130,22 +132,41 @@ describe("window draft input", () => {
       using cleanup = new DisposableStack();
       cleanup.defer(() => store.clearDraftThread(draftId));
       const bridge = fixture();
-      const awaiting = scenario === "entered while input is being claimed";
-      const claim = Promise.withResolvers<boolean>();
-      if (awaiting) bridge.claimInputAction.mockReturnValue(claim.promise);
-      else store.setPrompt(draftId, existingPrompt);
+      const checking = scenario === "detected at the final commit check";
+      if (checking) {
+        bridge.claimInputAction.mockImplementation(() => {
+          store.setPrompt(draftId, existingPrompt);
+          return Number.POSITIVE_INFINITY;
+        });
+      } else store.setPrompt(draftId, existingPrompt);
 
-      const result = bridge.run(routerAt(`/draft/${draftId}`, { draftId }), fillRequest);
-      if (awaiting) {
-        expect(bridge.claimInputAction).toHaveBeenCalledOnce();
-        store.setPrompt(draftId, existingPrompt);
-        claim.resolve(true);
-      }
-      await result;
+      await bridge.run(routerAt(`/draft/${draftId}`, { draftId }), fillRequest);
 
-      if (!awaiting) expect(bridge.claimInputAction).not.toHaveBeenCalled();
+      expect(bridge.claimInputAction).toHaveBeenCalledTimes(checking ? 1 : 0);
       expect(store.getComposerDraft(draftId)?.prompt).toBe(existingPrompt);
       expect(bridge.finishInputAction).toHaveBeenCalledWith({ id: fillRequest.id });
+    },
+  );
+
+  it.each([undefined, 0, Number.POSITIVE_INFINITY])(
+    "only writes the draft after an unexpired commit (%s)",
+    async (expiresAt) => {
+      using _environment = mockEnvironment();
+      const store = useComposerDraftStore.getState();
+      store.setProjectDraftThreadId({ environmentId: local, projectId: localProjectId }, draftId);
+      using cleanup = new DisposableStack();
+      cleanup.defer(() => store.clearDraftThread(draftId));
+      const bridge = fixture();
+      bridge.claimInputAction.mockReturnValue(expiresAt);
+      expect(store.getComposerDraft(draftId)?.prompt ?? "").toBe("");
+      await bridge.run(routerAt(`/draft/${draftId}`, { draftId }), fillRequest);
+
+      const applied = expiresAt === Number.POSITIVE_INFINITY;
+      expect(store.getComposerDraft(draftId)?.prompt ?? "").toBe(applied ? "External text" : "");
+      expect(bridge.finishInputAction).toHaveBeenCalledWith({
+        id: fillRequest.id,
+        ...(applied ? { draftId } : {}),
+      });
     },
   );
 });

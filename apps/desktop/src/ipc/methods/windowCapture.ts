@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { DesktopWindowInputReply } from "@t3tools/contracts";
 
 import * as DesktopWindowCapture from "../../windowCapture/DesktopWindowCapture.ts";
-import type { DesktopIpcInvokeEvent } from "../DesktopIpc.ts";
+import type { DesktopIpcInvokeEvent, DesktopIpcSyncEvent } from "../DesktopIpc.ts";
 import {
   WINDOW_CAPTURE_APPROVE_CHANNEL,
   WINDOW_CAPTURE_LIST_CHANNEL,
@@ -15,6 +15,7 @@ import {
 } from "../channels.ts";
 
 const shareId = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()));
+const inputRequestId = Schema.decodeUnknownOption(Schema.String.check(Schema.isUUID()));
 const decodeInputReply = Schema.decodeUnknownSync(DesktopWindowInputReply);
 
 export const listWindowShares = {
@@ -67,12 +68,13 @@ export const claimInputAction = {
   channel: WINDOW_INPUT_CLAIM_CHANNEL,
   handler: Effect.fn("desktop.ipc.claimInputAction")(function* (
     raw: unknown,
-    event?: DesktopIpcInvokeEvent,
+    event?: DesktopIpcSyncEvent,
   ) {
+    const id = inputRequestId(raw);
     const service = yield* Effect.serviceOption(DesktopWindowCapture.DesktopWindowCapture);
-    return Option.isSome(service) && event
-      ? yield* service.value.claimInputAction(shareId(raw), event.sender.id)
-      : false;
+    return Option.isSome(service) && Option.isSome(id) && event
+      ? yield* service.value.claimInputAction(id.value, event.sender.id)
+      : undefined;
   }),
 };
 
