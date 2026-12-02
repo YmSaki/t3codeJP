@@ -20,7 +20,7 @@ vi.mock("electron", () => ({}));
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopWindowCaptureResponse));
 
-it.effect("stops an in-flight element observation when the owner revokes its window share", () =>
+const verifyObservation = (support: "supported" | "unsupported" | "unavailable") =>
   Effect.scoped(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -43,6 +43,7 @@ it.effect("stops an in-flight element observation when the owner revokes its win
             Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)),
           );
         }),
+        () => Effect.succeed(support),
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -86,6 +87,13 @@ it.effect("stops an in-flight element observation when the owner revokes its win
           }),
         );
       yield* capture("request", "capture");
+      if (support !== "supported") {
+        const tag = support === "unsupported" ? "capture_unsupported" : "window_unavailable";
+        expect((yield* Queue.take(responses)).result).toEqual({ _tag: tag });
+        expect(yield* service.list(7)).toEqual([]);
+        expect(window.webContents.send).not.toHaveBeenCalled();
+        yield* capture("observe-without-screenshot", "observe");
+      }
       const shares = yield* service.list(7);
       const approvalRequired = {
         _tag: "approval_required",
@@ -105,5 +113,9 @@ it.effect("stops an in-flight element observation when the owner revokes its win
       });
       expect(yield* service.list(7)).toEqual([]);
     }),
-  ).pipe(Effect.provide(Path.layer)),
+  ).pipe(Effect.provide(Path.layer));
+
+it.effect.each(["supported", "unsupported", "unavailable"] as const)(
+  "revokes element observation independently of screenshot support (%s)",
+  verifyObservation,
 );

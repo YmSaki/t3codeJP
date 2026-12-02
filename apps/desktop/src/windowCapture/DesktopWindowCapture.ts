@@ -56,6 +56,29 @@ export class DesktopWindowCapture extends Context.Service<
   }
 >()("@t3tools/desktop/windowCapture/DesktopWindowCapture") {}
 
+type CaptureSupport = "supported" | "unsupported" | "unavailable";
+
+const probeCaptureSupport = Effect.fn("DesktopWindowCapture.probeCaptureSupport")(
+  (helperPath: string) =>
+    Effect.callback<CaptureSupport>((resume, signal) => {
+      NodeChildProcess.execFile(
+        helperPath,
+        ["--check-support"],
+        { windowsHide: true, timeout: 2_000, maxBuffer: 1024, signal },
+        (error, output) => {
+          const status = output?.trim();
+          resume(
+            Effect.succeed(
+              !error && (status === "supported" || status === "unsupported")
+                ? status
+                : "unavailable",
+            ),
+          );
+        },
+      );
+    }),
+);
+
 const captureWithHelper = Effect.fn("DesktopWindowCapture.captureWithHelper")(
   (helperPath: string, hwnd: string, operation: WindowObservationKind) =>
     Effect.callback<DesktopWindowCaptureResult>((resume, signal) => {
@@ -110,6 +133,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     hwnd: string,
     operation: WindowObservationKind,
   ) => Effect.Effect<DesktopWindowCaptureResult> = captureWithHelper,
+  probeNative: (helperPath: string) => Effect.Effect<CaptureSupport> = probeCaptureSupport,
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
@@ -124,6 +148,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
   const available =
     environment.platform === "win32" &&
     (yield* fs.exists(helperPath).pipe(Effect.orElseSucceed(() => false)));
+  const support = available ? yield* probeNative(helperPath) : "unavailable";
   const replies = yield* PubSub.unbounded<DesktopWindowCaptureResponse>();
   const deadlineChanges = yield* PubSub.sliding<number>(1);
   let shares: WindowShares = [];
@@ -248,6 +273,11 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       const reply = (result: DesktopWindowCaptureResult) =>
         PubSub.publish(replies, { requestId: command.requestId, result }).pipe(Effect.asVoid);
       if (!available) return yield* reply(unavailable);
+      if (command.operation === "capture" && support !== "supported") {
+        return yield* reply(
+          support === "unsupported" ? { _tag: "capture_unsupported" } : unavailable,
+        );
+      }
       const current = yield* electronWindow.main;
       if (Option.isNone(current) || current.value.isDestroyed()) return yield* reply(unavailable);
       const main = current.value;
