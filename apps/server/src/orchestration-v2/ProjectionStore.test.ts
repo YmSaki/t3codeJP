@@ -571,7 +571,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
     const selected = ProviderThreadId.make("provider-thread:idle-selected");
     const nodeId = NodeId.make("node:idle-compaction");
     for (const [ordinal, status] of [
-      [2, "completed"],
+      [2, "queued"],
       [3, "completed"],
       [4, "failed"],
       // A removed or steered queued message.
@@ -599,8 +599,9 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
           activeAttemptId: null,
           status,
           requestedAt: now,
-          startedAt: status === "cancelled" ? null : now,
-          completedAt: now,
+          startedAt: status === "cancelled" || status === "queued" ? null : now,
+          completedAt: status === "queued" ? null : now,
+          ...(status === "queued" ? { queueHeld: true } : {}),
           checkpointId: null,
           contextHandoffId: null,
         },
@@ -734,6 +735,15 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
     for (const [filter, expected] of [
       [{ latestRunLimit: 2 }, [4, 5]],
       [{ latestRunLimit: 1 }, [5]],
+      [{ latestRunLimit: 1, runStatuses: ["queued"] as const }, [2, 5]],
+      [
+        {
+          latestRunLimit: 1,
+          runStatuses: ["queued"] as const,
+          runIds: [RunId.make("run:idle-compaction:2")],
+        },
+        [2],
+      ],
       [{ latestRunLimit: 2, runStatuses: ["rolled_back"] as const }, [1, 4, 5]],
       [{ includeLatestExecutedRun: true, runStatuses: ["rolled_back"] as const }, [1, 4]],
       [{ includeLatestExecutedRun: true, runStatuses: [] }, [4]],

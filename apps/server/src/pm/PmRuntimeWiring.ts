@@ -302,10 +302,14 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
       runStatuses: [],
       includeLatestExecutedRun: true,
     });
-    const run =
-      latestExecutedRun(runs) ??
-      (yield* threads.getThreadRecords(threadId, ["runs"], { latestRunLimit: 1 })).runs[0] ??
-      null;
+    let run = latestExecutedRun(runs);
+    if (run === null) {
+      const { runs: pending } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+        latestRunLimit: 1,
+      });
+      run = pending.find((candidate) => candidate.status === "queued") ?? pending.at(-1) ?? null;
+    }
     const status = run === null ? null : toPmWorkerStatus(run.status);
     if (status === null && fromRunEvent) return;
     const requests = yield* threads.getThreadRecords(threadId, ["turnItems"], {

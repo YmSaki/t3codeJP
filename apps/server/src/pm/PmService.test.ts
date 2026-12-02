@@ -13,6 +13,7 @@ import {
   type WorkerContextBrief,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,6 +83,16 @@ it.layer(
     { scenario: "failed-held-queue", launchStatus: "running", terminalStatus: "failed" },
     { scenario: "cancelled-before-start", launchStatus: "running", terminalStatus: "cancelled" },
     {
+      scenario: "older-held-queue-before-cancel",
+      launchStatus: "running",
+      terminalStatus: "cancelled",
+    },
+    {
+      scenario: "older-held-queue-before-cancel-withdrawn",
+      launchStatus: "running",
+      terminalStatus: "cancelled",
+    },
+    {
       scenario: "cancelled-before-start-held-queue",
       launchStatus: "running",
       terminalStatus: "cancelled",
@@ -102,13 +113,15 @@ it.layer(
       Effect.gen(function* () {
         yield* migrate107;
         yield* migrate112;
-        const service = yield* PmService.PmService;
+        const service = yield* PmService.make();
         const pmThreadId = ThreadId.make(`pm-finished-before-registration-${scenario}`);
         const worker = ThreadId.make(`worker-finished-before-registration-${scenario}`);
         const runId = RunId.make("run-finished-before-registration");
         const summary = "Finished before registration.";
         const laterRunId = RunId.make("run-later");
         const unstarted = terminalStatus === "cancelled";
+        const olderHeld = scenario.startsWith("older-held-queue-before-cancel");
+        const held = scenario === "cancelled-before-start-held-queue" || olderHeld;
         const olderRunId = RunId.make("run-older");
         const hasQuestions =
           scenario === "failed-held-queue" || scenario === "newer-running-old-terminal";
@@ -120,7 +133,7 @@ it.layer(
         > = [
           {
             id: runId,
-            ordinal: 1,
+            ordinal: olderHeld ? 2 : 1,
             status: terminalStatus,
             startedAt: unstarted ? null : DateTime.makeUnsafe(0),
             completedAt: DateTime.makeUnsafe(1),
@@ -135,10 +148,10 @@ it.layer(
             completedAt: DateTime.makeUnsafe(0),
           });
         }
-        if (scenario === "failed-held-queue" || scenario === "cancelled-before-start-held-queue") {
+        if (scenario === "failed-held-queue" || held) {
           runs.push({
             id: laterRunId,
-            ordinal: 2,
+            ordinal: olderHeld ? 1 : 2,
             status: "queued",
             queueHeld: true,
             startedAt: null,
@@ -185,11 +198,22 @@ it.layer(
             ) =>
               Effect.sync(() => {
                 reads.push(kinds.includes("runs") ? "run" : "questions");
+                const ordered = runs.toSorted((left, right) => left.ordinal - right.ordinal);
+                const latest =
+                  filter?.latestRunLimit === undefined ? [] : ordered.slice(-filter.latestRunLimit);
+                const executed = filter?.includeLatestExecutedRun
+                  ? latestExecutedRun(runs as unknown as ReadonlyArray<OrchestrationV2Run>)
+                  : null;
                 return {
-                  runs: runs
-                    .filter((run) => filter?.runIds === undefined || filter.runIds.includes(run.id))
-                    .toSorted((left, right) => left.ordinal - right.ordinal)
-                    .slice(filter?.latestRunLimit === undefined ? 0 : -filter.latestRunLimit),
+                  runs: ordered.filter(
+                    (run) =>
+                      (filter?.runIds === undefined || filter.runIds.includes(run.id)) &&
+                      ((filter?.runStatuses === undefined &&
+                        filter?.latestRunLimit === undefined) ||
+                        filter?.runStatuses?.includes(run.status) ||
+                        latest.includes(run) ||
+                        executed?.id === run.id),
+                  ),
                   turnItems: turnItems.filter(
                     (item) =>
                       (filter?.turnItemRunIds === undefined ||
@@ -252,10 +276,7 @@ it.layer(
         );
         yield* sync(Stream.empty, service.workerRegistrations.pipe(Stream.take(1)));
         const expectedStatus =
-          scenario === "newer-running-old-terminal" ||
-          scenario === "cancelled-before-start-held-queue"
-            ? "running"
-            : terminalStatus;
+          scenario === "newer-running-old-terminal" || held ? "running" : terminalStatus;
         const questions = hasQuestions ? ["Which database?", "Which region?"] : [];
         const registeredBoard = yield* service.getBoardSnapshot(pmThreadId);
         expect(registeredBoard.workers[0]?.status).toBe(expectedStatus);
@@ -294,27 +315,62 @@ it.layer(
         expect(board.pendingQuestions.flatMap((entry) => entry.questions)).toEqual(questions);
         expect(board.delegatedTurnCount).toBe(1);
         if (unstarted || scenario === "completed-then-unstarted-cancel") {
-          const next = yield* service.dispatchBatch(
-            {
-              pmThreadId,
-              items: [
-                { clientKey: "next", title: "Next worker", targetRepoRole: "frontend", brief },
-              ],
-            },
-            {
-              members,
-              launchWorker: () =>
-                Effect.succeed({
-                  workerThreadId: ThreadId.make(`next-${worker}`),
-                  status: "running",
-                }),
-            },
-          );
-          const held = scenario === "cancelled-before-start-held-queue";
+          const nextBatch = {
+            pmThreadId,
+            items: [{ clientKey: "next", title: "Next worker", targetRepoRole: "frontend", brief }],
+          };
+          const nextOptions = {
+            members,
+            launchWorker: () =>
+              Effect.succeed({
+                workerThreadId: ThreadId.make(`next-${worker}`),
+                status: "running" as const,
+              }),
+          };
+          const next = yield* service.dispatchBatch(nextBatch, nextOptions);
           expect(next.dispatched).toHaveLength(held ? 0 : 1);
           expect(next.rejected.map((item) => item.reason)).toEqual(
             held ? ["concurrency_limit"] : [],
           );
+          if (held) {
+            const queuedIndex = runs.findIndex((run) => run.id === laterRunId);
+            let queued = runs[queuedIndex]!;
+            if (scenario !== "older-held-queue-before-cancel-withdrawn") {
+              queued = {
+                ...queued,
+                status: "running",
+                queueHeld: false,
+                startedAt: DateTime.makeUnsafe(2),
+              };
+              runs[queuedIndex] = queued;
+              yield* sync(
+                Stream.make({
+                  ...event,
+                  payload: { id: queued.id, status: "running" },
+                } as OrchestrationV2DomainEvent),
+                Stream.empty,
+              );
+              const resumedBoard = yield* service.getBoardSnapshot(pmThreadId);
+              expect(resumedBoard.workers.map((entry) => entry.status)).toEqual(["running"]);
+              const resumed = yield* service.dispatchBatch(nextBatch, nextOptions);
+              expect(resumed.dispatched).toHaveLength(0);
+              expect(resumed.rejected.map((item) => item.reason)).toEqual(["concurrency_limit"]);
+            }
+            queued = { ...queued, status: "cancelled", completedAt: DateTime.makeUnsafe(3) };
+            runs[queuedIndex] = queued;
+            yield* sync(
+              Stream.make({
+                ...event,
+                payload: { id: queued.id, status: "cancelled" },
+              } as OrchestrationV2DomainEvent),
+              Stream.empty,
+            );
+            const releasedBoard = yield* service.getBoardSnapshot(pmThreadId);
+            expect(releasedBoard.workers.map((entry) => entry.status)).toEqual(["cancelled"]);
+            const released = yield* service.dispatchBatch(nextBatch, nextOptions);
+            expect(released.dispatched).toHaveLength(1);
+            expect(released.rejected).toEqual([]);
+          }
         }
       }),
   );
