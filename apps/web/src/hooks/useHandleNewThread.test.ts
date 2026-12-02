@@ -36,6 +36,11 @@ const testState = vi.hoisted(() => {
   const draftStore = {
     getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
+    getDraftSessionByProjectRef: vi.fn((ref: { environmentId: string; projectId: string }) =>
+      storedDraft?.environmentId === ref.environmentId && storedDraft.projectId === ref.projectId
+        ? storedDraft
+        : null,
+    ),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
         ? null
@@ -52,6 +57,7 @@ const testState = vi.hoisted(() => {
     applyStickyState: vi.fn(),
     setDraftThreadContext: vi.fn(),
     setLogicalProjectDraftThreadId: vi.fn(),
+    setProjectDraftThreadId: vi.fn(),
     setModelSelection: vi.fn(),
     setPrompt: vi.fn(),
   };
@@ -113,6 +119,7 @@ const testState = vi.hoisted(() => {
       router.navigate.mockClear();
       draftStore.setDraftThreadContext.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
+      draftStore.setProjectDraftThreadId.mockClear();
       draftStore.setPrompt.mockClear();
       projectFileRead = new Promise<null>((resolve) => {
         completeProjectFileRead = resolve;
@@ -393,8 +400,7 @@ describe("useNewThreadHandler", () => {
         { environmentSelection: "manual" },
       );
       expect(opened?.draftId).toBe("draft-delayed");
-      expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
-        "remote-project",
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenCalledWith(
         { environmentId: "environment-ssh", projectId: "project-remote" },
         "draft-delayed",
         expect.anything(),
