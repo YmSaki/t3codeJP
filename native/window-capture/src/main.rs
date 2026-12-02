@@ -108,7 +108,7 @@ fn run() -> Result<(), CaptureError> {
     target.verify_owner()?;
     match operation.as_deref() {
         Some("--elements") => {
-            let snapshot = elements::read(hwnd)?;
+            let snapshot = elements::read(hwnd, || target.verify_owner())?;
             target.verify_owner()?;
             serde_json::to_writer(io::stdout().lock(), &snapshot)?;
             return Ok(());

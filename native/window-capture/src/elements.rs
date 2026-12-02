@@ -1,3 +1,4 @@
+use crate::CaptureError;
 use serde::Serialize;
 use windows::Win32::{
     Foundation::{HWND, S_OK},
@@ -8,12 +9,12 @@ use windows::Win32::{
     UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
         UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
-        UIA_ComboBoxControlTypeId, UIA_EditControlTypeId, UIA_GroupControlTypeId,
-        UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId,
-        UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_PaneControlTypeId,
-        UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId, UIA_SliderControlTypeId,
-        UIA_SpinnerControlTypeId, UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId,
-        UIA_TreeItemControlTypeId, UIA_WindowControlTypeId,
+        UIA_ComboBoxControlTypeId, UIA_E_ELEMENTNOTAVAILABLE, UIA_EditControlTypeId,
+        UIA_GroupControlTypeId, UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId,
+        UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
+        UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId,
+        UIA_SliderControlTypeId, UIA_SpinnerControlTypeId, UIA_SplitButtonControlTypeId,
+        UIA_TabItemControlTypeId, UIA_TreeItemControlTypeId, UIA_WindowControlTypeId,
     },
 };
 use windows::core::Result;
@@ -44,11 +45,31 @@ impl Drop for Apartment {
     }
 }
 
-pub(crate) fn read(hwnd: usize) -> Result<Snapshot> {
+pub(crate) fn read(
+    hwnd: usize,
+    verify_owner: impl FnOnce() -> std::result::Result<(), CaptureError>,
+) -> std::result::Result<Snapshot, CaptureError> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
     let _apartment = Apartment;
     let automation: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
+    read_with_retry(|| read_snapshot(&automation, hwnd), verify_owner)
+}
+
+fn read_with_retry<T>(
+    mut read_snapshot: impl FnMut() -> Result<T>,
+    verify_owner: impl FnOnce() -> std::result::Result<(), CaptureError>,
+) -> std::result::Result<T, CaptureError> {
+    match read_snapshot() {
+        Err(error) if error.code().0 as u32 == UIA_E_ELEMENTNOTAVAILABLE => {
+            verify_owner()?;
+            Ok(read_snapshot()?)
+        }
+        result => Ok(result?),
+    }
+}
+
+fn read_snapshot(automation: &IUIAutomation, hwnd: usize) -> Result<Snapshot> {
     let root = unsafe { automation.ElementFromHandle(HWND(hwnd as *mut _))? };
     let walker = unsafe { automation.ControlViewWalker()? };
     let mut search = Search {
@@ -159,7 +180,11 @@ fn role(kind: UIA_CONTROLTYPE_ID) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::{Win32::Foundation::E_POINTER, core::Error};
+    use std::{cell::Cell, io};
+    use windows::{
+        Win32::Foundation::E_POINTER,
+        core::{Error, HRESULT},
+    };
 
     #[test]
     fn identifies_number_inputs_as_spinbuttons() {
@@ -170,5 +195,47 @@ mod tests {
     fn only_a_successful_null_tree_neighbor_ends_a_branch() {
         assert!(matches!(optional_element(Err(Error::empty())), Ok(None)));
         assert!(optional_element(Err(E_POINTER.into())).is_err());
+    }
+
+    #[test]
+    fn traverses_from_the_root_after_a_menu_disappears() {
+        let menu_open = Cell::new(true);
+        let remaining = read_with_retry(
+            || {
+                if menu_open.replace(false) {
+                    Err(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into())
+                } else {
+                    Ok(["New thread", "Settings"])
+                }
+            },
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(remaining, ["New thread", "Settings"]);
+    }
+
+    #[test]
+    fn does_not_retry_other_errors_or_follow_a_replaced_window() {
+        for (first_error, owner_changed, expected_attempts) in [
+            (E_POINTER, false, 1),
+            (HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32), true, 1),
+            (HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32), false, 2),
+        ] {
+            let attempts = Cell::new(0);
+            let result = read_with_retry(
+                || {
+                    attempts.set(attempts.get() + 1);
+                    Err::<(), _>(first_error.into())
+                },
+                || {
+                    if owner_changed {
+                        return Err(io::Error::other("window changed owner").into());
+                    }
+                    Ok(())
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(attempts.get(), expected_attempts);
+        }
     }
 }

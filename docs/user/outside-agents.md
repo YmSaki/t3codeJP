@@ -103,14 +103,19 @@ T3 Code.
 
 ## Share a Windows desktop window
 
-An external MCP client with a session can call `t3_window_screenshot` for an
-image or `t3_window_elements` for the names, roles, and states of visible
-controls, including in-window menus and dialogs. Element references apply to
-the observation that returned them. Restore a minimized window to view it.
+Connect the external MCP client to the Windows desktop app's native Windows
+environment. Window sharing requires Windows Graphics Capture with controls for
+excluding the cursor and secondary windows. A WSL-only environment does not
+offer these tools.
 
-Match the connection code returned by the tool to the code shown in the
-Windows desktop app, then select **Share this window** and retry. The same
-approval covers both tools.
+Use `t3_window_screenshot` for one image at a time or `t3_window_elements` for
+the names, roles, and states of visible controls, including in-window menus and
+dialogs. Element references apply to the observation that returned them.
+Restore a minimized window to view it.
+
+Compare the connection code returned to the client with the code on the
+request card. Check the connection name and window, then select **Share this
+window** and retry. The same approval covers both tools.
 
 **Stop sharing** revokes the approval. Closing the window or ending the MCP
 session also revokes it. Otherwise the approval expires five minutes after you

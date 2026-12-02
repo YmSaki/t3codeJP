@@ -655,9 +655,12 @@ export function ThemeEditorPanel({
       hoverInspection = inspection;
       showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role));
     };
+    const inspectableTarget = (target: EventTarget | null): target is Element =>
+      target instanceof Element &&
+      !target.closest("[data-theme-editor-panel], [data-window-sharing]");
     const handlePointerOver = (event: PointerEvent) => {
       const target = event.target;
-      if (!(target instanceof Element) || target.closest("[data-theme-editor-panel]")) {
+      if (!inspectableTarget(target)) {
         clearHover();
         return;
       }
@@ -684,7 +687,7 @@ export function ThemeEditorPanel({
     };
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
-      if (!(target instanceof Element) || target.closest("[data-theme-editor-panel]")) return;
+      if (!inspectableTarget(target)) return;
       event.preventDefault();
       event.stopPropagation();
       clearHoverTimer();
@@ -701,8 +704,7 @@ export function ThemeEditorPanel({
       shouldDisarmAfterClick = true;
     };
     const blockInspectedClick = (event: MouseEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element) || target.closest("[data-theme-editor-panel]")) return;
+      if (!inspectableTarget(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
       if (shouldDisarmAfterClick) setIsInspecting(false);
