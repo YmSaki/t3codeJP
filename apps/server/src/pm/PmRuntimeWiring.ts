@@ -368,15 +368,28 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
         item.runId === run?.id &&
         item.responseMode !== "message",
     );
-    const reply =
+    const resultItems =
       status === "running" || !fromRunEvent || run === null
-        ? undefined
+        ? []
         : (yield* threads.getThreadRecords(threadId, ["turnItems"], {
             turnItemRunIds: [run.id],
-            turnItemTypes: ["assistant_message"],
-          })).turnItems.findLast(
-            (item) => item.type === "assistant_message" && item.text.trim() !== "",
-          );
+            turnItemTypes:
+              status === "cancelled"
+                ? ["assistant_message", "run_interrupt_request"]
+                : ["assistant_message"],
+          })).turnItems;
+    const reply = resultItems.findLast(
+      (item) => item.type === "assistant_message" && item.text.trim() !== "",
+    );
+    const interruption = resultItems.findLast(
+      (item) => item.type === "run_interrupt_request" && item.message.trim() !== "",
+    );
+    const summary =
+      interruption?.type === "run_interrupt_request"
+        ? interruption.message
+        : reply?.type === "assistant_message"
+          ? reply.text
+          : null;
     yield* pmService.recordWorkerUpdate({
       workerThreadId: threadId,
       ...(status === "running"
@@ -389,11 +402,9 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
           ? item.questions.map((question) => question.question)
           : [],
       ),
-      ...(reply?.type === "assistant_message"
-        ? { summary: reply.text.trim().slice(0, SUMMARY_MAX_CHARS) }
-        : fromRunEvent && status !== null && status !== "running"
-          ? { summary: null }
-          : {}),
+      ...(fromRunEvent && status !== null && status !== "running"
+        ? { summary: summary?.trim().slice(0, SUMMARY_MAX_CHARS) ?? null }
+        : {}),
     });
   });
 
