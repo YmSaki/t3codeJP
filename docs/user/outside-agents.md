@@ -116,11 +116,18 @@ approval covers both tools.
 session also revokes it. Otherwise the approval expires five minutes after you
 grant it. Approval is for viewing that window on that connection.
 
-For draft input, call `t3_window_draft` with the observation ID and choose
-**Allow draft input** on the same connection's card. Bring another window to
-the front and get a fresh observation. Use `openDraft`, then observe again
-and use `fillDraft` to add text to the empty draft. Draft input is available
-until the window share ends. Send the message in T3 Code when it is ready.
+For input, call `t3_window_draft` or `t3_window_control` and choose
+**Allow window input** on the same connection's card. Bring another window
+to the front and get a fresh observation. Use `openDraft`, then observe
+again and use `fillDraft` to add text to the empty draft. Send the message
+in T3 Code when it is ready.
+
+With `t3_window_control`, use `Ctrl+K` or `Escape` to open or close the
+command palette, or scroll the thread sidebar. You can also close the
+palette with its Close button's element reference or a point in the latest
+screenshot. Screenshot coordinates start at the image's top-left corner.
+Get a fresh observation or screenshot when the tool reports a stale
+reference. Input is available until the window share ends.
 
 ## Claude Code
 
