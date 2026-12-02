@@ -21,7 +21,7 @@ vi.mock("electron", () => ({}));
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopWindowCaptureResponse));
 
-it.effect("revokes active observations and queued draft actions when the owner stops sharing", () =>
+const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailable") =>
   Effect.scoped(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -56,6 +56,7 @@ it.effect("revokes active observations and queued draft actions when the owner s
             Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)),
           );
         }),
+        () => Effect.succeed(support),
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -99,6 +100,12 @@ it.effect("revokes active observations and queued draft actions when the owner s
           }),
         );
       yield* capture("request", "capture");
+      if (support !== "supported") {
+        const tag = support === "unsupported" ? "capture_unsupported" : "window_unavailable";
+        expect((yield* Queue.take(responses)).result).toEqual({ _tag: tag });
+        expect(yield* service.list(7)).toEqual([]);
+        yield* capture("observe-without-screenshot", "observe");
+      }
       const shares = yield* service.list(7);
       const approvalRequired = {
         _tag: "approval_required",
@@ -150,5 +157,9 @@ it.effect("revokes active observations and queued draft actions when the owner s
         result: { _tag: "share_ended" },
       });
     }),
-  ).pipe(Effect.provide(Path.layer)),
+  ).pipe(Effect.provide(Path.layer));
+
+it.effect.each(["supported", "unsupported", "unavailable"] as const)(
+  "revokes observations and queued draft actions independent of screenshot support (%s)",
+  verifyShareRevocation,
 );

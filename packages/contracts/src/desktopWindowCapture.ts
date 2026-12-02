@@ -103,6 +103,7 @@ export const DesktopWindowCaptureResult = Schema.Union([
   }),
   Schema.TaggedStruct("share_ended", {}),
   Schema.TaggedStruct("window_unavailable", {}),
+  Schema.TaggedStruct("capture_unsupported", {}),
   Schema.TaggedStruct("input_approval_required", {
     approvalCode: Schema.String.check(Schema.isPattern(/^[0-9]{6}$/u)),
   }),
