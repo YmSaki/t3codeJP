@@ -128,6 +128,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
+    const draftContentOptions = { preserveWhitespace: options?.beforeCommit !== undefined };
+    const hasDraftContent = (draftId: DraftId) =>
+      composerDraftHasUserContent(getComposerDraft(draftId), draftContentOptions);
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
       if (options?.prompt === undefined) return;
@@ -274,8 +277,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread &&
-      !composerDraftHasUserContent(getComposerDraft(reusableStoredDraftThread.draftId))
+      reusableStoredDraftThread && !hasDraftContent(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
@@ -308,9 +310,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           const remappedMeanwhile =
             getDraftSessionByLogicalProjectKey(logicalProjectKey)?.draftId !==
             emptyStoredDraftThread.draftId;
-          const investedMeanwhile = composerDraftHasUserContent(
-            getComposerDraft(emptyStoredDraftThread.draftId),
-          );
+          const investedMeanwhile = hasDraftContent(emptyStoredDraftThread.draftId);
           if (openedMeanwhile || promotedMeanwhile || remappedMeanwhile || investedMeanwhile) {
             return null;
           }
@@ -330,7 +330,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             abandonedSinceRequest() ||
             getDraftSessionByLogicalProjectKey(logicalProjectKey)?.draftId !==
               emptyStoredDraftThread.draftId ||
-            composerDraftHasUserContent(getComposerDraft(emptyStoredDraftThread.draftId)))
+            hasDraftContent(emptyStoredDraftThread.draftId))
         )
           return null;
         if (workspaceContext) {
@@ -391,7 +391,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
       latestActiveDraftThread.promotedTo == null &&
-      !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
+      !hasDraftContent(currentRouteTarget.draftId)
     ) {
       const keepCurrentDraft = () => {
         if (
@@ -418,9 +418,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       const beforeCommit = options?.beforeCommit;
       return beforeCommit
         ? beforeCommit().then((allowed) =>
-            allowed &&
-            !abandonedSinceRequest() &&
-            !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
+            allowed && !abandonedSinceRequest() && !hasDraftContent(currentRouteTarget.draftId)
               ? keepCurrentDraft()
               : null,
           )
@@ -442,6 +440,15 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       // Reuse drafts registered while awaiting so their pending navigation cannot lose them.
       const racedDraft = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+      if (options?.beforeCommit && racedDraft) {
+        const draft = getComposerDraft(racedDraft.draftId);
+        // Replacing the project's mapping can discard a draft the store treats as empty.
+        if (
+          composerDraftHasUserContent(draft, draftContentOptions) &&
+          !composerDraftHasUserContent(draft)
+        )
+          return null;
+      }
       if (
         racedDraft &&
         racedDraft.draftId !== storedDraftThread?.draftId &&
