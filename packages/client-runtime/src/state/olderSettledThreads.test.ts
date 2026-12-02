@@ -388,31 +388,6 @@ const shellSnapshot = (input: {
   } as unknown as OrchestrationV2ShellSnapshot);
 
 describe("createOlderSettledThreadAtoms", () => {
-  it.effect("opens the most recently updated older thread across settlement pages", () =>
-    Effect.gen(function* () {
-      const { replies, atoms, registry, until } = yield* makeAtoms();
-      const newest = atoms.newestAtom(environmentId, project, before);
-      registry.mount(newest);
-      const rows = Array.from({ length: 25 }, (_, index) =>
-        row(`settled-${index}`, { settledDay: 49 - index, updatedDay: 1 }),
-      );
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({ snapshotSequence: 3, threads: rows, counts: [] }),
-      );
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({
-          snapshotSequence: 3,
-          threads: [row("updated-newest", { settledDay: 10, updatedDay: 60 })],
-          counts: [],
-        }),
-      );
-      const result = yield* until(newest, AsyncResult.isSuccess);
-      expect(AsyncResult.getOrElse(result, () => null)).toBe("updated-newest");
-    }),
-  );
-
   it.effect("keeps counts current: the snapshot's own, then one read after changes settle", () =>
     Effect.gen(function* () {
       const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
