@@ -14,9 +14,6 @@ import {
   parseMetaProjectDropId,
   parseSidebarProjectDragPayload,
   isActiveMetaProjectThread,
-  planRepositoryOpen,
-  type RepositoryNavigationThreadCandidate,
-  resolveRepositoryNavigationTarget,
   summarizeMetaProjectCounts,
   toggleMetaProjectExpanded,
   toggleUncategorizedExpanded,
@@ -176,123 +173,6 @@ describe("sidebarMetaProject.logic", () => {
     const filtered = filterMetaProjectTree(sampleTree, "sandbox");
     expect(filtered.metaProjects).toEqual([]);
     expect(filtered.uncategorizedRepositories.map((r) => r.projectId)).toEqual(["proj-solo"]);
-  });
-
-  it("opens a repository at its latest unsettled listed thread, else its latest one", () => {
-    const candidate = (
-      id: string,
-      overrides: Partial<RepositoryNavigationThreadCandidate> = {},
-    ): RepositoryNavigationThreadCandidate => ({
-      environmentId: envLocal,
-      projectId: projWeb,
-      id: id as ThreadId,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id as ThreadId },
-      updatedAt: "2026-03-01T10:00:00.000Z",
-      archivedAt: null,
-      deletedAt: null,
-      settledAt: null,
-      ...overrides,
-    });
-    const target = { environmentId: envLocal, projectId: projWeb };
-    const settledNewest = candidate("th-settled", {
-      updatedAt: "2026-03-05T00:00:00.000Z",
-      settledAt: "2026-03-05T00:00:00.000Z",
-    });
-    const excluded = [
-      candidate("th-deleted", { updatedAt: "2026-03-09T00:00:00.000Z", deletedAt: "x" }),
-      candidate("th-archived", { updatedAt: "2026-03-09T00:00:00.000Z", archivedAt: "x" }),
-      candidate("th-other-env", {
-        updatedAt: "2026-03-09T00:00:00.000Z",
-        environmentId: envRemote,
-      }),
-      candidate("th-other-project", { updatedAt: "2026-03-09T00:00:00.000Z", projectId: projApi }),
-      candidate("th-subagent", {
-        updatedAt: "2026-03-09T00:00:00.000Z",
-        lineage: {
-          parentThreadId: "th-b" as ThreadId,
-          relationshipToParent: "subagent",
-          rootThreadId: "th-b" as ThreadId,
-        },
-      }),
-    ];
-
-    expect(
-      resolveRepositoryNavigationTarget(
-        [
-          settledNewest,
-          ...excluded,
-          candidate("th-b", { updatedAt: "2026-03-02T00:00:00.000Z" }),
-          candidate("th-a", { updatedAt: "2026-03-02T00:00:00.000Z" }),
-          candidate("th-old"),
-        ],
-        target,
-      ),
-    ).toBe("th-a");
-    expect(
-      resolveRepositoryNavigationTarget(
-        [candidate("th-settled-old", { settledAt: "x" }), settledNewest, ...excluded],
-        target,
-      ),
-    ).toBe("th-settled");
-    expect(resolveRepositoryNavigationTarget(excluded, target)).toBeNull();
-  });
-
-  it("opens a draft only once a live environment confirms the project lists no thread", () => {
-    const target = { environmentId: envLocal, projectId: projWeb };
-    const loaded: RepositoryNavigationThreadCandidate = {
-      environmentId: envLocal,
-      projectId: projWeb,
-      id: "th-loaded" as ThreadId,
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: "th-loaded" as ThreadId,
-      },
-      updatedAt: "2026-03-01T10:00:00.000Z",
-      archivedAt: null,
-      deletedAt: null,
-      settledAt: null,
-    };
-    const base = {
-      threads: [],
-      target,
-      project: { archivedAt: null },
-      shellLive: true,
-      olderSettledBefore: "2026-02-01T00:00:00.000Z",
-    };
-
-    // Only an older settled thread, which no shell sent: read it before choosing.
-    expect(planRepositoryOpen(base)).toEqual({
-      kind: "find-older-settled",
-      before: "2026-02-01T00:00:00.000Z",
-    });
-    expect(planRepositoryOpen({ ...base, olderSettled: "th-old" as ThreadId })).toEqual({
-      kind: "open-thread",
-      threadId: "th-old",
-    });
-    expect(planRepositoryOpen({ ...base, olderSettled: null })).toEqual({ kind: "new-thread" });
-    // A shell that keeps every settled thread already confirms there is none.
-    expect(planRepositoryOpen({ ...base, olderSettledBefore: null })).toEqual({
-      kind: "new-thread",
-    });
-    expect(planRepositoryOpen({ ...base, threads: [loaded] })).toEqual({
-      kind: "open-thread",
-      threadId: "th-loaded",
-    });
-
-    // A missing project, an offline or not-yet-synced environment, or an archived project with
-    // nothing to resume never opens a draft.
-    expect(planRepositoryOpen({ ...base, threads: [loaded], project: null })).toEqual({
-      kind: "unavailable",
-    });
-    expect(planRepositoryOpen({ ...base, shellLive: false })).toEqual({ kind: "unavailable" });
-    expect(planRepositoryOpen({ ...base, shellLive: false, threads: [loaded] })).toEqual({
-      kind: "open-thread",
-      threadId: "th-loaded",
-    });
-    expect(
-      planRepositoryOpen({ ...base, project: { archivedAt: "x" }, olderSettled: null }),
-    ).toEqual({ kind: "unavailable" });
   });
 
   it("marks a workspace thread row active only in its own environment", () => {

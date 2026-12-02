@@ -3413,17 +3413,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }}
             onSelectThread={(threadRef) => void navigateToThread(threadRef)}
             activeThreadRef={routeThreadRef}
-            onSelectRepository={({ environmentId, projectId }) =>
-              void openRepository(scopeProjectRef(environmentId, projectId), {
-                openThread: (threadRef) => void navigateToThread(threadRef),
-                newThread: (projectRef) => {
-                  if (isMobile) setOpenMobile(false);
-                  void handleNewThread(projectRef);
-                },
-                subscribeNavigation: (invalidate) =>
-                  router.subscribe("onBeforeNavigate", invalidate),
-              })
-            }
+            onSelectRepository={(ref) => {
+              if (isMobile) setOpenMobile(false);
+              void openRepository(ref, router);
+            }}
           />
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
