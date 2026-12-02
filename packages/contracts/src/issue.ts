@@ -257,16 +257,11 @@ export const IssueListCursors = Schema.Record(
 export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
-const ISSUE_LIST_PROJECT_LIMIT = 100;
 
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
   involvement: Schema.optional(IssueInvolvement),
   projectId: Schema.optional(ProjectId),
-  /** Narrows to these projects; scopes they share are still read once. */
-  projectIds: Schema.optional(
-    Schema.Array(ProjectId).check(Schema.isMaxLength(ISSUE_LIST_PROJECT_LIMIT)),
-  ),
   /** Projects left out of the listing, as the issues page hides them. */
   excludeProjectIds: Schema.optional(
     Schema.Array(ProjectId).check(Schema.isMaxLength(ISSUE_LIST_MAX_EXCLUDED_PROJECTS)),

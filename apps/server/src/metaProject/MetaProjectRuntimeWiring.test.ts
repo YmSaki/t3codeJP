@@ -26,7 +26,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import type {
+  IssueTrackerApi,
+  StandaloneIssueTrackerApi,
+} from "@t3tools/source-control-core/server/IssueTracker";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -417,9 +420,9 @@ it.effect("lists open forge items for the requested local members only", () =>
           nextCursors: {},
         });
       },
-      listIssues: (input) => {
-        issueInputs.push(input);
-        const projectId = input.projectIds?.[0] ?? projOther;
+      listIssues: (input, options) => {
+        issueInputs.push([input, options]);
+        const projectId = options?.projectIds?.[0] ?? projOther;
         return Effect.succeed({
           viewers: { "github.com": "  Octo-Cat " },
           trackers: [],
@@ -444,7 +447,12 @@ it.effect("lists open forge items for the requested local members only", () =>
     });
 
     expect(pullRequestInputs).toEqual([{ state: "open", projectIds: [projApi], limit: 100 }]);
-    expect(issueInputs).toEqual([{ state: "open", projectIds: [projApi], limit: 100 }]);
+    expect(issueInputs).toEqual([
+      [
+        { state: "open", limit: 100 },
+        { projectIds: [projApi], includeViewers: true },
+      ],
+    ]);
     expect(snapshot.pullRequests).toEqual([
       {
         environmentId: envLocal,
@@ -543,60 +551,68 @@ it.effect("lets a forge defect or interruption through instead of an empty listi
   }),
 );
 
-it.effect(
-  "falls back to same-host pull request viewers when issues.list returns empty viewers",
-  () =>
-    Effect.gen(function* () {
-      const layer = wiringLayer({
-        projects: [projectRow(projApi), projectRow(projWeb)],
-        listPullRequests: (input) =>
-          Effect.succeed({
-            viewers: { "GitHub.com": "  Octo-Cat ", "gitlab.example": "gl-pr-user" },
-            providers: [],
-            entries: (input.projectIds ?? []).map((projectId) => pullRequestEntry(projectId, 7)),
-            errors: [],
-            truncated: false,
-            nextCursors: {},
-          }),
-        listIssues: () =>
-          Effect.succeed({
-            viewers: { "gitlab.example": "Explicit-Issue-Viewer" },
-            trackers: [],
-            entries: [
-              issueEntry(projApi, "api-1", ["octo-cat"]),
-              issueEntry(projApi, "api-2", ["someone-else"]),
-              {
-                ...issueEntry(projWeb, "web-1", ["explicit-issue-viewer"]),
-                host: "gitlab.example",
-              },
-              {
-                ...issueEntry(projWeb, "web-2", ["gl-pr-user"]),
-                host: "gitlab.example",
-              },
-            ],
-            errors: [],
-            nextCursors: {},
-          }),
-      });
-      const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(
-        Effect.provide(layer),
-      );
+it.effect("uses issue viewers independently of PR hosts and preserves unknown accounts", () =>
+  Effect.gen(function* () {
+    const layer = wiringLayer({
+      projects: [projectRow(projApi), projectRow(projWeb)],
+      listPullRequests: (input) =>
+        Effect.succeed({
+          viewers: { "GitHub.com": "  Octo-Cat ", "gitlab.example": "gl-pr-user" },
+          providers: [],
+          entries: (input.projectIds ?? []).map((projectId) => pullRequestEntry(projectId, 7)),
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        }),
+      listIssues: () =>
+        Effect.succeed({
+          viewers: { "gitlab.example": "Explicit-Issue-Viewer", "linear.app": "  Linear-User " },
+          trackers: [],
+          entries: [
+            issueEntry(projApi, "api-1", ["octo-cat"]),
+            issueEntry(projApi, "api-2", ["someone-else"]),
+            {
+              ...issueEntry(projWeb, "web-1", ["explicit-issue-viewer"]),
+              host: "gitlab.example",
+            },
+            {
+              ...issueEntry(projWeb, "web-2", ["gl-pr-user"]),
+              host: "gitlab.example",
+            },
+            {
+              ...issueEntry(projWeb, "ENG-1", ["linear-user"]),
+              tracker: IssueTrackerKind.make("linear"),
+              host: "linear.app",
+            },
+            {
+              ...issueEntry(projWeb, "ENG-2", ["someone-else"]),
+              tracker: IssueTrackerKind.make("linear"),
+              host: "linear.app",
+            },
+          ],
+          errors: [],
+          nextCursors: {},
+        }),
+    });
+    const dataSource = yield* MetaProjectService.MetaProjectDataSource.pipe(Effect.provide(layer));
 
-      const snapshot = yield* dataSource.getLocalSnapshot!({
-        includeForgeItems: true,
-        requestedMembers: [
-          { environmentId: envLocal, projectId: projApi },
-          { environmentId: envLocal, projectId: projWeb },
-        ],
-      });
+    const snapshot = yield* dataSource.getLocalSnapshot!({
+      includeForgeItems: true,
+      requestedMembers: [
+        { environmentId: envLocal, projectId: projApi },
+        { environmentId: envLocal, projectId: projWeb },
+      ],
+    });
 
-      expect(snapshot.issues?.map((issue) => [issue.key, issue.isAssignedToViewer])).toEqual([
-        ["api-1", true],
-        ["api-2", false],
-        ["web-1", true],
-        ["web-2", false],
-      ]);
-    }),
+    expect(snapshot.issues?.map((issue) => [issue.key, issue.isAssignedToViewer])).toEqual([
+      ["api-1", undefined],
+      ["api-2", undefined],
+      ["web-1", true],
+      ["web-2", false],
+      ["ENG-1", true],
+      ["ENG-2", false],
+    ]);
+  }),
 );
 
 it("selectLocalThreadShells filters excluded lineages and prioritizes unsettled and recent shells", () => {
@@ -826,6 +842,7 @@ it.effect("deduplicates tracker reads across more than 100 rollup members", () =
       projectRow(ProjectId.make(`worktree-${index}`)),
     );
     const calls: string[] = [];
+    const viewerCalls: string[] = [];
     const unsupported = () => Effect.die("unexpected tracker operation");
     const tracker: IssueTrackerApi = {
       kind: IssueTrackerKind.make("github"),
@@ -841,17 +858,53 @@ it.effect("deduplicates tracker reads across more than 100 rollup members", () =
         events: false,
         search: false,
       },
-      getViewer: unsupported,
+      getViewer: (input) =>
+        Effect.sync(() => {
+          viewerCalls.push(input.host);
+          return "octo-cat";
+        }),
       listIssues: (input) =>
         Effect.sync(() => {
           calls.push(input.scope);
-          return { items: [issueEntry(projects[0]!.projectId, "1", [])], nextCursor: null };
+          return {
+            items: [issueEntry(projects[0]!.projectId, "1", ["octo-cat"])],
+            nextCursor: null,
+          };
         }),
       getIssue: unsupported,
       getComments: unsupported,
       comment: unsupported,
       update: unsupported,
       setState: unsupported,
+    };
+    const linearTracker: StandaloneIssueTrackerApi = {
+      ...tracker,
+      kind: IssueTrackerKind.make("linear"),
+      standalone: {
+        tracker: IssueTrackerKind.make("linear"),
+        displayName: "Linear",
+        host: "linear.app",
+        scopeNoun: "team",
+        credential: { label: "Personal API key", helpUrl: null },
+      },
+      parseIssueUrl: () => null,
+      probeCredential: () => Effect.succeed({ account: "linear-user", scopes: [] }),
+      getViewer: (input) =>
+        Effect.sync(() => {
+          viewerCalls.push(input.host);
+          return "linear-user";
+        }),
+      listIssues: (input) =>
+        Effect.sync(() => {
+          calls.push(input.scope);
+          return {
+            items: [
+              issueEntry(projects[0]!.projectId, "ENG-1", ["linear-user"]),
+              issueEntry(projects[0]!.projectId, "ENG-2", ["someone-else"]),
+            ],
+            nextCursor: null,
+          };
+        }),
     };
     const issues = IssueService.layer.pipe(
       Layer.provide(
@@ -884,11 +937,19 @@ it.effect("deduplicates tracker reads across more than 100 rollup members", () =
             resolve: () => Effect.succeed(null),
           }),
           Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-            list: () => Effect.succeed(new Map()),
+            list: () =>
+              Effect.succeed(
+                new Map(
+                  projects.map((row) => [
+                    row.projectId,
+                    { tracker: IssueTrackerKind.make("linear"), scope: "ENG" },
+                  ]),
+                ),
+              ),
           }),
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
-            IssueTrackerRegistry.fromTrackers([tracker]),
+            IssueTrackerRegistry.fromTrackers([tracker, linearTracker]),
           ),
         ),
       ),
@@ -917,7 +978,12 @@ it.effect("deduplicates tracker reads across more than 100 rollup members", () =
         projectId: row.projectId,
       })),
     });
-    expect(calls).toEqual(["acme/shared"]);
-    expect(snapshot.issues?.map((item) => item.key)).toEqual(["1"]);
+    expect(calls.toSorted()).toEqual(["ENG", "acme/shared"]);
+    expect(viewerCalls.toSorted()).toEqual(["github.com", "linear.app"]);
+    expect(snapshot.issues?.map((item) => [item.key, item.isAssignedToViewer]).toSorted()).toEqual([
+      ["1", true],
+      ["ENG-1", true],
+      ["ENG-2", false],
+    ]);
   }),
 );
