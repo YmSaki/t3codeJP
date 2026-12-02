@@ -13106,5 +13106,13 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "3514e9abb7178ade": "Fensterfreigabe",
+  "c8fb8a671a3736a0": "Fenster zur Ansicht freigegeben",
+  "b898527a2ad39e17": "Anfrage zur Fensteransicht",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "e87f090d73dd3d7c": "Dieses Fenster freigeben",
+  "2b2947d34178313c": "Freigabe beenden",
+  "63505f517af0f8f2": "Ablehnen",
+  "421ef35d9b2f2e1e": "Die Fensterfreigabe konnte nicht aktualisiert werden."
 }

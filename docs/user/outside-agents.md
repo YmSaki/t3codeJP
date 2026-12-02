@@ -101,6 +101,18 @@ T3 Code.
 - To list threads across projects, call `t3_thread_list` with
   `allProjects: true`, or use `t3_thread_search`.
 
+## Share a Windows desktop window
+
+An external MCP client with a session can call `t3_window_screenshot`.
+On the Windows desktop app, check the connection name and window in the
+request, then select **Share this window**. The client can retry to get one
+image at a time. A minimized window needs to be restored before it can be
+captured.
+
+**Stop sharing** revokes the approval. Closing the window or ending the MCP
+session also revokes it. Otherwise the approval expires five minutes after you
+grant it. Approval is for viewing that window on that connection.
+
 ## Claude Code
 
 ```sh

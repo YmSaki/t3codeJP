@@ -1,0 +1,16 @@
+[package]
+name = "t3-window-capture"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+png = "0.18"
+windows-capture = "=2.0.1"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = true

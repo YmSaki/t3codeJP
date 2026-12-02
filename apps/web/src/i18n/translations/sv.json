@@ -13113,5 +13113,13 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "3514e9abb7178ade": "Fönsterdelning",
+  "c8fb8a671a3736a0": "Fönstret delas för visning",
+  "b898527a2ad39e17": "Begäran om att visa fönstret",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "e87f090d73dd3d7c": "Dela det här fönstret",
+  "2b2947d34178313c": "Sluta dela",
+  "63505f517af0f8f2": "Avböj",
+  "421ef35d9b2f2e1e": "Det gick inte att uppdatera fönsterdelningen."
 }

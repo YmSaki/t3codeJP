@@ -13115,5 +13115,13 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "3514e9abb7178ade": "Window sharing",
+  "c8fb8a671a3736a0": "Window shared for viewing",
+  "b898527a2ad39e17": "Window viewing request",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "e87f090d73dd3d7c": "Share this window",
+  "2b2947d34178313c": "Stop sharing",
+  "63505f517af0f8f2": "Decline",
+  "421ef35d9b2f2e1e": "Could not update window sharing."
 }

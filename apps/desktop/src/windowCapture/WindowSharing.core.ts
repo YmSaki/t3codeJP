@@ -1,0 +1,51 @@
+import type { DesktopWindowShare, WindowShareConnection } from "@t3tools/contracts";
+
+const SHARE_MILLIS = 5 * 60 * 1000;
+
+interface WindowShare extends DesktopWindowShare {
+  readonly connection: WindowShareConnection;
+  readonly windowId: number;
+}
+
+export type WindowShares = ReadonlyArray<WindowShare>;
+
+export function sameConnection(left: WindowShareConnection, right: WindowShareConnection) {
+  return left.authSessionId === right.authSessionId && left.mcpSessionId === right.mcpSessionId;
+}
+
+export function requestWindowShare(
+  shares: WindowShares,
+  request: Pick<WindowShare, "connection" | "windowId" | "windowTitle" | "clientLabel" | "id">,
+  now: number,
+): WindowShares {
+  const current = liveWindowShares(shares, now);
+  if (current.some((share) => sameConnection(share.connection, request.connection))) return current;
+  return [...current, { ...request, status: "pending", expiresAt: now + SHARE_MILLIS }];
+}
+
+export function liveWindowShares(shares: WindowShares, now: number): WindowShares {
+  return shares.filter((share) => share.expiresAt > now);
+}
+
+export function approveWindowShare(
+  shares: WindowShares,
+  id: string,
+  windowId: number,
+  now: number,
+): WindowShares {
+  return liveWindowShares(shares, now).map((share) =>
+    share.id === id && share.status === "pending" && share.windowId === windowId
+      ? { ...share, status: "active", expiresAt: now + SHARE_MILLIS }
+      : share,
+  );
+}
+
+export function canReleaseWindowImage(
+  shares: WindowShares,
+  captured: WindowShares[number],
+  now: number,
+): boolean {
+  return liveWindowShares(shares, now).some(
+    (share) => share === captured && share.status === "active",
+  );
+}

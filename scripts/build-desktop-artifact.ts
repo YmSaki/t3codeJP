@@ -28,6 +28,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
+import windowCaptureBundle from "../native/window-capture/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 import {
@@ -755,6 +756,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
+  "window-capture-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -780,6 +782,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "window-capture-missing") {
+      return "Windows packaged payload is missing the window capture executable.";
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1006,6 +1011,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
+  `!apps/desktop/resources/${windowCaptureBundle.directory}/**/*`,
+  `!apps/desktop/prod-resources/${windowCaptureBundle.directory}/**/*`,
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
   "!apps/desktop/gnome-extension",
@@ -2463,6 +2470,45 @@ export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (inp
   );
 });
 
+const stageWindowCapture = Effect.fn("stageWindowCapture")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "win") return;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const [target] = resolveResourceMonitorRustTargets(input.platform, input.arch);
+  if (target === undefined) return yield* Effect.die("Windows capture requires a Rust target.");
+  const crate = path.join(input.repoRoot, "native", windowCaptureBundle.directory);
+  const reuse = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_WINDOW_CAPTURE").pipe(
+    Config.withDefault(false),
+  );
+  if (!reuse) {
+    const cargo = yield* resolveSpawnCommand("cargo", [
+      "build",
+      "--locked",
+      "--release",
+      "--manifest-path",
+      path.join(crate, "Cargo.toml"),
+      "--target",
+      target,
+    ]);
+    yield* runCommand(
+      ChildProcess.make(cargo.command, cargo.args, { cwd: input.repoRoot, shell: cargo.shell }),
+      { label: `cargo build window capture (${target})`, verbose: input.verbose },
+    );
+  }
+  const destination = path.join(input.stageResourcesDir, windowCaptureBundle.directory);
+  yield* fs.makeDirectory(destination, { recursive: true });
+  yield* fs.copyFile(
+    path.join(crate, "target", target, "release", windowCaptureBundle.executable),
+    path.join(destination, windowCaptureBundle.executable),
+  );
+});
+
 export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2822,6 +2868,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
+      ...(platform === "win"
+        ? [
+            {
+              from: `apps/desktop/prod-resources/${windowCaptureBundle.directory}`,
+              to: windowCaptureBundle.directory,
+            },
+          ]
+        : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
@@ -3518,6 +3572,18 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
+  const windowCapturePath = path.join(
+    windowCaptureBundle.directory,
+    windowCaptureBundle.executable,
+  );
+  if (!(yield* isFile(path.join(resourcesDir, windowCapturePath)))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "window-capture-missing",
+      packagedAppDir,
+      missingFiles: [`${windowCaptureBundle.directory}/${windowCaptureBundle.executable}`],
+    });
+  }
+
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
   const [hasWslArchive, hasWslArchiveHash] = yield* Effect.all([
@@ -3913,6 +3979,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  yield* stageWindowCapture({ repoRoot, stageResourcesDir, ...options });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
