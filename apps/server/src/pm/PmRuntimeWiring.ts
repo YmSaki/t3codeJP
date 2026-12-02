@@ -109,22 +109,42 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
     const runtimeMode = yield* resolveRuntimeMode(pm.runtimeMode, request.runtimeMode).pipe(
       Effect.mapError((cause) => dispatchError(cause, request.clientKey)),
     );
+    const initializeWorker = request.initializeWorker;
     const launched = yield* threadLaunch
-      .launch({
-        commandId: request.commandId,
-        projectId: request.projectId,
-        title: request.title,
-        titleRenamed: true,
-        modelSelection,
-        runtimeMode,
-        interactionMode: pm.interactionMode,
-        workspaceStrategy: request.useWorktree
-          ? { type: "worktree", baseRef: "HEAD" }
-          : { type: "root" },
-        initialMessage: { text: request.promptPack.prompt, attachments: [] },
-        createdBy: "agent",
-        creationSource: "mcp",
-      })
+      .launch(
+        {
+          commandId: request.commandId,
+          projectId: request.projectId,
+          title: request.title,
+          titleRenamed: true,
+          modelSelection,
+          runtimeMode,
+          interactionMode: pm.interactionMode,
+          workspaceStrategy: request.useWorktree
+            ? { type: "worktree", baseRef: "HEAD" }
+            : { type: "root" },
+          initialMessage: { text: request.promptPack.prompt, attachments: [] },
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+        initializeWorker === undefined
+          ? undefined
+          : {
+              beforeInitialMessage: (threadId) =>
+                initializeWorker(threadId).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ThreadLaunch.ThreadLaunchError({
+                        operation: "update-thread",
+                        commandId: request.commandId,
+                        projectId: request.projectId,
+                        threadId,
+                        cause,
+                      }),
+                  ),
+                ),
+            },
+      )
       .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
     const latestRun = launched.resumed
       ? launched.projection?.runs.reduce<(typeof launched.projection.runs)[number] | undefined>(

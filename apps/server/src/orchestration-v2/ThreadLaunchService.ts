@@ -233,6 +233,11 @@ export class ThreadLaunchService extends Context.Service<
   {
     readonly launch: (
       input: ThreadLaunchInput,
+      options?: {
+        readonly beforeInitialMessage?: (
+          threadId: ThreadId,
+        ) => Effect.Effect<void, ThreadLaunchError>;
+      },
     ) => Effect.Effect<
       ThreadLaunchResult,
       ThreadLaunchError | ThreadManagement.ThreadManagementProviderInstanceDisabledError
@@ -1332,7 +1337,7 @@ const make = Effect.gen(function* () {
   });
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
-    function* (request) {
+    function* (request, options) {
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
@@ -1475,7 +1480,7 @@ const make = Effect.gen(function* () {
                   : { delegatedFrom: input.delegatedFrom }),
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,
-                ...(initialMessage === undefined
+                ...(initialMessage === undefined || options?.beforeInitialMessage !== undefined
                   ? {}
                   : { initialMessage: { ...initialMessage, workspaceStrategy } }),
               });
@@ -1496,6 +1501,9 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
         if (committedThread?.projectId !== input.projectId) {
           return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
+        }
+        if (initialMessage !== undefined && options?.beforeInitialMessage !== undefined) {
+          yield* options.beforeInitialMessage(threadId);
         }
         let runId: RunId | null = null;
         let messageSequence: number | undefined;

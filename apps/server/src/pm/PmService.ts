@@ -74,6 +74,7 @@ export interface PmWorkerLaunchRequest {
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
   readonly promptPack: WorkerBriefPromptPack;
+  readonly initializeWorker?: (threadId: ThreadId) => Effect.Effect<void, PmDispatchError>;
 }
 
 export interface PmWorkerLaunchResponse {
@@ -453,6 +454,11 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           excerpts: options?.excerptsByClientKey?.[item.clientKey],
           budget: options?.budget,
         });
+        const workerConfig = {
+          metaProjectId: config.metaProjectId,
+          delegationDepth: config.delegationDepth + 1,
+          policy: config.policy,
+        };
         const launched = yield* launcher({
           commandId: CommandId.make(
             `command:pm-worker:${NodeCrypto.createHash("sha256")
@@ -470,6 +476,11 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           useWorktree: accepted.useWorktree,
           brief: item.brief,
           promptPack,
+          initializeWorker: Effect.fn("PmService.initializeWorker")(function* (threadId: ThreadId) {
+            yield* setThreadRole({ ...workerConfig, threadId, role: "worker" }).pipe(
+              Effect.mapError((cause) => new PmDispatchError({ clientKey: item.clientKey, cause })),
+            );
+          }),
         });
         yield* store.recordWorkerLaunch(
           {
@@ -487,11 +498,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
             turnCount: 1,
             brief: item.brief,
           },
-          {
-            metaProjectId: config.metaProjectId,
-            delegationDepth: config.delegationDepth + 1,
-            policy: config.policy,
-          },
+          workerConfig,
         );
         dispatched.set(accepted.clientKey, {
           clientKey: accepted.clientKey,
