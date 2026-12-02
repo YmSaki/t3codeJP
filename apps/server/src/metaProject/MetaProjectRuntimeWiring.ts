@@ -11,10 +11,11 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
-import type {
-  RollupIssueInput,
-  RollupPullRequestInput,
-  RollupThreadStatus,
+import {
+  type RollupIssueInput,
+  type RollupPullRequestInput,
+  type RollupThreadStatus,
+  rollupThreadStatusFromListedThread,
 } from "@t3tools/shared/metaProjectRollup.core";
 import * as DateTime from "effect/DateTime";
 import { compareRepositoryThreadPriority } from "@t3tools/shared/repositoryThreadPriority.core";
@@ -67,19 +68,12 @@ const RemoteThreadPage = Schema.Struct({
       title: Schema.String,
       status: Schema.String,
       settled: Schema.Boolean,
+      pendingRequestKind: Schema.optional(Schema.NullOr(Schema.String)),
       updatedAt: IsoDateTime,
     }),
   ),
   nextCursor: Schema.NullOr(Schema.Number),
 });
-
-/** `waiting` does not say whether the agent waits on an approval or an answer; both need the user. */
-export function toRollupThreadStatus(status: string, settled: boolean): RollupThreadStatus {
-  if (settled) return "settled";
-  if (status === "waiting") return "waiting_input";
-  if (status === "failed") return "error";
-  return isUnfinishedRunStatus(status) ? "running" : "idle";
-}
 
 export function toLocalRollupThreadStatus(
   shell: Pick<OrchestrationV2ThreadShell, "status" | "settledAt" | "pendingRuntimeRequest">,
@@ -448,6 +442,11 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
         .get(environmentId)
         .pipe(Effect.orElseSucceed(() => Option.none<PeerLink>()));
       const visibleThreads = threads.filter((thread) => keep(thread.projectId));
+      if (visibleThreads.some((thread) => thread.pendingRequestKind === undefined)) {
+        yield* Effect.logDebug("linked environment predates thread pendingRequestKind", {
+          environmentId,
+        });
+      }
       return {
         environment: {
           environmentId,
@@ -479,7 +478,7 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
           projectId: thread.projectId,
           threadId: thread.threadId,
           title: thread.title,
-          status: toRollupThreadStatus(thread.status, thread.settled),
+          status: rollupThreadStatusFromListedThread(thread),
           updatedAt: thread.updatedAt,
         })),
       };
