@@ -524,6 +524,17 @@ export function resolveDefaultProjectRef(
   return scopeProjectRef(defaultProject.environmentId, defaultProject.id);
 }
 
+export function readDefaultNewThreadProjectRef(): ScopedProjectRef | null {
+  const lastUsedProjectKey = readLastUsedProjectKey();
+  return resolveDefaultProjectRef(
+    readProjects(),
+    useUiStateStore.getState().projectOrder,
+    lastUsedProjectKey,
+    appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
+    selectProjectGroupingSettings(getClientSettings()),
+  );
+}
+
 export function useHandleNewThread() {
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const [lastUsedProjectKey] = useLocalStorage(

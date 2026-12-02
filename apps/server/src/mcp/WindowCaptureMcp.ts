@@ -1,7 +1,4 @@
 import {
-  MAX_WINDOW_DRAFT_TEXT_LENGTH,
-  MAX_WINDOW_SCROLL_PIXELS,
-  MAX_WINDOW_IMAGE_COORDINATE,
   WindowControlAction,
   WindowElementObservation,
   WindowDraftAction,
@@ -45,48 +42,24 @@ export const tools = [
 export const isWindowTool = (name: string) => tools.some((tool) => tool.name === name);
 const decodeParams = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Never));
 const encodeObservation = Schema.encodeOption(Schema.fromJsonString(WindowElementObservation));
-const decodeDraftAction = Schema.decodeUnknownOption(WindowDraftAction, {
-  onExcessProperty: "error",
-});
-const decodeControlAction = Schema.decodeUnknownOption(WindowControlAction, {
-  onExcessProperty: "error",
-});
-export const controlInputSchema = {
-  type: "object",
-  properties: {
-    _tag: { enum: ["key", "scroll", "clickElement", "clickPixel"] },
-    observationId: { type: "string" },
-    ref: { type: "string" },
-    key: { enum: ["Ctrl+K", "Escape"] },
-    direction: { enum: ["up", "down"] },
-    pixels: { type: "integer", minimum: 1, maximum: MAX_WINDOW_SCROLL_PIXELS },
-    imageId: { type: "string" },
-    x: { type: "integer", minimum: 0, maximum: MAX_WINDOW_IMAGE_COORDINATE },
-    y: { type: "integer", minimum: 0, maximum: MAX_WINDOW_IMAGE_COORDINATE },
-  },
-  required: ["_tag"],
-  oneOf: [
-    { properties: { _tag: { const: "key" } }, required: ["observationId", "key"] },
-    {
-      properties: { _tag: { const: "scroll" } },
-      required: ["observationId", "direction", "pixels"],
-    },
-    { properties: { _tag: { const: "clickElement" } }, required: ["observationId", "ref"] },
-    { properties: { _tag: { const: "clickPixel" } }, required: ["imageId", "x", "y"] },
-  ],
-  additionalProperties: false,
-} as const;
+const windowInputParseOptions = { onExcessProperty: "error" } as const;
+const decodeDraftAction = Schema.decodeUnknownOption(WindowDraftAction, windowInputParseOptions);
 
-export const draftInputSchema = {
-  type: "object",
-  properties: {
-    _tag: { enum: ["openDraft", "fillDraft"] },
-    observationId: { type: "string" },
-    text: { type: "string", minLength: 1, maxLength: MAX_WINDOW_DRAFT_TEXT_LENGTH },
-  },
-  required: ["_tag", "observationId"],
-  additionalProperties: false,
-} as const;
+function windowInputSchema(action: Schema.Top) {
+  const { schema, definitions } = Schema.toJsonSchemaDocument(action, windowInputParseOptions);
+  return {
+    ...schema,
+    type: "object" as const,
+    ...(Object.keys(definitions).length === 0 ? {} : { $defs: definitions }),
+  };
+}
+
+export const draftInputSchema = windowInputSchema(WindowDraftAction);
+const decodeControlAction = Schema.decodeUnknownOption(
+  WindowControlAction,
+  windowInputParseOptions,
+);
+export const controlInputSchema = windowInputSchema(WindowControlAction);
 
 export function windowShareConnection(
   scope: McpInvocationContext.McpInvocationScope | undefined,

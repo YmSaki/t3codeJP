@@ -1,25 +1,38 @@
 import { useEffect } from "react";
 import { WINDOW_PALETTE_CLOSE_ID, type DesktopWindowInputRequest } from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useRouter } from "@tanstack/react-router";
-import {
-  createNewThreadHandler,
-  readLastUsedProjectKey,
-  resolveDefaultProjectRef,
-} from "../../hooks/useHandleNewThread";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readProjects, readThreadShell } from "../../state/entities";
-import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
-import { resolveThreadRouteTarget } from "../../threadRoutes";
-import { useUiStateStore } from "../../uiStateStore";
+import { runWindowDraftAction } from "./WindowDraftCoordinator";
 import { isCommandPaletteOpen, openCommandPalette } from "../../commandPaletteBus";
 import {
   dispatchCommandPalette,
   isCommandPaletteMounted,
   useCommandPaletteStore,
 } from "../../commandPaletteStore";
+
+type PaletteCloseAction = Extract<DesktopWindowInputRequest["action"], { _tag: "paletteClose" }>;
+
+function hitsObservedCloseButton(
+  button: HTMLButtonElement,
+  target: NonNullable<PaletteCloseAction["target"]>,
+): boolean {
+  const { contentBounds, elementBounds, x, y } = target;
+  const width = contentBounds.right - contentBounds.left;
+  const height = contentBounds.bottom - contentBounds.top;
+  if (width <= 0 || height <= 0) return false;
+  const viewportX = (pixel: number) => ((pixel - contentBounds.left) * window.innerWidth) / width;
+  const viewportY = (pixel: number) => ((pixel - contentBounds.top) * window.innerHeight) / height;
+  const rect = button.getBoundingClientRect();
+  // UI Automation reports integral physical pixels, while DOM bounds can be fractional.
+  const edgeMatches = (a: number, b: number) => Math.abs(a - b) <= 2;
+  return (
+    edgeMatches(rect.left, viewportX(elementBounds.left)) &&
+    edgeMatches(rect.top, viewportY(elementBounds.top)) &&
+    edgeMatches(rect.right, viewportX(elementBounds.right)) &&
+    edgeMatches(rect.bottom, viewportY(elementBounds.bottom)) &&
+    button.contains(document.elementFromPoint(viewportX(x + 0.5), viewportY(y + 0.5)))
+  );
+}
 
 function currentControl(action: DesktopWindowInputRequest["action"]): (() => boolean) | undefined {
   if (action._tag === "paletteOpen") {
@@ -40,8 +53,12 @@ function currentControl(action: DesktopWindowInputRequest["action"]): (() => boo
       `[data-command-palette] button#${WINDOW_PALETTE_CLOSE_ID}:not(:disabled)`,
     );
     if (!palette.open || palette.mode !== "command" || !button?.checkVisibility()) return;
-    const { x, y, width, height } = button.getBoundingClientRect();
-    if (!button.contains(document.elementFromPoint(x + width / 2, y + height / 2))) return;
+    if (action.target) {
+      if (!hitsObservedCloseButton(button, action.target)) return;
+    } else {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      if (!button.contains(document.elementFromPoint(x + width / 2, y + height / 2))) return;
+    }
     return () => {
       dispatchCommandPalette({ _tag: "SetOpen", open: false });
       return !useCommandPaletteStore.getState().open;
@@ -66,70 +83,40 @@ function currentControl(action: DesktopWindowInputRequest["action"]): (() => boo
   }
 }
 
+export async function runWindowControl(
+  action: DesktopWindowInputRequest["action"],
+  claim: () => Promise<boolean>,
+): Promise<boolean> {
+  if (!currentControl(action)) return false;
+  const viewport = () => [
+    window.screenX,
+    window.screenY,
+    window.innerWidth,
+    window.innerHeight,
+    window.devicePixelRatio,
+  ];
+  const before = action._tag === "paletteClose" && action.target ? viewport() : undefined;
+  if (!(await claim())) return false;
+  if (before && viewport().some((value, index) => value !== before[index])) return false;
+  return currentControl(action)?.() === true;
+}
+
 export function WindowInputCoordinator() {
   const router = useRouter();
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge?.windowCapture;
   const run = useStableCallback(async ({ id, draftId, action }: DesktopWindowInputRequest) => {
     if (!bridge) return;
-    const route = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
     const claim = async () =>
       !document.hasFocus() && (await bridge.claimInputAction(id)) && !document.hasFocus();
     if (action._tag !== "openDraft" && action._tag !== "fillDraft") {
-      const controlApplied =
-        currentControl(action) !== undefined &&
-        (await claim()) &&
-        currentControl(action)?.() === true;
+      const controlApplied = await runWindowControl(action, claim);
       await bridge.finishInputAction({ id, controlApplied });
       return;
     }
-    const environment = appAtomRegistry.get(primaryEnvironmentIdAtom);
-    let completedDraft: string | undefined;
-    try {
-      const target = route();
-      const store = useComposerDraftStore.getState();
-      if (action._tag === "openDraft") {
-        const selection =
-          target?.kind === "draft"
-            ? store.getDraftSession(target.draftId)
-            : target?.kind === "server"
-              ? readThreadShell(target.threadRef)
-              : null;
-        const project = selection?.projectId
-          ? scopeProjectRef(selection.environmentId, selection.projectId)
-          : resolveDefaultProjectRef(
-              readProjects().filter((project) => project.environmentId === environment),
-              useUiStateStore.getState().projectOrder,
-              readLastUsedProjectKey(),
-            );
-        if (environment && project?.environmentId === environment) {
-          const opened = await createNewThreadHandler(router)(project, { beforeCommit: claim });
-          completedDraft = opened?.draftId;
-        }
-      } else if (target?.kind === "draft" && target.draftId === draftId) {
-        const targetId = target.draftId;
-        if (
-          environment &&
-          store.getDraftSession(targetId)?.environmentId === environment &&
-          !composerDraftHasUserContent(store.getComposerDraft(targetId)) &&
-          (await claim())
-        ) {
-          const current = route();
-          if (
-            current?.kind === "draft" &&
-            current.draftId === targetId &&
-            !composerDraftHasUserContent(store.getComposerDraft(targetId))
-          ) {
-            store.setPrompt(targetId, action.text);
-            completedDraft = targetId;
-          }
-        }
-      }
-    } catch {
-      completedDraft = undefined;
-    }
-    await bridge.finishInputAction({
+    await runWindowDraftAction(router, bridge, () => document.hasFocus(), {
       id,
-      ...(completedDraft ? { draftId: completedDraft } : {}),
+      action,
+      ...(draftId ? { draftId } : {}),
     });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to requests from the desktop owner.

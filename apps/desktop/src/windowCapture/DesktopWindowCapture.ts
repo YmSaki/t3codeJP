@@ -61,6 +61,10 @@ type InputOutcome = Exclude<DesktopWindowCaptureResult, { _tag: "image" | "eleme
 const unavailable = { _tag: "window_unavailable" } as const;
 const shareEnded = { _tag: "share_ended" } as const;
 
+function samePixelBounds(a: WindowPixelBounds, b: WindowPixelBounds): boolean {
+  return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
+}
+
 export class DesktopWindowCapture extends Context.Service<
   DesktopWindowCapture,
   {
@@ -225,6 +229,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       readonly reference: { readonly observationId: string } | { readonly imageId: string };
       readonly location: string;
       readonly completion: Deferred.Deferred<DesktopWindowInputReply>;
+      readonly pixelContentBounds?: WindowPixelBounds;
       claimed: boolean;
     }
   >();
@@ -331,7 +336,9 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     const draftId = openedDrafts.get(grant.id);
     if (action._tag === "fillDraft" && !draftId) return { _tag: "draft_unavailable" } as const;
     let rendererAction: DesktopWindowInputRequest["action"];
+    let pixelContentBounds: WindowPixelBounds | undefined;
     if (action._tag === "clickPixel") {
+      pixelContentBounds = ElectronWindow.windowsPhysicalContentBounds(main);
       const saved = latestImage.get(grant.id);
       const [image, elements] = yield* Effect.all(
         [captureNative(helperPath, hwnd, "capture"), captureNative(helperPath, hwnd, "observe")],
@@ -357,8 +364,18 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
           paletteCloseBounds.top <= y &&
           y < paletteCloseBounds.bottom,
       );
-      if (closeButtons.length !== 1) return unsupported;
-      rendererAction = { _tag: "paletteClose" };
+      const elementBounds = closeButtons[0]?.paletteCloseBounds;
+      if (closeButtons.length !== 1 || !elementBounds) return unsupported;
+      const contentBounds = pixelContentBounds;
+      if (
+        x < contentBounds.left ||
+        x >= contentBounds.right ||
+        y < contentBounds.top ||
+        y >= contentBounds.bottom
+      ) {
+        return unsupported;
+      }
+      rendererAction = { _tag: "paletteClose", target: { x, y, contentBounds, elementBounds } };
     } else {
       const prior = latest.get(grant.id)?.snapshot;
       const snapshot = yield* captureNative(helperPath, hwnd, "observe");
@@ -411,6 +428,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       reference: action,
       location,
       completion,
+      ...(pixelContentBounds ? { pixelContentBounds } : {}),
       claimed: false,
     });
     main.webContents.send(WINDOW_INPUT_ACTION_CHANNEL, {
@@ -421,7 +439,8 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     const reply = yield* Deferred.await(completion);
     if (!inputEnabled(grant, yield* Clock.currentTimeMillis)) return shareEnded;
     if (rendererAction._tag !== "openDraft" && rendererAction._tag !== "fillDraft") {
-      return reply.controlApplied ? ({ _tag: "control_applied" } as const) : unsupported;
+      if (reply.controlApplied) return { _tag: "control_applied" } as const;
+      return pixelContentBounds ? stale : unsupported;
     }
     if (!reply.draftId) return { _tag: "draft_unavailable" } as const;
     if (rendererAction._tag === "openDraft") {
@@ -493,7 +512,12 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         main.value.isMinimized() ||
         !main.value.isVisible() ||
         main.value.webContents.getURL() !== pending.location ||
-        !referenceIsCurrent(pending.grant.id, pending.reference, pending.location)
+        !referenceIsCurrent(pending.grant.id, pending.reference, pending.location) ||
+        (pending.pixelContentBounds &&
+          !samePixelBounds(
+            pending.pixelContentBounds,
+            ElectronWindow.windowsPhysicalContentBounds(main.value),
+          ))
       )
         return false;
       pending.claimed = true;

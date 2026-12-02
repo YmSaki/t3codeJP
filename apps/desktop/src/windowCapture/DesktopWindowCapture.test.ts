@@ -9,6 +9,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -22,7 +23,9 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopWindowCapture from "./DesktopWindowCapture.ts";
 import { WINDOW_INPUT_ACTION_CHANNEL } from "../ipc/channels.ts";
 
-vi.mock("electron", () => ({}));
+vi.mock("electron", () => ({
+  screen: { dipToScreenRect: (_window: unknown, rect: Electron.Rectangle) => rect },
+}));
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopWindowCaptureResponse));
 
@@ -34,6 +37,8 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       const dispatched = yield* Queue.unbounded<string>();
       let snapshot: Extract<DesktopWindowCaptureResult, { _tag: "elements" }> | undefined;
       const bounds = { left: -50, top: 100, right: 750, bottom: 700 };
+      let contentX = bounds.left;
+      let onClose: (() => void) | undefined;
       const closeButton = {
         name: "Close",
         role: "button",
@@ -68,8 +73,12 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
         isMinimized: () => false,
         isFocused: () => false,
         getTitle: () => "Fixture",
+        getContentBounds: () => ({ x: contentX, y: bounds.top, width: 800, height: 600 }),
         getNativeWindowHandle: () => Buffer.from([4, 0, 0, 0]),
-        once: () => window,
+        once: (_event: "closed", listener: () => void) => {
+          onClose = listener;
+          return window;
+        },
         webContents: {
           id: 7,
           send: (channel: string, message: { id: string }) => {
@@ -80,6 +89,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
           getURL: () => "http://localhost/",
         },
       } as unknown as Electron.BrowserWindow;
+      let currentWindow = window;
 
       const service = yield* DesktopWindowCapture.make(
         Effect.fn("captureFixture")(function* (_helper, _hwnd, operation) {
@@ -108,7 +118,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
             }).pipe(Layer.provide(DesktopConfig.layerTest({}))),
             FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
             Layer.mock(ElectronWindow.ElectronWindow)({
-              main: Effect.succeedSome(window),
+              main: Effect.sync(() => Option.some(currentWindow)),
             }),
           ),
         ),
@@ -264,6 +274,16 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       image = { ...image, png: "first" };
       yield* input("right-edge-exclusive", { ...latestClick, x: 74 });
       expect((yield* Queue.take(responses)).result._tag).toBe("control_unavailable");
+      yield* input("window-moved-after-dispatch", latestClick);
+      expect(yield* Queue.take(dispatched)).toBe("window-moved-after-dispatch");
+      contentX += 100;
+      expect(yield* service.claimInputAction("window-moved-after-dispatch", 7)).toBe(false);
+      yield* service.finishInputAction(
+        { id: "window-moved-after-dispatch", controlApplied: false },
+        7,
+      );
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+      contentX = bounds.left;
       yield* input("close-palette", latestClick);
       expect(yield* Queue.take(dispatched)).toBe("close-palette");
       expect(yield* service.claimInputAction("close-palette", 99)).toBe(false);
@@ -275,6 +295,23 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
       yield* input("previous-observation", { ...clickElement, ref: closeButton.ref });
       expect((yield* Queue.take(responses)).result._tag).toBe("observation_stale");
+
+      yield* capture("observe-before-close", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("elements");
+      yield* input("queued-before-close", draft);
+      expect(yield* Queue.take(dispatched)).toBe("queued-before-close");
+      expect(onClose).toBeDefined();
+      currentWindow = { ...window, id: window.id + 1 } as Electron.BrowserWindow;
+      onClose?.();
+      expect(yield* service.claimInputAction("queued-before-close", 7)).toBe(false);
+      expect(yield* Queue.take(responses)).toEqual({
+        requestId: "queued-before-close",
+        result: { _tag: "share_ended" },
+      });
+      yield* input("previous-window", draft);
+      expect((yield* Queue.take(responses)).result._tag).toBe("share_ended");
+      yield* capture("observe-replacement-window", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("approval_required");
     }),
   ).pipe(Effect.provide(Path.layer));
 
