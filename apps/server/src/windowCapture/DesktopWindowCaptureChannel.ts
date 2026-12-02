@@ -69,7 +69,7 @@ const openPipes = Effect.fn("DesktopWindowCaptureChannel.openPipes")(function* (
   };
 });
 
-export const make = Effect.fn("DesktopWindowCaptureChannel.make")(function* (open = openPipes) {
+const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const input = config.desktopWindowCaptureFd;
   const control = config.desktopWindowCaptureControlFd;
@@ -91,9 +91,14 @@ export const make = Effect.fn("DesktopWindowCaptureChannel.make")(function* (ope
     });
   }
 
+  return yield* makeWithPipe(yield* openPipes(input, control));
+});
+
+export const makeWithPipe = Effect.fn("DesktopWindowCaptureChannel.makeWithPipe")(function* (
+  pipe: Effect.Success<ReturnType<typeof openPipes>>,
+) {
   const sessions = yield* SessionStore.SessionStore;
   const writes = yield* Semaphore.make(1);
-  const pipe = yield* open(input, control);
   let connected = true;
   type PendingRequest = {
     readonly connection: WindowShareConnection;
@@ -221,4 +226,4 @@ export const make = Effect.fn("DesktopWindowCaptureChannel.make")(function* (ope
   });
 });
 
-export const layer = Layer.effect(DesktopWindowCaptureChannel, make());
+export const layer = Layer.effect(DesktopWindowCaptureChannel, make);

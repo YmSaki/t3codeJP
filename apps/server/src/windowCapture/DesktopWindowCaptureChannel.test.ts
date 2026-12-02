@@ -8,7 +8,6 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as SessionStore from "../auth/SessionStore.ts";
-import * as ServerConfig from "../config.ts";
 import * as DesktopWindowCaptureChannel from "./DesktopWindowCaptureChannel.ts";
 
 it.effect.each(["draft_opened", "share_ended"] as const)(
@@ -19,21 +18,16 @@ it.effect.each(["draft_opened", "share_ended"] as const)(
         const writes = yield* Queue.unbounded<DesktopWindowCaptureCommand>();
         const responses = yield* Queue.unbounded<string>();
         const disconnected = yield* Deferred.make<void>();
-        const channel = yield* DesktopWindowCaptureChannel.make(() =>
-          Effect.succeed({
-            responses: Stream.fromQueue(responses),
-            write: (command) => Queue.offer(writes, command).pipe(Effect.asVoid),
-          }),
-        ).pipe(
+        const channel = yield* DesktopWindowCaptureChannel.makeWithPipe({
+          responses: Stream.fromQueue(responses),
+          write: (command) => Queue.offer(writes, command).pipe(Effect.asVoid),
+        }).pipe(
           Effect.provide(
-            Layer.mergeAll(
-              Layer.mock(ServerConfig.ServerConfig)({
-                mode: "desktop",
-                desktopWindowCaptureFd: 8,
-                desktopWindowCaptureControlFd: 9,
-              }),
-              Layer.mock(SessionStore.SessionStore)({ streamChanges: Stream.empty }),
-            ),
+            Layer.mock(SessionStore.SessionStore)({
+              cookieName: "test",
+              legacyCookieName: undefined,
+              streamChanges: Stream.empty,
+            }),
           ),
         );
         const connection = { authSessionId: "oauth", mcpSessionId: "mcp" };
