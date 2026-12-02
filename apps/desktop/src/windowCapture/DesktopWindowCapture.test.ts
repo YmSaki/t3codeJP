@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { DesktopWindowCaptureResponse } from "@t3tools/contracts";
+import { DesktopWindowCaptureResponse, type DesktopWindowCaptureResult } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,29 +15,42 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopWindowCapture from "./DesktopWindowCapture.ts";
+import { WINDOW_DRAFT_ACTION_CHANNEL } from "../ipc/channels.ts";
 
 vi.mock("electron", () => ({}));
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopWindowCaptureResponse));
 
-it.effect("stops an in-flight element observation when the owner revokes its window share", () =>
+it.effect("revokes active observations and queued draft actions when the owner stops sharing", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
+      const dispatched = yield* Queue.unbounded<string>();
+      let snapshot: DesktopWindowCaptureResult | undefined;
       const window = {
         id: 4,
         isDestroyed: () => false,
         isVisible: () => true,
         isMinimized: () => false,
+        isFocused: () => false,
         getTitle: () => "Fixture",
         getNativeWindowHandle: () => Buffer.from([4, 0, 0, 0]),
         once: () => window,
-        webContents: { id: 7, send: vi.fn(), getURL: () => "http://localhost/" },
+        webContents: {
+          id: 7,
+          send: (channel: string, message: { id: string }) => {
+            if (channel === WINDOW_DRAFT_ACTION_CHANNEL) {
+              Queue.offerUnsafe(dispatched, message.id);
+            }
+          },
+          getURL: () => "http://localhost/",
+        },
       } as unknown as Electron.BrowserWindow;
 
       const service = yield* DesktopWindowCapture.make(
         Effect.fn("captureFixture")(function* () {
+          if (snapshot) return snapshot;
           yield* Deferred.succeed(started, undefined);
           return yield* Effect.never.pipe(
             Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)),
@@ -104,6 +117,38 @@ it.effect("stops an in-flight element observation when the owner revokes its win
         result: { _tag: "share_ended" },
       });
       expect(yield* service.list(7)).toEqual([]);
+      snapshot = {
+        _tag: "elements",
+        observationId: "fresh",
+        truncated: false,
+        elements: [],
+      };
+      yield* capture("next-view", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("approval_required");
+      const [grant] = yield* service.list(7);
+      yield* service.approve(grant!.id, 7);
+      yield* capture("fresh-view", "observe");
+      expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+      const draftInput = (requestId: string) =>
+        service.command(
+          JSON.stringify({
+            _tag: "input",
+            requestId,
+            connection,
+            action: { _tag: "openDraft", observationId: "fresh" },
+          }),
+        );
+      yield* draftInput("request-input");
+      expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
+      yield* service.approveInput(grant!.id, 7);
+      yield* draftInput("queued-draft");
+      expect(yield* Queue.take(dispatched)).toBe("queued-draft");
+      yield* service.stop(grant!.id, 7);
+      expect(yield* service.claimDraftAction("queued-draft", 7)).toBe(false);
+      expect(yield* Queue.take(responses)).toEqual({
+        requestId: "queued-draft",
+        result: { _tag: "share_ended" },
+      });
     }),
   ).pipe(Effect.provide(Path.layer)),
 );
