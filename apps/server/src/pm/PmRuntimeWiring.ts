@@ -6,11 +6,11 @@ import {
   type OrchestrationV2Subagent,
   PmDispatchError,
   type PmWorkerStatus,
-  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -147,12 +147,8 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
             },
       )
       .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
-    const latestRun = launched.resumed
-      ? launched.projection?.runs.reduce<(typeof launched.projection.runs)[number] | undefined>(
-          (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
-          undefined,
-        )
-      : undefined;
+    const latestRun =
+      launched.resumed && launched.projection ? latestExecutedRun(launched.projection.runs) : null;
     const status = (latestRun ? toPmWorkerStatus(latestRun.status) : null) ?? "running";
     return { workerThreadId: launched.threadId, status } as const;
   });
@@ -341,16 +337,14 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
   // Async questions outlive their run, so pending questions belong to the whole worker thread.
   const syncRun = Effect.fn("PmRuntimeWiring.syncWorkerRun")(function* (
     threadId: ThreadId,
-    runId: RunId,
     fromRunEvent: boolean,
   ) {
-    const { runs, turnItems } = yield* threads.getThreadRecords(threadId, ["runs", "turnItems"], {
-      runIds: [runId],
-      turnItemRunIds: [runId],
-      turnItemTypes: ["user_input_request", "assistant_message"],
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+      runStatuses: [],
+      includeLatestExecutedRun: true,
     });
-    const run = runs[0];
-    const status = run === undefined ? null : toPmWorkerStatus(run.status);
+    const run = latestExecutedRun(runs);
+    const status = run === null ? null : toPmWorkerStatus(run.status);
     if (status === null && fromRunEvent) return;
     const requests = yield* threads.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["user_input_request"],
@@ -364,13 +358,16 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
     const blocked = open.some(
       (item) =>
         item.type === "user_input_request" &&
-        item.runId === runId &&
+        item.runId === run?.id &&
         item.responseMode !== "message",
     );
     const reply =
-      status === "running" || !fromRunEvent
+      status === "running" || !fromRunEvent || run === null
         ? undefined
-        : turnItems.findLast(
+        : (yield* threads.getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunIds: [run.id],
+            turnItemTypes: ["assistant_message"],
+          })).turnItems.findLast(
             (item) => item.type === "assistant_message" && item.text.trim() !== "",
           );
     yield* pmService.recordWorkerUpdate({
@@ -396,11 +393,11 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
     if (event.type === "turn-item.updated") {
       const item = event.payload;
       if (item.type !== "user_input_request" || item.runId === null) return;
-      yield* syncRun(event.threadId, item.runId, false);
+      yield* syncRun(event.threadId, false);
       return;
     }
     if (event.type !== "run.updated" || toPmWorkerStatus(event.payload.status) === null) return;
-    yield* syncRun(event.threadId, event.payload.id, true);
+    yield* syncRun(event.threadId, true);
   });
 
   const handle = (event: OrchestrationV2DomainEvent) =>
@@ -421,16 +418,7 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
       readonly environmentId: EnvironmentId;
     }) {
       if (registration.environmentId !== here) return;
-      yield* lock.withPermit(
-        Effect.gen(function* () {
-          const { runs } = yield* threads.getThreadRecords(registration.threadId, ["runs"]);
-          const latestRun = runs.reduce<(typeof runs)[number] | undefined>(
-            (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
-            undefined,
-          );
-          if (latestRun !== undefined) yield* syncRun(registration.threadId, latestRun.id, true);
-        }),
-      );
+      yield* lock.withPermit(syncRun(registration.threadId, true));
     },
   );
 

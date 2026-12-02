@@ -5,6 +5,7 @@ import {
   NodeId,
   RunId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   PmDispatchError,
   type PmWorkerPolicy,
   ProjectId,
@@ -13,6 +14,7 @@ import {
   type WorkerContextBrief,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -76,21 +78,75 @@ it.layer(
       }),
   }),
 )("PmService", (it) => {
-  it.effect.each(["running", undefined] as const)(
-    "recovers completion observed before registration when launch returns %s",
-    (launchStatus) =>
+  it.effect.each([
+    { scenario: "completed-running", launchStatus: "running", terminalStatus: "completed" },
+    { scenario: "completed-omitted", launchStatus: undefined, terminalStatus: "completed" },
+    { scenario: "failed-held-queue", launchStatus: "running", terminalStatus: "failed" },
+    {
+      scenario: "newer-running-old-terminal",
+      launchStatus: "running",
+      terminalStatus: "completed",
+    },
+  ] as const)(
+    "reconciles worker progress observed before registration: $scenario",
+    ({ scenario, launchStatus, terminalStatus }) =>
       Effect.gen(function* () {
         yield* migrate107;
         yield* migrate112;
         const service = yield* PmService.PmService;
-        const pmThreadId = ThreadId.make(`pm-finished-before-registration-${launchStatus}`);
-        const worker = ThreadId.make(`worker-finished-before-registration-${launchStatus}`);
+        const pmThreadId = ThreadId.make(`pm-finished-before-registration-${scenario}`);
+        const worker = ThreadId.make(`worker-finished-before-registration-${scenario}`);
         const runId = RunId.make("run-finished-before-registration");
         const summary = "Finished before registration.";
+        const laterRunId = RunId.make("run-later");
+        const olderRunId = RunId.make("run-older");
+        const hasQuestions =
+          scenario === "failed-held-queue" || scenario === "newer-running-old-terminal";
+        const runs: Array<
+          Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "startedAt" | "completedAt">
+        > = [
+          {
+            id: runId,
+            ordinal: 1,
+            status: terminalStatus,
+            startedAt: DateTime.makeUnsafe(0),
+            completedAt: DateTime.makeUnsafe(1),
+          },
+        ];
+        if (hasQuestions) {
+          runs.push({
+            id: olderRunId,
+            ordinal: 0,
+            status: "completed",
+            startedAt: DateTime.makeUnsafe(0),
+            completedAt: DateTime.makeUnsafe(0),
+          });
+        }
+        if (scenario === "failed-held-queue") {
+          runs.push({
+            id: laterRunId,
+            ordinal: 2,
+            status: "queued",
+            startedAt: null,
+            completedAt: null,
+          });
+        }
+        const turnItems = [
+          { type: "assistant_message", runId, text: summary },
+          ...(hasQuestions
+            ? [runId, olderRunId].map((id, index) => ({
+                type: "user_input_request",
+                runId: id,
+                status: "pending",
+                responseMode: "message",
+                questions: [{ question: index === 0 ? "Which database?" : "Which region?" }],
+              }))
+            : []),
+        ];
         const event = {
           type: "run.updated",
           threadId: worker,
-          payload: { id: runId, status: "completed" },
+          payload: { id: runId, status: terminalStatus },
         } as OrchestrationV2DomainEvent;
         const reads: Array<string> = [];
         const layers = Layer.mergeAll(
@@ -107,10 +163,16 @@ it.layer(
               Effect.sync(() => {
                 reads.push(kinds.includes("runs") ? "run" : "questions");
                 return {
-                  runs: [{ id: runId, ordinal: 1, status: "completed" }],
-                  turnItems: filter?.turnItemTypes?.includes("assistant_message")
-                    ? [{ type: "assistant_message", runId, text: summary }]
-                    : [],
+                  runs: runs.filter(
+                    (run) => filter?.runIds === undefined || filter.runIds.includes(run.id),
+                  ),
+                  turnItems: turnItems.filter(
+                    (item) =>
+                      (filter?.turnItemRunIds === undefined ||
+                        filter.turnItemRunIds.includes(item.runId)) &&
+                      (filter?.turnItemTypes === undefined ||
+                        new Set<string>(filter.turnItemTypes).has(item.type)),
+                  ),
                 };
               })) as unknown as ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
           }),
@@ -144,6 +206,15 @@ it.layer(
                 yield* sync(Stream.make(event), Stream.empty);
                 expect(reads).toContain("run");
                 expect((yield* service.getBoardSnapshot(pmThreadId)).workers).toEqual([]);
+                if (scenario === "newer-running-old-terminal") {
+                  runs.push({
+                    id: laterRunId,
+                    ordinal: 2,
+                    status: "running",
+                    startedAt: DateTime.makeUnsafe(2),
+                    completedAt: null,
+                  });
+                }
                 return {
                   workerThreadId: worker,
                   ...(launchStatus === undefined ? {} : { status: launchStatus }),
@@ -152,11 +223,28 @@ it.layer(
           },
         );
         yield* sync(Stream.empty, service.workerRegistrations.pipe(Stream.take(1)));
+        const expectedStatus =
+          scenario === "newer-running-old-terminal" ? "running" : terminalStatus;
+        const questions = hasQuestions ? ["Which database?", "Which region?"] : [];
+        const registeredBoard = yield* service.getBoardSnapshot(pmThreadId);
+        expect(registeredBoard.workers[0]?.status).toBe(expectedStatus);
+        if (scenario === "newer-running-old-terminal") {
+          yield* service.recordWorkerUpdate({
+            workerThreadId: worker,
+            summary: "Current run progress.",
+          });
+          yield* sync(Stream.make(event), Stream.empty);
+        }
         const board = yield* service.getBoardSnapshot(pmThreadId);
+        const expectedSummary =
+          scenario === "newer-running-old-terminal" ? "Current run progress." : summary;
         expect(board.workers[0]).toMatchObject({
-          status: "completed",
-          lastMessagePreview: summary,
+          status: expectedStatus,
+          lastMessagePreview: hasQuestions
+            ? `${expectedSummary} (Questions: ${questions.join("; ")})`
+            : expectedSummary,
         });
+        expect(board.pendingQuestions.flatMap((entry) => entry.questions)).toEqual(questions);
         expect(board.delegatedTurnCount).toBe(1);
       }),
   );

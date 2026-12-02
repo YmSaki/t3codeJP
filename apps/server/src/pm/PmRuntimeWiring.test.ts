@@ -312,8 +312,10 @@ it.effect("recovers terminal worker status from launch projection on local repla
           resumed: true,
           projection: {
             runs: [
-              { ordinal: 1, status: "running" },
+              { ordinal: 1, status: "completed" },
               { ordinal: 2, status: "completed" },
+              { ordinal: 3, status: "queued" },
+              { ordinal: 4, status: "cancelled", startedAt: null },
             ],
           },
         }) as unknown as Effect.Success<
