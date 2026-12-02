@@ -73,8 +73,7 @@ export async function runWindowDraftAction(
           store.getDraftSession(targetId)?.environmentId === environment &&
           current?.kind === "draft" &&
           current.draftId === targetId &&
-          !draft?.prompt.length &&
-          !composerDraftHasUserContent(draft)
+          !composerDraftHasUserContent(draft, { preserveWhitespace: true })
         );
       };
       if (canFill() && (await claim()) && canFill()) {

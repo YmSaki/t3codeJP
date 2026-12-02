@@ -41,7 +41,8 @@ export function WindowSharingStatus() {
   return (
     <section
       aria-label={gt("Window sharing")}
-      className="fixed right-4 bottom-4 z-[100] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
+      className="fixed right-4 bottom-4 z-[120] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
+      data-window-sharing=""
     >
       {shares.map(({ id, approvalCode, clientLabel, windowTitle, status, input }) => (
         <div key={id} className="rounded-lg border bg-background p-3 text-sm shadow-lg">

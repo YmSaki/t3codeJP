@@ -19,7 +19,7 @@ const testState = vi.hoisted(() => {
     readonly threadId: string;
   } | null = null;
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
-  let draftsWithUserText = new Set<string>();
+  let draftPrompts = new Map<string, string>();
   const router = {
     state: {
       location: { href: "/" },
@@ -33,7 +33,7 @@ const testState = vi.hoisted(() => {
     }),
   };
   const draftStore = {
-    getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
+    getComposerDraft: vi.fn((draftId: string) => ({ prompt: draftPrompts.get(draftId) ?? "" })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
@@ -73,10 +73,8 @@ const testState = vi.hoisted(() => {
     removeProject() {
       projectRemoved = true;
     },
-    hasUserText: (draft: { readonly draftId?: string } | null | undefined) =>
-      draft?.draftId !== undefined && draftsWithUserText.has(draft.draftId),
-    giveUserText(draftId: string) {
-      draftsWithUserText = new Set([...draftsWithUserText, draftId]);
+    giveUserText(draftId: string, prompt = "Existing text") {
+      draftPrompts.set(draftId, prompt);
     },
     get openDraftRoute() {
       return openDraftRoute;
@@ -99,7 +97,7 @@ const testState = vi.hoisted(() => {
     ) {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
-      draftsWithUserText = new Set();
+      draftPrompts = new Map();
       projectRemoved = false;
       connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
       targetSettings = {
@@ -198,8 +196,10 @@ vi.mock("../composerDraftStore", () => {
     getState: () => testState.draftStore,
   });
   return {
-    composerDraftHasUserContent: (draft: { readonly draftId?: string } | null | undefined) =>
-      testState.hasUserText(draft),
+    composerDraftHasUserContent: (
+      draft: { readonly prompt: string } | null | undefined,
+      options?: { readonly preserveWhitespace?: boolean },
+    ) => ((options?.preserveWhitespace ? draft?.prompt : draft?.prompt.trim())?.length ?? 0) > 0,
     markPromotedDraftThreadByRef: vi.fn(),
     useComposerDraftStore,
   };
@@ -349,6 +349,46 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it.each(["before the request", "while waiting for approval"])(
+    "keeps the workspace of a stored draft that gained whitespace %s",
+    async (timing) => {
+      const draft = {
+        draftId: "draft-existing",
+        environmentId: "environment-ssh",
+        promotedTo: null,
+        threadId: "thread-existing",
+        branch: "user-branch",
+        worktreePath: "/user/worktree",
+      };
+      testState.reset(draft);
+      const approval = Promise.withResolvers<boolean>();
+      const claimEntered = Promise.withResolvers<void>();
+      if (timing === "before the request") testState.giveUserText(draft.draftId, " \n");
+      const opened = useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        {
+          beforeCommit: () => {
+            claimEntered.resolve();
+            return approval.promise;
+          },
+        },
+      );
+      testState.completeProjectFileRead(null);
+      await claimEntered.promise;
+      testState.giveUserText(draft.draftId, " \n");
+      approval.resolve(true);
+
+      await expect(opened).resolves.toBeNull();
+      expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        draft.draftId,
+        expect.anything(),
+      );
+    },
+  );
+
   it("keeps the text of a draft that gained some while it waited", async () => {
     testState.reset(null);
     const raced = {

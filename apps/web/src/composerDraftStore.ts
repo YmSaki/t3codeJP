@@ -484,12 +484,13 @@ export interface ComposerThreadDraftState {
 
 export function composerDraftHasUserContent(
   draft: ComposerThreadDraftState | null | undefined,
+  options?: { readonly preserveWhitespace?: boolean },
 ): boolean {
   if (!draft) {
     return false;
   }
   return (
-    draft.prompt.trim().length > 0 ||
+    (options?.preserveWhitespace ? draft.prompt : draft.prompt.trim()).length > 0 ||
     draft.images.length > 0 ||
     draft.files.length > 0 ||
     draft.persistedAttachments.length > 0 ||

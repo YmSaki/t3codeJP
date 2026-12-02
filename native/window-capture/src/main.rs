@@ -148,7 +148,7 @@ fn run() -> Result<(), CaptureError> {
             if marker.is_empty() || marker.len() > 64 || arguments.next().is_some() {
                 return Err("invalid control marker".into());
             }
-            let snapshot = elements::read(hwnd, &marker)?;
+            let snapshot = elements::read(hwnd, &marker, || target.verify_owner())?;
             target.verify_owner()?;
             serde_json::to_writer(io::stdout().lock(), &snapshot)?;
             return Ok(());
