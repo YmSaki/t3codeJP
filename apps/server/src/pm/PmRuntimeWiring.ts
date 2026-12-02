@@ -343,7 +343,10 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
       runStatuses: [],
       includeLatestExecutedRun: true,
     });
-    const run = latestExecutedRun(runs);
+    const run =
+      latestExecutedRun(runs) ??
+      (yield* threads.getThreadRecords(threadId, ["runs"], { latestRunLimit: 1 })).runs[0] ??
+      null;
     const status = run === null ? null : toPmWorkerStatus(run.status);
     if (status === null && fromRunEvent) return;
     const requests = yield* threads.getThreadRecords(threadId, ["turnItems"], {
