@@ -1,10 +1,37 @@
 import type { DesktopWindowShare } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "../ui/button";
 
-export function WindowSharingStatus() {
+const SetWindowSharingDialogSlot = createContext<((element: HTMLDivElement | null) => void) | null>(
+  null,
+);
+
+export function WindowSharingStatusHost({ children }: { readonly children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+
+  return (
+    <SetWindowSharingDialogSlot.Provider value={setSlot}>
+      <WindowSharingStatus dialogSlot={slot} />
+      {children}
+    </SetWindowSharingDialogSlot.Provider>
+  );
+}
+
+export function WindowSharingDialogSlot() {
+  const setSlot = useContext(SetWindowSharingDialogSlot);
+  return setSlot && typeof window !== "undefined" && window.desktopBridge?.windowCapture ? (
+    <div className="shrink-0 empty:hidden" ref={setSlot} />
+  ) : null;
+}
+
+export function WindowSharingStatus({
+  dialogSlot = null,
+}: {
+  readonly dialogSlot?: HTMLDivElement | null;
+}) {
   const gt = useGT();
   const [shares, setShares] = useState<ReadonlyArray<DesktopWindowShare>>([]);
   const [failed, setFailed] = useState(false);
@@ -38,10 +65,14 @@ export function WindowSharingStatus() {
     void bridge[action](id).catch(() => setFailed(true));
   };
 
-  return (
+  const panel = (
     <section
       aria-label={gt("Window sharing")}
-      className="fixed right-4 bottom-4 z-[120] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
+      className={
+        dialogSlot
+          ? "grid max-h-[min(12rem,28vh)] gap-2 overflow-auto border-t p-2"
+          : "fixed right-4 bottom-4 z-[120] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
+      }
       data-window-sharing=""
     >
       {shares.map(({ id, approvalCode, clientLabel, windowTitle, status, input }) => (
@@ -88,4 +119,5 @@ export function WindowSharingStatus() {
       {failed && <p role="alert">{gt("Could not update window sharing.")}</p>}
     </section>
   );
+  return dialogSlot ? createPortal(panel, dialogSlot) : panel;
 }

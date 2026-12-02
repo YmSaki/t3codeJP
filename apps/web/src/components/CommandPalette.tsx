@@ -282,6 +282,7 @@ import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/set
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
+import { WindowSharingDialogSlot } from "./desktop/WindowSharingStatus";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
@@ -450,6 +451,7 @@ function CommandPaletteDialog(props: {
           onHandoff={props.onHandoff}
         />
       )}
+      <WindowSharingDialogSlot />
     </CommandDialogPopup>
   );
 }
