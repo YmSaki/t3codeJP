@@ -269,31 +269,19 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
               ),
             ],
           };
-    // A scoped read asks SQLite for those projects and threads only, so unrelated shells are
-    // never built.
-    const shellReads =
-      options?.includeThreads === false
-        ? []
-        : threadScope.kind === "all"
-          ? [projections.getShellSnapshot({ location: "active" })]
-          : [
-              ...(threadScope.projectIds.length === 0
-                ? []
-                : [
-                    projections.getShellSnapshot({
-                      location: "active",
-                      projectIds: threadScope.projectIds,
-                    }),
-                  ]),
-              ...(threadScope.threadIds.length === 0
-                ? []
-                : [
-                    projections.getShellSnapshot({
-                      location: "active",
-                      threadIds: threadScope.threadIds,
-                    }),
-                  ]),
-            ];
+    const readShells = Effect.gen(function* () {
+      if (options?.includeThreads === false) return [];
+      const candidates = yield* projections.listActiveThreads(undefined, {
+        listedOnly: true,
+        ...(threadScope.kind === "all" ? {} : { scope: threadScope }),
+      });
+      const threadIds = candidates
+        .toSorted(compareRepositoryThreadPriority)
+        .slice(0, LOCAL_THREAD_LIMIT)
+        .map((thread) => thread.id);
+      if (threadIds.length === 0) return [];
+      return (yield* projections.getShellSnapshot({ location: "active", threadIds })).threads;
+    });
     const [projectRows, shells] = yield* Effect.all(
       [
         projectStore
@@ -305,12 +293,7 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
               ),
             ),
           ),
-        Effect.all(shellReads, { concurrency: "unbounded" }).pipe(
-          Effect.map((snapshots) => [
-            ...new Map(
-              snapshots.flatMap((snapshot) => snapshot.threads).map((s) => [s.id, s] as const),
-            ).values(),
-          ]),
+        readShells.pipe(
           Effect.catch((error) =>
             Effect.logWarning("meta project local threads unavailable", { error }).pipe(
               Effect.as([]),

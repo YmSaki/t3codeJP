@@ -23,6 +23,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
@@ -188,6 +189,16 @@ const wiringLayer = <E = never>(mocks: {
         }),
         mocks.projections ??
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            listActiveThreads: (_projectId, options) =>
+              Effect.succeed(
+                MetaProjectRuntimeWiring.selectLocalThreadShells(
+                  mocks.shells ?? [],
+                  options?.scope === undefined
+                    ? { kind: "all" }
+                    : { kind: "scoped", ...options.scope },
+                  Number.MAX_SAFE_INTEGER,
+                ),
+              ),
             getShellSnapshot:
               mocks.getShellSnapshot ??
               (() =>
@@ -742,6 +753,62 @@ it.effect(
         ["th-member-settled", "settled"],
         ["th-pm", "settled"],
       ]);
+
+      const memberUpdatedAt = DateTime.makeUnsafe("2026-11-27T00:00:00.000Z");
+      for (let index = 0; index < 500; index += 1) {
+        yield* createThread({
+          id: `th-selected-${String(index).padStart(3, "0")}`,
+          projectId: projApi,
+          updatedAt: memberUpdatedAt,
+        });
+      }
+      const sql = yield* SqlClient.SqlClient;
+      // Invalid full-shell fields prove excluded rows never reach expensive shell decoding.
+      yield* sql`
+        CREATE TEMP TABLE excluded_threads AS
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+        SELECT t.*, n.i AS clone_index FROM orchestration_v2_projection_threads t, n
+        WHERE t.thread_id = 'th-member-settled'
+      `;
+      yield* sql`
+        UPDATE excluded_threads SET
+          thread_id = printf('th-excluded-%04d', clone_index),
+          updated_at = '2026-11-29T00:00:00.000Z',
+          payload_json = json_set(payload_json,
+            '$.id', printf('th-excluded-%04d', clone_index),
+            '$.lineage.rootThreadId', printf('th-excluded-%04d', clone_index),
+            '$.lineage.relationshipToParent', CASE WHEN clone_index > 600 THEN 'subagent' ELSE NULL END,
+            '$.settledAt', CASE WHEN clone_index > 600 THEN NULL ELSE '2026-11-22T00:00:00.000Z' END,
+            '$.settledOverride', CASE WHEN clone_index > 600 THEN NULL ELSE 'settled' END,
+            '$.updatedAt', '2026-11-29T00:00:00.000Z',
+            '$.runtimeMode', 'invalid')
+      `;
+      yield* sql`ALTER TABLE excluded_threads DROP COLUMN clone_index`;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads SELECT * FROM excluded_threads`;
+      expect((yield* store.getShellSnapshot({ location: "active" }).pipe(Effect.flip))._tag).toBe(
+        "ProjectionStoreReadError",
+      );
+      for (const scoped of [false, true]) {
+        const bounded = yield* dataSource.getLocalSnapshot!({
+          includeForgeItems: false,
+          ...(scoped
+            ? {
+                requestedMembers: [{ environmentId: envLocal, projectId: projApi }],
+                requestedThreads: [
+                  { environmentId: envLocal, threadId: ThreadId.make("th-selected-000") },
+                  { environmentId: envLocal, threadId: ThreadId.make("th-pm") },
+                ],
+              }
+            : {}),
+        });
+        expect(bounded.threads?.map((t) => t.threadId)).toEqual(
+          Array.from(
+            { length: 500 },
+            (_, index) =>
+              `${scoped ? "th-selected" : "th-unrelated"}-${String(index).padStart(3, "0")}`,
+          ),
+        );
+      }
     }).pipe(
       // One build memoizes `sqliteProjections`, so the test seeds the store the wiring reads.
       Effect.provide(

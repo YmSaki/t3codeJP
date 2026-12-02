@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import { compareRepositoryThreadPriority } from "@t3tools/shared/repositoryThreadPriority.core";
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -14,7 +13,7 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/ol
 import { environmentShell } from "../../state/shell";
 import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
 import { Button } from "../ui/button";
-import { workspaceThreadListState } from "./WorkspaceProjectPage.logic";
+import { workspaceThreadHistory, workspaceThreadListState } from "./WorkspaceProjectPage.logic";
 
 export function WorkspaceProjectPage({ projectRef }: { readonly projectRef: ScopedProjectRef }) {
   const project = useProject(projectRef);
@@ -42,11 +41,8 @@ export function WorkspaceProjectPage({ projectRef }: { readonly projectRef: Scop
     expanded: count > 0,
     visibleCount: count,
   });
-  const settled = scoped.filter((thread) => thread.settledAt !== null && shelf.isListed(thread));
+  const { settled, listed, remaining } = workspaceThreadHistory(scoped, shelf);
   useOlderSettledShelfGrowth(shelf, settled);
-  const current = scoped.filter((thread) => thread.settledAt === null);
-  const listed = [...current, ...settled].sort(compareRepositoryThreadPriority);
-  const remaining = shelf.unloadedCount(scoped);
   const listState = workspaceThreadListState({
     available,
     listedCount: listed.length,
