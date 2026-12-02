@@ -15,6 +15,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -59,7 +60,7 @@ export class DesktopWindowCapture extends Context.Service<
     readonly approve: (id: string, senderId: number) => Effect.Effect<void>;
     readonly stop: (id: string, senderId: number) => Effect.Effect<void>;
     readonly approveInput: (id: string, senderId: number) => Effect.Effect<void>;
-    readonly claimDraftAction: (id: string, senderId: number) => Effect.Effect<boolean>;
+    readonly claimDraftAction: (id: string, senderId: number) => Effect.Effect<number | undefined>;
     readonly finishDraftAction: (
       reply: DesktopWindowDraftReply,
       senderId: number,
@@ -177,6 +178,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       readonly grant: WindowShares[number];
       readonly observationId: string;
       readonly location: string;
+      readonly expiresAt: number;
       readonly completion: Deferred.Deferred<DesktopWindowDraftReply>;
       claimed: boolean;
     }
@@ -209,10 +211,11 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     for (const id of openedDrafts.keys()) {
       if (!next.some((share) => share.id === id)) openedDrafts.delete(id);
     }
-    const revoked = [...captures.values()].filter(
-      ({ grant }) => !canReleaseWindowObservation(next, grant, now),
+    const revoked = [...captures].filter(
+      ([id, { grant }]) =>
+        !draftActions.get(id)?.claimed && !canReleaseWindowObservation(next, grant, now),
     );
-    yield* Effect.forEach(revoked, ({ canceled }) => Deferred.succeed(canceled, undefined), {
+    yield* Effect.forEach(revoked, ([, { canceled }]) => Deferred.succeed(canceled, undefined), {
       discard: true,
     });
     const main = yield* electronWindow.main;
@@ -257,6 +260,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     grant: WindowShares[number],
     main: BrowserWindow,
     hwnd: string,
+    deadline: number,
   ) {
     const prior = latest.get(grant.id);
     if (
@@ -279,6 +283,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       });
     const now = yield* Clock.currentTimeMillis;
     if (!inputEnabled(grant, now) || main.isDestroyed()) return shareEnded;
+    if (now >= deadline) return unavailable;
     if (main.isFocused()) return { _tag: "input_background_required" } as const;
     if (
       !sameControls ||
@@ -291,6 +296,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       grant,
       observationId: action.observationId,
       location: prior.location,
+      expiresAt: Math.min(grant.expiresAt, deadline),
       completion,
       claimed: false,
     });
@@ -299,11 +305,16 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       action,
       ...(draftId ? { draftId } : {}),
     });
-    const reply = yield* Deferred.await(completion);
-    if (!inputEnabled(grant, yield* Clock.currentTimeMillis)) return shareEnded;
-    if (!reply.draftId) return { _tag: "draft_unavailable" } as const;
+    const reply = yield* Deferred.await(completion).pipe(
+      Effect.timeoutOption(Duration.millis(deadline - now)),
+    );
+    const stillShared = inputEnabled(grant, yield* Clock.currentTimeMillis);
+    if (Option.isNone(reply)) return stillShared ? unavailable : shareEnded;
+    if (!reply.value.draftId) {
+      return stillShared ? ({ _tag: "draft_unavailable" } as const) : shareEnded;
+    }
     if (action._tag === "openDraft") {
-      openedDrafts.set(grant.id, reply.draftId);
+      if (stillShared) openedDrafts.set(grant.id, reply.value.draftId);
       return { _tag: "draft_opened" } as const;
     }
     return { _tag: "draft_filled" } as const;
@@ -363,6 +374,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       if (
         !pending ||
         pending.claimed ||
+        now >= pending.expiresAt ||
         !inputEnabled(pending.grant, now) ||
         Option.isNone(main) ||
         main.value.id !== pending.grant.windowId ||
@@ -373,10 +385,11 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         main.value.webContents.getURL() !== pending.location ||
         latest.get(pending.grant.id)?.snapshot.observationId !== pending.observationId
       )
-        return false;
+        return undefined;
+      // This synchronous IPC is the commit point against a share revocation.
       pending.claimed = true;
       latest.delete(pending.grant.id);
-      return true;
+      return pending.expiresAt;
     }),
     finishDraftAction: Effect.fn("DesktopWindowCapture.finishDraftAction")(
       function* (reply, senderId) {
@@ -399,6 +412,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       const now = yield* Clock.currentTimeMillis;
       switch (command._tag) {
         case "cancel": {
+          if (draftActions.get(command.requestId)?.claimed) return;
           draftActions.delete(command.requestId);
           const current = captures.get(command.requestId);
           if (current) yield* Deferred.succeed(current.canceled, undefined);
@@ -511,7 +525,14 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       yield* Effect.gen(function* () {
         const result = yield* (
           command._tag === "input"
-            ? runInput(command.action, command.requestId, grant, main, hwnd.toString())
+            ? runInput(
+                command.action,
+                command.requestId,
+                grant,
+                main,
+                hwnd.toString(),
+                command.expiresAt,
+              )
             : captureNative(helperPath, hwnd.toString(), command.operation)
         ).pipe(Effect.raceFirst(Deferred.await(canceled).pipe(Effect.as(shareEnded))));
         const completedAt = yield* Clock.currentTimeMillis;
@@ -528,7 +549,10 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         ) {
           latest.set(grant.id, { snapshot: result, location });
         }
-        yield* reply(valid ? result : shareEnded);
+        const applied =
+          command._tag === "input" &&
+          (result._tag === "draft_opened" || result._tag === "draft_filled");
+        yield* reply(valid || applied ? result : shareEnded);
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {

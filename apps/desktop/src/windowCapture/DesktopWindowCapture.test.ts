@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { DesktopWindowCaptureResponse, type DesktopWindowCaptureResult } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -137,13 +138,18 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* capture("fresh-view", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
       const draftInput = (requestId: string) =>
-        service.command(
-          JSON.stringify({
-            _tag: "input",
-            requestId,
-            connection,
-            action: { _tag: "openDraft", observationId: "fresh" },
-          }),
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) =>
+            service.command(
+              JSON.stringify({
+                _tag: "input",
+                requestId,
+                connection,
+                action: { _tag: "openDraft", observationId: "fresh" },
+                expiresAt: now + 7_000,
+              }),
+            ),
+          ),
         );
       yield* draftInput("request-input");
       expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
@@ -151,11 +157,31 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* draftInput("queued-draft");
       expect(yield* Queue.take(dispatched)).toBe("queued-draft");
       yield* service.stop(grant!.id, 7);
-      expect(yield* service.claimDraftAction("queued-draft", 7)).toBe(false);
+      expect(yield* service.claimDraftAction("queued-draft", 7)).toBeUndefined();
       expect(yield* Queue.take(responses)).toEqual({
         requestId: "queued-draft",
         result: { _tag: "share_ended" },
       });
+
+      yield* capture("new-approval", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("approval_required");
+      const [nextGrant] = yield* service.list(7);
+      yield* service.approve(nextGrant!.id, 7);
+      yield* capture("new-view", "observe");
+      expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+      yield* draftInput("request-next-input");
+      expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
+      yield* service.approveInput(nextGrant!.id, 7);
+      yield* draftInput("committed-draft");
+      expect(yield* Queue.take(dispatched)).toBe("committed-draft");
+      expect(yield* service.claimDraftAction("committed-draft", 7)).toBe(7_000);
+      yield* service.stop(nextGrant!.id, 7);
+      yield* service.finishDraftAction({ id: "committed-draft", draftId: "new-draft" }, 7);
+      expect(yield* Queue.take(responses)).toEqual({
+        requestId: "committed-draft",
+        result: { _tag: "draft_opened" },
+      });
+      expect(yield* service.list(7)).toEqual([]);
     }),
   ).pipe(Effect.provide(Path.layer));
 

@@ -20,7 +20,11 @@ export async function runWindowDraftAction(
   { id, draftId, action }: DesktopWindowDraftRequest,
 ) {
   const route = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-  const claim = async () => !hasFocus() && (await bridge.claimDraftAction(id)) && !hasFocus();
+  const claim = () => {
+    if (hasFocus()) return false;
+    const expiresAt = bridge.claimDraftAction(id);
+    return typeof expiresAt === "number" && Date.now() < expiresAt && !hasFocus();
+  };
   const environment = appAtomRegistry.get(primaryEnvironmentIdAtom);
   let completedDraft: string | undefined;
   try {
@@ -43,14 +47,15 @@ export async function runWindowDraftAction(
       const project = readSelectedProject();
       if (environment && project?.environmentId === environment) {
         const opened = await createNewThreadHandler(router)(project, {
-          beforeCommit: async () => {
-            if (!(await claim()) || environment !== appAtomRegistry.get(primaryEnvironmentIdAtom)) {
+          beforeCommit: () => {
+            if (environment !== appAtomRegistry.get(primaryEnvironmentIdAtom)) {
               return false;
             }
             const currentProject = readSelectedProject();
             return (
               currentProject?.environmentId === environment &&
-              currentProject.projectId === project.projectId
+              currentProject.projectId === project.projectId &&
+              claim()
             );
           },
         });
@@ -70,7 +75,7 @@ export async function runWindowDraftAction(
           !composerDraftHasUserContent(draft, { preserveWhitespace: true })
         );
       };
-      if (canFill() && (await claim()) && canFill()) {
+      if (canFill() && claim() && canFill()) {
         store.setPrompt(targetId, action.text);
         completedDraft = targetId;
       }

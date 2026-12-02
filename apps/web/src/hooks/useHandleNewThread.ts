@@ -108,7 +108,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
-      beforeCommit?: () => Promise<boolean>;
+      beforeCommit?: () => boolean;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -326,7 +326,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         }
         if (
           options?.beforeCommit &&
-          (!(await options.beforeCommit()) ||
+          (!options.beforeCommit() ||
             abandonedSinceRequest() ||
             getDraftSessionByLogicalProjectKey(logicalProjectKey)?.draftId !==
               emptyStoredDraftThread.draftId ||
@@ -416,13 +416,12 @@ export function createNewThreadHandler(router: AnyRouter) {
         };
       };
       const beforeCommit = options?.beforeCommit;
-      return beforeCommit
-        ? beforeCommit().then((allowed) =>
-            allowed && !abandonedSinceRequest() && !hasDraftContent(currentRouteTarget.draftId)
-              ? keepCurrentDraft()
-              : null,
-          )
-        : Promise.resolve(keepCurrentDraft());
+      if (
+        beforeCommit &&
+        (!beforeCommit() || abandonedSinceRequest() || hasDraftContent(currentRouteTarget.draftId))
+      )
+        return Promise.resolve(null);
+      return Promise.resolve(keepCurrentDraft());
     }
 
     const draftId = newDraftId();
@@ -433,7 +432,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (abandonedSinceRequest()) {
         return resultIfAbandoned();
       }
-      if (options?.beforeCommit && (!(await options.beforeCommit()) || abandonedSinceRequest()))
+      if (options?.beforeCommit && (!options.beforeCommit() || abandonedSinceRequest()))
         return null;
       if (options?.beforeCommit && storedDraftThreadRef && reusableStoredDraftThread === null) {
         markPromotedDraftThreadByRef(storedDraftThreadRef);
