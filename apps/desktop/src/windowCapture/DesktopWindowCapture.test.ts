@@ -1,5 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import { DesktopWindowCaptureResponse, type DesktopWindowCaptureResult } from "@t3tools/contracts";
+import {
+  DesktopWindowCaptureResponse,
+  type DesktopWindowInputAction,
+  type DesktopWindowCaptureResult,
+  type WindowPixelBounds,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +20,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopWindowCapture from "./DesktopWindowCapture.ts";
-import { WINDOW_DRAFT_ACTION_CHANNEL } from "../ipc/channels.ts";
+import { WINDOW_INPUT_ACTION_CHANNEL } from "../ipc/channels.ts";
 
 vi.mock("electron", () => ({}));
 
@@ -27,7 +32,35 @@ it.effect("revokes active observations and queued draft actions when the owner s
       const started = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
       const dispatched = yield* Queue.unbounded<string>();
-      let snapshot: DesktopWindowCaptureResult | undefined;
+      let snapshot: Extract<DesktopWindowCaptureResult, { _tag: "elements" }> | undefined;
+      const bounds = { left: -50, top: 100, right: 750, bottom: 700 };
+      const closeButton = {
+        name: "Close",
+        role: "button",
+        ref: "fresh:1",
+        enabled: true,
+        focused: false,
+        paletteCloseBounds: { left: -16, top: 170, right: 24, bottom: 200 },
+      } as const;
+      const otherButton = {
+        name: "Other",
+        role: "button",
+        ref: "fresh:0",
+        enabled: true,
+        focused: false,
+      } as const;
+      let image: Extract<DesktopWindowCaptureResult, { _tag: "image" }> & {
+        bounds: WindowPixelBounds;
+      } = { _tag: "image", imageId: "first-image", png: "first", bounds };
+      let proofSnapshot:
+        | (NonNullable<typeof snapshot> & {
+            elements: ReadonlyArray<
+              NonNullable<typeof snapshot>["elements"][number] & {
+                readonly paletteCloseBounds?: WindowPixelBounds;
+              }
+            >;
+          })
+        | undefined;
       const window = {
         id: 4,
         isDestroyed: () => false,
@@ -40,7 +73,7 @@ it.effect("revokes active observations and queued draft actions when the owner s
         webContents: {
           id: 7,
           send: (channel: string, message: { id: string }) => {
-            if (channel === WINDOW_DRAFT_ACTION_CHANNEL) {
+            if (channel === WINDOW_INPUT_ACTION_CHANNEL) {
               Queue.offerUnsafe(dispatched, message.id);
             }
           },
@@ -49,7 +82,9 @@ it.effect("revokes active observations and queued draft actions when the owner s
       } as unknown as Electron.BrowserWindow;
 
       const service = yield* DesktopWindowCapture.make(
-        Effect.fn("captureFixture")(function* () {
+        Effect.fn("captureFixture")(function* (_helper, _hwnd, operation) {
+          if (operation === "capture") return image;
+          if (proofSnapshot) return proofSnapshot;
           if (snapshot) return snapshot;
           yield* Deferred.succeed(started, undefined);
           return yield* Effect.never.pipe(
@@ -129,26 +164,83 @@ it.effect("revokes active observations and queued draft actions when the owner s
       yield* service.approve(grant!.id, 7);
       yield* capture("fresh-view", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
-      const draftInput = (requestId: string) =>
+      const input = (requestId: string, action: DesktopWindowInputAction) =>
         service.command(
           JSON.stringify({
             _tag: "input",
             requestId,
             connection,
-            action: { _tag: "openDraft", observationId: "fresh" },
+            action,
           }),
         );
-      yield* draftInput("request-input");
+      const draft = { _tag: "openDraft", observationId: "fresh" } as const;
+      yield* input("request-input", draft);
       expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
       yield* service.approveInput(grant!.id, 7);
-      yield* draftInput("queued-draft");
+      yield* input("queued-draft", draft);
       expect(yield* Queue.take(dispatched)).toBe("queued-draft");
       yield* service.stop(grant!.id, 7);
-      expect(yield* service.claimDraftAction("queued-draft", 7)).toBe(false);
+      expect(yield* service.claimInputAction("queued-draft", 7)).toBe(false);
       expect(yield* Queue.take(responses)).toEqual({
         requestId: "queued-draft",
         result: { _tag: "share_ended" },
       });
+
+      yield* capture("controls-view", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("approval_required");
+      const [controlsGrant] = yield* service.list(7);
+      yield* service.approve(controlsGrant!.id, 7);
+      proofSnapshot = { ...snapshot, elements: [otherButton, closeButton] };
+      yield* capture("elements-for-controls", "observe");
+      expect((yield* Queue.take(responses)).result).toEqual({
+        ...snapshot,
+        elements: [
+          { name: "Other", role: "button", ref: "fresh:0", enabled: true, focused: false },
+          { name: "Close", role: "button", ref: "fresh:1", enabled: true, focused: false },
+        ],
+      });
+      const clickElement = {
+        _tag: "clickElement",
+        observationId: "fresh",
+        ref: otherButton.ref,
+      } as const;
+      yield* input("request-control", clickElement);
+      expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
+      yield* service.approveInput(controlsGrant!.id, 7);
+      yield* input("unsupported-element", clickElement);
+      expect((yield* Queue.take(responses)).result._tag).toBe("control_unavailable");
+
+      yield* capture("old-screenshot", "capture");
+      expect((yield* Queue.take(responses)).result).toEqual({
+        _tag: "image",
+        imageId: "first-image",
+        png: "first",
+      });
+      image = { ...image, imageId: "second-image" };
+      yield* capture("current-screenshot", "capture");
+      expect((yield* Queue.take(responses)).result._tag).toBe("image");
+      const click = { _tag: "clickPixel", imageId: "first-image", x: 50, y: 80 } as const;
+      yield* input("stale-click", click);
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+
+      const latestClick = { ...click, imageId: "second-image" } as const;
+      image = { ...image, png: "changed" };
+      yield* input("changed-pixels", latestClick);
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+      image = { ...image, png: "first" };
+      yield* input("right-edge-exclusive", { ...latestClick, x: 74 });
+      expect((yield* Queue.take(responses)).result._tag).toBe("control_unavailable");
+      yield* input("close-palette", latestClick);
+      expect(yield* Queue.take(dispatched)).toBe("close-palette");
+      expect(yield* service.claimInputAction("close-palette", 99)).toBe(false);
+      expect(yield* service.claimInputAction("close-palette", 7)).toBe(true);
+      yield* service.finishInputAction({ id: "close-palette", controlApplied: true }, 7);
+      expect((yield* Queue.take(responses)).result._tag).toBe("control_applied");
+
+      yield* input("replayed-click", latestClick);
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+      yield* input("previous-observation", { ...clickElement, ref: closeButton.ref });
+      expect((yield* Queue.take(responses)).result._tag).toBe("observation_stale");
     }),
   ).pipe(Effect.provide(Path.layer)),
 );

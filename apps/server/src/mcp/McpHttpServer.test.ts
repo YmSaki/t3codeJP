@@ -1113,7 +1113,7 @@ it.effect("binds window observation and revocation to an authenticated external 
                 Effect.map((first) =>
                   first
                     ? ({ _tag: "approval_required", approvalCode: "004189" } as const)
-                    : ({ _tag: "image", png: "iVBORw0KGgo=" } as const),
+                    : ({ _tag: "image", imageId: "fixture", png: "iVBORw0KGgo=" } as const),
                 ),
               );
             },
@@ -1156,7 +1156,9 @@ it.effect("binds window observation and revocation to an authenticated external 
       expect(pendingBody).toContain("code 004189");
       const call = yield* screenshot(3);
       expect(call.status).toBe(200);
-      expect(yield* call.text).toContain('"type":"image"');
+      const screenshotBody = yield* call.text;
+      expect(screenshotBody).toContain('"type":"image"');
+      expect(screenshotBody).toContain('"structuredContent":{"imageId":"fixture"}');
       const observe = (id: number, args: Record<string, unknown>) =>
         rpc(id, "tools/call", { name: "t3_window_elements", arguments: args }, session);
       const forbiddenTarget = yield* observe(4, { windowId: "other" });
@@ -1178,6 +1180,16 @@ it.effect("binds window observation and revocation to an authenticated external 
         session,
       );
       expect(yield* input.text).toContain('"status":"input_denied"');
+      const control = yield* rpc(
+        7,
+        "tools/call",
+        {
+          name: "t3_window_control",
+          arguments: { _tag: "clickPixel", imageId: "fixture", x: 10, y: 10 },
+        },
+        session,
+      );
+      expect(yield* control.text).toContain('"status":"input_denied"');
       const expected = { authSessionId: "oauth-window", mcpSessionId: session };
       expect(yield* Deferred.await(captured)).toEqual(expected);
       const termination = yield* http.del("/mcp", { headers: { "mcp-session-id": session } });

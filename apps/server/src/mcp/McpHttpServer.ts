@@ -1512,8 +1512,13 @@ const layerWindowCapture = Layer.effectDiscard(
           inputSchema:
             operation === "input"
               ? WindowCaptureMcp.draftInputSchema
-              : { type: "object", properties: {}, additionalProperties: false },
-          annotations: { readOnlyHint: operation !== "input", destructiveHint: false },
+              : operation === "control"
+                ? WindowCaptureMcp.controlInputSchema
+                : { type: "object", properties: {}, additionalProperties: false },
+          annotations: {
+            readOnlyHint: operation !== "input" && operation !== "control",
+            destructiveHint: false,
+          },
         }),
         handle: (payload) =>
           Effect.withFiber((fiber) =>

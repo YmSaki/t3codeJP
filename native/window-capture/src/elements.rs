@@ -1,6 +1,6 @@
 use serde::Serialize;
 use windows::Win32::{
-    Foundation::{HWND, S_OK},
+    Foundation::{HWND, RECT, S_OK},
     System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize,
@@ -34,6 +34,27 @@ struct Element {
     role: &'static str,
     enabled: bool,
     focused: bool,
+    #[serde(rename = "paletteCloseBounds", skip_serializing_if = "Option::is_none")]
+    palette_close_bounds: Option<PixelBounds>,
+}
+
+#[derive(Serialize)]
+struct PixelBounds {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl From<RECT> for PixelBounds {
+    fn from(rect: RECT) -> Self {
+        Self {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        }
+    }
 }
 
 struct Apartment;
@@ -44,7 +65,7 @@ impl Drop for Apartment {
     }
 }
 
-pub(crate) fn read(hwnd: usize) -> Result<Snapshot> {
+pub(crate) fn read(hwnd: usize, marker: &str) -> Result<Snapshot> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
     let _apartment = Apartment;
     let automation: IUIAutomation =
@@ -58,18 +79,20 @@ pub(crate) fn read(hwnd: usize) -> Result<Snapshot> {
             truncated: false,
         },
         visits: 0,
+        marker,
     };
     search.children(&root, 0)?;
     Ok(search.snapshot)
 }
 
-struct Search {
+struct Search<'a> {
     walker: IUIAutomationTreeWalker,
     snapshot: Snapshot,
     visits: usize,
+    marker: &'a str,
 }
 
-impl Search {
+impl Search<'_> {
     fn children(&mut self, parent: &IUIAutomationElement, depth: usize) -> Result<()> {
         let mut child = optional_element(unsafe { self.walker.GetFirstChildElement(parent) })?;
         while let Some(element) = child {
@@ -78,7 +101,7 @@ impl Search {
                 break;
             }
             self.visits += 1;
-            if let Some(control) = describe(&element)? {
+            if let Some(control) = describe(&element, self.marker)? {
                 self.snapshot.elements.push(control);
             }
             if depth < MAX_DEPTH {
@@ -101,7 +124,7 @@ fn optional_element(result: Result<IUIAutomationElement>) -> Result<Option<IUIAu
     }
 }
 
-fn describe(element: &IUIAutomationElement) -> Result<Option<Element>> {
+fn describe(element: &IUIAutomationElement, marker: &str) -> Result<Option<Element>> {
     let kind = unsafe { element.CurrentControlType()? };
     let Some(role) = role(kind) else {
         return Ok(None);
@@ -130,6 +153,13 @@ fn describe(element: &IUIAutomationElement) -> Result<Option<Element>> {
         role,
         enabled: unsafe { element.CurrentIsEnabled()?.as_bool() },
         focused: unsafe { element.CurrentHasKeyboardFocus()?.as_bool() },
+        palette_close_bounds: if role == "button"
+            && unsafe { element.CurrentAutomationId()? }.to_string() == marker
+        {
+            Some(unsafe { element.CurrentBoundingRectangle()? }.into())
+        } else {
+            None
+        },
     }))
 }
 

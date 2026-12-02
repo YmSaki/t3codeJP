@@ -4,7 +4,7 @@ import {
   DesktopWindowCaptureResponse,
   type DesktopWindowCaptureCommand,
   type DesktopWindowCaptureResult,
-  type WindowDraftAction,
+  type DesktopWindowInputAction,
   type WindowObservationKind,
   type WindowShareConnection,
 } from "@t3tools/contracts";
@@ -40,7 +40,7 @@ export class DesktopWindowCaptureChannel extends Context.Service<
     ) => Effect.Effect<DesktopWindowCaptureResult>;
     readonly input: (
       connection: WindowShareConnection,
-      action: WindowDraftAction,
+      action: DesktopWindowInputAction,
     ) => Effect.Effect<DesktopWindowCaptureResult>;
     readonly endShare: (connection: WindowShareConnection) => Effect.Effect<void>;
   }

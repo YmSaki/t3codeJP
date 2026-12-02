@@ -3155,6 +3155,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
+        data-thread-sidebar-list=""
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">

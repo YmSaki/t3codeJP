@@ -1,7 +1,11 @@
 import {
   MAX_WINDOW_DRAFT_TEXT_LENGTH,
+  MAX_WINDOW_SCROLL_PIXELS,
+  MAX_WINDOW_IMAGE_COORDINATE,
+  WindowControlAction,
   WindowElementObservation,
   WindowDraftAction,
+  type DesktopWindowInputAction,
   type WindowObservationKind,
   type WindowShareConnection,
 } from "@t3tools/contracts";
@@ -31,12 +35,47 @@ export const tools = [
     description:
       "Open a draft for the current project or fill the empty draft you opened, in the approved background T3 Code window. Use the latest observation ID. Input needs separate approval.",
   },
+  {
+    operation: "control",
+    name: "t3_window_control",
+    description:
+      "In the approved background T3 Code window, open the command palette with Ctrl+K, close it with Escape or by clicking its Close button, or scroll the thread sidebar. Use the latest observation ID for keys, scrolling and element references. Pixel clicks use the latest screenshot image ID and coordinates relative to its top-left corner. Input needs separate approval.",
+  },
 ] as const;
 const decodeParams = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Never));
 const encodeObservation = Schema.encodeOption(Schema.fromJsonString(WindowElementObservation));
 const decodeDraftAction = Schema.decodeUnknownOption(WindowDraftAction, {
   onExcessProperty: "error",
 });
+const decodeControlAction = Schema.decodeUnknownOption(WindowControlAction, {
+  onExcessProperty: "error",
+});
+export const controlInputSchema = {
+  type: "object",
+  properties: {
+    _tag: { enum: ["key", "scroll", "clickElement", "clickPixel"] },
+    observationId: { type: "string" },
+    ref: { type: "string" },
+    key: { enum: ["Ctrl+K", "Escape"] },
+    direction: { enum: ["up", "down"] },
+    pixels: { type: "integer", minimum: 1, maximum: MAX_WINDOW_SCROLL_PIXELS },
+    imageId: { type: "string" },
+    x: { type: "integer", minimum: 0, maximum: MAX_WINDOW_IMAGE_COORDINATE },
+    y: { type: "integer", minimum: 0, maximum: MAX_WINDOW_IMAGE_COORDINATE },
+  },
+  required: ["_tag"],
+  oneOf: [
+    { properties: { _tag: { const: "key" } }, required: ["observationId", "key"] },
+    {
+      properties: { _tag: { const: "scroll" } },
+      required: ["observationId", "direction", "pixels"],
+    },
+    { properties: { _tag: { const: "clickElement" } }, required: ["observationId", "ref"] },
+    { properties: { _tag: { const: "clickPixel" } }, required: ["imageId", "x", "y"] },
+  ],
+  additionalProperties: false,
+} as const;
+
 export const draftInputSchema = {
   type: "object",
   properties: {
@@ -74,20 +113,26 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
   capture: DesktopWindowCaptureChannel.DesktopWindowCaptureChannel["Service"],
   scope: McpInvocationContext.McpInvocationScope | undefined,
   payload: unknown,
-  operation: WindowObservationKind | "input",
+  operation: WindowObservationKind | "input" | "control",
 ) {
   const connection = windowShareConnection(scope);
   if (!connection || !scope?.client) {
     return textResult("window_unavailable", "Connect as an external MCP client with a session.");
   }
-  const action = operation === "input" ? decodeDraftAction(payload) : Option.none();
-  if (operation === "input" && scope.client.access === "read-only") {
+  const isInput = operation === "input" || operation === "control";
+  const action: Option.Option<DesktopWindowInputAction> =
+    operation === "control"
+      ? decodeControlAction(payload)
+      : operation === "input"
+        ? decodeDraftAction(payload)
+        : Option.none();
+  if (isInput && scope.client.access === "read-only") {
     return textResult("input_denied", "This MCP connection has read-only access.", true);
   }
-  if (operation === "input" && Option.isNone(action)) {
-    return textResult("invalid_arguments", "Provide a draft action and the latest observation ID.");
+  if (isInput && Option.isNone(action)) {
+    return textResult("invalid_arguments", "Provide a supported action and its latest reference.");
   }
-  if (operation !== "input" && Option.isNone(decodeParams(payload))) {
+  if (!isInput && Option.isNone(decodeParams(payload))) {
     return textResult("invalid_arguments", "This tool takes no arguments.");
   }
   const label =
@@ -95,11 +140,12 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
       .replace(/[\p{C}]/gu, " ")
       .trim()
       .slice(0, 160) || "External MCP client";
-  const result = yield* operation === "input" && Option.isSome(action)
-    ? capture.input(connection, action.value)
-    : operation === "input"
-      ? Effect.succeed({ _tag: "window_unavailable" } as const)
-      : capture.capture(connection, label, operation);
+  const result = yield* isInput
+    ? Option.match(action, {
+        onSome: (value) => capture.input(connection, value),
+        onNone: () => Effect.succeed({ _tag: "window_unavailable" } as const),
+      })
+    : capture.capture(connection, label, operation);
   switch (result._tag) {
     case "approval_required":
     case "input_approval_required":
@@ -110,7 +156,7 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
             type: "text",
             text:
               result._tag === "input_approval_required"
-                ? `Approve draft input in the desktop app using code ${result.approvalCode}. Bring another window to the front, get a fresh observation, and retry.`
+                ? `Approve window input in the desktop app using code ${result.approvalCode}. Bring another window to the front, refresh the observation or image, and retry.`
                 : `Approve window sharing in the desktop app using code ${result.approvalCode}, then retry.`,
           },
         ],
@@ -123,9 +169,26 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
         "The shared window is unavailable. Restore the window or check the desktop connection.",
       );
     case "input_background_required":
-      return textResult(result._tag, "Bring another window to the front before drafting.", true);
+      return textResult(
+        result._tag,
+        "Bring another window to the front before sending window input.",
+        true,
+      );
     case "observation_stale":
       return textResult(result._tag, "Get a fresh element observation and try again.", true);
+    case "image_stale":
+      return textResult(result._tag, "Capture a fresh screenshot and try again.", true);
+    case "control_unavailable":
+      return textResult(
+        result._tag,
+        "The requested control cannot be used in the current window state.",
+        true,
+      );
+    case "control_applied":
+      return textResult(
+        result._tag,
+        "The window action was applied. Observe again to verify the result.",
+      );
     case "draft_unavailable":
       return textResult(result._tag, "The current project or empty draft is unavailable.", true);
     case "draft_opened":
@@ -140,12 +203,14 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
         return textResult("window_unavailable", "The element observation is unavailable.");
       }
       return new McpSchema.CallToolResult({
+        structuredContent: { imageId: result.imageId },
         content: [
           {
             type: "image",
             mimeType: "image/png",
             data: new Uint8Array(Buffer.from(result.png, "base64")),
           },
+          { type: "text", text: `Image ID: ${result.imageId}` },
         ],
       });
     case "elements": {

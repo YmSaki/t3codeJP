@@ -13115,8 +13115,10 @@
   "e87f090d73dd3d7c": "Dieses Fenster freigeben",
   "2b2947d34178313c": "Freigabe beenden",
   "63505f517af0f8f2": "Ablehnen",
-  "422c83aeb96f416c": "Fenster zum Anzeigen und Eingeben von Entwürfen freigegeben",
-  "020624de0cc0eb69": "Anfrage zur Entwurfseingabe im Fenster",
-  "b805bb8b30ca05d2": "Entwurfseingabe erlauben",
-  "421ef35d9b2f2e1e": "Die Fensterfreigabe konnte nicht aktualisiert werden."
+  "d98d5298a9b580fb": "Fenster zum Anzeigen und für Eingaben freigegeben",
+  "ea50a400692a83a8": "Eingabe für das Fenster angefordert",
+  "38116d3e002907da": "Entwürfe öffnen und ausfüllen, die Befehlspalette öffnen und schließen und die Thread-Liste scrollen.",
+  "b697370eb5a6a5fd": "Fenstereingabe erlauben",
+  "421ef35d9b2f2e1e": "Die Fensterfreigabe konnte nicht aktualisiert werden.",
+  "fb49961cfffa5467": "Befehlspalette schließen"
 }
