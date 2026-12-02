@@ -192,15 +192,12 @@ const wiringLayer = <E = never>(mocks: {
         }),
         mocks.projections ??
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            listActiveThreads: (_projectId, options) =>
+            listRepositoryThreadCandidateIds: (scope) =>
               Effect.succeed(
                 MetaProjectRuntimeWiring.selectLocalThreadShells(
                   mocks.shells ?? [],
-                  options?.scope === undefined
-                    ? { kind: "all" }
-                    : { kind: "scoped", ...options.scope },
-                  Number.MAX_SAFE_INTEGER,
-                ),
+                  scope === undefined ? { kind: "all" } : { kind: "scoped", ...scope },
+                ).map((thread) => thread.id),
               ),
             getShellSnapshot:
               mocks.getShellSnapshot ??

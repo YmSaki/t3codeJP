@@ -641,14 +641,11 @@ export interface ProjectionStoreV2Shape {
   /** Every active thread, or one project's. */
   readonly listActiveThreads: (
     projectId?: ProjectId,
-    options?: {
-      readonly scope?: {
-        readonly projectIds: ReadonlyArray<ProjectId>;
-        readonly threadIds: ReadonlyArray<ThreadId>;
-      };
-      readonly listedOnly?: boolean;
-    },
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
+  readonly listRepositoryThreadCandidateIds: (scope?: {
+    readonly projectIds: ReadonlyArray<ProjectId>;
+    readonly threadIds: ReadonlyArray<ThreadId>;
+  }) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   /** Older settled thread ids below a cursor, newest settle first, and per-project counts. */
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
@@ -9592,7 +9589,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const listActiveThreads = Effect.fn("ProjectionStore.listActiveThreads")(function* (
       projectId?: ProjectId,
-      options?: Parameters<ProjectionStoreV2Shape["listActiveThreads"]>[1],
     ) {
       const rows = yield* sql<{
         readonly thread_id: string;
@@ -9628,21 +9624,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL${projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`}
-          ${
-            options?.scope === undefined
-              ? sql``
-              : sql`AND (
-            t.project_id IN (SELECT value FROM json_each(${encodeIdList(options.scope.projectIds)}))
-            OR t.thread_id IN (SELECT value FROM json_each(${encodeIdList(options.scope.threadIds)}))
-          )`
-          }
-          ${
-            options?.listedOnly !== true
-              ? sql``
-              : sql`AND
-            json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-            AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1`
-          }
       `;
       return rows.map((row): ActiveThreadListEntry => ({
         id: ThreadId.make(row.thread_id),
@@ -9666,6 +9647,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
       }));
+    }, Effect.mapError(shellSnapshotReadError));
+
+    const listRepositoryThreadCandidateIds = Effect.fn(
+      "ProjectionStore.listRepositoryThreadCandidateIds",
+    )(function* (
+      scope?: Parameters<ProjectionStoreV2Shape["listRepositoryThreadCandidateIds"]>[0],
+    ) {
+      const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT t.thread_id
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+          AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+          ${
+            scope === undefined
+              ? sql``
+              : sql`AND (
+            t.project_id IN (SELECT value FROM json_each(${encodeIdList(scope.projectIds)}))
+            OR t.thread_id IN (SELECT value FROM json_each(${encodeIdList(scope.threadIds)}))
+          )`
+          }
+        ORDER BY (json_extract(t.payload_json, '$.settledAt') IS NOT NULL) ASC,
+          t.updated_at DESC, t.thread_id COLLATE BINARY ASC
+        LIMIT 500
+      `;
+      return rows.map((row) => ThreadId.make(row.thread_id));
     }, Effect.mapError(shellSnapshotReadError));
 
     const getThreadLinkMetadata = Effect.fn("ProjectionStore.getThreadLinkMetadata")(function* (
@@ -9860,6 +9867,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
+      listRepositoryThreadCandidateIds: readOnReader(listRepositoryThreadCandidateIds),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),

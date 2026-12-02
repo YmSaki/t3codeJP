@@ -267,14 +267,9 @@ const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(fu
           };
     const readShells = Effect.gen(function* () {
       if (options?.includeThreads === false) return [];
-      const candidates = yield* projections.listActiveThreads(undefined, {
-        listedOnly: true,
-        ...(threadScope.kind === "all" ? {} : { scope: threadScope }),
-      });
-      const threadIds = candidates
-        .toSorted(compareRepositoryThreadPriority)
-        .slice(0, LOCAL_THREAD_LIMIT)
-        .map((thread) => thread.id);
+      const threadIds = yield* projections.listRepositoryThreadCandidateIds(
+        threadScope.kind === "all" ? undefined : threadScope,
+      );
       if (threadIds.length === 0) return [];
       return (yield* projections.getShellSnapshot({ location: "active", threadIds })).threads;
     });

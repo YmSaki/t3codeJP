@@ -3695,6 +3695,103 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("bounds repository candidate IDs in SQL after scope without decoding metadata", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const insert = Effect.fnUntraced(function* (
+      id: string,
+      project = "member",
+      payload = {},
+      archived: string | null = null,
+      deleted: string | null = null,
+      updated = "2026-01-05T00:00:00.000Z",
+    ) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, archived_at, deleted_at, payload_json
+        ) VALUES (${id}, ${project}, '', 'codex', 'full-access', 'default',
+          ${updated}, ${updated}, ${archived}, ${deleted},
+          ${JSON.stringify({ snoozedUntil: "invalid", runtimeMode: "invalid", ...payload })})
+      `;
+    });
+    for (let i = 0; i < 510; i += 1) {
+      yield* insert(`member-${String(i).padStart(3, "0")}`);
+      yield* insert(
+        `outside-${String(i).padStart(3, "0")}`,
+        "outside",
+        {},
+        null,
+        null,
+        "2026-01-06T00:00:00.000Z",
+      );
+    }
+    const ties = ["-", "A", "a", "a!", "aa", "é", "\uE000", "😀"];
+    for (const id of ties.toReversed()) yield* insert(id);
+    yield* insert("linked", "outside");
+    yield* insert(
+      "settled",
+      "member",
+      { settledAt: "invalid" },
+      null,
+      null,
+      "2026-01-07T00:00:00.000Z",
+    );
+    yield* insert("subagent", "member", { lineage: { relationshipToParent: "subagent" } });
+    yield* insert("sidechat", "member", { lineage: { sideChat: true } });
+    yield* insert("archived", "member", {}, "archived");
+    yield* insert("deleted", "member", {}, null, "deleted");
+    const scope = {
+      projectIds: [ProjectId.make("member"), ProjectId.make("member")],
+      threadIds: [ThreadId.make("linked"), ThreadId.make("A"), ThreadId.make("linked")],
+    };
+    const { statements, tracer } = traceSqlStatements();
+    const ids = yield* store
+      .listRepositoryThreadCandidateIds(scope)
+      .pipe(Effect.withTracer(tracer));
+    assert.deepEqual(ids.map(String), [
+      "-",
+      "A",
+      "a",
+      "a!",
+      "aa",
+      "linked",
+      ...Array.from({ length: 494 }, (_, i) => `member-${String(i).padStart(3, "0")}`),
+    ]);
+    assert.isTrue(
+      statements.some(
+        (q) => /SELECT\s+t.thread_id\s+FROM/i.test(q) && /ORDER BY[\s\S]+LIMIT 500/i.test(q),
+      ),
+    );
+    assert.deepEqual(
+      yield* store.listRepositoryThreadCandidateIds({ projectIds: [], threadIds: [] }),
+      [],
+    );
+    assert.deepEqual(
+      yield* store.listRepositoryThreadCandidateIds({
+        projectIds: [],
+        threadIds: [
+          ThreadId.make("😀"),
+          ThreadId.make("é"),
+          ThreadId.make("\uE000"),
+          ThreadId.make("settled"),
+        ],
+      }),
+      ["é", "\uE000", "😀", "settled"].map((id) => ThreadId.make(id)),
+    );
+    assert.deepEqual(
+      yield* store.listRepositoryThreadCandidateIds(),
+      Array.from({ length: 500 }, (_, i) => ThreadId.make(`outside-${String(i).padStart(3, "0")}`)),
+    );
+    const malformed = yield* sql<{
+      id: string;
+      hex: string;
+    }>`SELECT ${"\uD800"} AS id, hex(${"\uD800"}) AS hex`;
+    assert.deepEqual(malformed, [{ id: "\uFFFD", hex: "EFBFBD" }]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("lists only active subagent IDs without loading shell data", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
