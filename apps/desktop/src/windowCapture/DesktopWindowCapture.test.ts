@@ -26,7 +26,7 @@ vi.mock("electron", () => ({}));
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopWindowCaptureResponse));
 
-it.effect("revokes active observations and queued draft actions when the owner stops sharing", () =>
+const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailable") =>
   Effect.scoped(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -91,6 +91,7 @@ it.effect("revokes active observations and queued draft actions when the owner s
             Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)),
           );
         }),
+        () => Effect.succeed(support),
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -134,6 +135,12 @@ it.effect("revokes active observations and queued draft actions when the owner s
           }),
         );
       yield* capture("request", "capture");
+      if (support !== "supported") {
+        const tag = support === "unsupported" ? "capture_unsupported" : "window_unavailable";
+        expect((yield* Queue.take(responses)).result).toEqual({ _tag: tag });
+        expect(yield* service.list(7)).toEqual([]);
+        yield* capture("observe-without-screenshot", "observe");
+      }
       const shares = yield* service.list(7);
       const approvalRequired = {
         _tag: "approval_required",
@@ -210,6 +217,33 @@ it.effect("revokes active observations and queued draft actions when the owner s
       yield* input("unsupported-element", clickElement);
       expect((yield* Queue.take(responses)).result._tag).toBe("control_unavailable");
 
+      if (support !== "supported") {
+        yield* input("coordinate-without-capture", {
+          _tag: "clickPixel",
+          imageId: "unknown",
+          x: 0,
+          y: 0,
+        });
+        const tag = support === "unsupported" ? "capture_unsupported" : "window_unavailable";
+        expect((yield* Queue.take(responses)).result).toEqual({ _tag: tag });
+        yield* input("open-palette-without-capture", {
+          _tag: "key",
+          observationId: "fresh",
+          key: "Ctrl+K",
+        });
+        expect(yield* Queue.take(dispatched)).toBe("open-palette-without-capture");
+        expect(yield* service.claimInputAction("open-palette-without-capture", 7)).toBe(true);
+        yield* service.finishInputAction(
+          {
+            id: "open-palette-without-capture",
+            controlApplied: true,
+          },
+          7,
+        );
+        expect((yield* Queue.take(responses)).result._tag).toBe("control_applied");
+        return;
+      }
+
       yield* capture("old-screenshot", "capture");
       expect((yield* Queue.take(responses)).result).toEqual({
         _tag: "image",
@@ -242,5 +276,9 @@ it.effect("revokes active observations and queued draft actions when the owner s
       yield* input("previous-observation", { ...clickElement, ref: closeButton.ref });
       expect((yield* Queue.take(responses)).result._tag).toBe("observation_stale");
     }),
-  ).pipe(Effect.provide(Path.layer)),
+  ).pipe(Effect.provide(Path.layer));
+
+it.effect.each(["supported", "unsupported", "unavailable"] as const)(
+  "revokes observations and queued draft actions independent of screenshot support (%s)",
+  verifyShareRevocation,
 );

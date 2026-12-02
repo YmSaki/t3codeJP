@@ -42,6 +42,7 @@ export const tools = [
       "In the approved background T3 Code window, open the command palette with Ctrl+K, close it with Escape or by clicking its Close button, or scroll the thread sidebar. Use the latest observation ID for keys, scrolling and element references. Pixel clicks use the latest screenshot image ID and coordinates relative to its top-left corner. Input needs separate approval.",
   },
 ] as const;
+export const isWindowTool = (name: string) => tools.some((tool) => tool.name === name);
 const decodeParams = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Never));
 const encodeObservation = Schema.encodeOption(Schema.fromJsonString(WindowElementObservation));
 const decodeDraftAction = Schema.decodeUnknownOption(WindowDraftAction, {
@@ -106,7 +107,11 @@ const textResult = (status: string, text: string, isError = false) =>
   new McpSchema.CallToolResult({
     structuredContent: { status },
     content: [{ type: "text", text }],
-    isError: isError || status === "invalid_arguments" || status === "window_unavailable",
+    isError:
+      isError ||
+      status === "invalid_arguments" ||
+      status === "window_unavailable" ||
+      status === "capture_unsupported",
   });
 
 export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
@@ -163,6 +168,11 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
       });
     case "share_ended":
       return textResult(result._tag, "The window share ended. Ask the user before retrying.");
+    case "capture_unsupported":
+      return textResult(
+        result._tag,
+        "This Windows environment lacks the capture controls required to share only the selected window without the cursor.",
+      );
     case "window_unavailable":
       return textResult(
         result._tag,

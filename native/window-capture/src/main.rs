@@ -9,6 +9,8 @@ use std::{
     io::{self, Write},
 };
 #[cfg(windows)]
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+#[cfg(windows)]
 use windows::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
@@ -17,7 +19,7 @@ use windows::Win32::{
 use windows_capture::{
     capture::{Context, GraphicsCaptureApiHandler},
     frame::Frame,
-    graphics_capture_api::InternalCaptureControl,
+    graphics_capture_api::{GraphicsCaptureApi, InternalCaptureControl},
     settings::{
         ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
         MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
@@ -102,10 +104,29 @@ impl GraphicsCaptureApiHandler for Capture {
 #[cfg(windows)]
 fn run() -> Result<(), CaptureError> {
     let mut arguments = std::env::args().skip(1);
-    let hwnd = arguments
-        .next()
-        .ok_or("missing window handle")?
-        .parse::<usize>()?;
+    let target = arguments.next().ok_or("missing capture target")?;
+    if target == "--check-support" && arguments.len() == 0 {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+        let supported =
+            GraphicsCaptureApi::is_secondary_windows_supported().and_then(|secondary| {
+                if secondary {
+                    GraphicsCaptureApi::is_cursor_settings_supported()
+                } else {
+                    Ok(false)
+                }
+            });
+        unsafe { RoUninitialize() };
+        println!(
+            "{}",
+            if supported? {
+                "supported"
+            } else {
+                "unsupported"
+            }
+        );
+        return Ok(());
+    }
+    let hwnd = target.parse::<usize>()?;
     let owner_pid = arguments
         .next()
         .ok_or("missing window owner")?
