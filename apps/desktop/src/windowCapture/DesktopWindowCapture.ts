@@ -359,12 +359,12 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       const handle = main.getNativeWindowHandle();
       const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE());
       const canceled = yield* Deferred.make<void>();
-      let releaseRendering: () => void;
-      try {
-        releaseRendering = rendering.keepRendering(main);
-      } catch {
-        return yield* reply(unavailable);
-      }
+      const renderingLease = yield* Effect.try({
+        try: () => rendering.keepRendering(main),
+        catch: () => unavailable,
+      }).pipe(Effect.option);
+      if (Option.isNone(renderingLease)) return yield* reply(unavailable);
+      const releaseRendering = renderingLease.value;
       captures.set(command.requestId, {
         grant,
         canceled,
