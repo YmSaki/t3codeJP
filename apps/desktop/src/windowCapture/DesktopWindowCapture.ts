@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   DesktopWindowCaptureCommand,
   MAX_WINDOW_CAPTURE_PNG_BYTES,
+  WINDOW_INPUT_RESULT_GRACE_MS,
   WindowElementList,
   type DesktopWindowCaptureResponse,
   type DesktopWindowCaptureResult,
@@ -305,9 +306,15 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       action,
       ...(draftId ? { draftId } : {}),
     });
-    const reply = yield* Deferred.await(completion).pipe(
+    let reply = yield* Deferred.await(completion).pipe(
       Effect.timeoutOption(Duration.millis(deadline - now)),
     );
+    if (Option.isNone(reply) && draftActions.get(requestId)?.claimed) {
+      reply = yield* Deferred.await(completion).pipe(
+        Effect.timeoutOption(Duration.millis(WINDOW_INPUT_RESULT_GRACE_MS)),
+      );
+      if (Option.isNone(reply)) return { _tag: "input_result_unknown" } as const;
+    }
     const stillShared = inputEnabled(grant, yield* Clock.currentTimeMillis);
     if (Option.isNone(reply)) return stillShared ? unavailable : shareEnded;
     if (!reply.value.draftId) {
@@ -549,10 +556,12 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         ) {
           latest.set(grant.id, { snapshot: result, location });
         }
-        const applied =
+        const preserveInputResult =
           command._tag === "input" &&
-          (result._tag === "draft_opened" || result._tag === "draft_filled");
-        yield* reply(valid || applied ? result : shareEnded);
+          (result._tag === "draft_opened" ||
+            result._tag === "draft_filled" ||
+            result._tag === "input_result_unknown");
+        yield* reply(valid || preserveInputResult ? result : shareEnded);
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {

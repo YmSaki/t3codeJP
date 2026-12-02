@@ -2,6 +2,7 @@
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import {
   DesktopWindowCaptureResponse,
+  WINDOW_INPUT_RESULT_GRACE_MS,
   type DesktopWindowCaptureCommand,
   type DesktopWindowCaptureResult,
   type WindowDraftAction,
@@ -26,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 
 const unavailable = { _tag: "window_unavailable" } as const;
+const unknownInputResult = { _tag: "input_result_unknown" } as const;
 const ended = { _tag: "share_ended" } as const;
 const requestTimeoutMillis = 7_000;
 const decodeResponse = Schema.decodeUnknownOption(
@@ -120,7 +122,12 @@ export const makeWithPipe = Effect.fn("DesktopWindowCaptureChannel.makeWithPipe"
     for (const [id, entry] of pending) {
       if (!matches(entry)) continue;
       pending.delete(id);
-      yield* Deferred.succeed(entry.response, result);
+      yield* Deferred.succeed(
+        entry.response,
+        entry.operation === "input" && result._tag === "window_unavailable"
+          ? unknownInputResult
+          : result,
+      );
     }
   });
   yield* pipe.responses.pipe(
@@ -163,24 +170,27 @@ export const makeWithPipe = Effect.fn("DesktopWindowCaptureChannel.makeWithPipe"
     const { requestId, connection } = command;
     const response = yield* Deferred.make<DesktopWindowCaptureResult>();
     pending.set(requestId, { connection, operation: command._tag, response });
+    const missingResult = command._tag === "input" ? unknownInputResult : unavailable;
+    const responseTimeout =
+      requestTimeoutMillis + (command._tag === "input" ? WINDOW_INPUT_RESULT_GRACE_MS : 0);
     const wait = Effect.gen(function* () {
       if (!(yield* post(command))) {
-        return unavailable;
+        return missingResult;
       }
       return yield* Deferred.await(response);
     });
     return yield* wait.pipe(
-      Effect.timeoutOption(Duration.millis(requestTimeoutMillis)),
+      Effect.timeoutOption(Duration.millis(responseTimeout)),
       Effect.flatMap(
         Option.match({
           onSome: Effect.succeed,
-          onNone: () => post({ _tag: "cancel", requestId }).pipe(Effect.as(unavailable)),
+          onNone: () => post({ _tag: "cancel", requestId }).pipe(Effect.as(missingResult)),
         }),
       ),
       Effect.onInterrupt(() => post({ _tag: "cancel", requestId }).pipe(Effect.asVoid)),
       Effect.ensuring(
         Effect.sync(() => pending.delete(requestId)).pipe(
-          Effect.andThen(Deferred.succeed(response, unavailable)),
+          Effect.andThen(Deferred.succeed(response, missingResult)),
         ),
       ),
     );

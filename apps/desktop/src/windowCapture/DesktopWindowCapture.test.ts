@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
@@ -172,9 +173,24 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* draftInput("request-next-input");
       expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
       yield* service.approveInput(nextGrant!.id, 7);
+      yield* draftInput("expired-before-claim");
+      expect(yield* Queue.take(dispatched)).toBe("expired-before-claim");
+      yield* TestClock.adjust(7_000);
+      expect(yield* service.claimDraftAction("expired-before-claim", 7)).toBeUndefined();
+      expect((yield* Queue.take(responses)).result._tag).toBe("window_unavailable");
+
+      yield* draftInput("missing-reply");
+      expect(yield* Queue.take(dispatched)).toBe("missing-reply");
+      expect(yield* service.claimDraftAction("missing-reply", 7)).toBeDefined();
+      yield* TestClock.adjust(17_001);
+      expect((yield* Queue.take(responses)).result._tag).toBe("input_result_unknown");
+      yield* capture("after-missing-reply", "observe");
+      expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+
       yield* draftInput("committed-draft");
       expect(yield* Queue.take(dispatched)).toBe("committed-draft");
-      expect(yield* service.claimDraftAction("committed-draft", 7)).toBe(7_000);
+      expect(yield* service.claimDraftAction("committed-draft", 7)).toBe(31_001);
+      yield* TestClock.adjust(9_000);
       yield* service.stop(nextGrant!.id, 7);
       yield* service.finishDraftAction({ id: "committed-draft", draftId: "new-draft" }, 7);
       expect(yield* Queue.take(responses)).toEqual({
