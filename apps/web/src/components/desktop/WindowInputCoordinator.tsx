@@ -12,6 +12,32 @@ import {
 
 type PaletteCloseAction = Extract<DesktopWindowInputRequest["action"], { _tag: "paletteClose" }>;
 
+function paletteCloseButton() {
+  return document.querySelector<HTMLButtonElement>(
+    `[data-command-palette] button#${WINDOW_PALETTE_CLOSE_ID}:not(:disabled)`,
+  );
+}
+
+function paletteCloseLayout() {
+  const button = paletteCloseButton();
+  if (!button) return;
+  const { left, top, right, bottom } = button.getBoundingClientRect();
+  return {
+    button,
+    bounds: [
+      window.screenX,
+      window.screenY,
+      window.innerWidth,
+      window.innerHeight,
+      window.devicePixelRatio,
+      left,
+      top,
+      right,
+      bottom,
+    ],
+  };
+}
+
 function hitsObservedCloseButton(
   button: HTMLButtonElement,
   target: NonNullable<PaletteCloseAction["target"]>,
@@ -23,13 +49,13 @@ function hitsObservedCloseButton(
   const viewportX = (pixel: number) => ((pixel - contentBounds.left) * window.innerWidth) / width;
   const viewportY = (pixel: number) => ((pixel - contentBounds.top) * window.innerHeight) / height;
   const rect = button.getBoundingClientRect();
-  // UI Automation reports integral physical pixels, while DOM bounds can be fractional.
-  const edgeMatches = (a: number, b: number) => Math.abs(a - b) <= 2;
+  // Chromium's Windows UI Automation text-button bounds can be offset vertically by four CSS pixels.
+  const edgeMatches = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
   return (
-    edgeMatches(rect.left, viewportX(elementBounds.left)) &&
-    edgeMatches(rect.top, viewportY(elementBounds.top)) &&
-    edgeMatches(rect.right, viewportX(elementBounds.right)) &&
-    edgeMatches(rect.bottom, viewportY(elementBounds.bottom)) &&
+    edgeMatches(rect.left, viewportX(elementBounds.left), 2) &&
+    edgeMatches(rect.top, viewportY(elementBounds.top), 4) &&
+    edgeMatches(rect.right, viewportX(elementBounds.right), 2) &&
+    edgeMatches(rect.bottom, viewportY(elementBounds.bottom), 4) &&
     button.contains(document.elementFromPoint(viewportX(x + 0.5), viewportY(y + 0.5)))
   );
 }
@@ -49,9 +75,7 @@ function currentControl(action: DesktopWindowInputRequest["action"]): (() => boo
   }
   if (action._tag === "paletteClose") {
     const palette = useCommandPaletteStore.getState();
-    const button = document.querySelector<HTMLButtonElement>(
-      `[data-command-palette] button#${WINDOW_PALETTE_CLOSE_ID}:not(:disabled)`,
-    );
+    const button = paletteCloseButton();
     if (!palette.open || palette.mode !== "command" || !button?.checkVisibility()) return;
     if (action.target) {
       if (!hitsObservedCloseButton(button, action.target)) return;
@@ -91,16 +115,16 @@ export function runWindowControl(
   claim: () => boolean,
 ): boolean {
   if (!currentControl(action)) return false;
-  const viewport = () => [
-    window.screenX,
-    window.screenY,
-    window.innerWidth,
-    window.innerHeight,
-    window.devicePixelRatio,
-  ];
-  const before = action._tag === "paletteClose" && action.target ? viewport() : undefined;
+  const before = action._tag === "paletteClose" && action.target ? paletteCloseLayout() : undefined;
   if (!claim()) return false;
-  if (before && viewport().some((value, index) => value !== before[index])) return false;
+  if (before) {
+    const after = paletteCloseLayout();
+    if (
+      after?.button !== before.button ||
+      after.bounds.some((value, index) => value !== before.bounds[index])
+    )
+      return false;
+  }
   return currentControl(action)?.() === true;
 }
 
