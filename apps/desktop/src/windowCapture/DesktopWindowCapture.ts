@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as WindowRendering from "../electron/WindowRendering.ts";
 import bundle from "../../../../native/window-capture/bundle.json" with { type: "json" };
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -137,6 +138,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const rendering = yield* WindowRendering.WindowRendering;
   const fs = yield* FileSystem.FileSystem;
   const scope = yield* Scope.Scope;
   const run = Effect.runForkWith(yield* Effect.context<never>());
@@ -155,7 +157,11 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
   const observedWindows = new Set<number>();
   const captures = new Map<
     string,
-    { readonly grant: WindowShares[number]; readonly canceled: Deferred.Deferred<void> }
+    {
+      readonly grant: WindowShares[number];
+      readonly canceled: Deferred.Deferred<void>;
+      readonly releaseRendering: () => void;
+    }
   >();
 
   const listFor = (windowId: number, now: number) =>
@@ -181,9 +187,16 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     const revoked = [...captures.values()].filter(
       ({ grant }) => !canReleaseWindowObservation(next, grant, now),
     );
-    yield* Effect.forEach(revoked, ({ canceled }) => Deferred.succeed(canceled, undefined), {
-      discard: true,
-    });
+    yield* Effect.forEach(
+      revoked,
+      ({ canceled, releaseRendering }) => {
+        releaseRendering();
+        return Deferred.succeed(canceled, undefined);
+      },
+      {
+        discard: true,
+      },
+    );
     const main = yield* electronWindow.main;
     if (Option.isSome(main) && !main.value.isDestroyed()) {
       main.value.webContents.send(WINDOW_CAPTURE_CHANGED_CHANNEL, listFor(main.value.id, now));
@@ -254,7 +267,10 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       switch (command._tag) {
         case "cancel": {
           const current = captures.get(command.requestId);
-          if (current) yield* Deferred.succeed(current.canceled, undefined);
+          if (current) {
+            current.releaseRendering();
+            yield* Deferred.succeed(current.canceled, undefined);
+          }
           return;
         }
         case "endShare":
@@ -343,7 +359,15 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       const handle = main.getNativeWindowHandle();
       const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE());
       const canceled = yield* Deferred.make<void>();
-      captures.set(command.requestId, { grant, canceled });
+      const releaseRendering = yield* Effect.try(() => rendering.keepRendering(main)).pipe(
+        Effect.option,
+      );
+      if (Option.isNone(releaseRendering)) return yield* reply(unavailable);
+      captures.set(command.requestId, {
+        grant,
+        canceled,
+        releaseRendering: releaseRendering.value,
+      });
       yield* Effect.gen(function* () {
         const result = yield* captureNative(helperPath, hwnd.toString(), command.operation).pipe(
           Effect.raceFirst(Deferred.await(canceled).pipe(Effect.as(shareEnded))),
@@ -359,6 +383,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         Effect.ensuring(
           Effect.sync(() => {
             captures.delete(command.requestId);
+            releaseRendering.value();
           }),
         ),
         Effect.forkIn(scope),
@@ -367,4 +392,6 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
   });
 });
 
-export const layer = Layer.effect(DesktopWindowCapture, make());
+export const layer = Layer.effect(DesktopWindowCapture, make()).pipe(
+  Layer.provide(WindowRendering.layer),
+);
