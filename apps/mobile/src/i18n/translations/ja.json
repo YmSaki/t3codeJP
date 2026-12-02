@@ -5567,5 +5567,6 @@
   "bb9866823586b67a": "使用状況データベースと Go キー",
   "99d51127f573296b": "別のアカウント",
   "8ec2c57414669b79": "2つ目の {tracker} ワークスペースまたはユーザーを接続します。",
-  "892f08d21b8e48a9": "要件が満たされたら、{layers} を{kind, select, squash {スカッシュ} merge {マージ} rebase {リベース} fastForward {早送り} other {{method}}}で {base} にマージします。すぐにマージされる場合があります。"
+  "892f08d21b8e48a9": "要件が満たされたら、{layers} を{kind, select, squash {スカッシュ} merge {マージ} rebase {リベース} fastForward {早送り} other {{method}}}で {base} にマージします。すぐにマージされる場合があります。",
+  "2efbbd9bb89efd31": "{editor} で開く"
 }

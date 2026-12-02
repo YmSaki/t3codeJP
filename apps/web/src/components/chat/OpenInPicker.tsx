@@ -39,6 +39,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   AntigravityIcon,
   CursorIcon,
+  DevinIcon,
   FileExplorerIcon,
   FinderIcon,
   Icon,
@@ -90,6 +91,9 @@ const resolveOpenInOptions = (
   resolve: MessageResolver,
 ) => {
   const baseOptions: ReadonlyArray<Omit<OpenInOption, "label">> = [
+    {
+      Icon: DevinIcon, value: "devin", kind: "brand",
+    },
     {
       Icon: CursorIcon,
       value: "cursor",

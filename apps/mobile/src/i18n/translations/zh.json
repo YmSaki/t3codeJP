@@ -5575,5 +5575,6 @@
   "bb9866823586b67a": "用量数据库和 Go 密钥",
   "99d51127f573296b": "其他账号",
   "8ec2c57414669b79": "连接第二个 {tracker} 工作区或用户。",
-  "892f08d21b8e48a9": "满足要求时使用{kind, select, squash {压缩合并} merge {合并} rebase {变基} fastForward {快进} other {{method}}}方式将 {layers} 合并到 {base}。这可能会立即发生。"
+  "892f08d21b8e48a9": "满足要求时使用{kind, select, squash {压缩合并} merge {合并} rebase {变基} fastForward {快进} other {{method}}}方式将 {layers} 合并到 {base}。这可能会立即发生。",
+  "2efbbd9bb89efd31": "在 {editor} 中打开"
 }
