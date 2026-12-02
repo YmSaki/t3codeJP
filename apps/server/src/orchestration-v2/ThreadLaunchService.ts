@@ -60,7 +60,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as Orchestrator from "./Orchestrator.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -1358,6 +1358,12 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      if (input.reuseExistingThread === true && options?.beforeInitialMessage !== undefined) {
+        return yield* mapError(
+          input,
+          "update-thread",
+        )("Thread initialization requires a new thread.");
+      }
       if (input.reuseExistingThread === true && input.threadId === undefined) {
         return yield* mapError(
           input,
@@ -1459,31 +1465,47 @@ const make = Effect.gen(function* () {
                 threadId: candidateThreadId,
                 expectedEmpty: true,
               })
-            : threads.dispatch({
-                type: "thread.create",
-                commandId: input.commandId,
-                threadId: candidateThreadId,
-                projectId: input.projectId,
-                title: input.title,
-                ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
-                modelSelection: input.modelSelection,
-                runtimeMode: input.runtimeMode,
-                interactionMode: input.interactionMode,
-                branch: initialBranch,
-                worktreePath: initialWorktreePath,
-                ...(input.importedNativeThread === undefined
-                  ? {}
-                  : { importedNativeThread: input.importedNativeThread }),
-                ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
-                ...(input.delegatedFrom === undefined
-                  ? {}
-                  : { delegatedFrom: input.delegatedFrom }),
-                createdBy: input.createdBy,
-                creationSource: input.creationSource,
-                ...(initialMessage === undefined || options?.beforeInitialMessage !== undefined
-                  ? {}
-                  : { initialMessage: { ...initialMessage, workspaceStrategy } }),
-              });
+            : threads.dispatch(
+                {
+                  type: "thread.create",
+                  commandId: input.commandId,
+                  threadId: candidateThreadId,
+                  projectId: input.projectId,
+                  title: input.title,
+                  ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
+                  modelSelection: input.modelSelection,
+                  runtimeMode: input.runtimeMode,
+                  interactionMode: input.interactionMode,
+                  branch: initialBranch,
+                  worktreePath: initialWorktreePath,
+                  ...(input.importedNativeThread === undefined
+                    ? {}
+                    : { importedNativeThread: input.importedNativeThread }),
+                  ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+                  ...(input.delegatedFrom === undefined
+                    ? {}
+                    : { delegatedFrom: input.delegatedFrom }),
+                  createdBy: input.createdBy,
+                  creationSource: input.creationSource,
+                  ...(initialMessage === undefined
+                    ? {}
+                    : { initialMessage: { ...initialMessage, workspaceStrategy } }),
+                },
+                options?.beforeInitialMessage === undefined
+                  ? undefined
+                  : {
+                      initializeThread: options.beforeInitialMessage(candidateThreadId).pipe(
+                        Effect.mapError(
+                          (cause) =>
+                            new Orchestrator.OrchestratorDispatchError({
+                              commandId: input.commandId,
+                              commandType: "thread.create",
+                              cause,
+                            }),
+                        ),
+                      ),
+                    },
+              );
         const claimed = yield* claimDispatch.pipe(
           Effect.mapError(
             mapError(
@@ -1501,9 +1523,6 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
         if (committedThread?.projectId !== input.projectId) {
           return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
-        }
-        if (initialMessage !== undefined && options?.beforeInitialMessage !== undefined) {
-          yield* options.beforeInitialMessage(threadId);
         }
         let runId: RunId | null = null;
         let messageSequence: number | undefined;
