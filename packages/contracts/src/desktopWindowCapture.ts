@@ -23,6 +23,7 @@ const WindowElement = Schema.Struct({
     "radio",
     "scrollbar",
     "slider",
+    "spinbutton",
     "tab",
     "treeitem",
     "window",
@@ -36,8 +37,25 @@ export const WindowElementList = Schema.Struct({
   truncated: Schema.Boolean,
 });
 
+const maxStringCharacters = (maxLength: number) =>
+  Schema.makeFilter<string>(
+    (value) => {
+      if (value.length <= maxLength) return true;
+      let count = 0;
+      for (const _ of value) {
+        count += 1;
+        if (count > maxLength) return false;
+      }
+      return true;
+    },
+    {
+      expected: `a string with at most ${maxLength} characters`,
+      toJsonSchema: () => ({ maxLength }),
+    },
+  );
+
 const SessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
-const RequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+const RequestId = Schema.String.check(Schema.isMinLength(1), maxStringCharacters(64));
 
 export const WindowDraftAction = Schema.Union([
   Schema.TaggedStruct("openDraft", { observationId: RequestId }),
@@ -45,7 +63,7 @@ export const WindowDraftAction = Schema.Union([
     observationId: RequestId,
     text: Schema.String.check(
       Schema.isMinLength(1),
-      Schema.isMaxLength(MAX_WINDOW_DRAFT_TEXT_LENGTH),
+      maxStringCharacters(MAX_WINDOW_DRAFT_TEXT_LENGTH),
     ),
   }),
 ]);

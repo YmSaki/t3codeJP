@@ -1,5 +1,4 @@
 import {
-  MAX_WINDOW_DRAFT_TEXT_LENGTH,
   WindowElementObservation,
   WindowDraftAction,
   type WindowObservationKind,
@@ -35,19 +34,19 @@ export const tools = [
 export const isWindowTool = (name: string) => tools.some((tool) => tool.name === name);
 const decodeParams = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Never));
 const encodeObservation = Schema.encodeOption(Schema.fromJsonString(WindowElementObservation));
-const decodeDraftAction = Schema.decodeUnknownOption(WindowDraftAction, {
-  onExcessProperty: "error",
-});
-export const draftInputSchema = {
-  type: "object",
-  properties: {
-    _tag: { enum: ["openDraft", "fillDraft"] },
-    observationId: { type: "string" },
-    text: { type: "string", minLength: 1, maxLength: MAX_WINDOW_DRAFT_TEXT_LENGTH },
-  },
-  required: ["_tag", "observationId"],
-  additionalProperties: false,
-} as const;
+const windowInputParseOptions = { onExcessProperty: "error" } as const;
+const decodeDraftAction = Schema.decodeUnknownOption(WindowDraftAction, windowInputParseOptions);
+
+function windowInputSchema(action: Schema.Top) {
+  const { schema, definitions } = Schema.toJsonSchemaDocument(action, windowInputParseOptions);
+  return {
+    ...schema,
+    type: "object" as const,
+    ...(Object.keys(definitions).length === 0 ? {} : { $defs: definitions }),
+  };
+}
+
+export const draftInputSchema = windowInputSchema(WindowDraftAction);
 
 export function windowShareConnection(
   scope: McpInvocationContext.McpInvocationScope | undefined,

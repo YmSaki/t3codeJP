@@ -57,6 +57,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCaptureChannel.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import { draftInputSchema } from "./WindowCaptureMcp.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -73,6 +74,7 @@ const environmentId = EnvironmentId.make("environment-mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
 const alternateTabId = PreviewTabId.make("tab-mcp-alternate");
 const decodeJsonText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeToolList = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const invocation = {
   environmentId,
   requestNamespace: "provider-session-mcp-test",
@@ -1147,6 +1149,15 @@ it.effect("binds window observation and revocation to an authenticated external 
       const session = initialized.headers["mcp-session-id"]!;
       expect(initialized.status).toBe(200);
       expect(session).toBeTruthy();
+      const listed = yield* rpc(20, "tools/list", {}, session);
+      const discovered = yield* decodeToolList(yield* listed.text);
+      expect(discovered).toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: "t3_window_draft", inputSchema: draftInputSchema }),
+          ]),
+        },
+      });
       const screenshot = (id: number) =>
         rpc(id, "tools/call", { name: "t3_window_screenshot", arguments: {} }, session);
       const pending = yield* screenshot(2);

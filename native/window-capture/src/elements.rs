@@ -12,8 +12,8 @@ use windows::Win32::{
         UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId,
         UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_PaneControlTypeId,
         UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId, UIA_SliderControlTypeId,
-        UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TreeItemControlTypeId,
-        UIA_WindowControlTypeId,
+        UIA_SpinnerControlTypeId, UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId,
+        UIA_TreeItemControlTypeId, UIA_WindowControlTypeId,
     },
 };
 use windows::core::Result;
@@ -148,6 +148,7 @@ fn role(kind: UIA_CONTROLTYPE_ID) -> Option<&'static str> {
         UIA_RadioButtonControlTypeId => "radio",
         UIA_ScrollBarControlTypeId => "scrollbar",
         UIA_SliderControlTypeId => "slider",
+        UIA_SpinnerControlTypeId => "spinbutton",
         UIA_TabItemControlTypeId => "tab",
         UIA_TreeItemControlTypeId => "treeitem",
         UIA_WindowControlTypeId => "window",
@@ -159,6 +160,11 @@ fn role(kind: UIA_CONTROLTYPE_ID) -> Option<&'static str> {
 mod tests {
     use super::*;
     use windows::{Win32::Foundation::E_POINTER, core::Error};
+
+    #[test]
+    fn identifies_number_inputs_as_spinbuttons() {
+        assert_eq!(role(UIA_SpinnerControlTypeId), Some("spinbutton"));
+    }
 
     #[test]
     fn only_a_successful_null_tree_neighbor_ends_a_branch() {
