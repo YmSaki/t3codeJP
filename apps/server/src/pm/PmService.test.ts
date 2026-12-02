@@ -80,6 +80,17 @@ it.layer(
     { scenario: "completed-running", launchStatus: "running", terminalStatus: "completed" },
     { scenario: "completed-omitted", launchStatus: undefined, terminalStatus: "completed" },
     { scenario: "failed-held-queue", launchStatus: "running", terminalStatus: "failed" },
+    { scenario: "cancelled-before-start", launchStatus: "running", terminalStatus: "cancelled" },
+    {
+      scenario: "cancelled-before-start-held-queue",
+      launchStatus: "running",
+      terminalStatus: "cancelled",
+    },
+    {
+      scenario: "completed-then-unstarted-cancel",
+      launchStatus: "running",
+      terminalStatus: "completed",
+    },
     {
       scenario: "newer-running-old-terminal",
       launchStatus: "running",
@@ -97,17 +108,21 @@ it.layer(
         const runId = RunId.make("run-finished-before-registration");
         const summary = "Finished before registration.";
         const laterRunId = RunId.make("run-later");
+        const unstarted = terminalStatus === "cancelled";
         const olderRunId = RunId.make("run-older");
         const hasQuestions =
           scenario === "failed-held-queue" || scenario === "newer-running-old-terminal";
         const runs: Array<
-          Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "startedAt" | "completedAt">
+          Pick<
+            OrchestrationV2Run,
+            "id" | "ordinal" | "status" | "startedAt" | "completedAt" | "queueHeld"
+          >
         > = [
           {
             id: runId,
             ordinal: 1,
             status: terminalStatus,
-            startedAt: DateTime.makeUnsafe(0),
+            startedAt: unstarted ? null : DateTime.makeUnsafe(0),
             completedAt: DateTime.makeUnsafe(1),
           },
         ];
@@ -120,17 +135,27 @@ it.layer(
             completedAt: DateTime.makeUnsafe(0),
           });
         }
-        if (scenario === "failed-held-queue") {
+        if (scenario === "failed-held-queue" || scenario === "cancelled-before-start-held-queue") {
           runs.push({
             id: laterRunId,
             ordinal: 2,
             status: "queued",
+            queueHeld: true,
             startedAt: null,
             completedAt: null,
           });
         }
+        if (scenario === "completed-then-unstarted-cancel") {
+          runs.push({
+            id: laterRunId,
+            ordinal: 2,
+            status: "cancelled",
+            startedAt: null,
+            completedAt: DateTime.makeUnsafe(2),
+          });
+        }
         const turnItems = [
-          { type: "assistant_message", runId, text: summary },
+          ...(unstarted ? [] : [{ type: "assistant_message", runId, text: summary }]),
           ...(hasQuestions
             ? [runId, olderRunId].map((id, index) => ({
                 type: "user_input_request",
@@ -161,9 +186,10 @@ it.layer(
               Effect.sync(() => {
                 reads.push(kinds.includes("runs") ? "run" : "questions");
                 return {
-                  runs: runs.filter(
-                    (run) => filter?.runIds === undefined || filter.runIds.includes(run.id),
-                  ),
+                  runs: runs
+                    .filter((run) => filter?.runIds === undefined || filter.runIds.includes(run.id))
+                    .toSorted((left, right) => left.ordinal - right.ordinal)
+                    .slice(filter?.latestRunLimit === undefined ? 0 : -filter.latestRunLimit),
                   turnItems: turnItems.filter(
                     (item) =>
                       (filter?.turnItemRunIds === undefined ||
@@ -191,7 +217,11 @@ it.layer(
               ),
             ),
           );
-        yield* service.setThreadRole({ threadId: pmThreadId, role: "pm", policy });
+        yield* service.setThreadRole({
+          threadId: pmThreadId,
+          role: "pm",
+          policy: { ...policy, maxConcurrentWorkers: 1 },
+        });
         yield* service.dispatchBatch(
           {
             pmThreadId,
@@ -222,7 +252,10 @@ it.layer(
         );
         yield* sync(Stream.empty, service.workerRegistrations.pipe(Stream.take(1)));
         const expectedStatus =
-          scenario === "newer-running-old-terminal" ? "running" : terminalStatus;
+          scenario === "newer-running-old-terminal" ||
+          scenario === "cancelled-before-start-held-queue"
+            ? "running"
+            : terminalStatus;
         const questions = hasQuestions ? ["Which database?", "Which region?"] : [];
         const registeredBoard = yield* service.getBoardSnapshot(pmThreadId);
         expect(registeredBoard.workers[0]?.status).toBe(expectedStatus);
@@ -233,9 +266,25 @@ it.layer(
           });
           yield* sync(Stream.make(event), Stream.empty);
         }
+        if (unstarted || scenario === "completed-then-unstarted-cancel") {
+          yield* sync(
+            Stream.make({
+              ...event,
+              payload: {
+                id: scenario === "completed-then-unstarted-cancel" ? laterRunId : runId,
+                status: "cancelled",
+              },
+            } as OrchestrationV2DomainEvent),
+            Stream.empty,
+          );
+        }
         const board = yield* service.getBoardSnapshot(pmThreadId);
         const expectedSummary =
-          scenario === "newer-running-old-terminal" ? "Current run progress." : summary;
+          scenario === "newer-running-old-terminal"
+            ? "Current run progress."
+            : unstarted
+              ? null
+              : summary;
         expect(board.workers[0]).toMatchObject({
           status: expectedStatus,
           lastMessagePreview: hasQuestions
@@ -244,6 +293,29 @@ it.layer(
         });
         expect(board.pendingQuestions.flatMap((entry) => entry.questions)).toEqual(questions);
         expect(board.delegatedTurnCount).toBe(1);
+        if (unstarted || scenario === "completed-then-unstarted-cancel") {
+          const next = yield* service.dispatchBatch(
+            {
+              pmThreadId,
+              items: [
+                { clientKey: "next", title: "Next worker", targetRepoRole: "frontend", brief },
+              ],
+            },
+            {
+              members,
+              launchWorker: () =>
+                Effect.succeed({
+                  workerThreadId: ThreadId.make(`next-${worker}`),
+                  status: "running",
+                }),
+            },
+          );
+          const held = scenario === "cancelled-before-start-held-queue";
+          expect(next.dispatched).toHaveLength(held ? 0 : 1);
+          expect(next.rejected.map((item) => item.reason)).toEqual(
+            held ? ["concurrency_limit"] : [],
+          );
+        }
       }),
   );
   it.effect(
