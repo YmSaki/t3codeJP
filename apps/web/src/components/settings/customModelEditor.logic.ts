@@ -136,10 +136,20 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
 };
 
 /** Keys only need to be unique within one editor draft, so each editor owns its own source. */
-export function createEditorKeySource(): () => string {
+export function createEditorKeySource(
+  descriptors: ReadonlyArray<EditorDescriptor> = [],
+): () => string {
+  const usedKeys = new Set(
+    descriptors.flatMap((descriptor) => [
+      descriptor.key,
+      ...descriptor.choices.map((choice) => choice.key),
+    ]),
+  );
   let nextKey = 0;
   return () => {
-    nextKey += 1;
+    do {
+      nextKey += 1;
+    } while (usedKeys.has(`k${nextKey}`));
     return `k${nextKey}`;
   };
 }
@@ -211,10 +221,8 @@ function descriptorToEditor(
   };
 }
 
-export function draftFromDefinition(
-  entry: CustomModelDefinition,
-  newKey: () => string,
-): CustomModelDraft {
+export function draftFromDefinition(entry: CustomModelDefinition): CustomModelDraft {
+  const newKey = createEditorKeySource();
   return {
     slug: entry.slug,
     name: entry.name === entry.slug ? "" : entry.name,
@@ -228,8 +236,9 @@ export function draftFromDefinition(
 export function descriptorsFromCapabilities(
   capabilities: ModelCapabilities | null | undefined,
   driverKind: ProviderDriverKind | null,
-  newKey: () => string,
+  existingDescriptors: ReadonlyArray<EditorDescriptor> = [],
 ): EditorDescriptor[] {
+  const newKey = createEditorKeySource(existingDescriptors);
   return (capabilities?.optionDescriptors ?? [])
     .filter((descriptor) => driverKind !== "claudeAgent" || descriptor.id !== "contextWindow")
     .map((descriptor) => descriptorToEditor(descriptor, newKey));

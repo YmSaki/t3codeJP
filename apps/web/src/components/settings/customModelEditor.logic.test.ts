@@ -8,6 +8,8 @@ import {
   definitionFromDraft,
   descriptorsFromCapabilities,
   draftFromDefinition,
+  emptyEditorChoice,
+  emptyEditorDescriptor,
   validateDraft,
   type CustomModelDraft,
 } from "./customModelEditor.logic";
@@ -60,7 +62,7 @@ describe("customModelEditor.logic", () => {
       },
     });
 
-    const reopened = draftFromDefinition(definition, createEditorKeySource());
+    const reopened = draftFromDefinition(definition);
     expect(reopened.name).toBe("My Model");
     expect(reopened.descriptors.map((descriptor) => descriptor.id)).toEqual([
       "reasoningEffort",
@@ -70,6 +72,16 @@ describe("customModelEditor.logic", () => {
       false,
       true,
     ]);
+    expect(draftFromDefinition(definition)).toEqual(draftFromDefinition(definition));
+    const newKey = createEditorKeySource(reopened.descriptors);
+    const existingKeys = reopened.descriptors.flatMap((descriptor) => [
+      descriptor.key,
+      ...descriptor.choices.map((choice) => choice.key),
+    ]);
+    const addedKeys = [emptyEditorDescriptor(newKey).key, emptyEditorChoice(newKey).key];
+    expect(new Set([...existingKeys, ...addedKeys]).size).toBe(
+      existingKeys.length + addedKeys.length,
+    );
   });
 
   it("preserves the current choice when it differs from the built-in default", () => {
@@ -89,12 +101,29 @@ describe("customModelEditor.logic", () => {
         ],
       },
       ProviderDriverKind.make("claudeAgent"),
-      createEditorKeySource(),
     );
     expect(descriptors[0]!.choices.map((choice) => choice.isDefault)).toEqual([false, true]);
     expect(
       definitionFromDraft(draft({ descriptors })).capabilities?.optionDescriptors?.[0],
     ).toMatchObject({ currentValue: "high" });
+    const current = draft({ descriptors });
+    const update = (value: CustomModelDraft) => ({
+      ...value,
+      descriptors: descriptorsFromCapabilities(
+        { optionDescriptors: definitionFromDraft(current).capabilities!.optionDescriptors },
+        ProviderDriverKind.make("claudeAgent"),
+        value.descriptors,
+      ),
+    });
+    const next = update(current);
+    expect(update(current)).toEqual(next);
+    const newKey = createEditorKeySource(next.descriptors);
+    const keys = next.descriptors.flatMap((descriptor) => [
+      descriptor.key,
+      ...descriptor.choices.map((choice) => choice.key),
+    ]);
+    expect(keys).not.toContain(emptyEditorDescriptor(newKey).key);
+    expect(keys).not.toContain(emptyEditorChoice(newKey).key);
   });
 
   it("drops prompt-injected choices when copying a built-in's descriptors", () => {
@@ -114,7 +143,6 @@ describe("customModelEditor.logic", () => {
         ],
       },
       ProviderDriverKind.make("claudeAgent"),
-      createEditorKeySource(),
     );
     expect(copied!.choices.map((choice) => choice.id)).toEqual(["high"]);
   });
@@ -134,7 +162,7 @@ describe("customModelEditor.logic", () => {
     const claude = ProviderDriverKind.make("claudeAgent");
     const copied = definitionFromDraft(
       draft({
-        descriptors: descriptorsFromCapabilities(capabilities, claude, createEditorKeySource()),
+        descriptors: descriptorsFromCapabilities(capabilities, claude),
       }),
     );
     expect(copied.capabilities?.optionDescriptors).toEqual([capabilities.optionDescriptors![1]]);
@@ -149,16 +177,11 @@ describe("customModelEditor.logic", () => {
     expect(
       presets.capabilities?.optionDescriptors?.some((option) => option.id === "contextWindow"),
     ).toBe(false);
-    const cursorCopy = descriptorsFromCapabilities(
-      capabilities,
-      ProviderDriverKind.make("cursor"),
-      createEditorKeySource(),
-    );
+    const cursorCopy = descriptorsFromCapabilities(capabilities, ProviderDriverKind.make("cursor"));
     expect(cursorCopy.map((option) => option.id)).toEqual(["contextWindow", "thinking"]);
     const authored = { slug: "custom", name: "Custom", capabilities };
     expect(
-      definitionFromDraft(draftFromDefinition(authored, createEditorKeySource())).capabilities
-        ?.optionDescriptors?.[0],
+      definitionFromDraft(draftFromDefinition(authored)).capabilities?.optionDescriptors?.[0],
     ).toMatchObject(capabilities.optionDescriptors![0]!);
   });
 

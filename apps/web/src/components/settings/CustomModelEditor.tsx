@@ -49,8 +49,8 @@ export function CustomModelEditor({
 }: CustomModelEditorProps) {
   const gt = useGT();
   const m = useMessages();
-  const [newKey] = useState(createEditorKeySource);
-  const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry, newKey));
+  const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
+  const newKey = createEditorKeySource(draft.descriptors);
   const [error, setError] = useState<string | null>(null);
   const updateDraft = (next: SetStateAction<CustomModelDraft>) => {
     onDraftChange();
@@ -135,7 +135,7 @@ export function CustomModelEditor({
     setError(null);
     updateDraft((current) => ({
       ...current,
-      descriptors: descriptorsFromCapabilities(model.capabilities, driverKind, newKey),
+      descriptors: descriptorsFromCapabilities(model.capabilities, driverKind, current.descriptors),
     }));
   };
 
