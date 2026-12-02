@@ -351,6 +351,11 @@ it.effect.each(["during-stop", "after-stop"] as const)(
         { type: "assistant_message", runId, text: "  Migrated the schema.  " },
         { type: "assistant_message", runId, text: " " },
       ];
+      const interruptRequests: Array<{
+        type: "run_interrupt_request";
+        runId: RunId;
+        message: string;
+      }> = [];
       const layer = Layer.mergeAll(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
           getEnvironmentId: Effect.succeed(here),
@@ -388,7 +393,7 @@ it.effect.each(["during-stop", "after-stop"] as const)(
                     ];
               return {
                 runs: [{ id: filter?.runIds?.[0] ?? latestRunId, status: runStatus }],
-                turnItems: [request(), ...otherRequests, ...records].filter(
+                turnItems: [request(), ...otherRequests, ...records, ...interruptRequests].filter(
                   (item) =>
                     (filter?.turnItemRunIds === undefined ||
                       filter.turnItemRunIds.includes(item.runId)) &&
@@ -482,10 +487,17 @@ it.effect.each(["during-stop", "after-stop"] as const)(
           activateKillSwitch: notificationOrder === "after-stop",
         },
         {
-          stopWorker: () =>
-            notificationOrder === "during-stop"
-              ? runUpdated("interrupted", otherRunId).pipe(Effect.orDie)
-              : Effect.void,
+          stopWorker: (input) =>
+            Effect.gen(function* () {
+              interruptRequests.push({
+                type: "run_interrupt_request",
+                runId: otherRunId,
+                message: input.reason,
+              });
+              if (notificationOrder === "during-stop") {
+                yield* runUpdated("interrupted", otherRunId).pipe(Effect.orDie);
+              }
+            }),
         },
       );
       expect(stopped.stoppedWorkerThreadIds).toEqual([worker]);
@@ -509,13 +521,44 @@ it.effect.each(["during-stop", "after-stop"] as const)(
         lastMessagePreview: "Stopped.",
       });
       const resumedRunId = RunId.make("run-worker-resumed");
-      yield* runUpdated("running", resumedRunId);
-      yield* runUpdated("failed", resumedRunId);
+      const newStopReason = "Stopped newer work.";
+      latestRunId = resumedRunId;
+      runStatus = "interrupted";
+      interruptRequests.push({
+        type: "run_interrupt_request",
+        runId: resumedRunId,
+        message: newStopReason,
+      });
+      pending.push({
+        type: "run.updated",
+        threadId: worker,
+        payload: { id: resumedRunId, status: "running" },
+      } as OrchestrationV2DomainEvent);
+      yield* deliver({
+        type: "run.updated",
+        threadId: worker,
+        payload: { id: resumedRunId, status: "interrupted" },
+      });
+      const resumedBoard = yield* service.getBoardSnapshot(pmThreadId);
+      expect(resumedBoard.workers[0]).toMatchObject({
+        status: "cancelled",
+        lastMessagePreview: newStopReason,
+      });
+      const stoppedContext = yield* service.buildTurnContextPrefix({
+        threadId: pmThreadId,
+        supportsSystemContext: false,
+      });
+      expect(stoppedContext?.promptText).toContain(newStopReason);
+      expect(stoppedContext?.promptText).not.toContain("Stopped.");
+      const failedRunId = RunId.make("run-worker-failed-after-resume");
+      yield* runUpdated("running", failedRunId);
+      yield* runUpdated("failed", failedRunId);
       expect((yield* store.getWorkerDispatch(worker))?.summary).toBeNull();
       const resumedContext = yield* service.buildTurnContextPrefix({
         threadId: pmThreadId,
         supportsSystemContext: false,
       });
       expect(resumedContext?.promptText).not.toContain("Stopped.");
+      expect(resumedContext?.promptText).not.toContain(newStopReason);
     }).pipe(Effect.scoped),
 );
