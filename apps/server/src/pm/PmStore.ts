@@ -487,7 +487,11 @@ const make = Effect.gen(function* () {
       status: input.status ?? existing.status,
       turnCount: input.turnCount ?? existing.turnCount,
       brief: existing.brief,
-      summary: input.summary === undefined ? existing.summary : input.summary,
+      summary:
+        input.summary === undefined ||
+        (input.summary === null && input.status === "cancelled" && existing.status === "cancelled")
+          ? existing.summary
+          : input.summary,
       pendingQuestions: input.pendingQuestions ?? existing.pendingQuestions,
       startedAt: input.startedAt === undefined ? existing.startedAt : input.startedAt,
     });
