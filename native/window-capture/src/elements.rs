@@ -1,6 +1,6 @@
 use serde::Serialize;
 use windows::Win32::{
-    Foundation::{E_POINTER, HWND},
+    Foundation::{HWND, S_OK},
     System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize,
@@ -95,8 +95,8 @@ impl Search {
 fn optional_element(result: Result<IUIAutomationElement>) -> Result<Option<IUIAutomationElement>> {
     match result {
         Ok(element) => Ok(Some(element)),
-        // The Windows bindings report a null tree neighbor as E_POINTER.
-        Err(error) if error.code() == E_POINTER => Ok(None),
+        // The bindings represent a successful null tree neighbor as an empty error with S_OK.
+        Err(error) if error.code() == S_OK => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -153,4 +153,16 @@ fn role(kind: UIA_CONTROLTYPE_ID) -> Option<&'static str> {
         UIA_WindowControlTypeId => "window",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::{Win32::Foundation::E_POINTER, core::Error};
+
+    #[test]
+    fn only_a_successful_null_tree_neighbor_ends_a_branch() {
+        assert!(matches!(optional_element(Err(Error::empty())), Ok(None)));
+        assert!(optional_element(Err(E_POINTER.into())).is_err());
+    }
 }
