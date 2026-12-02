@@ -13,7 +13,7 @@ it.each([false, true])(
   async (inspect) => {
     await page.viewport(1280, 900);
     using cleanup = new DisposableStack();
-    const windowCapture: DesktopWindowCaptureBridge = {
+    const windowCapture = {
       list: async () => [
         {
           id: "theme-sharing-test",
@@ -21,13 +21,14 @@ it.each([false, true])(
           clientLabel: "External MCP client",
           windowTitle: "T3CodeJP",
           status: "active",
+          input: "idle",
           expiresAt: Number.POSITIVE_INFINITY,
         },
       ],
       approve: async () => {},
       stop: vi.fn(async () => {}),
       onChanged: () => () => {},
-    };
+    } satisfies Pick<DesktopWindowCaptureBridge, "list" | "approve" | "stop" | "onChanged">;
     vi.stubGlobal("desktopBridge", { windowCapture });
     cleanup.defer(() => vi.unstubAllGlobals());
     await using screen = await render(
