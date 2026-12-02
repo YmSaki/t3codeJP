@@ -33,7 +33,7 @@ it.effect("stops an in-flight element observation when the owner revokes its win
         getTitle: () => "Fixture",
         getNativeWindowHandle: () => Buffer.from([4, 0, 0, 0]),
         once: () => window,
-        webContents: { id: 7, send: vi.fn() },
+        webContents: { id: 7, send: vi.fn(), getURL: () => "http://localhost/" },
       } as unknown as Electron.BrowserWindow;
 
       const service = yield* DesktopWindowCapture.make(

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 export const MAX_WINDOW_CAPTURE_PNG_BYTES = 4 * 1024 * 1024;
+export const MAX_WINDOW_DRAFT_TEXT_LENGTH = 16_000;
 const maxBase64Length = 4 * Math.ceil(MAX_WINDOW_CAPTURE_PNG_BYTES / 3);
 const maxWindowElements = 200;
 
@@ -38,6 +39,31 @@ export const WindowElementList = Schema.Struct({
 const SessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 const RequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
 
+export const WindowDraftAction = Schema.Union([
+  Schema.TaggedStruct("openDraft", { observationId: RequestId }),
+  Schema.TaggedStruct("fillDraft", {
+    observationId: RequestId,
+    text: Schema.String.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MAX_WINDOW_DRAFT_TEXT_LENGTH),
+    ),
+  }),
+]);
+export type WindowDraftAction = typeof WindowDraftAction.Type;
+
+export const DesktopWindowDraftRequest = Schema.Struct({
+  id: RequestId,
+  action: WindowDraftAction,
+  draftId: Schema.optionalKey(RequestId),
+});
+export type DesktopWindowDraftRequest = typeof DesktopWindowDraftRequest.Type;
+
+export const DesktopWindowDraftReply = Schema.Struct({
+  id: RequestId,
+  draftId: Schema.optionalKey(RequestId),
+});
+export type DesktopWindowDraftReply = typeof DesktopWindowDraftReply.Type;
+
 export const WindowElementObservation = Schema.Struct({
   observationId: RequestId,
   elements: Schema.Array(Schema.Struct({ ...WindowElement.fields, ref: RequestId })).check(
@@ -57,6 +83,11 @@ export const DesktopWindowCaptureCommand = Schema.Union([
     operation: WindowObservationKind,
   }),
   Schema.TaggedStruct("cancel", { requestId: RequestId }),
+  Schema.TaggedStruct("input", {
+    requestId: RequestId,
+    connection: ShareConnection,
+    action: WindowDraftAction,
+  }),
   Schema.TaggedStruct("endShare", { connection: ShareConnection }),
   Schema.TaggedStruct("endClient", { authSessionId: SessionId }),
 ]);
@@ -72,6 +103,14 @@ export const DesktopWindowCaptureResult = Schema.Union([
   }),
   Schema.TaggedStruct("share_ended", {}),
   Schema.TaggedStruct("window_unavailable", {}),
+  Schema.TaggedStruct("input_approval_required", {
+    approvalCode: Schema.String.check(Schema.isPattern(/^[0-9]{6}$/u)),
+  }),
+  Schema.TaggedStruct("input_background_required", {}),
+  Schema.TaggedStruct("observation_stale", {}),
+  Schema.TaggedStruct("draft_unavailable", {}),
+  Schema.TaggedStruct("draft_opened", {}),
+  Schema.TaggedStruct("draft_filled", {}),
 ]);
 export type DesktopWindowCaptureResult = typeof DesktopWindowCaptureResult.Type;
 
@@ -87,6 +126,7 @@ export interface DesktopWindowShare {
   readonly clientLabel: string;
   readonly windowTitle: string;
   readonly status: "pending" | "active";
+  readonly input: "idle" | "pending" | "active";
   readonly expiresAt: number;
 }
 
@@ -94,5 +134,9 @@ export interface DesktopWindowCaptureBridge {
   readonly list: () => Promise<ReadonlyArray<DesktopWindowShare>>;
   readonly approve: (id: string) => Promise<void>;
   readonly stop: (id: string) => Promise<void>;
+  readonly approveInput: (id: string) => Promise<void>;
+  readonly claimDraftAction: (id: string) => Promise<boolean>;
+  readonly finishDraftAction: (reply: DesktopWindowDraftReply) => Promise<void>;
+  readonly onDraftAction: (listener: (request: DesktopWindowDraftRequest) => void) => () => void;
   readonly onChanged: (listener: (shares: ReadonlyArray<DesktopWindowShare>) => void) => () => void;
 }

@@ -108,6 +108,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      beforeCommit?: () => Promise<boolean>;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -269,7 +270,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       readThreadShell(storedDraftThreadRef) === null
         ? storedDraftThread
         : null;
-    if (storedDraftThreadRef && reusableStoredDraftThread === null) {
+    if (!options?.beforeCommit && storedDraftThreadRef && reusableStoredDraftThread === null) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     const emptyStoredDraftThread =
@@ -323,6 +324,15 @@ export function createNewThreadHandler(router: AnyRouter) {
             }),
           };
         }
+        if (
+          options?.beforeCommit &&
+          (!(await options.beforeCommit()) ||
+            abandonedSinceRequest() ||
+            getDraftSessionByLogicalProjectKey(logicalProjectKey)?.draftId !==
+              emptyStoredDraftThread.draftId ||
+            composerDraftHasUserContent(getComposerDraft(emptyStoredDraftThread.draftId)))
+        )
+          return null;
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
@@ -383,26 +393,38 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread.promotedTo == null &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
-      if (
-        hasBranchOption ||
-        hasWorktreePathOption ||
-        hasEnvModeOption ||
-        hasStartFromOriginOption
-      ) {
-        setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
-      }
-      setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
-        threadId: latestActiveDraftThread.threadId,
-        createdAt: latestActiveDraftThread.createdAt,
-        runtimeMode: latestActiveDraftThread.runtimeMode,
-        interactionMode: latestActiveDraftThread.interactionMode,
-        ...pickExplicitWorkspaceOptions(options),
-      });
-      seedPrompt(currentRouteTarget.draftId);
-      return Promise.resolve({
-        draftId: currentRouteTarget.draftId,
-        threadId: latestActiveDraftThread.threadId,
-      });
+      const keepCurrentDraft = () => {
+        if (
+          hasBranchOption ||
+          hasWorktreePathOption ||
+          hasEnvModeOption ||
+          hasStartFromOriginOption
+        ) {
+          setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
+        }
+        setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
+          threadId: latestActiveDraftThread.threadId,
+          createdAt: latestActiveDraftThread.createdAt,
+          runtimeMode: latestActiveDraftThread.runtimeMode,
+          interactionMode: latestActiveDraftThread.interactionMode,
+          ...pickExplicitWorkspaceOptions(options),
+        });
+        seedPrompt(currentRouteTarget.draftId);
+        return {
+          draftId: currentRouteTarget.draftId,
+          threadId: latestActiveDraftThread.threadId,
+        };
+      };
+      const beforeCommit = options?.beforeCommit;
+      return beforeCommit
+        ? beforeCommit().then((allowed) =>
+            allowed &&
+            !abandonedSinceRequest() &&
+            !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
+              ? keepCurrentDraft()
+              : null,
+          )
+        : Promise.resolve(keepCurrentDraft());
     }
 
     const draftId = newDraftId();
@@ -412,6 +434,11 @@ export function createNewThreadHandler(router: AnyRouter) {
       const initialEnvMode = options?.envMode ?? (await resolveDefaultEnvMode());
       if (abandonedSinceRequest()) {
         return resultIfAbandoned();
+      }
+      if (options?.beforeCommit && (!(await options.beforeCommit()) || abandonedSinceRequest()))
+        return null;
+      if (options?.beforeCommit && storedDraftThreadRef && reusableStoredDraftThread === null) {
+        markPromotedDraftThreadByRef(storedDraftThreadRef);
       }
       // Reuse drafts registered while awaiting so their pending navigation cannot lose them.
       const racedDraft = getDraftSessionByLogicalProjectKey(logicalProjectKey);

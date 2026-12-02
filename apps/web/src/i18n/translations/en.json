@@ -13124,5 +13124,8 @@
   "e87f090d73dd3d7c": "Share this window",
   "2b2947d34178313c": "Stop sharing",
   "63505f517af0f8f2": "Decline",
+  "422c83aeb96f416c": "Window shared for viewing and draft input",
+  "020624de0cc0eb69": "Window draft input request",
+  "b805bb8b30ca05d2": "Allow draft input",
   "421ef35d9b2f2e1e": "Could not update window sharing."
 }

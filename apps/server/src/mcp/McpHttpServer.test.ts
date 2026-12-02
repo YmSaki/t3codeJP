@@ -1091,6 +1091,7 @@ it.effect("binds window observation and revocation to an authenticated external 
         Layer.provide(
           Layer.succeed(DesktopWindowCaptureChannel.DesktopWindowCaptureChannel, {
             available: true,
+            input: () => Effect.die("Read-only client reached the desktop input service"),
             capture: (connection, _, operation) => {
               if (operation === "observe") {
                 return Effect.succeed({
@@ -1167,6 +1168,16 @@ it.effect("binds window observation and revocation to an authenticated external 
       expect(observedBody).toContain('"ref":"latest:0"');
       expect(observedBody).toContain('"name":"Search commands"');
       expect(observedBody).toContain('"role":"combobox","enabled":true,"focused":true');
+      const input = yield* rpc(
+        6,
+        "tools/call",
+        {
+          name: "t3_window_draft",
+          arguments: { _tag: "openDraft", observationId: "latest" },
+        },
+        session,
+      );
+      expect(yield* input.text).toContain('"status":"input_denied"');
       const expected = { authSessionId: "oauth-window", mcpSessionId: session };
       expect(yield* Deferred.await(captured)).toEqual(expected);
       const termination = yield* http.del("/mcp", { headers: { "mcp-session-id": session } });

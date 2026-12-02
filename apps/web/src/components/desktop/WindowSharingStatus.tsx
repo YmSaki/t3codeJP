@@ -33,7 +33,7 @@ export function WindowSharingStatus() {
 
   if (!bridge || shares.length === 0) return null;
 
-  const changeShare = (action: "approve" | "stop", id: string) => {
+  const changeShare = (action: "approve" | "stop" | "approveInput", id: string) => {
     setFailed(false);
     void bridge[action](id).catch(() => setFailed(true));
   };
@@ -43,10 +43,16 @@ export function WindowSharingStatus() {
       aria-label={gt("Window sharing")}
       className="fixed right-4 bottom-4 z-[100] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
     >
-      {shares.map(({ id, approvalCode, clientLabel, windowTitle, status }) => (
+      {shares.map(({ id, approvalCode, clientLabel, windowTitle, status, input }) => (
         <div key={id} className="rounded-lg border bg-background p-3 text-sm shadow-lg">
           <p role="status" className="font-medium">
-            {status === "active" ? gt("Window shared for viewing") : gt("Window viewing request")}
+            {input === "active"
+              ? gt("Window shared for viewing and draft input")
+              : input === "pending"
+                ? gt("Window draft input request")
+                : status === "active"
+                  ? gt("Window shared for viewing")
+                  : gt("Window viewing request")}
           </p>
           <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
             {gt("{client} · {target}", { client: clientLabel, target: windowTitle })}
@@ -58,6 +64,11 @@ export function WindowSharingStatus() {
             {status === "pending" && (
               <Button size="sm" onClick={() => changeShare("approve", id)}>
                 {gt("Share this window")}
+              </Button>
+            )}
+            {input === "pending" && (
+              <Button size="sm" onClick={() => changeShare("approveInput", id)}>
+                {gt("Allow draft input")}
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={() => changeShare("stop", id)}>
