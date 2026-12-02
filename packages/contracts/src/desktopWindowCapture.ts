@@ -30,6 +30,7 @@ export const DesktopWindowCaptureResult = Schema.Union([
   }),
   Schema.TaggedStruct("share_ended", {}),
   Schema.TaggedStruct("window_unavailable", {}),
+  Schema.TaggedStruct("capture_unsupported", {}),
 ]);
 export type DesktopWindowCaptureResult = typeof DesktopWindowCaptureResult.Type;
 

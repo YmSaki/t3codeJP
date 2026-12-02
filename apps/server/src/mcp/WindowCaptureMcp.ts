@@ -7,6 +7,7 @@ import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCapt
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 export const toolName = "t3_window_screenshot";
+export const isWindowTool = (name: string) => name === toolName;
 const decodeParams = Schema.decodeUnknownOption(Schema.Struct({}), {
   onExcessProperty: "error",
 });
@@ -30,7 +31,10 @@ const textResult = (status: string, text: string) =>
   new McpSchema.CallToolResult({
     structuredContent: { status },
     content: [{ type: "text", text }],
-    isError: status === "invalid_arguments" || status === "window_unavailable",
+    isError:
+      status === "invalid_arguments" ||
+      status === "window_unavailable" ||
+      status === "capture_unsupported",
   });
 
 export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
@@ -64,6 +68,11 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
       });
     case "share_ended":
       return textResult(result._tag, "The window share ended. Ask the user before retrying.");
+    case "capture_unsupported":
+      return textResult(
+        result._tag,
+        "This Windows environment lacks the capture controls required to share only the selected window without the cursor.",
+      );
     case "window_unavailable":
       return textResult(
         result._tag,

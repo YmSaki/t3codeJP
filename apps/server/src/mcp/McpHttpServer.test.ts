@@ -2115,10 +2115,32 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             }),
           ),
           McpHttpServer.layerToolSearch,
+          McpHttpServer.layerExternalWindowCapture,
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: (request) =>
+              Effect.succeed(
+                request.headers.authorization === "Bearer externalToken"
+                  ? {
+                      ...scopeFor("externalToken"),
+                      thread: undefined,
+                      client: { sessionId: "oauth-window", label: "External", access: "read-only" },
+                    }
+                  : undefined,
+              ),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(DesktopWindowCaptureChannel.DesktopWindowCaptureChannel, {
+            available: true,
+            capture: () => Effect.succeed({ _tag: "capture_unsupported" }),
+            endShare: () => Effect.void,
+          }),
+        ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -2184,6 +2206,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
 
       const deferring = yield* session("deferringToken", true);
       const other = yield* session("otherToken", false);
+      const external = yield* session("externalToken", false);
+      expect(yield* external.listed).toContain("t3_window_screenshot");
+      expect((yield* external.call("t3_window_screenshot", {})).structuredContent).toEqual({
+        status: "capture_unsupported",
+      });
+      expect(
+        (yield* deferring.call("tool_search", { query: "t3_window_screenshot" })).structuredContent,
+      ).toEqual({ tools: [] });
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
       // Unlisted tools stay callable.

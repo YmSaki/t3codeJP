@@ -243,6 +243,7 @@ name = "t3-window-capture"
 version = "0.1.0"
 dependencies = [
  "png",
+ "windows",
  "windows-capture",
 ]
 

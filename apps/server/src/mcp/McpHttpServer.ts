@@ -1451,7 +1451,9 @@ const layerToolExposure = Layer.effect(
     const server = yield* McpServer.McpServer;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
+        server.tools
+          .filter(({ tool }) => !WindowCaptureMcp.isWindowTool(tool.name))
+          .map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1487,7 +1489,7 @@ export const layerToolSearch = Layer.mergeAll(
 
 const layerWindowCaptureVisibility = McpServer.visibility(
   ({ target }) =>
-    target === WindowCaptureMcp.toolName
+    WindowCaptureMcp.isWindowTool(target)
       ? Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
           Effect.map(
             (scope) =>
