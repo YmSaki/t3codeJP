@@ -146,6 +146,12 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
         result._tag,
         "This Windows environment lacks the capture controls required to share only the selected window without the cursor.",
       );
+    case "input_result_unknown":
+      return textResult(
+        result._tag,
+        "The input result could not be confirmed. Observe the window before retrying.",
+        true,
+      );
     case "window_unavailable":
       return textResult(
         result._tag,

@@ -15,6 +15,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
@@ -218,9 +219,24 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* input("request-next-input", draft);
       expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
       yield* service.approveInput(nextGrant!.id, 7);
+      yield* input("expired-before-claim", draft);
+      expect(yield* Queue.take(dispatched)).toBe("expired-before-claim");
+      yield* TestClock.adjust(7_000);
+      expect(yield* service.claimInputAction("expired-before-claim", 7)).toBeUndefined();
+      expect((yield* Queue.take(responses)).result._tag).toBe("window_unavailable");
+
+      yield* input("missing-reply", draft);
+      expect(yield* Queue.take(dispatched)).toBe("missing-reply");
+      expect(yield* service.claimInputAction("missing-reply", 7)).toBeDefined();
+      yield* TestClock.adjust(17_001);
+      expect((yield* Queue.take(responses)).result._tag).toBe("input_result_unknown");
+      yield* capture("after-missing-reply", "observe");
+      expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+
       yield* input("committed-draft", draft);
       expect(yield* Queue.take(dispatched)).toBe("committed-draft");
-      expect(yield* service.claimInputAction("committed-draft", 7)).toBe(7_000);
+      expect(yield* service.claimInputAction("committed-draft", 7)).toBe(31_001);
+      yield* TestClock.adjust(9_000);
       yield* service.stop(nextGrant!.id, 7);
       yield* service.finishInputAction({ id: "committed-draft", draftId: "new-draft" }, 7);
       expect(yield* Queue.take(responses)).toEqual({
@@ -268,7 +284,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
           key: "Ctrl+K",
         });
         expect(yield* Queue.take(dispatched)).toBe("open-palette-without-capture");
-        expect(yield* service.claimInputAction("open-palette-without-capture", 7)).toBe(7_000);
+        expect(yield* service.claimInputAction("open-palette-without-capture", 7)).toBe(40_001);
         yield* service.command(JSON.stringify({ _tag: "endShare", connection }));
         yield* service.finishInputAction(
           {
@@ -314,7 +330,8 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* input("close-palette", latestClick);
       expect(yield* Queue.take(dispatched)).toBe("close-palette");
       expect(yield* service.claimInputAction("close-palette", 99)).toBeUndefined();
-      expect(yield* service.claimInputAction("close-palette", 7)).toBe(7_000);
+      expect(yield* service.claimInputAction("close-palette", 7)).toBe(40_001);
+      yield* TestClock.adjust(9_000);
       yield* service.finishInputAction({ id: "close-palette", controlApplied: true }, 7);
       expect((yield* Queue.take(responses)).result._tag).toBe("control_applied");
 

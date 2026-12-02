@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   DesktopWindowCaptureCommand,
   MAX_WINDOW_CAPTURE_PNG_BYTES,
+  WINDOW_INPUT_RESULT_GRACE_MS,
   WindowElementList,
   WINDOW_PALETTE_CLOSE_ID,
   type DesktopWindowCaptureResponse,
@@ -442,9 +443,15 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       action: rendererAction,
       ...(draftId ? { draftId } : {}),
     } satisfies DesktopWindowInputRequest);
-    const reply = yield* Deferred.await(completion).pipe(
+    let reply = yield* Deferred.await(completion).pipe(
       Effect.timeoutOption(Duration.millis(deadline - now)),
     );
+    if (Option.isNone(reply) && inputActions.get(requestId)?.claimed) {
+      reply = yield* Deferred.await(completion).pipe(
+        Effect.timeoutOption(Duration.millis(WINDOW_INPUT_RESULT_GRACE_MS)),
+      );
+      if (Option.isNone(reply)) return { _tag: "input_result_unknown" } as const;
+    }
     const stillShared = inputEnabled(grant, yield* Clock.currentTimeMillis);
     if (Option.isNone(reply)) return stillShared ? unavailable : shareEnded;
     if (rendererAction._tag !== "openDraft" && rendererAction._tag !== "fillDraft") {
@@ -691,12 +698,13 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
           main.isVisible() &&
           !main.isMinimized() &&
           canReleaseWindowObservation(shares, grant, completedAt);
-        const applied =
+        const preserveInputResult =
           command._tag === "input" &&
           (result._tag === "draft_opened" ||
             result._tag === "draft_filled" ||
-            result._tag === "control_applied");
-        if (!valid && !applied) return yield* reply(shareEnded);
+            result._tag === "control_applied" ||
+            result._tag === "input_result_unknown");
+        if (!valid && !preserveInputResult) return yield* reply(shareEnded);
         if (command._tag === "capture" && main.webContents.getURL() !== location) {
           return yield* reply(unavailable);
         }

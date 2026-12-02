@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 export const MAX_WINDOW_CAPTURE_PNG_BYTES = 4 * 1024 * 1024;
 export const MAX_WINDOW_DRAFT_TEXT_LENGTH = 16_000;
+export const WINDOW_INPUT_RESULT_GRACE_MS = 10_000;
 const maxBase64Length = 4 * Math.ceil(MAX_WINDOW_CAPTURE_PNG_BYTES / 3);
 const maxWindowElements = 200;
 
@@ -179,6 +180,7 @@ export const DesktopWindowCaptureResult = Schema.Union([
   }),
   Schema.TaggedStruct("share_ended", {}),
   Schema.TaggedStruct("window_unavailable", {}),
+  Schema.TaggedStruct("input_result_unknown", {}),
   Schema.TaggedStruct("capture_unsupported", {}),
   Schema.TaggedStruct("input_approval_required", {
     approvalCode: Schema.String.check(Schema.isPattern(/^[0-9]{6}$/u)),

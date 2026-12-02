@@ -6,11 +6,12 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as DesktopWindowCaptureChannel from "./DesktopWindowCaptureChannel.ts";
 
-it.effect.each(["draft_opened", "share_ended"] as const)(
+it.effect.each(["draft_opened", "share_ended", "pipe_closed", "no_response"] as const)(
   "waits for the desktop input outcome through MCP disconnection (%s)",
   (result) =>
     Effect.scoped(
@@ -44,6 +45,14 @@ it.effect.each(["draft_opened", "share_ended"] as const)(
         expect(yield* Queue.take(writes)).toEqual({ _tag: "endShare", connection });
         expect(yield* Deferred.isDone(disconnected)).toBe(false);
 
+        if (result === "pipe_closed" || result === "no_response") {
+          if (result === "pipe_closed") yield* Queue.end(responses);
+          else yield* TestClock.adjust(17_001);
+          expect(yield* Fiber.join(input)).toEqual({ _tag: "input_result_unknown" });
+          yield* Deferred.await(disconnected);
+          return;
+        }
+        yield* TestClock.adjust(9_000);
         yield* Queue.offer(
           responses,
           JSON.stringify({ requestId: request.requestId, result: { _tag: result } }),
