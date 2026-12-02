@@ -315,6 +315,7 @@ it.effect("syncs worker questions from the run's open requests and its final rep
     yield* migrate112.pipe(Effect.provide(persistence));
     const service = yield* PmService.PmService.pipe(Effect.provide(persistence));
     const store = yield* PmStore.PmStore.pipe(Effect.provide(persistence));
+    yield* service.setThreadRole({ threadId: pmThreadId, role: "pm" });
     yield* store.putWorkerDispatch({
       workerThreadId: worker,
       pmThreadId,
@@ -332,6 +333,7 @@ it.effect("syncs worker questions from the run's open requests and its final rep
     const updates: Array<Parameters<PmService.PmService["Service"]["recordWorkerUpdate"]>[0]> = [];
     const pending: Array<OrchestrationV2DomainEvent> = [];
     let runStatus = "running";
+    let latestRunId = runId;
     let requestStatus = "pending";
     let responseMode: "message" | undefined;
     let otherRequestStatus: string | undefined;
@@ -382,7 +384,7 @@ it.effect("syncs worker questions from the run's open requests and its final rep
                     },
                   ];
             return {
-              runs: [{ id: filter?.runIds?.[0] ?? runId, status: runStatus }],
+              runs: [{ id: filter?.runIds?.[0] ?? latestRunId, status: runStatus }],
               turnItems: [request(), ...otherRequests, ...records].filter(
                 (item) =>
                   (filter?.turnItemRunIds === undefined ||
@@ -398,9 +400,10 @@ it.effect("syncs worker questions from the run's open requests and its final rep
       pending.push(event as OrchestrationV2DomainEvent);
       return runPmWorkerStatusSync().pipe(Effect.provide(layer));
     };
-    const runUpdated = (status: string) => {
+    const runUpdated = (status: string, id = runId) => {
       runStatus = status;
-      return deliver({ type: "run.updated", threadId: worker, payload: { id: runId, status } });
+      latestRunId = id;
+      return deliver({ type: "run.updated", threadId: worker, payload: { id, status } });
     };
     const requestUpdated = (status: string) => {
       requestStatus = status;
@@ -451,6 +454,22 @@ it.effect("syncs worker questions from the run's open requests and its final rep
       status: "completed",
       lastMessagePreview: "Newer run finished. (Questions: Which region?)",
     });
+
+    yield* runUpdated("failed", otherRunId);
+    const failedBoard = yield* service.getBoardSnapshot(pmThreadId);
+    expect(failedBoard.workers[0]).toMatchObject({
+      status: "failed",
+      lastMessagePreview: "Questions: Which region?",
+    });
+    expect((yield* store.getWorkerDispatch(worker))?.summary).toBeNull();
+    const context = yield* service.buildTurnContextPrefix({
+      threadId: pmThreadId,
+      supportsSystemContext: false,
+    });
+    expect(context?.promptText).toContain("[failed]");
+    expect(context?.promptText).not.toContain("Newer run finished.");
+    yield* requestUpdated("cancelled");
+    expect((yield* store.getWorkerDispatch(worker))?.summary).toBeNull();
 
     yield* service.recordWorkerUpdate({
       workerThreadId: worker,
