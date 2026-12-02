@@ -1,3 +1,4 @@
+import * as WindowRendering from "../electron/WindowRendering.ts";
 import { expect, it } from "@effect/vitest";
 import {
   DesktopWindowCaptureResponse,
@@ -83,6 +84,8 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
         },
         webContents: {
           id: 7,
+          getBackgroundThrottling: () => true,
+          setBackgroundThrottling: vi.fn(),
           send: (channel: string, message: { id: string }) => {
             if (channel === WINDOW_INPUT_ACTION_CHANNEL) {
               Queue.offerUnsafe(dispatched, message.id);
@@ -107,6 +110,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
+            WindowRendering.layer,
             DesktopEnvironment.layer({
               dirname: "/fixture/app",
               homeDirectory: "/fixture",
@@ -161,6 +165,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
       yield* capture("retry", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
+      expect(window.webContents.setBackgroundThrottling).not.toHaveBeenCalled();
       yield* service.approve(shares[0]!.id, 7);
       yield* capture("elements", "observe");
       yield* Deferred.await(started);
@@ -237,7 +242,9 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       expect(yield* Queue.take(dispatched)).toBe("committed-draft");
       expect(yield* service.claimInputAction("committed-draft", 7)).toBe(31_001);
       yield* TestClock.adjust(9_000);
+      expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
       yield* service.stop(nextGrant!.id, 7);
+      expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
       yield* service.finishInputAction({ id: "committed-draft", draftId: "new-draft" }, 7);
       expect(yield* Queue.take(responses)).toEqual({
         requestId: "committed-draft",
