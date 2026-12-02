@@ -222,7 +222,10 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
-import { delegatedTaskRun, hasBoundDelegatedTaskRun } from "./delegatedTaskCancellation.core.ts";
+import {
+  hasBoundDelegatedTaskRun,
+  ownedDelegatedTaskRuns,
+} from "./delegatedTaskCancellation.core.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -414,6 +417,7 @@ interface DelegatedTaskCancelInput<E, R> {
   readonly command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>;
   readonly stopDescendants: (
     dispatch: OrchestratorV2Shape["dispatch"],
+    sourceRunIds?: ReadonlySet<RunId>,
   ) => Effect.Effect<void, E, R>;
 }
 
@@ -17046,11 +17050,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.threadId,
           Effect.gen(function* () {
             const child = yield* readChild;
-            const taskRun =
-              ownedRunsOnly && task !== undefined ? delegatedTaskRun(child, task) : undefined;
+            const ownedRunIds = new Set(
+              task === undefined ? [] : ownedDelegatedTaskRuns(child, task).map((run) => run.id),
+            );
             // Scoped to its own runs, the task neither stops nor waits on other work in its child.
-            const owns = (run: OrchestrationV2Run) =>
-              run.delegatedTaskId === input.taskId || run.id === taskRun?.id;
+            const owns = (run: OrchestrationV2Run) => ownedRunIds.has(run.id);
             const own = <A extends { readonly runs: ReadonlyArray<OrchestrationV2Run> }>(
               records: A,
             ): A => (ownedRunsOnly ? { ...records, runs: records.runs.filter(owns) } : records);
@@ -17100,10 +17104,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }
             }
             // Hold intake closed until descendants stop and this thread's Stop commits.
-            yield* input.stopDescendants((command) =>
-              commandThreadId(command) === input.command.threadId
-                ? dispatchWithReceiptEffect(command)
-                : dispatchWithReceipt(command),
+            yield* input.stopDescendants(
+              (command) =>
+                commandThreadId(command) === input.command.threadId
+                  ? dispatchWithReceiptEffect(command)
+                  : dispatchWithReceipt(command),
+              ownedRunsOnly ? ownedRunIds : undefined,
             );
             const stopping = own(yield* readChild);
             const cancelledRun =

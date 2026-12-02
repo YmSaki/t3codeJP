@@ -1582,6 +1582,110 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["board", "thread"] as const)(
+  "%s stop respects its run scope when a follow-up has descendants from an older run",
+  (scope) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const parentThreadId = ThreadId.make("thread:board-descendants");
+      yield* createWatchingThread(parentThreadId, 25);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "original child");
+      const oldGrandchild = yield* delegate(childThreadId, "older run grandchild");
+      const oldDeepChild = yield* delegate(oldGrandchild, "older run deep child");
+      const original = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+      const originalRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:board-descendants:original-run"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: originalRun.id,
+        occurredAt: now,
+        payload: { ...originalRun, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:board-descendants:original-task"),
+        type: "subagent.updated",
+        threadId: parentThreadId,
+        occurredAt: now,
+        payload: {
+          ...original,
+          status: "completed",
+          result: "Original result",
+          completedAt: now,
+          completionDelivery: { state: "acknowledged", observedByRunId: null },
+        },
+      });
+      yield* send(childThreadId, "target follow-up", "start_immediately");
+      const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        (task) => task.id !== original.id,
+      )!;
+      assert.isDefined(followup);
+      const targetGrandchild = yield* delegate(childThreadId, "target run grandchild");
+      const targetDeepChild = yield* delegate(targetGrandchild, "target run deep child");
+      const grandchildRun = (yield* orchestrator.getThreadProjection(targetGrandchild)).runs[0]!;
+      yield* projections.apply({
+        id: EventId.make("event:board-descendants:grandchild-run"),
+        type: "run.updated",
+        threadId: targetGrandchild,
+        runId: grandchildRun.id,
+        occurredAt: now,
+        payload: { ...grandchildRun, status: "completed", completedAt: now },
+      });
+      yield* send(targetGrandchild, "independent work", "start_immediately");
+      const independentDeepChild = yield* delegate(targetGrandchild, "independent deep child");
+      const independentRun = (yield* orchestrator.getThreadProjection(targetGrandchild)).runs.at(
+        -1,
+      )!;
+      yield* projections.apply({
+        id: EventId.make("event:board-descendants:independent-run"),
+        type: "run.updated",
+        threadId: targetGrandchild,
+        runId: independentRun.id,
+        occurredAt: now,
+        payload: { ...independentRun, status: "completed", completedAt: now },
+      });
+      const independentBefore = yield* threadState(independentDeepChild);
+      const oldStates = yield* Effect.forEach([oldGrandchild, oldDeepChild], threadState);
+      const commandId = CommandId.make("board-descendants:stop");
+      if (scope === "board") {
+        const stopped = yield* threads.cancelDelegatedTasks({
+          parentThreadId,
+          taskIds: [followup.id],
+          commandId,
+          reason: "Stopped from the PM board.",
+        });
+        assert.deepEqual(stopped.cancelled, [followup.id]);
+        assert.deepEqual(stopped.failed, []);
+      } else {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId,
+          threadId: childThreadId,
+          stopDelegatedTasks: false,
+        });
+        yield* threads.stopDelegatedTasks({ threadId: childThreadId, commandId });
+      }
+      assert.deepEqual((yield* threadState(childThreadId)).runs, ["completed", "interrupted"]);
+      assert.deepEqual((yield* threadState(targetGrandchild)).runs, ["completed", "completed"]);
+      assert.deepEqual((yield* threadState(targetDeepChild)).runs, ["interrupted"]);
+      assert.deepEqual(
+        yield* threadState(independentDeepChild),
+        scope === "board" ? independentBefore : { runs: ["interrupted"], watched: [] },
+      );
+      const oldAfter = yield* Effect.forEach([oldGrandchild, oldDeepChild], threadState);
+      assert.deepEqual(
+        oldAfter,
+        scope === "board"
+          ? oldStates
+          : oldStates.map(() => ({ runs: ["interrupted"], watched: [] })),
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["user", "monitor"] as const)(
   "the board's stop leaves another %s turn in the child running and a finished task's wake intact",
   (otherWork) =>

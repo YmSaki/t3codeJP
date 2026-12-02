@@ -38,3 +38,11 @@ export function delegatedTaskRun(
     ? undefined
     : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
+
+export function ownedDelegatedTaskRuns(
+  child: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
+  task: OrchestrationV2Subagent,
+): ReadonlyArray<OrchestrationV2Run> {
+  const started = delegatedTaskRun(child, task);
+  return child.runs.filter((run) => run.delegatedTaskId === task.id || run.id === started?.id);
+}
