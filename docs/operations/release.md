@@ -11,7 +11,7 @@ fallbacks for a missing fork version. The upstream workflow below remains guarde
 publish the upstream npm package, AUR packages, marketing site, or Discord announcements.
 
 Publication is disabled unless the repository variable `T3CODEJP_RELEASE_PUBLISH` is
-`true`. With it unset, scheduled runs skip and manual runs retain validated Actions
+`true`. With it unset, automatic Nightly runs skip and manual runs retain validated Actions
 artifacts without creating a GitHub Release. By default, Stable and Nightly desktop releases
 require macOS Developer ID signing and notarization and Windows Azure Trusted Signing (see
 [Unsigned desktop releases](#unsigned-desktop-releases) for the explicit exception). Set the
@@ -32,7 +32,7 @@ artifacts without creating a release or updating the Nightly pointer. With publi
 disabled and `validate_signing` off, manual runs build unsigned artifacts. Enable
 publication after checking the fork's branding, installation and update paths, and
 signatures. Release assets are written using the workflow token. Disabling publication
-again stops subsequent publication and scheduled builds.
+again stops subsequent publication and automatic Nightly builds.
 
 ### Unsigned desktop releases
 
@@ -56,10 +56,10 @@ the variable is `unsigned`.
 
 To release only the Windows desktop app, dispatch `fork-release.yml` with
 `distribution=windows`, or set the repository variable `T3CODEJP_RELEASE_DISTRIBUTION`
-to `windows` so tag pushes, scheduled Nightlies, and dispatches with an empty
+to `windows` so tag pushes, automatic Nightlies, and dispatches with an empty
 `distribution` use it. The input wins over the variable; with both empty the run builds
 `all`. Any other value fails preflight, so `T3CODEJP_RELEASE_DISTRIBUTION=cli` makes
-tag pushes and scheduled runs fail.
+tag pushes and automatic Nightly runs fail.
 
 A Windows-only run is a desktop release with the same channels, publication switch
 (`T3CODEJP_RELEASE_PUBLISH`), Stable promotion, and signing mode as `all`. Because it
@@ -91,8 +91,13 @@ Manual stable promotion uses a published fork nightly on `main`, rather than whi
 commit happens to be newest when stable ships. An explicit stable tag identifies the
 commit to build. Preview is the default manual channel. Its unsigned builds stay in a
 draft with no update feed or updater manifests when publication is enabled. Otherwise
-its files remain Actions artifacts. Never publish a preview draft by hand. Scheduled nightlies
-keep the upstream new-commit and six-hour publication-gap checks.
+its files remain Actions artifacts. Never publish a preview draft by hand.
+
+Pushes to `main`, including PR merges, start Nightly builds for the pushed commits.
+An automatic Nightly skips a commit that has already shipped or is older than the latest
+Nightly. The scheduled fallback also requires six hours since the last publication.
+Set `PAUSE_NIGHTLY=true` to pause both automatic triggers. After the release checks pass,
+the workflow publishes the Nightly tag, assets, and update pointer.
 
 ### Standalone CLI releases
 

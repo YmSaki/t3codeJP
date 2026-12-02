@@ -37,9 +37,9 @@ const RELEASES_QUERY = `
   }
 `;
 
-function releaseChannel(eventName, dispatchChannel) {
+function releaseChannel({ eventName, ref }, dispatchChannel) {
   if (eventName === "schedule") return "nightly";
-  if (eventName === "push") return "stable";
+  if (eventName === "push") return ref === "refs/heads/main" ? "nightly" : "stable";
   if (
     eventName === "workflow_dispatch" &&
     ["preview", "stable", "nightly"].includes(dispatchChannel)
@@ -130,9 +130,9 @@ async function readForkReleaseHistory(github, repositoryName) {
   return { latestStable, latestNightly };
 }
 
-async function nightlySkipReason({ github, context, latestNightly, now }) {
+async function nightlySkipReason({ github, context, latestNightly, scheduled, now }) {
   if (!latestNightly) return undefined;
-  if (now - latestNightly.publishedAt < MINIMUM_NIGHTLY_GAP_MS) {
+  if (scheduled && now - latestNightly.publishedAt < MINIMUM_NIGHTLY_GAP_MS) {
     return `Nightly ${latestNightly.tag} was published less than six hours ago.`;
   }
   const { data } = await github.rest.repos.compareCommitsWithBasehead({
@@ -196,18 +196,19 @@ async function planForkRelease({
     );
   }
 
-  const channel = releaseChannel(context.eventName, dispatchChannel);
+  const channel = releaseChannel(context, dispatchChannel);
   if (cliOnly && channel === "nightly") {
     throw new Error(
       "CLI-only Nightly publication would overlap the desktop Nightly feed; use Stable or Preview.",
     );
   }
   const scheduled = context.eventName === "schedule";
+  const automaticNightly = channel === "nightly" && context.eventName !== "workflow_dispatch";
   if (validateSigning && (context.eventName !== "workflow_dispatch" || channel !== "nightly")) {
     throw new Error("Signing validation requires a manual Nightly run from main.");
   }
-  if (scheduled && pauseNightly) {
-    return { shouldBuild: false, channel, reason: "Scheduled Nightly is paused." };
+  if (automaticNightly && pauseNightly) {
+    return { shouldBuild: false, channel, reason: "Automatic Nightly is paused." };
   }
   if (channel !== "preview" && context.payload.repository?.default_branch !== "main") {
     throw new Error("The fork default branch must be main for Stable and Nightly releases.");
@@ -216,8 +217,8 @@ async function planForkRelease({
   if (versionOverride && (context.eventName !== "workflow_dispatch" || channel !== "stable")) {
     throw new Error("A version override is allowed only for a manual Stable promotion.");
   }
-  const pushedTag = context.eventName === "push" && context.ref.startsWith("refs/tags/v");
-  if (context.eventName === "push" && !pushedTag) {
+  const pushedTag = context.eventName === "push" && channel === "stable";
+  if (pushedTag && !context.ref.startsWith("refs/tags/v")) {
     throw new Error("A fork release must use a plain Stable tag of the form vX.Y.Z.");
   }
   const requestedStable = pushedTag
@@ -228,8 +229,8 @@ async function planForkRelease({
 
   await assertReleaseSource({ github, context, releaseChannel: channel });
   const { latestStable, latestNightly } = await readForkReleaseHistory(github, context.repo);
-  if (scheduled) {
-    const reason = await nightlySkipReason({ github, context, latestNightly, now });
+  if (automaticNightly) {
+    const reason = await nightlySkipReason({ github, context, latestNightly, scheduled, now });
     if (reason) return { shouldBuild: false, channel, reason };
   }
 

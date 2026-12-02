@@ -2,6 +2,8 @@ name: T3CodeJP release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v[1-9]*.*.*"
       - "!v*-nightly.*"
@@ -46,7 +48,9 @@ jobs:
     name: Plan fork release
     if: >-
       github.repository == 'YmSaki/t3codeJP' &&
-      (github.event_name != 'schedule' || vars.T3CODEJP_RELEASE_PUBLISH == 'true')
+      (vars.T3CODEJP_RELEASE_PUBLISH == 'true' ||
+        github.event_name == 'workflow_dispatch' ||
+        startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

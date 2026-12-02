@@ -195,6 +195,7 @@ test("a Windows-only release is a desktop release on every trigger", async () =>
   const pages = [[release("v1.2.11-nightly.20261125.15", { hoursAgo: 8 })]];
   for (const [options, channel] of [
     [{ context: { eventName: "schedule" } }, "nightly"],
+    [{ context: { eventName: "push" } }, "nightly"],
     [{ context: { eventName: "push", ref: "refs/tags/v1.3.0" } }, "stable"],
     [{ dispatchChannel: "stable" }, "stable"],
     [{ dispatchChannel: "nightly" }, "nightly"],
@@ -442,6 +443,9 @@ test("publishing tracks reject feature-branch dispatches before reading releases
     await assert.rejects(run, /must be dispatched from main/);
     assert.deepEqual(reads, []);
   }
+  const push = fixture({ context: { eventName: "push", ref: "refs/heads/feature" } });
+  await assert.rejects(push.run, /plain Stable tag/);
+  assert.deepEqual(push.reads, []);
 });
 
 test("a Stable tag can bootstrap the fork at 1.0.0 and must be on main", async () => {
@@ -467,25 +471,36 @@ test("a Stable tag can bootstrap the fork at 1.0.0 and must be on main", async (
   );
 });
 
-test("automatic Nightly respects the six-hour gap and requires new commits", async () => {
+test("automatic Nightly requires new commits and only the schedule applies the six-hour gap", async () => {
   const tag = "v1.0.0-nightly.20261125.14";
-  const context = { eventName: "schedule" };
-  const recent = fixture({ context, pages: [[release(tag, { hoursAgo: 5 })]] });
-  assert.equal((await recent.run()).shouldBuild, false);
+  const recentPages = [[release(tag, { hoursAgo: 5 })]];
+  const schedule = { eventName: "schedule" };
+  const push = { eventName: "push" };
+  assert.equal((await fixture({ context: schedule, pages: recentPages }).run()).shouldBuild, false);
+  const pushed = await fixture({ context: push, pages: recentPages, publishEnabled: true }).run();
+  assert.equal(pushed.shouldBuild, true);
+  assert.equal(pushed.ref, candidate);
+  assert.equal(pushed.tag, "v1.0.0-nightly.20261124.23");
   const pages = [[release(tag, { hoursAgo: 6 })]];
-  const unchanged = fixture({
-    context,
-    pages,
-    compare: { [`${tag}...${candidate}`]: "identical" },
-  });
-  assert.equal((await unchanged.run()).shouldBuild, false);
-  assert.equal((await fixture({ context, pages }).run()).shouldBuild, true);
+  for (const context of [schedule, push]) {
+    for (const status of ["identical", "behind", "diverged"]) {
+      const unchanged = fixture({
+        context,
+        pages,
+        compare: { [`${tag}...${candidate}`]: status },
+      });
+      assert.equal((await unchanged.run()).shouldBuild, false);
+    }
+  }
+  assert.equal((await fixture({ context: schedule, pages }).run()).shouldBuild, true);
 });
 
 test("pausing Nightly skips only automatic runs", async () => {
-  const paused = fixture({ context: { eventName: "schedule" }, pauseNightly: true });
-  assert.equal((await paused.run()).shouldBuild, false);
-  assert.deepEqual(paused.reads, []);
+  for (const eventName of ["schedule", "push"]) {
+    const paused = fixture({ context: { eventName }, pauseNightly: true });
+    assert.equal((await paused.run()).shouldBuild, false);
+    assert.deepEqual(paused.reads, []);
+  }
   assert.equal(
     (await fixture({ dispatchChannel: "nightly", pauseNightly: true }).run()).shouldBuild,
     true,
