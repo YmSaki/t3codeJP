@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -344,11 +345,16 @@ it.effect("syncs worker questions from the run's open requests and its final rep
       { type: "assistant_message", runId, text: " " },
     ];
     const layer = Layer.mergeAll(
+      Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getEnvironmentId: Effect.succeed(here),
+        getDescriptor: Effect.die("unused"),
+      }),
       Layer.mock(Orchestrator.OrchestratorV2)({
         streamDomainEvents: Stream.suspend(() => Stream.fromIterable(pending.splice(0))),
       }),
       Layer.succeed(PmService.PmService, {
         ...service,
+        workerRegistrations: Stream.empty,
         recordWorkerUpdate: (input) =>
           Effect.suspend(() => {
             updates.push(input);
