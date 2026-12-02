@@ -30,6 +30,7 @@ import { SelfHostCloudBannerGuard } from "../components/selfHost/SelfHostCloudBa
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { WindowSharingStatus } from "../components/desktop/WindowSharingStatus";
+import { WindowDraftCoordinator } from "../components/desktop/WindowDraftCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
@@ -154,6 +155,7 @@ function RootRouteView() {
       <AnchoredToastProvider>
         <WebPushServiceWorkerRegistration />
         <WindowSharingStatus />
+        {isElectron && <WindowDraftCoordinator />}
         <RootRouteBranch />
       </AnchoredToastProvider>
     </ToastProvider>
