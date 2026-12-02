@@ -1,11 +1,17 @@
 import * as WindowRendering from "../electron/WindowRendering.ts";
 import { expect, it } from "@effect/vitest";
-import { DesktopWindowCaptureResponse, type DesktopWindowCaptureResult } from "@t3tools/contracts";
+import {
+  DesktopWindowCaptureResponse,
+  type DesktopWindowInputAction,
+  type DesktopWindowCaptureResult,
+  type WindowPixelBounds,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -18,9 +24,11 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopWindowCapture from "./DesktopWindowCapture.ts";
-import { WINDOW_DRAFT_ACTION_CHANNEL } from "../ipc/channels.ts";
+import { WINDOW_INPUT_ACTION_CHANNEL } from "../ipc/channels.ts";
 
-vi.mock("electron", () => ({}));
+vi.mock("electron", () => ({
+  screen: { dipToScreenRect: (_window: unknown, rect: Electron.Rectangle) => rect },
+}));
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopWindowCaptureResponse));
 
@@ -30,7 +38,37 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       const started = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
       const dispatched = yield* Queue.unbounded<string>();
-      let snapshot: DesktopWindowCaptureResult | undefined;
+      let snapshot: Extract<DesktopWindowCaptureResult, { _tag: "elements" }> | undefined;
+      const bounds = { left: -50, top: 100, right: 750, bottom: 700 };
+      let contentX = bounds.left;
+      let onClose: (() => void) | undefined;
+      const closeButton = {
+        name: "Close",
+        role: "button",
+        ref: "fresh:1",
+        enabled: true,
+        focused: false,
+        paletteCloseBounds: { left: -16, top: 170, right: 24, bottom: 200 },
+      } as const;
+      const otherButton = {
+        name: "Other",
+        role: "button",
+        ref: "fresh:0",
+        enabled: true,
+        focused: false,
+      } as const;
+      let image: Extract<DesktopWindowCaptureResult, { _tag: "image" }> & {
+        bounds: WindowPixelBounds;
+      } = { _tag: "image", imageId: "first-image", png: "first", bounds };
+      let proofSnapshot:
+        | (NonNullable<typeof snapshot> & {
+            elements: ReadonlyArray<
+              NonNullable<typeof snapshot>["elements"][number] & {
+                readonly paletteCloseBounds?: WindowPixelBounds;
+              }
+            >;
+          })
+        | undefined;
       const window = {
         id: 4,
         isDestroyed: () => false,
@@ -38,23 +76,30 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
         isMinimized: () => false,
         isFocused: () => false,
         getTitle: () => "Fixture",
+        getContentBounds: () => ({ x: contentX, y: bounds.top, width: 800, height: 600 }),
         getNativeWindowHandle: () => Buffer.from([4, 0, 0, 0]),
-        once: () => window,
+        once: (_event: "closed", listener: () => void) => {
+          onClose = listener;
+          return window;
+        },
         webContents: {
           id: 7,
           getBackgroundThrottling: () => true,
           setBackgroundThrottling: vi.fn(),
           send: (channel: string, message: { id: string }) => {
-            if (channel === WINDOW_DRAFT_ACTION_CHANNEL) {
+            if (channel === WINDOW_INPUT_ACTION_CHANNEL) {
               Queue.offerUnsafe(dispatched, message.id);
             }
           },
           getURL: () => "http://localhost/",
         },
       } as unknown as Electron.BrowserWindow;
+      let currentWindow = window;
 
       const service = yield* DesktopWindowCapture.make(
-        Effect.fn("captureFixture")(function* () {
+        Effect.fn("captureFixture")(function* (_helper, _hwnd, operation) {
+          if (operation === "capture") return image;
+          if (proofSnapshot) return proofSnapshot;
           if (snapshot) return snapshot;
           yield* Deferred.succeed(started, undefined);
           return yield* Effect.never.pipe(
@@ -79,7 +124,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
             }).pipe(Layer.provide(DesktopConfig.layerTest({}))),
             FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
             Layer.mock(ElectronWindow.ElectronWindow)({
-              main: Effect.succeedSome(window),
+              main: Effect.sync(() => Option.some(currentWindow)),
             }),
           ),
         ),
@@ -143,7 +188,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* service.approve(grant!.id, 7);
       yield* capture("fresh-view", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
-      const draftInput = (requestId: string) =>
+      const input = (requestId: string, action: DesktopWindowInputAction) =>
         Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) =>
             service.command(
@@ -151,19 +196,20 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
                 _tag: "input",
                 requestId,
                 connection,
-                action: { _tag: "openDraft", observationId: "fresh" },
+                action,
                 expiresAt: now + 7_000,
               }),
             ),
           ),
         );
-      yield* draftInput("request-input");
+      const draft = { _tag: "openDraft", observationId: "fresh" } as const;
+      yield* input("request-input", draft);
       expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
       yield* service.approveInput(grant!.id, 7);
-      yield* draftInput("queued-draft");
+      yield* input("queued-draft", draft);
       expect(yield* Queue.take(dispatched)).toBe("queued-draft");
       yield* service.stop(grant!.id, 7);
-      expect(yield* service.claimDraftAction("queued-draft", 7)).toBeUndefined();
+      expect(yield* service.claimInputAction("queued-draft", 7)).toBeUndefined();
       expect(yield* Queue.take(responses)).toEqual({
         requestId: "queued-draft",
         result: { _tag: "share_ended" },
@@ -175,36 +221,148 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* service.approve(nextGrant!.id, 7);
       yield* capture("new-view", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
-      yield* draftInput("request-next-input");
+      yield* input("request-next-input", draft);
       expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
       yield* service.approveInput(nextGrant!.id, 7);
-      yield* draftInput("expired-before-claim");
+      yield* input("expired-before-claim", draft);
       expect(yield* Queue.take(dispatched)).toBe("expired-before-claim");
       yield* TestClock.adjust(7_000);
-      expect(yield* service.claimDraftAction("expired-before-claim", 7)).toBeUndefined();
+      expect(yield* service.claimInputAction("expired-before-claim", 7)).toBeUndefined();
       expect((yield* Queue.take(responses)).result._tag).toBe("window_unavailable");
 
-      yield* draftInput("missing-reply");
+      yield* input("missing-reply", draft);
       expect(yield* Queue.take(dispatched)).toBe("missing-reply");
-      expect(yield* service.claimDraftAction("missing-reply", 7)).toBeDefined();
+      expect(yield* service.claimInputAction("missing-reply", 7)).toBeDefined();
       yield* TestClock.adjust(17_001);
       expect((yield* Queue.take(responses)).result._tag).toBe("input_result_unknown");
       yield* capture("after-missing-reply", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
 
-      yield* draftInput("committed-draft");
+      yield* input("committed-draft", draft);
       expect(yield* Queue.take(dispatched)).toBe("committed-draft");
-      expect(yield* service.claimDraftAction("committed-draft", 7)).toBe(31_001);
+      expect(yield* service.claimInputAction("committed-draft", 7)).toBe(31_001);
       yield* TestClock.adjust(9_000);
       expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
       yield* service.stop(nextGrant!.id, 7);
       expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
-      yield* service.finishDraftAction({ id: "committed-draft", draftId: "new-draft" }, 7);
+      yield* service.finishInputAction({ id: "committed-draft", draftId: "new-draft" }, 7);
       expect(yield* Queue.take(responses)).toEqual({
         requestId: "committed-draft",
         result: { _tag: "draft_opened" },
       });
       expect(yield* service.list(7)).toEqual([]);
+
+      yield* capture("controls-view", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("approval_required");
+      const [controlsGrant] = yield* service.list(7);
+      yield* service.approve(controlsGrant!.id, 7);
+      proofSnapshot = { ...snapshot, elements: [otherButton, closeButton] };
+      yield* capture("elements-for-controls", "observe");
+      expect((yield* Queue.take(responses)).result).toEqual({
+        ...snapshot,
+        elements: [
+          { name: "Other", role: "button", ref: "fresh:0", enabled: true, focused: false },
+          { name: "Close", role: "button", ref: "fresh:1", enabled: true, focused: false },
+        ],
+      });
+      const clickElement = {
+        _tag: "clickElement",
+        observationId: "fresh",
+        ref: otherButton.ref,
+      } as const;
+      yield* input("request-control", clickElement);
+      expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
+      yield* service.approveInput(controlsGrant!.id, 7);
+      yield* input("unsupported-element", clickElement);
+      expect((yield* Queue.take(responses)).result._tag).toBe("control_unavailable");
+
+      if (support !== "supported") {
+        yield* input("coordinate-without-capture", {
+          _tag: "clickPixel",
+          imageId: "unknown",
+          x: 0,
+          y: 0,
+        });
+        const tag = support === "unsupported" ? "capture_unsupported" : "window_unavailable";
+        expect((yield* Queue.take(responses)).result).toEqual({ _tag: tag });
+        yield* input("open-palette-without-capture", {
+          _tag: "key",
+          observationId: "fresh",
+          key: "Ctrl+K",
+        });
+        expect(yield* Queue.take(dispatched)).toBe("open-palette-without-capture");
+        expect(yield* service.claimInputAction("open-palette-without-capture", 7)).toBe(40_001);
+        yield* service.command(JSON.stringify({ _tag: "endShare", connection }));
+        yield* service.finishInputAction(
+          {
+            id: "open-palette-without-capture",
+            controlApplied: true,
+          },
+          7,
+        );
+        expect((yield* Queue.take(responses)).result._tag).toBe("control_applied");
+        return;
+      }
+
+      yield* capture("old-screenshot", "capture");
+      expect((yield* Queue.take(responses)).result).toEqual({
+        _tag: "image",
+        imageId: "first-image",
+        png: "first",
+      });
+      image = { ...image, imageId: "second-image" };
+      yield* capture("current-screenshot", "capture");
+      expect((yield* Queue.take(responses)).result._tag).toBe("image");
+      const click = { _tag: "clickPixel", imageId: "first-image", x: 50, y: 80 } as const;
+      yield* input("stale-click", click);
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+
+      const latestClick = { ...click, imageId: "second-image" } as const;
+      image = { ...image, png: "changed" };
+      yield* input("changed-pixels", latestClick);
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+      image = { ...image, png: "first" };
+      yield* input("right-edge-exclusive", { ...latestClick, x: 74 });
+      expect((yield* Queue.take(responses)).result._tag).toBe("control_unavailable");
+      yield* input("window-moved-after-dispatch", latestClick);
+      expect(yield* Queue.take(dispatched)).toBe("window-moved-after-dispatch");
+      contentX += 100;
+      expect(yield* service.claimInputAction("window-moved-after-dispatch", 7)).toBeUndefined();
+      yield* service.finishInputAction(
+        { id: "window-moved-after-dispatch", controlApplied: false },
+        7,
+      );
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+      contentX = bounds.left;
+      yield* input("close-palette", latestClick);
+      expect(yield* Queue.take(dispatched)).toBe("close-palette");
+      expect(yield* service.claimInputAction("close-palette", 99)).toBeUndefined();
+      expect(yield* service.claimInputAction("close-palette", 7)).toBe(40_001);
+      yield* TestClock.adjust(9_000);
+      yield* service.finishInputAction({ id: "close-palette", controlApplied: true }, 7);
+      expect((yield* Queue.take(responses)).result._tag).toBe("control_applied");
+
+      yield* input("replayed-click", latestClick);
+      expect((yield* Queue.take(responses)).result._tag).toBe("image_stale");
+      yield* input("previous-observation", { ...clickElement, ref: closeButton.ref });
+      expect((yield* Queue.take(responses)).result._tag).toBe("observation_stale");
+
+      yield* capture("observe-before-close", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("elements");
+      yield* input("queued-before-close", draft);
+      expect(yield* Queue.take(dispatched)).toBe("queued-before-close");
+      expect(onClose).toBeDefined();
+      currentWindow = { ...window, id: window.id + 1 } as Electron.BrowserWindow;
+      onClose?.();
+      expect(yield* service.claimInputAction("queued-before-close", 7)).toBeUndefined();
+      expect(yield* Queue.take(responses)).toEqual({
+        requestId: "queued-before-close",
+        result: { _tag: "share_ended" },
+      });
+      yield* input("previous-window", draft);
+      expect((yield* Queue.take(responses)).result._tag).toBe("share_ended");
+      yield* capture("observe-replacement-window", "observe");
+      expect((yield* Queue.take(responses)).result._tag).toBe("approval_required");
     }),
   ).pipe(Effect.provide(Path.layer));
 

@@ -57,7 +57,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCaptureChannel.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
-import { draftInputSchema } from "./WindowCaptureMcp.ts";
+import { controlInputSchema, draftInputSchema } from "./WindowCaptureMcp.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -1115,7 +1115,7 @@ it.effect("binds window observation and revocation to an authenticated external 
                 Effect.map((first) =>
                   first
                     ? ({ _tag: "approval_required", approvalCode: "004189" } as const)
-                    : ({ _tag: "image", png: "iVBORw0KGgo=" } as const),
+                    : ({ _tag: "image", imageId: "fixture", png: "iVBORw0KGgo=" } as const),
                 ),
               );
             },
@@ -1155,6 +1155,7 @@ it.effect("binds window observation and revocation to an authenticated external 
         result: {
           tools: expect.arrayContaining([
             expect.objectContaining({ name: "t3_window_draft", inputSchema: draftInputSchema }),
+            expect.objectContaining({ name: "t3_window_control", inputSchema: controlInputSchema }),
           ]),
         },
       });
@@ -1167,7 +1168,9 @@ it.effect("binds window observation and revocation to an authenticated external 
       expect(pendingBody).toContain("code 004189");
       const call = yield* screenshot(3);
       expect(call.status).toBe(200);
-      expect(yield* call.text).toContain('"type":"image"');
+      const screenshotBody = yield* call.text;
+      expect(screenshotBody).toContain('"type":"image"');
+      expect(screenshotBody).toContain('"structuredContent":{"imageId":"fixture"}');
       const observe = (id: number, args: Record<string, unknown>) =>
         rpc(id, "tools/call", { name: "t3_window_elements", arguments: args }, session);
       const forbiddenTarget = yield* observe(4, { windowId: "other" });
@@ -1189,6 +1192,16 @@ it.effect("binds window observation and revocation to an authenticated external 
         session,
       );
       expect(yield* input.text).toContain('"status":"input_denied"');
+      const control = yield* rpc(
+        7,
+        "tools/call",
+        {
+          name: "t3_window_control",
+          arguments: { _tag: "clickPixel", imageId: "fixture", x: 10, y: 10 },
+        },
+        session,
+      );
+      expect(yield* control.text).toContain('"status":"input_denied"');
       const expected = { authSessionId: "oauth-window", mcpSessionId: session };
       expect(yield* Deferred.await(captured)).toEqual(expected);
       const termination = yield* http.del("/mcp", { headers: { "mcp-session-id": session } });
@@ -2258,18 +2271,21 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const deferring = yield* session("deferringToken", true);
       const other = yield* session("otherToken", false);
       const external = yield* session("externalToken", false);
-      expect(yield* external.listed).toEqual(
-        expect.arrayContaining(["t3_window_screenshot", "t3_window_elements"]),
-      );
+      const externalWindowTools = [
+        "t3_window_screenshot",
+        "t3_window_elements",
+        "t3_window_draft",
+        "t3_window_control",
+      ];
+      expect(yield* external.listed).toEqual(expect.arrayContaining(externalWindowTools));
       expect((yield* external.call("t3_window_screenshot", {})).structuredContent).toEqual({
         status: "capture_unsupported",
       });
-      expect(
-        (yield* deferring.call("tool_search", { query: "t3_window_screenshot" })).structuredContent,
-      ).toEqual({ tools: [] });
-      expect(
-        (yield* deferring.call("tool_search", { query: "t3_window_elements" })).structuredContent,
-      ).toEqual({ tools: [] });
+      for (const query of externalWindowTools) {
+        expect((yield* deferring.call("tool_search", { query })).structuredContent).toEqual({
+          tools: [],
+        });
+      }
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
       // Unlisted tools stay callable.

@@ -1,7 +1,7 @@
 use crate::CaptureError;
 use serde::Serialize;
 use windows::Win32::{
-    Foundation::{HWND, S_OK},
+    Foundation::{HWND, RECT, S_OK},
     System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize,
@@ -35,6 +35,27 @@ struct Element {
     role: &'static str,
     enabled: bool,
     focused: bool,
+    #[serde(rename = "paletteCloseBounds", skip_serializing_if = "Option::is_none")]
+    palette_close_bounds: Option<PixelBounds>,
+}
+
+#[derive(Serialize)]
+struct PixelBounds {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl From<RECT> for PixelBounds {
+    fn from(rect: RECT) -> Self {
+        Self {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        }
+    }
 }
 
 struct Apartment;
@@ -47,13 +68,14 @@ impl Drop for Apartment {
 
 pub(crate) fn read(
     hwnd: usize,
+    marker: &str,
     verify_owner: impl FnOnce() -> std::result::Result<(), CaptureError>,
 ) -> std::result::Result<Snapshot, CaptureError> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
     let _apartment = Apartment;
     let automation: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
-    read_with_retry(|| read_snapshot(&automation, hwnd), verify_owner)
+    read_with_retry(|| read_snapshot(&automation, hwnd, marker), verify_owner)
 }
 
 fn read_with_retry<T>(
@@ -69,7 +91,7 @@ fn read_with_retry<T>(
     }
 }
 
-fn read_snapshot(automation: &IUIAutomation, hwnd: usize) -> Result<Snapshot> {
+fn read_snapshot(automation: &IUIAutomation, hwnd: usize, marker: &str) -> Result<Snapshot> {
     let root = unsafe { automation.ElementFromHandle(HWND(hwnd as *mut _))? };
     let walker = unsafe { automation.ControlViewWalker()? };
     let mut search = Search {
@@ -79,18 +101,20 @@ fn read_snapshot(automation: &IUIAutomation, hwnd: usize) -> Result<Snapshot> {
             truncated: false,
         },
         visits: 0,
+        marker,
     };
     search.children(&root, 0)?;
     Ok(search.snapshot)
 }
 
-struct Search {
+struct Search<'a> {
     walker: IUIAutomationTreeWalker,
     snapshot: Snapshot,
     visits: usize,
+    marker: &'a str,
 }
 
-impl Search {
+impl Search<'_> {
     fn children(&mut self, parent: &IUIAutomationElement, depth: usize) -> Result<()> {
         let mut child = optional_element(unsafe { self.walker.GetFirstChildElement(parent) })?;
         while let Some(element) = child {
@@ -99,7 +123,7 @@ impl Search {
                 break;
             }
             self.visits += 1;
-            if let Some(control) = describe(&element)? {
+            if let Some(control) = describe(&element, self.marker)? {
                 self.snapshot.elements.push(control);
             }
             if depth < MAX_DEPTH {
@@ -122,7 +146,7 @@ fn optional_element(result: Result<IUIAutomationElement>) -> Result<Option<IUIAu
     }
 }
 
-fn describe(element: &IUIAutomationElement) -> Result<Option<Element>> {
+fn describe(element: &IUIAutomationElement, marker: &str) -> Result<Option<Element>> {
     let kind = unsafe { element.CurrentControlType()? };
     let Some(role) = role(kind) else {
         return Ok(None);
@@ -151,6 +175,13 @@ fn describe(element: &IUIAutomationElement) -> Result<Option<Element>> {
         role,
         enabled: unsafe { element.CurrentIsEnabled()?.as_bool() },
         focused: unsafe { element.CurrentHasKeyboardFocus()?.as_bool() },
+        palette_close_bounds: if role == "button"
+            && unsafe { element.CurrentAutomationId()? }.to_string() == marker
+        {
+            Some(unsafe { element.CurrentBoundingRectangle()? }.into())
+        } else {
+            None
+        },
     }))
 }
 

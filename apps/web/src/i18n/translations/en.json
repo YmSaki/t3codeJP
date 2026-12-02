@@ -13124,8 +13124,10 @@
   "e87f090d73dd3d7c": "Share this window",
   "2b2947d34178313c": "Stop sharing",
   "63505f517af0f8f2": "Decline",
-  "422c83aeb96f416c": "Window shared for viewing and draft input",
-  "020624de0cc0eb69": "Window draft input request",
-  "b805bb8b30ca05d2": "Allow draft input",
-  "421ef35d9b2f2e1e": "Could not update window sharing."
+  "d98d5298a9b580fb": "Window shared for viewing and input",
+  "ea50a400692a83a8": "Window input request",
+  "38116d3e002907da": "Open and fill drafts, open and close the command palette, and scroll the thread list.",
+  "b697370eb5a6a5fd": "Allow window input",
+  "421ef35d9b2f2e1e": "Could not update window sharing.",
+  "fb49961cfffa5467": "Close command palette"
 }
