@@ -1,81 +1,100 @@
 import { useEffect } from "react";
-import type { DesktopWindowDraftRequest } from "@t3tools/contracts";
+import type { DesktopWindowCaptureBridge, DesktopWindowDraftRequest } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
   createNewThreadHandler,
-  readLastUsedProjectKey,
-  resolveDefaultProjectRef,
+  readDefaultNewThreadProjectRef,
 } from "../../hooks/useHandleNewThread";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readProjects, readThreadShell } from "../../state/entities";
+import { readThreadShell } from "../../state/entities";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
-import { useUiStateStore } from "../../uiStateStore";
+
+export async function runWindowDraftAction(
+  router: AnyRouter,
+  bridge: Pick<DesktopWindowCaptureBridge, "claimDraftAction" | "finishDraftAction">,
+  hasFocus: () => boolean,
+  { id, draftId, action }: DesktopWindowDraftRequest,
+) {
+  const route = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  const claim = async () => !hasFocus() && (await bridge.claimDraftAction(id)) && !hasFocus();
+  const environment = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  let completedDraft: string | undefined;
+  try {
+    const target = route();
+    const store = useComposerDraftStore.getState();
+    if (action._tag === "openDraft") {
+      const readSelectedProject = () => {
+        const current = route();
+        if (!current) {
+          return router.state.location.pathname === "/" ? readDefaultNewThreadProjectRef() : null;
+        }
+        const selection =
+          current.kind === "draft"
+            ? store.getDraftSession(current.draftId)
+            : readThreadShell(current.threadRef);
+        return selection?.projectId
+          ? scopeProjectRef(selection.environmentId, selection.projectId)
+          : null;
+      };
+      const project = readSelectedProject();
+      if (environment && project?.environmentId === environment) {
+        const opened = await createNewThreadHandler(router)(project, {
+          beforeCommit: async () => {
+            if (!(await claim()) || environment !== appAtomRegistry.get(primaryEnvironmentIdAtom)) {
+              return false;
+            }
+            const currentProject = readSelectedProject();
+            return (
+              currentProject?.environmentId === environment &&
+              currentProject.projectId === project.projectId
+            );
+          },
+        });
+        completedDraft = opened?.draftId;
+      }
+    } else if (target?.kind === "draft" && target.draftId === draftId) {
+      const targetId = target.draftId;
+      const canFill = () => {
+        const current = route();
+        const draft = store.getComposerDraft(targetId);
+        return (
+          environment !== null &&
+          environment === appAtomRegistry.get(primaryEnvironmentIdAtom) &&
+          store.getDraftSession(targetId)?.environmentId === environment &&
+          current?.kind === "draft" &&
+          current.draftId === targetId &&
+          !draft?.prompt.length &&
+          !composerDraftHasUserContent(draft)
+        );
+      };
+      if (canFill() && (await claim()) && canFill()) {
+        store.setPrompt(targetId, action.text);
+        completedDraft = targetId;
+      }
+    }
+  } catch {
+    completedDraft = undefined;
+  }
+  await bridge.finishDraftAction({
+    id,
+    ...(completedDraft ? { draftId: completedDraft } : {}),
+  });
+}
 
 export function WindowDraftCoordinator() {
   const router = useRouter();
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge?.windowCapture;
-  const run = useStableCallback(async ({ id, draftId, action }: DesktopWindowDraftRequest) => {
-    if (!bridge) return;
-    const route = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-    const claim = async () =>
-      !document.hasFocus() && (await bridge.claimDraftAction(id)) && !document.hasFocus();
-    const environment = appAtomRegistry.get(primaryEnvironmentIdAtom);
-    let completedDraft: string | undefined;
-    try {
-      const target = route();
-      const store = useComposerDraftStore.getState();
-      if (action._tag === "openDraft") {
-        const selection =
-          target?.kind === "draft"
-            ? store.getDraftSession(target.draftId)
-            : target?.kind === "server"
-              ? readThreadShell(target.threadRef)
-              : null;
-        const project = selection?.projectId
-          ? scopeProjectRef(selection.environmentId, selection.projectId)
-          : resolveDefaultProjectRef(
-              readProjects().filter((project) => project.environmentId === environment),
-              useUiStateStore.getState().projectOrder,
-              readLastUsedProjectKey(),
-            );
-        if (environment && project?.environmentId === environment) {
-          const opened = await createNewThreadHandler(router)(project, { beforeCommit: claim });
-          completedDraft = opened?.draftId;
-        }
-      } else if (target?.kind === "draft" && target.draftId === draftId) {
-        const targetId = target.draftId;
-        if (
-          environment &&
-          store.getDraftSession(targetId)?.environmentId === environment &&
-          !composerDraftHasUserContent(store.getComposerDraft(targetId)) &&
-          (await claim())
-        ) {
-          const current = route();
-          if (
-            current?.kind === "draft" &&
-            current.draftId === targetId &&
-            !composerDraftHasUserContent(store.getComposerDraft(targetId))
-          ) {
-            store.setPrompt(targetId, action.text);
-            completedDraft = targetId;
-          }
-        }
-      }
-    } catch {
-      completedDraft = undefined;
-    }
-    await bridge.finishDraftAction({
-      id,
-      ...(completedDraft ? { draftId: completedDraft } : {}),
-    });
-  });
+  const run = useStableCallback(
+    (request: DesktopWindowDraftRequest) =>
+      bridge && runWindowDraftAction(router, bridge, () => document.hasFocus(), request),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to requests from the desktop owner.
   useEffect(
-    () => bridge?.onDraftAction((request) => void run(request).catch(() => undefined)),
+    () => bridge?.onDraftAction((request) => void run(request)?.catch(() => undefined)),
     [bridge, run],
   );
   return null;
