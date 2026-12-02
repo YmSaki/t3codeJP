@@ -53,7 +53,15 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
   const result = yield* capture.capture(connection, label);
   switch (result._tag) {
     case "approval_required":
-      return textResult(result._tag, "Approve window sharing in the desktop app, then retry.");
+      return new McpSchema.CallToolResult({
+        structuredContent: { status: result._tag, approvalCode: result.approvalCode },
+        content: [
+          {
+            type: "text",
+            text: `Approve window sharing in the desktop app using code ${result.approvalCode}, then retry.`,
+          },
+        ],
+      });
     case "share_ended":
       return textResult(result._tag, "The window share ended. Ask the user before retrying.");
     case "window_unavailable":

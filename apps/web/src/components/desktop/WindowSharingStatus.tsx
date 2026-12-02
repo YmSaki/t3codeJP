@@ -43,13 +43,16 @@ export function WindowSharingStatus() {
       aria-label={gt("Window sharing")}
       className="fixed right-4 bottom-4 z-[100] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
     >
-      {shares.map(({ id, clientLabel, windowTitle, status }) => (
+      {shares.map(({ id, approvalCode, clientLabel, windowTitle, status }) => (
         <div key={id} className="rounded-lg border bg-background p-3 text-sm shadow-lg">
           <p role="status" className="font-medium">
             {status === "active" ? gt("Window shared for viewing") : gt("Window viewing request")}
           </p>
           <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
             {gt("{client} · {target}", { client: clientLabel, target: windowTitle })}
+          </p>
+          <p className="text-muted-foreground">
+            {gt("Connection code {code}", { code: approvalCode })}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             {status === "pending" && (

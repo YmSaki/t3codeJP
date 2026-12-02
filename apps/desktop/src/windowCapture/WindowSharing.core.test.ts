@@ -16,25 +16,42 @@ describe("window sharing", () => {
   };
 
   it("keeps one target per connection and requires consent from that window", () => {
-    const pending = requestWindowShare([], request, 0);
+    const pending = requestWindowShare([], request, 0, 7);
     const wrongWindow = approveWindowShare(pending, request.id, 2, 1);
     expect(wrongWindow[0]?.status).toBe("pending");
-    expect(requestWindowShare(pending, { ...request, id: "next", windowId: 2 }, 2)).toEqual(
+    expect(requestWindowShare(pending, { ...request, id: "next", windowId: 2 }, 2, 10)).toEqual(
       pending,
     );
     const active = approveWindowShare(wrongWindow, request.id, 1, 3);
     expect(active[0]?.status).toBe("active");
   });
 
+  it("assigns different approval codes even if same-name requests draw the same number", () => {
+    const first = requestWindowShare([], request, 0, 999_999);
+    const both = requestWindowShare(
+      first,
+      {
+        ...request,
+        id: "other",
+        connection: { ...request.connection, mcpSessionId: "other-session" },
+      },
+      1,
+      999_999,
+    );
+    expect(both.map((share) => share.approvalCode)).toEqual(["999999", "000000"]);
+    const approved = approveWindowShare(both, "other", request.windowId, 2);
+    expect(approved.map((share) => share.status)).toEqual(["pending", "active"]);
+  });
+
   it("drops a frame if its approval expired or was replaced during capture", () => {
-    const pending = requestWindowShare([], request, 0);
+    const pending = requestWindowShare([], request, 0, 7);
     const active: WindowShares = approveWindowShare(pending, request.id, 1, 100);
     const grant = active[0]!;
     expect(canReleaseWindowImage(active, grant, 300_099)).toBe(true);
     expect(canReleaseWindowImage(active, grant, 300_100)).toBe(false);
     expect(canReleaseWindowImage([], grant, 150)).toBe(false);
     const replacement = approveWindowShare(
-      requestWindowShare([], { ...request, id: "replacement" }, 150),
+      requestWindowShare([], { ...request, id: "replacement" }, 150, 7),
       "replacement",
       1,
       160,

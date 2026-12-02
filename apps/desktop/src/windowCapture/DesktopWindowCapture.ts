@@ -109,8 +109,9 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
   const listFor = (windowId: number, now: number) =>
     liveWindowShares(shares, now)
       .filter((share) => share.windowId === windowId)
-      .map(({ id, clientLabel, windowTitle, status, expiresAt }) => ({
+      .map(({ id, approvalCode, clientLabel, windowTitle, status, expiresAt }) => ({
         id,
+        approvalCode,
         clientLabel,
         windowTitle,
         status,
@@ -244,21 +245,25 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
             );
           });
         }
-        yield* writeShares(
-          requestWindowShare(
-            shares,
-            {
-              id,
-              connection: command.connection,
-              windowId: main.id,
-              windowTitle: main.getTitle(),
-              clientLabel: command.clientLabel,
-            },
-            now,
-          ),
+        const next = requestWindowShare(
+          shares,
+          {
+            id,
+            connection: command.connection,
+            windowId: main.id,
+            windowTitle: main.getTitle(),
+            clientLabel: command.clientLabel,
+          },
           now,
+          NodeCrypto.randomInt(1_000_000),
         );
-        return yield* reply({ _tag: "approval_required" });
+        yield* writeShares(next, now);
+        const requested = next.find((share) => share.id === id);
+        return yield* reply(
+          requested
+            ? { _tag: "approval_required", approvalCode: requested.approvalCode }
+            : unavailable,
+        );
       }
       if (grant.windowId !== main.id) {
         yield* writeShares(
@@ -267,7 +272,9 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         );
         return yield* reply(shareEnded);
       }
-      if (grant.status === "pending") return yield* reply({ _tag: "approval_required" });
+      if (grant.status === "pending") {
+        return yield* reply({ _tag: "approval_required", approvalCode: grant.approvalCode });
+      }
       if (
         main.isMinimized() ||
         !main.isVisible() ||

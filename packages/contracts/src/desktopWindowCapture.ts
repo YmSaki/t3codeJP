@@ -25,7 +25,9 @@ export const DesktopWindowCaptureResult = Schema.Union([
   Schema.TaggedStruct("image", {
     png: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maxBase64Length)),
   }),
-  Schema.TaggedStruct("approval_required", {}),
+  Schema.TaggedStruct("approval_required", {
+    approvalCode: Schema.String.check(Schema.isPattern(/^[0-9]{6}$/u)),
+  }),
   Schema.TaggedStruct("share_ended", {}),
   Schema.TaggedStruct("window_unavailable", {}),
 ]);
@@ -39,6 +41,7 @@ export type DesktopWindowCaptureResponse = typeof DesktopWindowCaptureResponse.T
 
 export interface DesktopWindowShare {
   readonly id: string;
+  readonly approvalCode: string;
   readonly clientLabel: string;
   readonly windowTitle: string;
   readonly status: "pending" | "active";

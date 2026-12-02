@@ -17,10 +17,28 @@ export function requestWindowShare(
   shares: WindowShares,
   request: Pick<WindowShare, "connection" | "windowId" | "windowTitle" | "clientLabel" | "id">,
   now: number,
+  firstCode: number,
 ): WindowShares {
   const current = liveWindowShares(shares, now);
   if (current.some((share) => sameConnection(share.connection, request.connection))) return current;
-  return [...current, { ...request, status: "pending", expiresAt: now + SHARE_MILLIS }];
+  const usedCodes = new Set(current.map((share) => share.approvalCode));
+  let code = firstCode;
+  while (usedCodes.has(formatApprovalCode(code))) {
+    code = (code + 1) % 1_000_000;
+  }
+  return [
+    ...current,
+    {
+      ...request,
+      approvalCode: formatApprovalCode(code),
+      status: "pending",
+      expiresAt: now + SHARE_MILLIS,
+    },
+  ];
+}
+
+function formatApprovalCode(code: number): string {
+  return String(code).padStart(6, "0");
 }
 
 export function liveWindowShares(shares: WindowShares, now: number): WindowShares {

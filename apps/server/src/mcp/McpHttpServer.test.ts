@@ -1093,7 +1093,11 @@ it.effect("binds window capture and revocation to an authenticated external MCP 
             available: true,
             capture: (connection) =>
               Deferred.succeed(captured, connection).pipe(
-                Effect.as({ _tag: "image", png: "iVBORw0KGgo=" } as const),
+                Effect.map((first) =>
+                  first
+                    ? ({ _tag: "approval_required", approvalCode: "004189" } as const)
+                    : ({ _tag: "image", png: "iVBORw0KGgo=" } as const),
+                ),
               ),
             endShare: (connection) => Deferred.succeed(ended, connection).pipe(Effect.asVoid),
           }),
@@ -1125,15 +1129,14 @@ it.effect("binds window capture and revocation to an authenticated external MCP 
       const session = initialized.headers["mcp-session-id"]!;
       expect(initialized.status).toBe(200);
       expect(session).toBeTruthy();
-      const call = yield* rpc(
-        2,
-        "tools/call",
-        {
-          name: "t3_window_screenshot",
-          arguments: {},
-        },
-        session,
-      );
+      const screenshot = (id: number) =>
+        rpc(id, "tools/call", { name: "t3_window_screenshot", arguments: {} }, session);
+      const pending = yield* screenshot(2);
+      expect(pending.status).toBe(200);
+      const pendingBody = yield* pending.text;
+      expect(pendingBody).toContain('"status":"approval_required","approvalCode":"004189"');
+      expect(pendingBody).toContain("code 004189");
+      const call = yield* screenshot(3);
       expect(call.status).toBe(200);
       expect(yield* call.text).toContain('"type":"image"');
       const expected = { authSessionId: "oauth-window", mcpSessionId: session };

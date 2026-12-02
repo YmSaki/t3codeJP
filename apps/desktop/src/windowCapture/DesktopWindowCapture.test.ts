@@ -85,8 +85,14 @@ it.effect("stops an in-flight capture when the owner revokes its window share", 
           }),
         );
       yield* capture("request");
-      expect((yield* Queue.take(responses)).result._tag).toBe("approval_required");
       const shares = yield* service.list(7);
+      const approvalRequired = {
+        _tag: "approval_required",
+        approvalCode: shares[0]!.approvalCode,
+      };
+      expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
+      yield* capture("retry");
+      expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
       yield* service.approve(shares[0]!.id, 7);
       yield* capture("image");
       yield* Deferred.await(started);
