@@ -1,3 +1,4 @@
+import * as WindowRendering from "../electron/WindowRendering.ts";
 import { expect, it } from "@effect/vitest";
 import { DesktopWindowCaptureResponse } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -35,7 +36,12 @@ it.effect.each(["supported", "unsupported", "unavailable"] as const)(
           getTitle: () => "Fixture",
           getNativeWindowHandle: () => Buffer.from([4, 0, 0, 0]),
           once: () => window,
-          webContents: { id: 7, send: vi.fn() },
+          webContents: {
+            id: 7,
+            send: vi.fn(),
+            getBackgroundThrottling: () => true,
+            setBackgroundThrottling: vi.fn(),
+          },
         } as unknown as Electron.BrowserWindow;
 
         const service = yield* DesktopWindowCapture.make(
@@ -51,6 +57,7 @@ it.effect.each(["supported", "unsupported", "unavailable"] as const)(
         ).pipe(
           Effect.provide(
             Layer.mergeAll(
+              WindowRendering.layer,
               DesktopEnvironment.layer({
                 dirname: "/fixture/app",
                 homeDirectory: "/fixture",
@@ -106,15 +113,18 @@ it.effect.each(["supported", "unsupported", "unavailable"] as const)(
         expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
         yield* capture("retry");
         expect((yield* Queue.take(responses)).result).toEqual(approvalRequired);
+        expect(window.webContents.setBackgroundThrottling).not.toHaveBeenCalled();
         yield* service.approve(shares[0]!.id, 7);
         yield* capture("image");
         yield* Deferred.await(started);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenCalledWith(false);
         yield* service.stop(shares[0]!.id, 7);
         yield* Deferred.await(interrupted);
         expect(yield* Queue.take(responses)).toEqual({
           requestId: "image",
           result: { _tag: "share_ended" },
         });
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
         expect(yield* service.list(7)).toEqual([]);
       }),
     ).pipe(Effect.provide(Path.layer)),
