@@ -305,15 +305,15 @@ it.layer(
       }),
   );
 
-  it.effect(
-    "reuses the launch identity after a failed database commit without retaining partial bookkeeping",
-    () =>
+  it.effect.each([false, true])(
+    "reuses the launch identity after a failed database commit (initialized role: %s)",
+    (initializesRole) =>
       Effect.gen(function* () {
         yield* migrate107;
         yield* migrate112;
         const sql = yield* SqlClient.SqlClient;
         const service = yield* PmService.PmService;
-        const savePm = ThreadId.make("pm-save-retry");
+        const savePm = ThreadId.make(`pm-save-retry-${initializesRole}`);
         yield* service.setThreadRole({
           threadId: savePm,
           role: "pm",
@@ -329,33 +329,46 @@ it.layer(
         const launches = new Map<CommandId, ThreadId>();
         const options: PmService.PmDispatchBatchOptions = {
           launchWorker: (request) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               launchIds.push(request.commandId);
               const workerThreadId =
                 launches.get(request.commandId) ??
-                ThreadId.make(`save-worker-${launches.size + 1}`);
+                ThreadId.make(`save-worker-${initializesRole}-${launches.size + 1}`);
               launches.set(request.commandId, workerThreadId);
+              if (initializesRole) yield* request.initializeWorker!(workerThreadId);
               return { workerThreadId };
             }),
         };
+        yield* Effect.addFinalizer(() =>
+          Effect.gen(function* () {
+            yield* sql`DROP TRIGGER IF EXISTS fail_pm_counter`;
+            yield* sql`DROP TRIGGER IF EXISTS reject_worker_role_update`;
+          }).pipe(Effect.orDie),
+        );
+        yield* sql`CREATE TRIGGER reject_worker_role_update BEFORE UPDATE ON pm_thread_configs
+        WHEN OLD.role = 'worker' BEGIN SELECT RAISE(ABORT, 'worker role rewritten'); END`;
         yield* sql`CREATE TRIGGER fail_pm_counter BEFORE UPDATE OF delegated_turn_count ON pm_thread_configs
-        WHEN NEW.thread_id = 'pm-save-retry' BEGIN SELECT RAISE(ABORT, 'write failure'); END`;
+        WHEN NEW.thread_id LIKE 'pm-save-retry-%' BEGIN SELECT RAISE(ABORT, 'write failure'); END`;
         const failure = yield* service.dispatchBatch(batch, options).pipe(Effect.flip);
         expect(failure._tag).toBe("PmStoreError");
         expect((yield* service.getBoardSnapshot(savePm)).workers).toEqual([]);
         expect((yield* service.getBoardSnapshot(savePm)).delegatedTurnCount).toBe(0);
-        expect(
-          yield* (yield* PmStore.PmStore).getConfig(ThreadId.make("save-worker-1")),
-        ).toBeNull();
+        const savedRole = yield* (yield* PmStore.PmStore).getConfig(
+          ThreadId.make(`save-worker-${initializesRole}-1`),
+        );
+        expect(savedRole?.role ?? null).toBe(initializesRole ? "worker" : null);
         yield* sql`DROP TRIGGER fail_pm_counter`;
 
         const result = yield* service.dispatchBatch(batch, options);
-        expect(result.dispatched[0]?.threadId).toBe("save-worker-1");
+        expect(result.dispatched[0]?.threadId).toBe(`save-worker-${initializesRole}-1`);
         expect(launchIds).toHaveLength(2);
         expect(launchIds[0]).toBe(launchIds[1]);
         expect(launches.size).toBe(1);
-        expect((yield* service.getBoardSnapshot(savePm)).delegatedTurnCount).toBe(1);
-      }),
+        const board = yield* service.getBoardSnapshot(savePm);
+        expect(board.delegatedTurnCount).toBe(1);
+        expect(board.workers).toHaveLength(1);
+        yield* sql`DROP TRIGGER reject_worker_role_update`;
+      }).pipe(Effect.scoped),
   );
 
   it.effect(

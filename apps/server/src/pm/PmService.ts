@@ -534,9 +534,13 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           brief: item.brief,
           promptPack,
           initializeWorker: Effect.fn("PmService.initializeWorker")(function* (threadId: ThreadId) {
-            yield* setThreadRole({ ...workerConfig, threadId, role: "worker" }).pipe(
-              Effect.mapError((cause) => new PmDispatchError({ clientKey: item.clientKey, cause })),
-            );
+            yield* store
+              .initializeWorkerConfig({ ...workerConfig, threadId })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new PmDispatchError({ clientKey: item.clientKey, cause }),
+                ),
+              );
           }),
         });
         yield* store.recordWorkerLaunch(
