@@ -391,7 +391,9 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
       ),
       ...(reply?.type === "assistant_message"
         ? { summary: reply.text.trim().slice(0, SUMMARY_MAX_CHARS) }
-        : {}),
+        : fromRunEvent && status !== null && status !== "running"
+          ? { summary: null }
+          : {}),
     });
   });
 
