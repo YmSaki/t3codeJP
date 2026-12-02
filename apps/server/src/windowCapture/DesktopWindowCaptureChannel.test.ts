@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import type { DesktopWindowCaptureCommand } from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,7 +18,7 @@ it.effect.each(["draft_opened", "share_ended", "pipe_closed", "no_response"] as 
     Effect.scoped(
       Effect.gen(function* () {
         const writes = yield* Queue.unbounded<DesktopWindowCaptureCommand>();
-        const responses = yield* Queue.unbounded<string>();
+        const responses = yield* Queue.unbounded<string, Cause.Done>();
         const disconnected = yield* Deferred.make<void>();
         const channel = yield* DesktopWindowCaptureChannel.makeWithPipe({
           responses: Stream.fromQueue(responses),
