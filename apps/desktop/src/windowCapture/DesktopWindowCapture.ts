@@ -359,14 +359,16 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       const handle = main.getNativeWindowHandle();
       const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE());
       const canceled = yield* Deferred.make<void>();
-      const releaseRendering = yield* Effect.try(() => rendering.keepRendering(main)).pipe(
-        Effect.option,
-      );
-      if (Option.isNone(releaseRendering)) return yield* reply(unavailable);
+      let releaseRendering: () => void;
+      try {
+        releaseRendering = rendering.keepRendering(main);
+      } catch {
+        return yield* reply(unavailable);
+      }
       captures.set(command.requestId, {
         grant,
         canceled,
-        releaseRendering: releaseRendering.value,
+        releaseRendering,
       });
       yield* Effect.gen(function* () {
         const result = yield* captureNative(helperPath, hwnd.toString(), command.operation).pipe(
@@ -383,7 +385,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         Effect.ensuring(
           Effect.sync(() => {
             captures.delete(command.requestId);
-            releaseRendering.value();
+            releaseRendering();
           }),
         ),
         Effect.forkIn(scope),
