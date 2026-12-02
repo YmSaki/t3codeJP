@@ -3,6 +3,8 @@ import {
   CommandId,
   EnvironmentId,
   NodeId,
+  RunId,
+  type OrchestrationV2DomainEvent,
   PmDispatchError,
   type PmWorkerPolicy,
   ProjectId,
@@ -13,6 +15,11 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { runPmWorkerStatusSync } from "./PmRuntimeWiring.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { DirectAppOwnedTaskSummary } from "../orchestration-v2/ProjectionStore.ts";
@@ -69,6 +76,90 @@ it.layer(
       }),
   }),
 )("PmService", (it) => {
+  it.effect.each(["running", undefined] as const)(
+    "recovers completion observed before registration when launch returns %s",
+    (launchStatus) =>
+      Effect.gen(function* () {
+        yield* migrate107;
+        yield* migrate112;
+        const service = yield* PmService.PmService;
+        const pmThreadId = ThreadId.make(`pm-finished-before-registration-${launchStatus}`);
+        const worker = ThreadId.make(`worker-finished-before-registration-${launchStatus}`);
+        const runId = RunId.make("run-finished-before-registration");
+        const summary = "Finished before registration.";
+        const event = {
+          type: "run.updated",
+          threadId: worker,
+          payload: { id: runId, status: "completed" },
+        } as OrchestrationV2DomainEvent;
+        const reads: Array<string> = [];
+        const layers = Layer.mergeAll(
+          Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(envLocal),
+            getDescriptor: Effect.die("unused"),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadRecords: ((
+              ...[_id, kinds, filter]: Parameters<
+                ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]
+              >
+            ) =>
+              Effect.sync(() => {
+                reads.push(kinds.includes("runs") ? "run" : "questions");
+                return {
+                  runs: [{ id: runId, ordinal: 1, status: "completed" }],
+                  turnItems: filter?.turnItemTypes?.includes("assistant_message")
+                    ? [{ type: "assistant_message", runId, text: summary }]
+                    : [],
+                };
+              })) as unknown as ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
+          }),
+        );
+        const sync = (
+          events: Stream.Stream<OrchestrationV2DomainEvent>,
+          registrations: typeof service.workerRegistrations,
+        ) =>
+          runPmWorkerStatusSync().pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layers,
+                Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: events }),
+                Layer.succeed(PmService.PmService, {
+                  ...service,
+                  workerRegistrations: registrations,
+                }),
+              ),
+            ),
+          );
+        yield* service.setThreadRole({ threadId: pmThreadId, role: "pm", policy });
+        yield* service.dispatchBatch(
+          {
+            pmThreadId,
+            items: [{ clientKey: "fe", title: "Frontend", targetRepoRole: "frontend", brief }],
+          },
+          {
+            members,
+            launchWorker: () =>
+              Effect.gen(function* () {
+                yield* sync(Stream.make(event), Stream.empty);
+                expect(reads).toContain("run");
+                expect((yield* service.getBoardSnapshot(pmThreadId)).workers).toEqual([]);
+                return {
+                  workerThreadId: worker,
+                  ...(launchStatus === undefined ? {} : { status: launchStatus }),
+                };
+              }).pipe(Effect.orDie),
+          },
+        );
+        yield* sync(Stream.empty, service.workerRegistrations.pipe(Stream.take(1)));
+        const board = yield* service.getBoardSnapshot(pmThreadId);
+        expect(board.workers[0]).toMatchObject({
+          status: "completed",
+          lastMessagePreview: summary,
+        });
+        expect(board.delegatedTurnCount).toBe(1);
+      }),
+  );
   it.effect(
     "resumes a partially failed batch without launching or counting successful workers again",
     () =>

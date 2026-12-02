@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -313,6 +314,8 @@ const SUMMARY_MAX_CHARS = 2_000;
 export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusSync")(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const pmService = yield* PmService.PmService;
+  const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const lock = yield* Semaphore.make(1);
   const threads = yield* ThreadManagement.ThreadManagementService;
 
   // Async questions outlive their run, so pending questions belong to the whole worker thread.
@@ -381,7 +384,7 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
   });
 
   const handle = (event: OrchestrationV2DomainEvent) =>
-    sync(event).pipe(
+    lock.withPermit(sync(event)).pipe(
       Effect.catchTags({ PmThreadNotFoundError: () => Effect.void }),
       Effect.catchCause((cause) =>
         Effect.logWarning("failed to sync PM worker progress", {
@@ -392,11 +395,46 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
       ),
     );
 
-  yield* Stream.runForEach(orchestrator.streamDomainEvents, handle).pipe(
-    Effect.tapError((error) =>
-      Effect.logWarning("PM worker status sync stream failed; resubscribing", { error }),
-    ),
-    Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
+  const reconcileRegistration = Effect.fn("PmRuntimeWiring.reconcileWorkerRegistration")(
+    function* (registration: {
+      readonly threadId: ThreadId;
+      readonly environmentId: EnvironmentId;
+    }) {
+      if (registration.environmentId !== here) return;
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          const { runs } = yield* threads.getThreadRecords(registration.threadId, ["runs"]);
+          const latestRun = runs.reduce<(typeof runs)[number] | undefined>(
+            (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+            undefined,
+          );
+          if (latestRun !== undefined) yield* syncRun(registration.threadId, latestRun.id, true);
+        }),
+      );
+    },
+  );
+
+  // Registration and event reconciliation share the permit through the PM write.
+  yield* Effect.all(
+    [
+      Stream.runForEach(pmService.workerRegistrations, (registration) =>
+        reconcileRegistration(registration).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("failed to reconcile registered PM worker", {
+              threadId: registration.threadId,
+              cause,
+            }),
+          ),
+        ),
+      ),
+      Stream.runForEach(orchestrator.streamDomainEvents, handle).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("PM worker status sync stream failed; resubscribing", { error }),
+        ),
+        Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
+      ),
+    ],
+    { concurrency: 2, discard: true },
   );
 });
 

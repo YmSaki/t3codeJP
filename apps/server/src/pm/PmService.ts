@@ -45,6 +45,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import type { DirectAppOwnedTasks } from "../orchestration-v2/ProjectionStore.ts";
 import { boardDelegatedTasks, stoppableDelegatedTaskIds } from "./pmBoardDelegations.core.ts";
@@ -152,6 +154,10 @@ export interface PmStopAllWorkersResult {
 export class PmService extends Context.Service<
   PmService,
   {
+    readonly workerRegistrations: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly environmentId: EnvironmentId;
+    }>;
     readonly setThreadRole: (input: {
       readonly threadId: ThreadId;
       readonly role: ThreadRole;
@@ -252,6 +258,10 @@ const delegationsNotConfigured = () =>
 /** @public */
 export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmServiceOptions) {
   const store = yield* PmStore.PmStore;
+  const registrations = yield* Queue.unbounded<{
+    readonly threadId: ThreadId;
+    readonly environmentId: EnvironmentId;
+  }>();
   const dispatchLocks = new Map<ThreadId, { semaphore: Semaphore.Semaphore; users: number }>();
   const withDispatchLock = Effect.fn("PmService.withDispatchLock")(function* <A, E, R>(
     threadId: ThreadId,
@@ -547,6 +557,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           projectId: accepted.projectId,
           useWorktree: accepted.useWorktree,
         });
+        yield* Queue.offer(registrations, {
+          threadId: launched.workerThreadId,
+          environmentId: accepted.environmentId,
+        });
       }
 
       return {
@@ -640,6 +654,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   });
 
   return PmService.of({
+    workerRegistrations: Stream.fromQueue(registrations),
     setThreadRole,
     getConfig,
     setKillSwitch,
