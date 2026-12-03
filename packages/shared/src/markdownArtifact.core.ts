@@ -208,24 +208,25 @@ export function resolveRenderedSelection(
   start: RenderedTextBoundary,
   end: RenderedTextBoundary,
 ): MarkdownLineSelection | null {
+  const source = markdown.replaceAll("\r\n", "\n");
   // These renderers can add or transform text, letting hidden source copies balance visible ones.
   // Without source anchors, use the explicit line-range path instead of inferring an occurrence.
   if (
     /[\\\r`<$]|~~~|:[a-z]|!\[|\[\^|>\s*\[!|\]\s*[([:]|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/i.test(
-      markdown,
+      source,
     )
   ) {
     return null;
   }
-  const from = sourceOffset(markdown, rendered, start);
-  const to = sourceOffset(markdown, rendered, end);
+  const from = sourceOffset(source, rendered, start);
+  const to = sourceOffset(source, rendered, end);
   if (from === null || to === null || to <= from) return null;
-  const lines = scanLines(markdown);
+  const lines = scanLines(source);
   const startIndex = lines.findLastIndex((line) => line.start <= from);
   const endIndex = lines.findLastIndex((line) => line.start < to);
   const last = lines[endIndex]!;
-  const quoted = markdown.slice(lines[startIndex]!.start, last.start + last.text.length);
-  if (occurrences(quoted, markdown.slice(from, to)).length !== 1) return null;
+  const quoted = source.slice(lines[startIndex]!.start, last.start + last.text.length);
+  if (occurrences(quoted, source.slice(from, to)).length !== 1) return null;
   return extractLineSelection(markdown, { startLine: startIndex + 1, endLine: endIndex + 1 });
 }
 

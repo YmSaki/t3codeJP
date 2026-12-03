@@ -170,19 +170,36 @@ describe("line selections", () => {
       }
       return { nodeText, nodeStart, offset };
     };
-    const resolve = (start: ReturnType<typeof at>, end: ReturnType<typeof at>) =>
-      resolveRenderedSelection(source, renderedNodes, start, end);
+    for (const newline of ["\n", "\r\n"]) {
+      const resolve = (start: ReturnType<typeof at>, end: ReturnType<typeof at>) =>
+        resolveRenderedSelection(source.replaceAll("\n", newline), renderedNodes, start, end);
 
-    expect(resolve(at("Same line", 2, 0), at("Same line", 2, 9))).toEqual({
-      startLine: 7,
-      endLine: 7,
-      text: "Same line",
-    });
-    expect(resolve(at("item ", 1, 0), at("bold", 1, 4))?.startLine).toBe(5);
-    expect(resolve(at("Plan", 1, 0), at("Same line", 1, 4))).toMatchObject({
-      startLine: 1,
-      endLine: 3,
-    });
+      expect(resolve(at("Same line", 2, 0), at("Same line", 2, 9))).toEqual({
+        startLine: 7,
+        endLine: 7,
+        text: "Same line",
+      });
+      expect(resolve(at("item ", 1, 0), at("bold", 1, 4))?.startLine).toBe(5);
+      expect(resolve(at("Plan", 1, 0), at("Same line", 1, 4))).toMatchObject({
+        startLine: 1,
+        endLine: 3,
+      });
+      for (const paragraph of ["Edit this paragraph.", "Edit this\nparagraph."]) {
+        const boundary = { nodeText: paragraph, nodeStart: "Heading\n".length };
+        expect(
+          resolveRenderedSelection(
+            `# Heading\n\n${paragraph}`.replaceAll("\n", newline),
+            ["Heading", "\n", paragraph],
+            { ...boundary, offset: 0 },
+            { ...boundary, offset: paragraph.length },
+          ),
+        ).toEqual({
+          startLine: 3,
+          endLine: paragraph.includes("\n") ? 4 : 3,
+          text: paragraph,
+        });
+      }
+    }
     const repeated = { nodeText: "to be or not to be", nodeStart: 0 };
     expect(
       resolveRenderedSelection(
