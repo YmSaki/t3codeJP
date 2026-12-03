@@ -518,7 +518,6 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
 
       return {
         id: `wl-run-${row.run_id}`,
-        // Keyed by run alone like `id`: live recording and a backfill naming another env must meet.
         sourceKey: `t3_run:${row.run_id}`,
         source: "t3_run",
         environmentId: envId,
@@ -585,8 +584,9 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
   });
 
   const backfillFromOrchestrationV2: WorklogService["Service"]["backfillFromOrchestrationV2"] =
-    Effect.fn("WorklogService.backfillFromOrchestrationV2")(function* (options) {
-      return yield* syncRuns(resolveEnvId(options?.environmentId), null);
+    Effect.fn("WorklogService.backfillFromOrchestrationV2")(function* () {
+      // Legacy RPC payloads may name a connection, but only this server owns run attribution.
+      return yield* syncRuns(defaultEnvId, null);
     });
 
   const recordRuns: WorklogService["Service"]["recordRuns"] = Effect.fn(

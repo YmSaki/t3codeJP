@@ -2,11 +2,14 @@ import * as DateTime from "effect/DateTime";
 
 import { utf8ByteLength, utf8CodePointByteLength } from "./String.ts";
 import { formatAgentSummaryTitle, getAgentShortCode } from "./worklogLayout.core.ts";
-import type {
-  WorklogCoreEntryStatus,
-  WorklogCoreSource,
-  WorklogCoreStats,
-  WorklogCoreThreadRole,
+import {
+  groupWorklogEntries,
+  type GroupWorklogEntriesOptions,
+  type WorklogCoreEntry,
+  type WorklogCoreEntryStatus,
+  type WorklogCoreSource,
+  type WorklogCoreStats,
+  type WorklogCoreThreadRole,
 } from "./worklogGrouping.core.ts";
 
 export { utf8ByteLength };
@@ -238,4 +241,36 @@ export function generateWorklogIcalFeed(
   rawLines.push("END:VCALENDAR");
 
   return `${rawLines.map((line) => foldIcalLine(line, ICAL_MAX_LINE_OCTETS)).join(ICAL_CRLF)}${ICAL_CRLF}`;
+}
+
+export function worklogEntriesToIcalEvents(
+  entries: ReadonlyArray<WorklogCoreEntry>,
+  primaryEnvironmentId: string | null,
+  options: Pick<GroupWorklogEntriesOptions, "mode" | "gapToleranceMinutes">,
+): ReadonlyArray<IcalWorklogEventInput> {
+  if (primaryEnvironmentId === null) {
+    throw new Error("Worklog export requires the configured primary environment identity.");
+  }
+  for (const entry of entries) {
+    if (entry.originalId === undefined || entry.originalEnvironmentId === undefined) {
+      throw new Error("Worklog export requires the original entry identity.");
+    }
+  }
+  const blocks = groupWorklogEntries(entries, {
+    ...options,
+    deduplicateImported: false,
+    primaryExportEnvironmentId: primaryEnvironmentId,
+  });
+  return blocks.map((block) => {
+    if (block.originalId === undefined) {
+      throw new Error("Worklog export requires the original block identity.");
+    }
+    return {
+      ...block,
+      id:
+        block.environmentId === primaryEnvironmentId
+          ? block.originalId
+          : `${block.environmentId}:${block.originalId}`,
+    };
+  });
 }

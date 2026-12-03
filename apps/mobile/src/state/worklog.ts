@@ -15,7 +15,10 @@ export interface WorklogWindowQuery {
 }
 
 export interface WorklogWindowEntries {
-  readonly entriesByEnvironment: ReadonlyArray<ReadonlyArray<AgentWorklogEntry>>;
+  readonly entriesByEnvironment: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  }>;
   readonly pending: boolean;
   readonly failedEnvironmentIds: ReadonlyArray<EnvironmentId>;
 }
@@ -40,9 +43,10 @@ const worklogWindows = Atom.family((key: string) => {
         result: get(machineQuery(environmentId)),
       }));
       return {
-        entriesByEnvironment: results.map(
-          ({ result }) => AsyncResult.getOrElse(result, () => null)?.entries ?? [],
-        ),
+        entriesByEnvironment: results.map(({ environmentId, result }) => ({
+          environmentId,
+          entries: AsyncResult.getOrElse(result, () => null)?.entries ?? [],
+        })),
         pending: results.some(({ result }) => result.waiting),
         failedEnvironmentIds: results
           .filter(({ result }) => result._tag === "Failure")

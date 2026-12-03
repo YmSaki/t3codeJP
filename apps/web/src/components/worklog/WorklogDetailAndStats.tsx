@@ -2,9 +2,12 @@ import { type EnvironmentId, type IcalFeedId } from "@t3tools/contracts";
 import {
   formatWorklogDurationLabel,
   generateWorklogIcalFeed,
+  worklogEntriesToIcalEvents,
 } from "@t3tools/shared/icalGenerator.core";
 import {
   type MergedWorklogCoreBlock,
+  type WorklogCoreEntry,
+  type GroupWorklogEntriesOptions,
   type WorklogDaySlice,
 } from "@t3tools/shared/worklogGrouping.core";
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
@@ -394,11 +397,12 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
 
 export interface WorklogIcalDialogProps {
   readonly open: boolean;
-  readonly blocks: ReadonlyArray<MergedWorklogCoreBlock>;
+  readonly entries: ReadonlyArray<WorklogCoreEntry>;
+  readonly groupingOptions: Pick<GroupWorklogEntriesOptions, "mode" | "gapToleranceMinutes">;
   readonly timeZone: string;
   readonly nowMs: number;
   readonly environments: ReadonlyArray<EnvironmentWorklogStatus>;
-  readonly defaultEnvironmentId: EnvironmentId | null;
+  readonly primaryEnvironmentId: EnvironmentId | null;
   readonly onOpenChange: (open: boolean) => void;
 }
 
@@ -406,10 +410,10 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const gt = useGT();
   const connectedEnvironments = props.environments.filter((env) => env.isConnected);
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(
-    props.defaultEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null,
+    props.primaryEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null,
   );
   const effectiveEnvId =
-    selectedEnvId ?? props.defaultEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null;
+    selectedEnvId ?? props.primaryEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null;
 
   const { feeds, isPending, httpBaseUrl, canManage, createFeed, rotateToken, deleteFeed } =
     useWorklogIcalFeeds(effectiveEnvId);
@@ -418,30 +422,18 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const [latestIssuedUrl, setLatestIssuedUrl] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
+  const downloadEvents =
+    props.open && props.primaryEnvironmentId !== null
+      ? worklogEntriesToIcalEvents(props.entries, props.primaryEnvironmentId, props.groupingOptions)
+      : null;
+
   const handleDownloadIcs = () => {
-    const ics = generateWorklogIcalFeed(
-      props.blocks.map((block) => ({
-        id: block.id,
-        provider: block.provider,
-        title: block.title,
-        startedAt: block.startedAt,
-        endedAt: block.endedAt,
-        durationMs: block.durationMs,
-        turnCount: block.turnCount,
-        status: block.status,
-        source: block.source,
-        threadRole: block.threadRole,
-        ...(block.projectTitle !== undefined ? { projectTitle: block.projectTitle } : {}),
-        ...(block.summary !== undefined ? { summary: block.summary } : {}),
-        stats: block.stats,
-        ...(block.threadUrl !== undefined ? { threadUrl: block.threadUrl } : {}),
-      })),
-      {
-        calendarName: "T3 Code Agent Worklog",
-        timeZone: props.timeZone,
-        generatedAt: props.nowMs,
-      },
-    );
+    if (downloadEvents === null) return;
+    const ics = generateWorklogIcalFeed(downloadEvents, {
+      calendarName: "T3 Code Agent Worklog",
+      timeZone: props.timeZone,
+      generatedAt: props.nowMs,
+    });
     triggerIcsDownload("t3-agent-worklog.ics", ics);
   };
 
@@ -500,11 +492,16 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
               <div className="text-sm font-medium">{gt("One-click .ics Export")}</div>
               <div className="text-xs text-muted-foreground">
                 {gt("Includes {count} worklog blocks in RFC 5545 format.", {
-                  count: props.blocks.length,
+                  count: downloadEvents?.length ?? 0,
                 })}
               </div>
             </div>
-            <Button size="sm" variant="default" onClick={handleDownloadIcs}>
+            <Button
+              size="sm"
+              variant="default"
+              onClick={handleDownloadIcs}
+              disabled={downloadEvents === null}
+            >
               <DownloadIcon className="size-4" />
               {gt("Download .ics")}
             </Button>

@@ -24,6 +24,8 @@ export interface WorklogCoreStats {
 
 export interface WorklogCoreEntry {
   readonly id: string;
+  readonly originalId?: string | undefined;
+  readonly originalEnvironmentId?: string | undefined;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
   readonly projectId: string | null;
@@ -47,6 +49,7 @@ export interface WorklogCoreEntry {
 
 export interface MergedWorklogCoreBlock {
   readonly id: string;
+  readonly originalId?: string | undefined;
   readonly entryIds: ReadonlyArray<string>;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
@@ -82,6 +85,7 @@ export interface DeduplicateWorklogResult {
 }
 
 export interface GroupWorklogEntriesOptions {
+  readonly primaryExportEnvironmentId?: string | undefined;
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly deduplicateImported?: boolean | undefined;
@@ -297,6 +301,15 @@ export function deduplicateWorklogEntries(
       ) {
         return false;
       }
+      const storedEnvironmentId = entry.originalEnvironmentId ?? entry.environmentId;
+      const storedT3EnvironmentId = t3.entry.originalEnvironmentId ?? t3.entry.environmentId;
+      if (
+        storedEnvironmentId.length > 0 &&
+        storedT3EnvironmentId.length > 0 &&
+        storedEnvironmentId !== storedT3EnvironmentId
+      ) {
+        return false;
+      }
       if (
         entry.projectId !== null &&
         t3.entry.projectId !== null &&
@@ -400,6 +413,14 @@ function buildBlockFromCluster(
 
   return {
     id: blockId,
+    ...(first.entry.originalId !== undefined
+      ? {
+          originalId:
+            cluster.length === 1
+              ? first.entry.originalId
+              : `merged:${first.entry.originalId}:${cluster.length}`,
+        }
+      : {}),
     entryIds,
     source: first.entry.source,
     environmentId: first.entry.environmentId,
@@ -470,7 +491,11 @@ export function groupWorklogEntries(
       standaloneBlocks.push(buildBlockFromCluster([item], gapToleranceMinutes));
       continue;
     }
-    const key = `${item.entry.environmentId}\0${item.entry.provider}\0${item.entry.threadId}`;
+    const originalEnvironmentId =
+      item.entry.environmentId === options?.primaryExportEnvironmentId
+        ? item.entry.originalEnvironmentId
+        : undefined;
+    const key = `${item.entry.environmentId}\0${originalEnvironmentId ?? ""}\0${item.entry.provider}\0${item.entry.threadId}`;
     const bucket = groupsByThreadKey.get(key);
     if (bucket) {
       bucket.push(item);

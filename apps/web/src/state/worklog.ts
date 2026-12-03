@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   createWorklogEnvironmentAtoms,
   mergeEnvironmentWorklogs,
+  resolveWorklogEnvironmentSelection,
   type MergedWorklogViewModel,
 } from "@t3tools/client-runtime/state/worklog";
 import {
@@ -29,6 +30,7 @@ export interface EnvironmentWorklogStatus {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly isConnected: boolean;
+  readonly canOperate: boolean;
   readonly isPending: boolean;
   readonly error: string | null;
   readonly entries: ReadonlyArray<AgentWorklogEntry>;
@@ -50,12 +52,14 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
       const canRead = sessionHasScope(sessionResult, AuthOrchestrationReadScope);
+      const canOperate = get(worklogEnvironment.backfill.permissionAtom(environmentId));
 
       if (!isConnected || !canRead) {
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
           isConnected,
+          canOperate,
           isPending: false,
           error: null,
           entries: [],
@@ -83,6 +87,7 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
         environmentId,
         label: presentation.entry.target.label,
         isConnected,
+        canOperate,
         isPending: result.waiting,
         error:
           result._tag === "Failure" ? m(msg("Failed to load worklog from environment.")) : null,
@@ -96,6 +101,8 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
 
 export interface MultiEnvironmentWorklogState {
   readonly environmentStatuses: ReadonlyArray<EnvironmentWorklogStatus>;
+  readonly selectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  readonly activeStatuses: ReadonlyArray<EnvironmentWorklogStatus>;
   readonly merged: MergedWorklogViewModel;
   readonly isPending: boolean;
   readonly isPartial: boolean;
@@ -119,22 +126,25 @@ export function useMultiEnvironmentWorklog(params: {
   const environmentStatuses = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
 
-  const selectedEnvIds =
-    params.filter?.environmentIds !== undefined && params.filter.environmentIds.length > 0
-      ? new Set<string>(params.filter.environmentIds)
-      : null;
-
-  const activeStatuses =
-    selectedEnvIds === null
-      ? environmentStatuses
-      : environmentStatuses.filter((status) => selectedEnvIds.has(status.environmentId));
+  const selection = resolveWorklogEnvironmentSelection(
+    environmentStatuses,
+    params.filter?.environmentIds ?? [],
+  );
+  const activeStatuses = selection.statuses;
+  const filter =
+    params.filter === undefined
+      ? undefined
+      : {
+          ...params.filter,
+          environmentIds: selection.environmentIds,
+        };
 
   const merged = mergeEnvironmentWorklogs({
-    entriesByEnvironment: activeStatuses.map((status) => status.entries),
+    entriesByEnvironment: activeStatuses,
     mode: params.mode,
     gapToleranceMinutes: params.gapToleranceMinutes,
     timeZone: params.timeZone,
-    filter: params.filter,
+    filter,
     since: params.since,
     until: params.until,
   });
@@ -146,6 +156,8 @@ export function useMultiEnvironmentWorklog(params: {
 
   return {
     environmentStatuses,
+    selectedEnvironmentIds: selection.environmentIds,
+    activeStatuses,
     merged,
     isPending: pendingCount > 0 && loadedCount === 0,
     isPartial: pendingCount > 0 && loadedCount > 0,
@@ -177,8 +189,7 @@ export function useWorklogIcalFeeds(environmentId: EnvironmentId | null) {
     refreshFeeds: feedsQuery.refresh,
     httpBaseUrl,
     canManage,
-    backfill: (envId: EnvironmentId) =>
-      backfill({ environmentId: envId, input: { environmentId: envId } }),
+    backfill: (envId: EnvironmentId) => backfill({ environmentId: envId, input: {} }),
     createFeed: (
       envId: EnvironmentId,
       input: {
