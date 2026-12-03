@@ -31,6 +31,7 @@ const resolved = await Effect.gen(function* () {
     appDir: path.resolve(scripts, env.T3_SCENARIO_APP_DIR ?? ".."),
     home,
     startApp: path.join(scripts, "scenarios/start-app.ts"),
+    timezoneId: env.T3_SCENARIO_TIMEZONE,
     // e2e gives the app only PATH, HOME and the temp directory. A scenario that needs more names
     // it here: exact names or prefixes ending in `*`, separated by commas.
     inheritEnv: (env.T3_SCENARIO_INHERIT_ENV ?? "")
@@ -152,7 +153,10 @@ export default {
   targets: [
     {
       name: "web",
-      engine: web({ viewport: { width: 1280, height: 800 } }),
+      engine: web({
+        viewport: { width: 1280, height: 800 },
+        ...(resolved.timezoneId === undefined ? {} : { timezoneId: resolved.timezoneId }),
+      }),
       app: {
         url: `http://${LOOPBACK}:0`,
         // Lets a scenario put an image on the clipboard for a real keyboard paste.
