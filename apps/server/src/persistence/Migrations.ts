@@ -129,6 +129,7 @@ import Migration0118 from "./Migrations/118_RepoMonitorPendingActions.ts";
 import Migration0119 from "./Migrations/119_SecretStoreEnvelopeFormat.ts";
 import Migration0120 from "./Migrations/120_IssueTrackerAccounts.ts";
 import Migration0121 from "./Migrations/121_PullRequestThreadIndex.ts";
+import Migration0122 from "./Migrations/122_ScheduledRunPromptIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -253,6 +254,7 @@ const migrationEntries = [
   [119, "SecretStoreEnvelopeFormat", Migration0119],
   [120, "IssueTrackerAccounts", Migration0120],
   [121, "PullRequestThreadIndex", Migration0121],
+  [122, "ScheduledRunPromptIndex", Migration0122],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
