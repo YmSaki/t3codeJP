@@ -136,21 +136,7 @@ export function usePmBoardActions() {
       }),
     dispatchBatch: (environmentId: EnvironmentId, input: PmDispatchBatchInput) =>
       dispatchBatch({ environmentId, input }),
-    stopAll: (input: {
-      readonly environmentId: EnvironmentId;
-      readonly pmThreadId: ThreadId;
-      readonly activateKillSwitch?: boolean | undefined;
-      readonly reason?: string | undefined;
-    }) =>
-      stopAll({
-        environmentId: input.environmentId,
-        input: {
-          pmThreadId: input.pmThreadId,
-          ...(input.activateKillSwitch === undefined
-            ? {}
-            : { activateKillSwitch: input.activateKillSwitch }),
-          ...(input.reason === undefined ? {} : { reason: input.reason }),
-        },
-      }),
+    stopAll: (environmentId: EnvironmentId, input: Parameters<typeof stopAll>[0]["input"]) =>
+      stopAll({ environmentId, input }),
   };
 }

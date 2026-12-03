@@ -108,6 +108,9 @@ const makeHarness = () => {
     Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[0]
   > = [];
   const cancelled: Array<{ readonly taskId: NodeId; readonly reason: string | undefined }> = [];
+  const boardCancels: Array<
+    Parameters<ThreadManagement.ThreadManagementServiceShape["cancelDelegatedTasks"]>[0]
+  > = [];
   let launchOverride:
     | ((
         input: ThreadLaunch.ThreadLaunchInput,
@@ -127,6 +130,12 @@ const makeHarness = () => {
           return {} as Effect.Success<
             ReturnType<ThreadManagement.ThreadManagementServiceShape["dispatch"]>
           >;
+        }),
+      listDirectAppOwnedTasks: () => Effect.succeed({ tasks: [], total: 0 }),
+      cancelDelegatedTasks: (input) =>
+        Effect.sync(() => {
+          boardCancels.push(input);
+          return { cancelled: input.taskIds, failed: [] };
         }),
     },
     threadLaunch: {
@@ -170,6 +179,7 @@ const makeHarness = () => {
     delegated,
     delegateScopes,
     cancelled,
+    boardCancels,
     setLaunchOverride: (
       fn: (
         input: ThreadLaunch.ThreadLaunchInput,
@@ -256,10 +266,31 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
       projectId,
       reason: "Emergency stop",
     };
-    expect(yield* options.stopWorker!(stop).pipe(Effect.flip)).toBeInstanceOf(PmDispatchError);
+    const otherCaller = Effect.provideService(McpInvocationContext.McpInvocationContext, {
+      environmentId: here,
+      requestNamespace: "provider:thread-other",
+      thread: {
+        threadId: ThreadId.make("thread-other"),
+        providerSessionId: "session-other",
+        providerInstanceId: codex,
+      },
+      client: undefined,
+      capabilities: new Set(["orchestration" as const]),
+      issuedAt: 0,
+    });
+    expect(yield* options.stopWorker!(stop).pipe(otherCaller, Effect.flip)).toBeInstanceOf(
+      PmDispatchError,
+    );
     expect(harness.cancelled).toEqual([]);
+    expect(harness.boardCancels).toEqual([]);
     yield* options.stopWorker!(stop).pipe(pmScope);
     expect(harness.cancelled).toEqual([{ taskId: remoteTaskId, reason: "Emergency stop" }]);
+    // The user's Stop has no agent caller; the PM thread stops its own task, as its parent.
+    yield* options.stopWorker!(stop);
+    expect(harness.boardCancels).toMatchObject([
+      { parentThreadId: pmThreadId, taskIds: [remoteTaskId], reason: "Emergency stop" },
+    ]);
+    expect(harness.cancelled).toHaveLength(1);
     expect(harness.dispatched).toEqual([]);
   }),
 );

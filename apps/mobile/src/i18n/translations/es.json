@@ -88,6 +88,10 @@
   "7d6fc963ebf9a9c5": "Respondió otro entorno",
   "85b2c80d3832bd14": "No se pudo obtener un código de emparejamiento allí",
   "c7b1524d9b492428": "No se pudo vincular",
+  "0a1ab3194d17d5de": "En pausa",
+  "2f6abe7b7fd39e7e": "Tareas delegadas ({count})",
+  "ef80eb39f3c8f32a": "{count} tareas terminadas más antiguas, delegaciones anidadas y subagentes del proveedor no aparecen; consúltalos en el chat de cada hilo.",
+  "94f7cacb3e43f7e0": "Las delegaciones anidadas y los subagentes del proveedor no aparecen; consúltalos en el chat de cada hilo.",
   "b455e8f32a9d4c40": "una máquina",
   "4cded869dea19ab2": "Esperando una respuesta en el hilo original",
   "2b94dca2d528688f": "Se vinculó una máquina",
@@ -5528,5 +5532,6 @@
   "f691cb8ce43d69b8": "Tiempo de trabajo",
   "da143293b2d69fad": "Tiempo de agentes",
   "5b2b9f7296cddea8": "Bloques",
-  "980ced59ef134a1a": "Sin trabajo de agentes este día."
+  "980ced59ef134a1a": "Sin trabajo de agentes este día.",
+  "3111b88deb4b55de": "Tareas delegadas activas"
 }
