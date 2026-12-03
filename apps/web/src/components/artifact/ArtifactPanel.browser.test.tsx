@@ -197,6 +197,11 @@ it("sends whole-document and optional line requests without rerendering the prev
       wrongQuote: "/tmp/a.ts/other.md",
     },
     {
+      content: "**/tmp/%61.ts**\n\na.ts\n\n**/tmp/a.ts/other.md**",
+      selectedText: "a.ts",
+      wrongQuote: "/tmp/a.ts/other.md",
+    },
+    {
       content:
         '::artifact-template{artifact_kind="document" display_name="A" skill_directory="/s" skill_name="artifact-template-a"}\n\nDocument template\n\n::artifact-template{artifact_kind="image" display_name="B" skill_directory="/Document template" skill_name="artifact-template-b"}',
       selectedText: "Document template",

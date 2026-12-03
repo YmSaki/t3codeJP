@@ -332,8 +332,10 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       nodes.push(node.nodeValue ?? "");
     }
+    // Copy labels may be generated from hidden attributes rather than the source passage.
+    const hasGeneratedCopy = root.querySelector("[data-markdown-copy]") !== null;
     const resolved =
-      start === null || end === null
+      start === null || end === null || hasGeneratedCopy
         ? null
         : resolveRenderedSelection(version.content, nodes, start, end);
     setTextSelection({

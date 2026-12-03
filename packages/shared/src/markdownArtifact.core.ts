@@ -1,5 +1,3 @@
-import { absoluteFilePathMatches } from "./markdownLinks.ts";
-
 export type MarkdownTaskCheckbox = {
   readonly index: number;
   readonly line: number;
@@ -215,8 +213,7 @@ export function resolveRenderedSelection(
   if (
     /[\\\r`<$]|~~~|:[a-z]|!\[|\[\^|>\s*\[!|\]\s*[([:]|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/i.test(
       markdown,
-    ) ||
-    absoluteFilePathMatches(markdown).length > 0
+    )
   ) {
     return null;
   }
