@@ -1583,13 +1583,17 @@ it.effect(
 );
 
 it.effect.each([
-  { scope: "board", descendantState: "active" },
-  { scope: "board", descendantState: "terminal" },
-  { scope: "thread", descendantState: "active" },
-  { scope: "thread", descendantState: "terminal" },
+  { scope: "board", descendantState: "active", oldDelivery: "absent" },
+  { scope: "board", descendantState: "terminal", oldDelivery: "absent" },
+  { scope: "thread", descendantState: "active", oldDelivery: "absent" },
+  { scope: "thread", descendantState: "terminal", oldDelivery: "absent" },
+  { scope: "board", descendantState: "active", oldDelivery: "pending" },
+  { scope: "board", descendantState: "terminal", oldDelivery: "pending" },
+  { scope: "thread", descendantState: "active", oldDelivery: "pending" },
+  { scope: "thread", descendantState: "terminal", oldDelivery: "pending" },
 ] as const)(
-  "$scope stop respects its run scope when a follow-up has descendants from an older run ($descendantState)",
-  ({ scope, descendantState }) =>
+  "$scope stop respects its run scope when a follow-up has descendants from an older run ($descendantState, $oldDelivery)",
+  ({ scope, descendantState, oldDelivery }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1698,7 +1702,36 @@ it.effect.each([
         result: "Finished there.",
         stoppedThere: "ran-out",
       });
+      if (oldDelivery === "pending") {
+        const before = yield* orchestrator.getThreadProjection(childThreadId);
+        const oldTask = before.subagents.find((task) => task.childThreadId === oldGrandchild)!;
+        yield* projections.apply({
+          id: EventId.make("event:board-descendants:old-delivery"),
+          type: "subagent.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: { ...oldTask, completionDelivery: { state: "pending", observedByRunId: null } },
+        });
+        const oldRun = before.runs.find((run) => run.id === originalRun.id)!;
+        yield* projections.apply({
+          id: EventId.make("event:board-descendants:old-cohort"),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: oldRun.id,
+          occurredAt: now,
+          payload: {
+            ...oldRun,
+            delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
+          },
+        });
+      }
       const childBefore = yield* orchestrator.getThreadProjection(childThreadId);
+      const oldTaskBefore = childBefore.subagents.find(
+        (task) => task.childThreadId === oldGrandchild,
+      )!;
+      const oldCohortBefore = childBefore.runs.find(
+        (run) => run.id === originalRun.id,
+      )!.delegatedCompletion;
       const finishedBefore = childBefore.subagents.find((task) => task.id === finishedRemote.id)!;
       const wake = (projection: typeof childBefore) =>
         projection.runs
@@ -1738,6 +1771,17 @@ it.effect.each([
         yield* threads.stopDelegatedTasks({ threadId: childThreadId, commandId });
       }
       yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      const childAfterStop = yield* orchestrator.getThreadProjection(childThreadId);
+      const oldTaskAfter = childAfterStop.subagents.find((task) => task.id === oldTaskBefore.id)!;
+      if (scope === "board") {
+        assert.deepEqual(oldTaskAfter, oldTaskBefore);
+        assert.deepEqual(
+          childAfterStop.runs.find((run) => run.id === originalRun.id)!.delegatedCompletion,
+          oldCohortBefore,
+        );
+      } else {
+        assert.equal(oldTaskAfter.completionDelivery?.state, "disposed");
+      }
       assert.deepEqual((yield* threadState(childThreadId)).runs.slice(0, 2), [
         "completed",
         "interrupted",

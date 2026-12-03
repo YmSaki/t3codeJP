@@ -17163,12 +17163,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const preservedCompletionTaskIds = new Set<NodeId>();
           if (ownedRunsOnly) {
             for (const descendant of child.subagents) {
-              if (
-                descendant.origin !== "app_owned" ||
-                descendant.runId === null ||
-                !ownedRunIds.has(descendant.runId)
-              )
+              if (descendant.origin !== "app_owned") continue;
+              if (descendant.runId === null || !ownedRunIds.has(descendant.runId)) {
+                preservedCompletionTaskIds.add(descendant.id);
                 continue;
+              }
               const commandId = CommandId.make(`${command.commandId}:stop:${descendant.id}`);
               if (descendant.childThreadId !== null) {
                 const stopped = yield* cancelDelegatedTaskWithParentLock(
