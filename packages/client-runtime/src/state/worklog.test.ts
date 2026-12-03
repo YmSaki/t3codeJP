@@ -312,6 +312,45 @@ describe("client-runtime worklog state", () => {
         }
       }
     }
+    for (const cliEnvironmentId of ["legacy-storage", "env-local"]) {
+      const sameOrigin = cliEnvironmentId === "legacy-storage";
+      const imported = [
+        makeWorklogEntry({
+          id: WorklogEntryId.make("wl-run-one"),
+          environmentId: EnvironmentId.make("legacy-storage"),
+          startedAt: "2026-11-22T03:00:00.000Z",
+          endedAt: "2026-11-22T03:04:00.000Z",
+          durationMs: NonNegativeInt.make(240_000),
+        }),
+        makeWorklogEntry({
+          id: WorklogEntryId.make("wl-cli-two"),
+          environmentId: EnvironmentId.make(cliEnvironmentId),
+          source: "imported_cli",
+          threadId: null,
+          runId: null,
+          startedAt: "2026-11-22T03:01:00.000Z",
+          endedAt: "2026-11-22T03:03:00.000Z",
+          durationMs: NonNegativeInt.make(120_000),
+        }),
+      ];
+      for (const mode of ["raw", "merged"] as const) {
+        for (const entries of [imported, imported.toReversed()]) {
+          const view = mergeEnvironmentWorklogs({
+            entriesByEnvironment: [{ environmentId: laptop, entries }],
+            mode,
+            timeZone: "UTC",
+          });
+          const events = worklogEntriesToIcalEvents(view.entries, laptop, { mode });
+          const expected = sameOrigin ? ["wl-run-one"] : ["wl-run-one", "wl-cli-two"];
+          expect(events.map((event) => event.id)).toEqual(expected);
+          expect(view.entries).toHaveLength(expected.length);
+          expect(view.entries.every((entry) => entry.environmentId === laptop)).toBe(true);
+          const ics = generateWorklogIcalFeed(events, { generatedAt: 0 });
+          for (const id of expected) expect(ics).toContain(`UID:${id}@t3.codes`);
+          expect(ics.includes("UID:wl-cli-two@t3.codes")).toBe(!sameOrigin);
+        }
+      }
+    }
     expect(visible([])).toEqual({
       entries: [
         [laptop, "Laptop"],

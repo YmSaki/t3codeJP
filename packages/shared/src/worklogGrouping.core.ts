@@ -301,6 +301,15 @@ export function deduplicateWorklogEntries(
       ) {
         return false;
       }
+      const storedEnvironmentId = entry.originalEnvironmentId ?? entry.environmentId;
+      const storedT3EnvironmentId = t3.entry.originalEnvironmentId ?? t3.entry.environmentId;
+      if (
+        storedEnvironmentId.length > 0 &&
+        storedT3EnvironmentId.length > 0 &&
+        storedEnvironmentId !== storedT3EnvironmentId
+      ) {
+        return false;
+      }
       if (
         entry.projectId !== null &&
         t3.entry.projectId !== null &&
