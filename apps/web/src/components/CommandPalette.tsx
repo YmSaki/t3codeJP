@@ -71,7 +71,6 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  LayersIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -126,6 +125,8 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { useMetaProjects } from "../state/metaProjects";
+import { DEFAULT_META_PROJECT_APPEARANCE, MetaProjectIcon } from "./metaProject/MetaProjectIcon";
+import { Badge } from "./ui/badge";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -1851,13 +1852,18 @@ function OpenCommandPaletteDialog(props: {
   });
 
   for (const metaProject of metaProjectsQuery.data?.metaProjects ?? []) {
+    const appearance = metaProject.appearance ?? DEFAULT_META_PROJECT_APPEARANCE;
     actionItems.push({
       kind: "action",
       value: `action:workspace:${metaProject.id}`,
       searchTerms: ["workspace", "meta-project", "meta project", metaProject.title],
       title: metaProject.title,
       description: gt("Workspace"),
-      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      icon: (
+        <Badge variant={appearance.color} size="sm">
+          <MetaProjectIcon icon={appearance.icon} className="size-3" />
+        </Badge>
+      ),
       run: async () => {
         await navigate({
           to: "/workspace/$metaProjectId",

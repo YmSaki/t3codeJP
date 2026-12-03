@@ -1,4 +1,10 @@
-import type { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  IsoDateTime,
+  MetaProjectAppearance,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 export type MetaProjectThreadRole = "pm" | "cross_cutting" | "standard";
 
@@ -25,6 +31,7 @@ export interface MetaProjectRecord {
   readonly id: string;
   readonly title: string;
   readonly description?: string | null | undefined;
+  readonly appearance?: MetaProjectAppearance | null | undefined;
   readonly instructionsMd: string;
   readonly members: ReadonlyArray<MetaProjectMemberRecord>;
   readonly threadLinks: ReadonlyArray<MetaProjectThreadLinkRecord>;
@@ -96,6 +103,8 @@ export interface MetaProjectTreeNode {
   readonly metaProjectId: string;
   readonly title: string;
   readonly description: string | null;
+  // Optional on the wire: environments that predate the field omit it.
+  readonly appearance?: MetaProjectAppearance | null | undefined;
   readonly pinned: boolean;
   readonly archived: boolean;
   readonly pmThreads: ReadonlyArray<MetaProjectThreadNode>;
@@ -325,6 +334,7 @@ export function buildMetaProjectHierarchyTree(
       metaProjectId: mp.id,
       title: mp.title,
       description: mp.description ?? null,
+      appearance: mp.appearance ?? null,
       pinned: mp.pinnedAt != null,
       archived: mp.archivedAt != null,
       pmThreads: [...pmThreads].sort(compareThreadNodes),

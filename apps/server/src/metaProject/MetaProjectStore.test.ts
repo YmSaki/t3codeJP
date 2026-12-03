@@ -4,11 +4,20 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { runMigrations } from "../persistence/Migrations.ts";
 
 import * as MetaProjectStore from "./MetaProjectStore.ts";
 
 const testLayer = MetaProjectStore.layer.pipe(
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  Layer.provideMerge(
+    NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
+      Layer.tap((context) =>
+        runMigrations({ toMigrationInclusive: 113 }).pipe(Effect.provideContext(context)),
+      ),
+    ),
+  ),
 );
 
 const mpId = (id: string) => MetaProjectId.make(id);
@@ -24,6 +33,7 @@ it.effect("performs MetaProject CRUD, member management, and thread linking in S
       id: mpId("mp-alpha"),
       title: "Alpha System",
       description: "Core services",
+      appearance: { icon: "cpu", color: "info" },
       instructionsMd: "# Rules\nKeep core pure.",
       members: [
         {
@@ -47,6 +57,7 @@ it.effect("performs MetaProject CRUD, member management, and thread linking in S
 
     expect(created.id).toBe("mp-alpha");
     expect(created.title).toBe("Alpha System");
+    expect(created.appearance).toEqual({ icon: "cpu", color: "info" });
     expect(created.members).toHaveLength(1);
     expect(created.threadLinks).toHaveLength(1);
 
@@ -128,6 +139,17 @@ it.effect("performs MetaProject CRUD, member management, and thread linking in S
     expect(updatedMeta.title).toBe("Alpha System V2");
     expect(updatedMeta.pinnedAt).not.toBeNull();
     expect(updatedMeta.archivedAt).not.toBeNull();
+    expect(updatedMeta.appearance).toEqual({ icon: "cpu", color: "info" });
+
+    const recolored = yield* store.update({
+      metaProjectId: mpId("mp-alpha"),
+      appearance: { icon: "globe", color: "success" },
+    });
+    expect(recolored.appearance).toEqual({ icon: "globe", color: "success" });
+    expect(recolored.title).toBe("Alpha System V2");
+
+    const cleared = yield* store.update({ metaProjectId: mpId("mp-alpha"), appearance: null });
+    expect(cleared.appearance).toBeNull();
 
     expect(yield* store.list({ includeArchived: false })).toHaveLength(0);
     expect(yield* store.list({ includeArchived: true })).toHaveLength(1);
@@ -137,4 +159,56 @@ it.effect("performs MetaProject CRUD, member management, and thread linking in S
     expect(Option.isNone(yield* store.get(mpId("mp-alpha")))).toBe(true);
     expect(Option.isSome(yield* store.get(mpId("mp-alpha"), { includeDeleted: true }))).toBe(true);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("rejects a stored appearance it cannot decode instead of dropping it", () =>
+  Effect.gen(function* () {
+    const store = yield* MetaProjectStore.MetaProjectStore;
+    const sql = yield* SqlClient.SqlClient;
+    yield* store.create({ id: mpId("mp-beta"), title: "Beta" });
+
+    for (const stored of ['{"icon":"rocket","color":"info"}', "not json"]) {
+      yield* sql`UPDATE meta_projects SET appearance_json = ${stored} WHERE id = 'mp-beta'`;
+      expect((yield* Effect.flip(store.get(mpId("mp-beta")))).reason).toBe("storage_failed");
+      expect((yield* Effect.flip(store.list())).reason).toBe("storage_failed");
+      const update = store.update({ metaProjectId: mpId("mp-beta"), title: "Beta V2" });
+      expect((yield* Effect.flip(update)).reason).toBe("storage_failed");
+    }
+    expect(yield* sql`SELECT title, appearance_json FROM meta_projects`).toEqual([
+      { title: "Beta", appearance_json: "not json" },
+    ]);
+    yield* store.create({ id: mpId("mp-healthy"), title: "Healthy" });
+    yield* sql`UPDATE meta_projects SET archived_at = '2026-11-29T00:00:00Z' WHERE id = 'mp-beta'`;
+    expect((yield* store.list()).map((row) => row.id)).toEqual(["mp-healthy"]);
+    expect((yield* Effect.flip(store.list({ includeArchived: true }))).reason).toBe(
+      "storage_failed",
+    );
+    yield* sql`UPDATE meta_projects SET archived_at = NULL, deleted_at = '2026-11-29T00:00:00Z' WHERE id = 'mp-beta'`;
+    expect((yield* store.list()).map((row) => row.id)).toEqual(["mp-healthy"]);
+    expect((yield* Effect.flip(store.list({ includeDeleted: true }))).reason).toBe(
+      "storage_failed",
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "preserves an interleaved appearance write during a name-only update and allows clearing",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* MetaProjectStore.MetaProjectStore;
+      const sql = yield* SqlClient.SqlClient;
+      const id = mpId("mp-concurrent");
+      yield* store.create({ id, title: "Before", appearance: { icon: "cpu", color: "info" } });
+      // A second writer changes appearance after update reads the row, before it writes the title.
+      yield* sql`CREATE TRIGGER interleaved_appearance BEFORE UPDATE OF title ON meta_projects
+      WHEN NEW.title = 'After'
+      BEGIN
+        UPDATE meta_projects SET appearance_json = '{"icon":"globe","color":"success"}' WHERE id = OLD.id;
+      END`;
+      const renamed = yield* store.update({ metaProjectId: id, title: "After" });
+      expect(renamed.title).toBe("After");
+      expect(renamed.appearance).toEqual({ icon: "globe", color: "success" });
+      yield* sql`DROP TRIGGER interleaved_appearance`;
+      expect((yield* store.update({ metaProjectId: id, appearance: null })).appearance).toBeNull();
+    }).pipe(Effect.provide(testLayer)),
 );

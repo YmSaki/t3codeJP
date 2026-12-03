@@ -1,16 +1,18 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  META_PROJECT_COLOR_TOKENS,
+  META_PROJECT_ICON_NAMES,
   META_PROJECT_STANDARD_ROLES,
   type EnvironmentId,
   type MetaProject,
-  type MetaProjectId,
+  type MetaProjectColorToken,
+  type MetaProjectIconName,
   type MetaProjectMember,
   type MetaProjectRole,
   type MetaProjectStandardRole,
   type ProjectId,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { BoxIcon, Code2Icon, CpuIcon, GlobeIcon, LayersIcon, SmartphoneIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { useProjects } from "../../state/entities";
@@ -36,31 +38,14 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-
-export type MetaProjectIconName = "layers" | "cpu" | "globe" | "box" | "code" | "smartphone";
-export type MetaProjectColorToken =
-  | "default"
-  | "info"
-  | "success"
-  | "warning"
-  | "error"
-  | "secondary";
-
-export interface MetaProjectAppearancePreference {
-  readonly icon: MetaProjectIconName;
-  readonly color: MetaProjectColorToken;
-}
+import { metaProjectAppearancePatch } from "./MetaProjectDialog.core";
+import { DEFAULT_META_PROJECT_APPEARANCE, MetaProjectIcon } from "./MetaProjectIcon";
 
 export interface MetaProjectDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId | null;
   readonly initialMetaProject?: MetaProject | null | undefined;
-  readonly initialAppearance?: MetaProjectAppearancePreference | undefined;
-  readonly onAppearanceChange?: (
-    metaProjectId: MetaProjectId,
-    appearance: MetaProjectAppearancePreference,
-  ) => void;
   readonly onSaved?: (metaProject: MetaProject) => void;
 }
 
@@ -69,41 +54,6 @@ interface MemberSelectionDraft {
   readonly projectId: ProjectId;
   readonly selected: boolean;
   readonly role: MetaProjectRole;
-}
-
-const ICON_OPTIONS: ReadonlyArray<MetaProjectIconName> = [
-  "layers",
-  "cpu",
-  "globe",
-  "box",
-  "code",
-  "smartphone",
-];
-
-const COLOR_OPTIONS: ReadonlyArray<MetaProjectColorToken> = [
-  "default",
-  "info",
-  "success",
-  "warning",
-  "error",
-  "secondary",
-];
-
-function renderMetaProjectIcon(icon: MetaProjectIconName) {
-  switch (icon) {
-    case "layers":
-      return <LayersIcon className="size-3.5" />;
-    case "cpu":
-      return <CpuIcon className="size-3.5" />;
-    case "globe":
-      return <GlobeIcon className="size-3.5" />;
-    case "box":
-      return <BoxIcon className="size-3.5" />;
-    case "code":
-      return <Code2Icon className="size-3.5" />;
-    case "smartphone":
-      return <SmartphoneIcon className="size-3.5" />;
-  }
 }
 
 function memberKey(environmentId: EnvironmentId, projectId: ProjectId): string {
@@ -199,16 +149,14 @@ function MetaProjectDialogForm(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId | null;
   readonly initialMetaProject: MetaProject | null;
-  readonly initialAppearance: MetaProjectAppearancePreference;
-  readonly onAppearanceChange?: (
-    metaProjectId: MetaProjectId,
-    appearance: MetaProjectAppearancePreference,
-  ) => void;
   readonly onSaved?: (metaProject: MetaProject) => void;
 }) {
   const gt = useGT();
   const { environments } = useEnvironments();
   const projects = useProjects();
+  const supportsAppearance =
+    environments.find((env) => env.environmentId === props.environmentId)?.serverConfig?.environment
+      .capabilities.metaProjectAppearance === true;
 
   const createMetaProject = useAtomCommand(metaProjectEnvironment.create, {
     reportFailure: false,
@@ -231,8 +179,11 @@ function MetaProjectDialogForm(props: {
   const [instructionsMd, setInstructionsMd] = useState(
     props.initialMetaProject?.instructionsMd ?? "",
   );
-  const [icon, setIcon] = useState<MetaProjectIconName>(props.initialAppearance.icon);
-  const [color, setColor] = useState<MetaProjectColorToken>(props.initialAppearance.color);
+  const [initialAppearance] = useState(
+    () => props.initialMetaProject?.appearance ?? DEFAULT_META_PROJECT_APPEARANCE,
+  );
+  const [icon, setIcon] = useState(initialAppearance.icon);
+  const [color, setColor] = useState(initialAppearance.color);
   const [memberDrafts, setMemberDrafts] = useState<ReadonlyArray<MemberSelectionDraft>>(() =>
     buildInitialMemberDrafts(visibleProjects, props.initialMetaProject?.members ?? []),
   );
@@ -308,6 +259,7 @@ function MetaProjectDialogForm(props: {
         input: {
           title: trimmedTitle,
           description: trimmedDescription.length > 0 ? trimmedDescription : null,
+          ...metaProjectAppearancePatch(supportsAppearance, null, { icon, color }),
           instructionsMd,
           members,
         },
@@ -323,7 +275,6 @@ function MetaProjectDialogForm(props: {
       }
 
       const saved = createResult.value.metaProject;
-      props.onAppearanceChange?.(saved.id, { icon, color });
       props.onSaved?.(saved);
       toastManager.add({
         type: "success",
@@ -341,6 +292,7 @@ function MetaProjectDialogForm(props: {
         metaProjectId: existing.id,
         title: trimmedTitle,
         description: trimmedDescription.length > 0 ? trimmedDescription : null,
+        ...metaProjectAppearancePatch(supportsAppearance, initialAppearance, { icon, color }),
         instructionsMd,
       },
     });
@@ -425,7 +377,6 @@ function MetaProjectDialogForm(props: {
     }
 
     setSubmitting(false);
-    props.onAppearanceChange?.(latestMetaProject.id, { icon, color });
     props.onSaved?.(latestMetaProject);
     toastManager.add({
       type: "success",
@@ -441,7 +392,7 @@ function MetaProjectDialogForm(props: {
         <DialogTitle>
           <span className="flex items-center gap-2">
             <Badge variant={color} size="sm">
-              {renderMetaProjectIcon(icon)}
+              <MetaProjectIcon icon={icon} className="size-3.5" />
             </Badge>
             <span>{isEditing ? gt("Edit Meta-Project") : gt("Create Meta-Project")}</span>
           </span>
@@ -487,6 +438,7 @@ function MetaProjectDialogForm(props: {
           <div className="space-y-1.5">
             <Label>{gt("Icon")}</Label>
             <Select
+              disabled={submitting || !supportsAppearance}
               value={icon}
               onValueChange={(value) => {
                 if (value !== null) setIcon(value as MetaProjectIconName);
@@ -495,16 +447,16 @@ function MetaProjectDialogForm(props: {
               <SelectTrigger size="sm">
                 <SelectValue>
                   <span className="inline-flex items-center gap-1.5">
-                    {renderMetaProjectIcon(icon)}
+                    <MetaProjectIcon icon={icon} className="size-3.5" />
                     <span>{iconLabel(icon, gt)}</span>
                   </span>
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                {ICON_OPTIONS.map((option) => (
+                {META_PROJECT_ICON_NAMES.map((option) => (
                   <SelectItem key={option} value={option}>
                     <span className="inline-flex items-center gap-1.5">
-                      {renderMetaProjectIcon(option)}
+                      <MetaProjectIcon icon={option} className="size-3.5" />
                       <span>{iconLabel(option, gt)}</span>
                     </span>
                   </SelectItem>
@@ -516,6 +468,7 @@ function MetaProjectDialogForm(props: {
           <div className="space-y-1.5">
             <Label>{gt("Badge tone")}</Label>
             <Select
+              disabled={submitting || !supportsAppearance}
               value={color}
               onValueChange={(value) => {
                 if (value !== null) setColor(value as MetaProjectColorToken);
@@ -525,7 +478,7 @@ function MetaProjectDialogForm(props: {
                 <SelectValue>{colorLabel(color, gt)}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                {COLOR_OPTIONS.map((option) => (
+                {META_PROJECT_COLOR_TOKENS.map((option) => (
                   <SelectItem key={option} value={option}>
                     {colorLabel(option, gt)}
                   </SelectItem>
@@ -643,10 +596,6 @@ function MetaProjectDialogForm(props: {
 
 export function MetaProjectDialog(props: MetaProjectDialogProps) {
   const formKey = `${props.initialMetaProject?.id ?? "new"}-${props.open ? "open" : "closed"}`;
-  const appearance: MetaProjectAppearancePreference = props.initialAppearance ?? {
-    icon: "layers",
-    color: "default",
-  };
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -656,10 +605,6 @@ export function MetaProjectDialog(props: MetaProjectDialogProps) {
           onOpenChange={props.onOpenChange}
           environmentId={props.environmentId}
           initialMetaProject={props.initialMetaProject ?? null}
-          initialAppearance={appearance}
-          {...(props.onAppearanceChange === undefined
-            ? {}
-            : { onAppearanceChange: props.onAppearanceChange })}
           {...(props.onSaved === undefined ? {} : { onSaved: props.onSaved })}
         />
       </DialogPopup>

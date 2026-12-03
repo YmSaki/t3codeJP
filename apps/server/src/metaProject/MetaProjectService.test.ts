@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as MetaProjectService from "./MetaProjectService.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+
 import * as MetaProjectStore from "./MetaProjectStore.ts";
 
 const envLocal = EnvironmentId.make("env-local");
@@ -126,7 +128,13 @@ const testLayer = MetaProjectService.layerWithDataSource({
       : Effect.succeed(null),
 }).pipe(
   Layer.provideMerge(MetaProjectStore.layer),
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  Layer.provideMerge(
+    NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
+      Layer.tap((context) =>
+        runMigrations({ toMigrationInclusive: 113 }).pipe(Effect.provideContext(context)),
+      ),
+    ),
+  ),
 );
 
 it.effect(
@@ -139,6 +147,7 @@ it.effect(
         id: mpCore,
         title: "Acme Core",
         description: "Distributed platform",
+        appearance: { icon: "cpu", color: "info" },
         instructionsMd: "Keep functional core free of I/O.",
         members: [
           {
@@ -158,6 +167,17 @@ it.effect(
         ],
       });
       expect(created.metaProject.id).toBe("mp-core");
+      expect(created.metaProject.appearance).toEqual({ icon: "cpu", color: "info" });
+
+      const recolored = yield* service.mutate({
+        type: "metaProject.update",
+        metaProjectId: mpCore,
+        appearance: { icon: "globe", color: "success" },
+      });
+      expect("metaProject" in recolored && recolored.metaProject.appearance).toEqual({
+        icon: "globe",
+        color: "success",
+      });
 
       yield* service.mutate({
         type: "metaProject.addMember",
@@ -172,6 +192,7 @@ it.effect(
 
       const tree = yield* service.getTree();
       expect(tree.metaProjects).toHaveLength(1);
+      expect(tree.metaProjects[0]?.appearance).toEqual({ icon: "globe", color: "success" });
       expect(tree.metaProjects[0]?.pmThreads.map((t) => t.threadId)).toEqual(["th-pm"]);
       expect(tree.metaProjects[0]?.repositories.map((r) => r.projectId)).toEqual([
         "proj-web",
