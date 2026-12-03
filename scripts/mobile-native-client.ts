@@ -2,6 +2,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
@@ -868,6 +869,7 @@ const remoteBuildJoinMs = 30 * 60_000;
 const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
   function* (
     remote: RemoteCache,
+    repository: typeof CLI_RELEASE_REPOSITORY,
     platform: NativePlatform,
     abi: string | null,
     fingerprint: string,
@@ -879,8 +881,14 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
     if (environment.GITHUB_ACTIONS === "true" || environment.T3_NATIVE_CLIENT_BUILD === "local")
       return false;
     if (!(yield* isCommandAvailable("gh"))) return false;
-    const repository = environment.T3_NATIVE_CLIENT_REPOSITORY ?? "pingdotgg/t3code";
     const { repo } = yield* roots;
+    const workflowState = yield* command(
+      "gh",
+      ["api", `repos/${repository}/actions/workflows/${buildWorkflow}`, "--jq", ".state"],
+      false,
+      repo,
+    );
+    if (workflowState !== "active") return false;
     const sha = yield* command("git", ["rev-parse", "HEAD"], false, repo);
     const pushed = yield* command(
       "gh",
@@ -977,6 +985,26 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
   Effect.orElseSucceed(() => false),
 );
 
+export const resolveArtifactSource = Effect.fn("nativeClient.resolveArtifactSource")(function* <
+  E,
+  R,
+>(operations: {
+  cached: Effect.Effect<"local" | "remote" | null, E, R>;
+  configuredRepository: string | undefined;
+  buildRemote: (repository: typeof CLI_RELEASE_REPOSITORY) => Effect.Effect<boolean, E, R>;
+}) {
+  const cached = yield* operations.cached;
+  if (cached) return cached;
+  if (
+    operations.configuredRepository?.trim().toLowerCase() ===
+      CLI_RELEASE_REPOSITORY.toLowerCase() &&
+    (yield* operations.buildRemote(CLI_RELEASE_REPOSITORY))
+  ) {
+    return "remote" as const;
+  }
+  return "build" as const;
+});
+
 /** Local artifact, then the shared cache, then a Blacksmith build when this user can start one, then a build here that is shared back when credentials allow. */
 export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(function* (
   home: string,
@@ -986,35 +1014,47 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const environment = yield* HostProcess.Environment;
   const key = `${platform}/${abi ? `development-${abi}` : "development"}/${fingerprint}`;
   const directory = path.join(home, ".cache/t3code/native-clients/artifacts", key);
   const artifact = { directory, file: path.join(directory, artifactNames[platform]) };
-  if (yield* fs.exists(artifact.file)) {
-    yield* Console.error(`Using cached client ${key}.`);
-    // Pruning keeps the most recently used, so a client another checkout is installing stays.
-    const now = yield* Clock.currentTimeMillis;
-    yield* fs.utimes(directory, now / 1000, now / 1000).pipe(Effect.ignore);
-    return { ...artifact, source: "local" as const, buildMs: yield* readBuildMs(directory) };
-  }
-  yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
-  const remote = yield* remoteCache(home);
-  if (remote) {
-    const downloaded = yield* download(remote, platform, key, directory).pipe(
-      Effect.catch((error) =>
-        Console.error(`Shared native client cache unavailable (${describe(error)}).`).pipe(
-          Effect.as(false),
+  const loadRemote = yield* Effect.cached(remoteCache(home));
+  const source = yield* resolveArtifactSource({
+    configuredRepository: environment.T3_NATIVE_CLIENT_REPOSITORY,
+    cached: Effect.gen(function* () {
+      if (yield* fs.exists(artifact.file)) {
+        yield* Console.error(`Using cached client ${key}.`);
+        // Pruning keeps the most recently used, so a client another checkout is installing stays.
+        const now = yield* Clock.currentTimeMillis;
+        yield* fs.utimes(directory, now / 1000, now / 1000).pipe(Effect.ignore);
+        return "local" as const;
+      }
+      yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
+      const remote = yield* loadRemote;
+      if (!remote) return null;
+      const downloaded = yield* download(remote, platform, key, directory).pipe(
+        Effect.catch((error) =>
+          Console.error(`Shared native client cache unavailable (${describe(error)}).`).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+      return downloaded ? ("remote" as const) : null;
+    }),
+    buildRemote: (repository) =>
+      loadRemote.pipe(
+        Effect.flatMap((remote) =>
+          remote
+            ? buildOnBlacksmith(remote, repository, platform, abi, fingerprint, key, directory)
+            : Effect.succeed(false),
         ),
       ),
-    );
-    if (downloaded) {
-      yield* prune(path.dirname(directory), fingerprint);
-      return { ...artifact, source: "remote" as const, buildMs: yield* readBuildMs(directory) };
-    }
+  });
+  if (source !== "build") {
+    if (source === "remote") yield* prune(path.dirname(directory), fingerprint);
+    return { ...artifact, source, buildMs: yield* readBuildMs(directory) };
   }
-  if (remote && (yield* buildOnBlacksmith(remote, platform, abi, fingerprint, key, directory))) {
-    yield* prune(path.dirname(directory), fingerprint);
-    return { ...artifact, source: "remote" as const, buildMs: yield* readBuildMs(directory) };
-  }
+  const remote = yield* loadRemote;
   const log = yield* BuildLog;
   yield* Console.error(
     `No cached client for ${key}. Building it here once for every machine (5-15 min)${log ? `. Log: ${log}` : ""}`,
@@ -1023,9 +1063,9 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
   yield* build(platform, abi, directory, fingerprint);
   yield* writeBuildMs(directory, (yield* Clock.currentTimeMillis) - started);
   yield* prune(path.dirname(directory), fingerprint);
-  if (remote && (yield* HostProcess.Environment).T3_NATIVE_CLIENT_CACHE !== "read") {
+  if (remote && environment.T3_NATIVE_CLIENT_CACHE !== "read") {
     // The Blacksmith workflow exists to share the client: there a failed upload fails the run.
-    const required = (yield* HostProcess.Environment).T3_NATIVE_CLIENT_SHARE === "required";
+    const required = environment.T3_NATIVE_CLIENT_SHARE === "required";
     yield* upload(remote, platform, key, directory).pipe(
       Effect.catch((error) =>
         required
