@@ -50,7 +50,8 @@ environment variables and managed policy.
 
 ## Mobile app diagnostics
 
-Mobile crash and startup reporting is on by default when the app has a T3 Connect relay configured.
+Mobile crash and startup reporting is on by default when the app is built with an EAS project ID
+and has a T3 Connect relay configured.
 Crash and error reports include the error message, stack trace, app version, device model, and OS
 version. The app also reports startup timings, and every report carries a random ID for the install.
 Reports go through the T3 Connect relay to Axiom. They do not include your threads, prompts, or
