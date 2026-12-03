@@ -189,8 +189,16 @@ it("saves a preview task click as a new version of the displayed one, never over
 });
 
 it("sends whole-document and optional line requests without rerendering the preview on typing", async () => {
-  {
-    const ambiguous = setup("1**2**\n\n12\n\n12. item");
+  for (const { content, selectedText, wrongQuote } of [
+    { content: "1**2**\n\n12\n\n12. item", selectedText: "12", wrongQuote: "12. item" },
+    {
+      content:
+        '::artifact-template{artifact_kind="document" display_name="A" skill_directory="/s" skill_name="artifact-template-a"}\n\nDocument template\n\n::artifact-template{artifact_kind="image" display_name="B" skill_directory="/Document template" skill_name="artifact-template-b"}',
+      selectedText: "Document template",
+      wrongQuote: 'artifact_kind="image"',
+    },
+  ]) {
+    const ambiguous = setup(content);
     await using preview = await render(
       <ArtifactPanel
         environmentId={ambiguous.artifact.environmentId}
@@ -199,7 +207,7 @@ it("sends whole-document and optional line requests without rerendering the prev
         onSendPrompt={ambiguous.onSendPrompt}
       />,
     );
-    const paragraph = preview.getByText("12", { exact: true }).nth(1).element();
+    const paragraph = preview.getByText(selectedText, { exact: true }).nth(1).element();
     const range = document.createRange();
     range.selectNodeContents(paragraph);
     window.getSelection()!.removeAllRanges();
@@ -218,7 +226,7 @@ it("sends whole-document and optional line requests without rerendering the prev
     );
     for (const [request] of ambiguous.dispatchAction.mock.calls) {
       expect(request.input.action.payload).toMatchObject({ startLine: 3, endLine: 3, version: 1 });
-      expect(request.input.action.promptText).not.toContain("12. item");
+      expect(request.input.action.promptText).not.toContain(wrongQuote);
     }
   }
   const state = setup();

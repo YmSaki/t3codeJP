@@ -211,7 +211,9 @@ export function resolveRenderedSelection(
   // These renderers can add or transform text, letting hidden source copies balance visible ones.
   // Without source anchors, use the explicit line-range path instead of inferring an occurrence.
   if (
-    /[\\\r`<$]|~~~|!\[|\[\^|>\s*\[!|\]\s*[([:]|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/i.test(markdown)
+    /[\\\r`<$]|~~~|:[a-z]|!\[|\[\^|>\s*\[!|\]\s*[([:]|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/i.test(
+      markdown,
+    )
   ) {
     return null;
   }
