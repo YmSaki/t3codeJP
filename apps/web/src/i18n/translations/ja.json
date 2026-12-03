@@ -2599,7 +2599,7 @@
   "db8f17154d4f0cfa": "アクティブ",
   "9578dc3e84f82081": "作業中",
   "a202dad5b0a0aa56": "スヌーズ中",
-  "b9b34ce02a3a5f8b": "対応済み",
+  "b9b34ce02a3a5f8b": "完了した会話",
   "dfcce8b35ce4fb90": "読み込み中",
   "fcaffe60c85338e2": "以前のスレッドを読み込めませんでした。再試行",
   "43acfc82011a8fc2": "{count, plural, other {さらに {count} 件表示}}",
@@ -5951,7 +5951,7 @@
   "401b42265552060f": "Unified Local AI Session Importer",
   "30af987b78a79677": "Scan and selectively import threads, context handoff summaries, and project rules across Claude Code, Codex, Pi, Cursor, OpenCode, Antigravity, and Kiro-compatible rules.",
   "eadfc57f78c59bdf": "Rescan",
-  "206ece5dd3f305ce": "Diagnostics",
+  "206ece5dd3f305ce": "ログの詳細",
   "5caaa9815067ed10": "All sources",
   "bc0cfea7e544f6fd": "Window",
   "1ea39f0234ab79f9": "30d",
@@ -6012,7 +6012,7 @@
     ")…"
   ],
   "ad7b751f9cec1557": [
-    "Import selected (",
+    "選択したフォルダーを取り込む (",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -6021,42 +6021,35 @@
     ")"
   ],
   "5d782a792a9ed209": "Orchestration operate permission is required to import sessions.",
-  "60d37d6bfae47d63": "Import summary",
+  "60d37d6bfae47d63": "取り込み結果",
   "e9b31e6a6be5726d": [
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " imported"
+    " 件を新しく取り込みました"
   ],
-  "b078cce1be48ffc8": [
+  "5b410ba5a518cf7d": [
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " deduplicated"
+    " 件は取り込み済み"
   ],
-  "f7c9ac38e5acf5f3": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " skipped"
-  ],
-  "bb3b36703fab2a9a": "Restored threads",
+  "792aa003edcfebf2": "新しく取り込んだ会話",
   "6bf968b26796c0a6": [
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " messages"
+    " 件のメッセージ"
   ],
-  "8a517fde5244ef4b": "Merged project instructions candidate",
-  "f878fb4d38e1d9aa": "Context handoff markdown",
+  "9cbaff24d760e1f8": "取り込み済みの会話",
+  "8a517fde5244ef4b": "統合したプロジェクト指示の候補",
+  "f878fb4d38e1d9aa": "引き継ぎ用 Markdown",
   "94ab4591ce101233": "コメントを投稿できませんでした",
   "92d0d4eab2596772": "トラッカーが拒否しました。",
   "33591d9596fb7cb7": "コメントを追加",

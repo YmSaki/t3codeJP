@@ -265,6 +265,12 @@ export const RepositoryIdentity = Schema.Struct({
 });
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
 
+export const LocalRepository = Schema.Struct({
+  commonDir: TrimmedNonEmptyString,
+  rootPath: TrimmedNonEmptyString,
+});
+export type LocalRepository = typeof LocalRepository.Type;
+
 export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;
 }

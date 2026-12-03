@@ -1,19 +1,24 @@
 import * as NodeSqlite from "node:sqlite";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { ProjectId } from "@t3tools/contracts";
 
+import * as ServerConfig from "../../config.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import * as ProjectEnrichmentService from "../ProjectEnrichmentService.ts";
 import * as ProjectService from "../ProjectService.ts";
 import * as ExtendedAgentSessionScanner from "./ExtendedAgentSessionScanner.ts";
 import * as UnifiedImportService from "./UnifiedImportService.ts";
@@ -62,8 +67,6 @@ function writeCursorVscdb(dbPath: string) {
   }
 }
 
-const projectId = ProjectId.make("unified-import-project");
-
 const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -84,34 +87,41 @@ const orchestratorFromProjections = Layer.unwrap(
   }),
 );
 
+const projectLayer = RuntimeLayer.layerProjectService.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      WorkspacePaths.layer,
+      ServerConfig.layerTest(process.cwd(), { prefix: "unified-import-project-" }),
+      Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+        getAvailable: () =>
+          Effect.succeed({
+            repositoryIdentity: null,
+            faviconPath: null,
+            repositoryIdentityResolved: true,
+          }),
+        invalidate: () => Effect.void,
+      }),
+    ),
+  ),
+  Layer.provideMerge(ServerSettings.layerTest()),
+);
+
 const persisterLayer = UnifiedImportThreadPersister.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       EventSink.layer.pipe(Layer.provide(stores)),
       orchestratorFromProjections,
-      ServerSettings.layerTest(),
-      Layer.mock(ProjectService.ProjectService)({
-        getByWorkspaceRoot: (workspaceRoot) =>
-          Effect.succeedSome({
-            id: projectId,
-            title: "Project",
-            workspaceRoot,
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: "2025-01-01T00:00:00.000Z",
-            updatedAt: "2025-01-01T00:00:00.000Z",
-            deletedAt: null,
-          }),
-      }),
+      projectLayer,
     ),
   ),
+  Layer.provideMerge(projectLayer),
   Layer.provideMerge(stores),
 );
 
 const testLayer = UnifiedImportService.layer.pipe(
   Layer.provideMerge(ExtendedAgentSessionScanner.layer()),
   Layer.provideMerge(persisterLayer),
-  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
 describe("UnifiedImportService (6-source integration)", () => {
@@ -122,6 +132,7 @@ describe("UnifiedImportService (6-source integration)", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const service = yield* UnifiedImportService.UnifiedImportService;
+        const projects = yield* ProjectService.ProjectService;
 
         const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-unified-import-" });
         const workspaceRoot = path.join(tempRoot, "t3-project");
@@ -325,16 +336,40 @@ describe("UnifiedImportService (6-source integration)", () => {
         expect(candidate?.alreadyImported).toBe(false);
         expect(scanResult.diagnosticsSummary.skippedCount).toBeGreaterThanOrEqual(2);
 
-        const importResult = yield* service.importSelected(
-          {
-            workspaceRoot,
-            includeRules: true,
-            generateHandoff: true,
-          },
+        const importSelected = service.importSelected(
+          { workspaceRoot, includeRules: true, generateHandoff: true },
           { roots },
         );
+        const emptyImport = yield* service.importSelected(
+          { workspaceRoot, sessionIds: ["missing-session"] },
+          { roots },
+        );
+        expect(emptyImport.importedCount).toBe(0);
+        expect(emptyImport.instructionsMd).toBeNull();
+        expect(Option.isNone(yield* projects.getByWorkspaceRoot(workspaceRoot))).toBe(true);
 
+        const [firstImport, concurrentImport] = yield* Effect.all(
+          [importSelected, importSelected],
+          {
+            concurrency: 2,
+          },
+        );
+        const [importResult, duplicateResult] =
+          firstImport.importedCount > 0
+            ? [firstImport, concurrentImport]
+            : [concurrentImport, firstImport];
+        const project = Option.getOrThrow(yield* projects.getByWorkspaceRoot(workspaceRoot));
+
+        expect(project.title).toBe("t3-project");
+        expect((yield* projects.listShells()).map((shell) => shell.id)).toEqual([project.id]);
+        expect(duplicateResult.importedCount).toBe(0);
+        expect(duplicateResult.duplicateCount).toBe(6);
+        expect(duplicateResult.skippedCount).toBe(0);
+        expect(duplicateResult.existingThreads).toEqual(
+          importResult.threads.map(({ threadId, title }) => ({ threadId, title })),
+        );
         expect(importResult.importedCount).toBe(6);
+        expect(importResult.skippedCount).toBe(0);
         expect(importResult.duplicateCount).toBe(0);
         expect(importResult.threads).toHaveLength(6);
         expect(importResult.threads.map((t) => t.source)).toEqual([
@@ -354,7 +389,7 @@ describe("UnifiedImportService (6-source integration)", () => {
             "messages",
             "turnItems",
           ]);
-          expect(persisted.thread.projectId).toBe(projectId);
+          expect(persisted.thread.projectId).toBe(project.id);
           expect(persisted.thread.historyOrigin).toBe("v1_import");
           expect(persisted.messages.map((m) => `${m.role}:${m.text}`)).toEqual(
             thread.messages.map((m) => `${m.role}:${m.text}`),
@@ -402,6 +437,23 @@ describe("UnifiedImportService (6-source integration)", () => {
         expect(selectiveReimport.threads[0]?.threadId).toBe(
           "import-unified:antigravity:ag-ses-1:2",
         );
+
+        const codexTranscript = yield* fs.readFileString(
+          path.join(codexDir, "rollout-codex-1.jsonl"),
+        );
+        yield* fs.writeFileString(path.join(codexDir, "copied-rollout.jsonl"), codexTranscript);
+        yield* fs.writeFileString(
+          path.join(codexDir, "distinct-rollout.jsonl"),
+          codexTranscript.replace('"codex-ses-1"', '"codex-ses-2"'),
+        );
+        const sameMessages = yield* service.importSelected(
+          { workspaceRoot, sources: ["codex"] },
+          { roots },
+        );
+        expect(sameMessages.threads.map((thread) => thread.sessionId)).toEqual(["codex-ses-2"]);
+        expect(sameMessages.existingThreads).toEqual([
+          { threadId: "import-unified:codex:codex-ses-1", title: "Implement Oxlint no-io rule" },
+        ]);
       }).pipe(Effect.provide(testLayer)),
   );
 

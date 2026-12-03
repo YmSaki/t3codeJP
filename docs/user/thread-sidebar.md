@@ -153,13 +153,18 @@ cannot drag or move threads within it. Your saved order returns when you turn it
 
 ### Group threads by project (beta)
 
+On web and desktop, imported conversations appear in their project folders. Open the folder to
+browse its history, or open a conversation directly from the import results.
+With repository grouping enabled, folders and linked worktrees from the same local Git
+repository share a group even when the repository has no remote.
+
 Turn on **Settings → Labs → Boring sidebar (group by project)** on web and desktop to put active
-threads in a folder for each project. Pinned projects come first. A project with no active
-threads has no folder unless it is pinned or you pick it in the project filter. An archived
-project's folder comes last and shows only while it has active threads. Click a folder to open or
+threads in their project folders as well. Pinned projects come first. A project with no active
+or imported conversations has no folder unless it is pinned or you pick it in the project filter.
+An archived project's folder comes last. Click a folder to open or
 close it. A closed folder shows how many threads it holds, and a dot when one of them
 needs you. Use the pen button on a folder, or right-click it, to start a thread in that project.
-Pinned threads stay above the folders, and Snoozed and Settled stay below them. In this mode you
+Pinned threads stay above the folders, and the Snoozed and Settled sections stay below them. In this mode you
 can drag a thread onto the composer to mention it, but not within the sidebar, and the Working
 section is off. Each device keeps its own choice.
 

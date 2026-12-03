@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   buildSelectiveImportInputs,
   clearImportWorkspaceSelection,
@@ -30,6 +32,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import {
   useRefreshUnifiedAgentSessionScan,
@@ -125,9 +128,11 @@ export function UnifiedImportWizard({
     readonly total: number;
   } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const [lastImportResult, setLastImportResult] = useState<UnifiedAgentSessionImportResult | null>(
-    null,
-  );
+  const [lastImport, setLastImport] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly result: UnifiedAgentSessionImportResult;
+  } | null>(null);
+  const lastImportResult = lastImport?.result ?? null;
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   const activeSources = activeSourceTab === "all" ? undefined : [activeSourceTab];
@@ -151,9 +156,7 @@ export function UnifiedImportWizard({
   const activeDiagnosticsSummary =
     lastImportResult?.diagnosticsSummary ?? scan.data?.diagnosticsSummary ?? null;
   const totalDiagnosticsCount =
-    lastImportResult?.diagnosticsSummary.diagnostics?.length ??
-    lastImportResult?.diagnosticsSummary.skippedCount ??
-    scanDiagnosticsCount;
+    lastImportResult?.diagnosticsSummary.skippedCount ?? scanDiagnosticsCount;
 
   const handleImportSelected = async () => {
     if (activeEnvironmentId === null || selectedCandidatesCount === 0 || isImporting) {
@@ -171,6 +174,7 @@ export function UnifiedImportWizard({
 
     setIsImporting(true);
     setImportError(null);
+    setLastImport(null);
     setImportProgress({ completed: 0, total: payloads.length });
 
     const collectedResults: UnifiedAgentSessionImportResult[] = [];
@@ -193,7 +197,7 @@ export function UnifiedImportWizard({
 
     const merged = mergeUnifiedImportResults(collectedResults);
     if (merged !== null) {
-      setLastImportResult(merged);
+      setLastImport({ environmentId: activeEnvironmentId, result: merged });
       onImported?.(merged, selectionState.targetMetaProjectId);
     }
     if (failedDetail !== null) {
@@ -588,7 +592,7 @@ export function UnifiedImportWizard({
         </div>
       </div>
 
-      {lastImportResult ? (
+      {lastImport && lastImportResult ? (
         <div className="space-y-3 rounded-xl border border-border bg-card/50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -603,12 +607,7 @@ export function UnifiedImportWizard({
               </Badge>
               <Badge variant="secondary" size="sm">
                 <T>
-                  <Var>{lastImportResult.duplicateCount}</Var> deduplicated
-                </T>
-              </Badge>
-              <Badge variant="warning" size="sm">
-                <T>
-                  <Var>{lastImportResult.skippedCount}</Var> skipped
+                  <Var>{lastImportResult.duplicateCount}</Var> already imported
                 </T>
               </Badge>
             </div>
@@ -617,7 +616,7 @@ export function UnifiedImportWizard({
           {lastImportResult.threads.length > 0 ? (
             <div className="space-y-1.5">
               <div className="text-xs font-medium text-muted-foreground">
-                <T>Restored threads</T>
+                <T>Newly imported chats</T>
               </div>
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 {lastImportResult.threads.slice(0, 8).map((thread) => (
@@ -626,7 +625,20 @@ export function UnifiedImportWizard({
                     className="rounded-lg border border-border/70 bg-background/60 p-2.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium text-foreground">{thread.title}</span>
+                      {thread.threadId ? (
+                        <Link
+                          to="/$environmentId/$threadId"
+                          params={buildThreadRouteParams(
+                            scopeThreadRef(lastImport.environmentId, thread.threadId),
+                          )}
+                          className="truncate font-medium text-foreground hover:underline focus-visible:underline"
+                          title={thread.title}
+                        >
+                          {thread.title}
+                        </Link>
+                      ) : (
+                        <span className="truncate font-medium text-foreground">{thread.title}</span>
+                      )}
                       <Badge variant="outline" size="sm">
                         {sourceDisplayLabel(thread.source, gt)}
                       </Badge>
@@ -641,6 +653,32 @@ export function UnifiedImportWizard({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          ) : null}
+
+          {lastImportResult.existingThreads && lastImportResult.existingThreads.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">
+                <T>Previously imported chats</T>
+              </div>
+              <div className="max-h-48 overflow-auto rounded-lg border border-border/70 bg-background/60">
+                <ul className="divide-y divide-border/70">
+                  {lastImportResult.existingThreads.map((thread) => (
+                    <li key={thread.threadId}>
+                      <Link
+                        to="/$environmentId/$threadId"
+                        params={buildThreadRouteParams(
+                          scopeThreadRef(lastImport.environmentId, thread.threadId),
+                        )}
+                        className="block truncate px-2.5 py-2 text-xs font-medium text-foreground hover:underline focus-visible:underline"
+                        title={thread.title}
+                      >
+                        {thread.title}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
           ) : null}

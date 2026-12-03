@@ -12,6 +12,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  isImportedAgentSessionThread,
   isListedThreadLineage,
   isLiveSubagentShell,
   isOlderSettledThreadShell,
@@ -109,11 +110,16 @@ export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(in
  * its HTTP snapshot had, and a resume that computes the same one skips its marked snapshot.
  */
 export function projectIdentitiesDigest(
-  projects: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "repositoryIdentity">>,
+  projects: ReadonlyArray<
+    Pick<OrchestrationProjectShell, "id" | "repositoryIdentity" | "localRepository">
+  >,
 ): string {
   const hash = NodeCrypto.createHash("sha256");
   for (const project of projects) {
     hash.update(JSON.stringify([project.id, project.repositoryIdentity ?? null]));
+    if (project.localRepository != null) {
+      hash.update(JSON.stringify(project.localRepository));
+    }
   }
   return hash.digest("base64url");
 }
@@ -125,7 +131,10 @@ export function projectIdentitiesDigest(
  */
 export function resumeIdentityRoots(input: {
   readonly projects: ReadonlyArray<
-    Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">
+    Pick<
+      OrchestrationProjectShell,
+      "id" | "workspaceRoot" | "repositoryIdentity" | "localRepository"
+    >
   >;
   readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
   readonly knownProjectIdentities: string | undefined;
@@ -135,7 +144,9 @@ export function resumeIdentityRoots(input: {
   }
   const withoutIdentity = new Set(
     input.projects.flatMap((project) =>
-      project.repositoryIdentity == null ? [project.workspaceRoot] : [],
+      project.repositoryIdentity == null && project.localRepository == null
+        ? [project.workspaceRoot]
+        : [],
     ),
   );
   return input.resolvedRepositoryIdentityRoots.filter((root) => withoutIdentity.has(root));
@@ -210,6 +221,7 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
     } else if (
       isListedThreadLineage(row.lineage) &&
+      !isImportedAgentSessionThread(row.id) &&
       row.settledOverride === "settled" &&
       row.settledAt !== null
     ) {
@@ -281,6 +293,7 @@ function omitOlderSettledShellsWith(
   const threads = input.threads.filter(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
+      isImportedAgentSessionThread(thread.id) ||
       thread.pinnedAt != null ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
@@ -396,6 +409,7 @@ function shellSubscriberThreadIds(
       : !options.omitOlderSettled ||
           beforeMs === undefined ||
           !isOlderSettledThreadShell(entry, beforeMs) ||
+          isImportedAgentSessionThread(entry.id) ||
           entry.pinnedAt != null ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||

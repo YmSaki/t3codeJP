@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
   ProjectId,
+  ThreadId,
   WS_METHODS,
   type AgentSessionProjectCandidateExtended,
   type AgentSessionSelectiveImportInput,
@@ -287,6 +288,7 @@ describe("agentSessionImport pure helpers", () => {
   });
 
   it("merges multiple import results and counts scan diagnostics", () => {
+    const existingThread = { threadId: ThreadId.make("import:codex:a"), title: "Prior chat" };
     const merged = mergeUnifiedImportResults([
       {
         workspaceRoot: "/repo/a",
@@ -294,14 +296,15 @@ describe("agentSessionImport pure helpers", () => {
         skippedCount: 2,
         duplicateCount: 1,
         threads: [],
+        existingThreads: [existingThread],
         instructionsMd: "Rules A",
         handoffMarkdown: "Handoff A",
         diagnosticsSummary: {
           totalRecords: 3,
           importedCount: 1,
-          skippedCount: 1,
+          skippedCount: 2,
           repairedTimestampCount: 1,
-          byReason: [{ reason: "empty_message", count: 1 }],
+          byReason: [{ reason: "empty_message", count: 2 }],
           diagnostics: [
             {
               source: "codex",
@@ -316,8 +319,9 @@ describe("agentSessionImport pure helpers", () => {
         workspaceRoot: "/repo/b",
         importedCount: 2,
         skippedCount: 1,
-        duplicateCount: 0,
+        duplicateCount: 1,
         threads: [],
+        existingThreads: [existingThread],
         instructionsMd: "Rules B",
         handoffMarkdown: null,
         diagnosticsSummary: {
@@ -340,11 +344,12 @@ describe("agentSessionImport pure helpers", () => {
 
     expect(merged?.importedCount).toBe(3);
     expect(merged?.duplicateCount).toBe(1);
+    expect(merged?.existingThreads).toEqual([existingThread]);
     expect(merged?.instructionsMd).toBe("Rules A\n\n---\n\nRules B");
     expect(merged?.handoffMarkdown).toBe("Handoff A");
     expect(merged?.diagnosticsSummary.repairedTimestampCount).toBe(1);
     expect(merged?.diagnosticsSummary.byReason).toEqual([
-      { reason: "empty_message", count: 1 },
+      { reason: "empty_message", count: 2 },
       { reason: "invalid_json", count: 1 },
     ]);
 
@@ -366,7 +371,7 @@ describe("createAgentSessionImportEnvironmentAtoms", () => {
 
       const initialScan = yield* awaitAtomResult(registry, scanAtom);
       expect(initialScan.candidates[0]?.alreadyImported).toBe(false);
-      expect(countScanDiagnostics(initialScan)).toBe(1);
+      expect(countScanDiagnostics(initialScan)).toBe(2);
       expect(getScanCalls()).toBe(1);
 
       const exit = yield* Effect.promise(() =>

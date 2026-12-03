@@ -116,6 +116,7 @@ describe("applyShellStreamEvent", () => {
   });
 
   it("client-ahead survives lower marked enrichment then still resets on unmarked authoritative", () => {
+    const localRepository = { commonDir: "/workspace/.git", rootPath: "/workspace" };
     const previous = {
       ...v2ShellSnapshot,
       snapshotSequence: 20,
@@ -125,7 +126,9 @@ describe("applyShellStreamEvent", () => {
     const serverSnapshot = {
       ...v2ShellSnapshot,
       snapshotSequence: 3,
-      projects: [{ ...v2Project, title: "Server reset", repositoryIdentity: null }],
+      projects: [
+        { ...v2Project, title: "Server reset", repositoryIdentity: null, localRepository },
+      ],
       threads: [{ ...v2ThreadShell, title: "Server thread" }],
     };
 
@@ -135,12 +138,14 @@ describe("applyShellStreamEvent", () => {
     expect(afterEnrichment.snapshotSequence).toBe(20);
     expect(afterEnrichment.projects[0]?.title).toBe("Client ahead");
     expect(afterEnrichment.projects[0]?.repositoryIdentity).toBeNull();
+    expect(afterEnrichment.projects[0]?.localRepository).toEqual(localRepository);
     expect(afterEnrichment.threads[0]?.title).toBe("Local-only thread");
 
     const afterAuthoritative = mergeShellSnapshotProjects(afterEnrichment, serverSnapshot);
     expect(afterAuthoritative.snapshotSequence).toBe(3);
     expect(afterAuthoritative.projects[0]?.title).toBe("Server reset");
     expect(afterAuthoritative.projects[0]?.repositoryIdentity).toBeNull();
+    expect(afterAuthoritative.projects[0]?.localRepository).toEqual(localRepository);
     expect(afterAuthoritative.threads[0]?.title).toBe("Server thread");
   });
 

@@ -1,4 +1,5 @@
 import {
+  LocalRepository,
   OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
   RepositoryIdentity,
@@ -13,6 +14,9 @@ const sameProjectShell = Schema.toEquivalence(OrchestrationProjectShell);
 const sameLinks = Schema.toEquivalence(Schema.UndefinedOr(Schema.Array(ThreadPullRequestLink)));
 const sameRepositoryIdentity = Schema.toEquivalence(
   Schema.UndefinedOr(Schema.NullOr(RepositoryIdentity)),
+);
+const sameLocalRepository = Schema.toEquivalence(
+  Schema.UndefinedOr(Schema.NullOr(LocalRepository)),
 );
 
 export function sameThreadPullRequests(
@@ -56,18 +60,17 @@ function upsertById<T extends { readonly id: unknown }>(
   return items.map((candidate, candidateIndex) => (candidateIndex === index ? item : candidate));
 }
 
-function retainRepositoryIdentity(
+function retainRepositoryMetadata(
   previous: OrchestrationProjectShell | undefined,
   next: OrchestrationProjectShell,
 ): OrchestrationProjectShell {
-  if (
-    next.repositoryIdentity == null &&
-    previous?.repositoryIdentity != null &&
-    previous.workspaceRoot === next.workspaceRoot
-  ) {
-    return { ...next, repositoryIdentity: previous.repositoryIdentity };
-  }
-  return next;
+  if (previous?.workspaceRoot !== next.workspaceRoot) return next;
+  const repositoryIdentity =
+    next.repositoryIdentity ?? previous.repositoryIdentity ?? next.repositoryIdentity;
+  const localRepository = next.localRepository ?? previous.localRepository ?? next.localRepository;
+  return repositoryIdentity === next.repositoryIdentity && localRepository === next.localRepository
+    ? next
+    : { ...next, repositoryIdentity, localRepository };
 }
 
 export interface MergeShellSnapshotOptions {
@@ -101,15 +104,19 @@ export function mergeShellSnapshotProjects(
       if (resolvedRootSet?.has(project.workspaceRoot) === true) {
         // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
         // so every subscriber (each pull request row, the sidebar) skips re-rendering.
-        if (sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity)) {
+        if (
+          sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity) &&
+          sameLocalRepository(project.localRepository, candidate.localRepository)
+        ) {
           return project;
         }
-        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+        return {
+          ...project,
+          repositoryIdentity: candidate.repositoryIdentity,
+          localRepository: candidate.localRepository,
+        };
       }
-      if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
-        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
-      }
-      return project;
+      return retainRepositoryMetadata(candidate, project);
     });
     return projects.every((project, index) => project === previous.projects[index])
       ? previous
@@ -120,7 +127,7 @@ export function mergeShellSnapshotProjects(
   // Project atoms and shell persistence compare by reference, so unchanged projects keep their objects.
   const projects = next.projects.map((project) => {
     const prior = previousById.get(project.id);
-    const merged = retainRepositoryIdentity(prior, project);
+    const merged = retainRepositoryMetadata(prior, project);
     return prior !== undefined && sameProjectShell(prior, merged) ? prior : merged;
   });
   const unchanged =
@@ -142,7 +149,7 @@ export function applyShellStreamEvent(
       // Keep the prior identity for the same workspace root so multi-env
       // grouping does not split until a full snapshot refresh arrives.
       const previous = snapshot.projects.find((project) => project.id === event.project.id);
-      const project = retainRepositoryIdentity(previous, event.project);
+      const project = retainRepositoryMetadata(previous, event.project);
       return {
         ...snapshot,
         projects: upsertById(snapshot.projects, project),
@@ -234,7 +241,7 @@ export function applyShellStreamEvents(
     if (event.sequence <= sequence) continue;
     switch (event.kind) {
       case "project.updated":
-        projects.set(retainRepositoryIdentity(projects.get(event.project.id), event.project));
+        projects.set(retainRepositoryMetadata(projects.get(event.project.id), event.project));
         break;
       case "project.removed":
         projects.remove(event.projectId);

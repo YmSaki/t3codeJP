@@ -345,6 +345,50 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
+  it.effect("uses the same common directory for local folders and linked worktrees", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-git-group-" });
+      const main = path.join(parent, "main");
+      const linked = path.join(parent, "linked");
+      const nested = path.join(main, "nested");
+      const separate = path.join(main, "nested-repository");
+      yield* fs.makeDirectory(nested, { recursive: true });
+      yield* fs.makeDirectory(separate);
+      expect((yield* git(main, ["init"])).code).toBe(0);
+      expect(
+        (yield* git(main, [
+          "-c",
+          "user.name=T3 Code",
+          "-c",
+          "user.email=test@example.test",
+          "-c",
+          "commit.gpgSign=false",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "Initial commit",
+        ])).code,
+      ).toBe(0);
+      expect((yield* git(main, ["worktree", "add", "-b", "linked-test", linked])).code).toBe(0);
+      expect((yield* git(separate, ["init"])).code).toBe(0);
+
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const primary = yield* resolver.resolveForProject(main);
+      const subfolder = yield* resolver.resolveForProject(nested);
+      const worktree = yield* resolver.resolveForProject(linked);
+      const unrelated = yield* resolver.resolveForProject(separate);
+      expect(primary.repositoryIdentity).toBeNull();
+      expect(primary.localRepository?.commonDir).toBeTruthy();
+      expect(primary.localRepository).toEqual(subfolder.localRepository);
+      expect(worktree.localRepository?.commonDir).toBe(primary.localRepository?.commonDir);
+      expect(worktree.localRepository?.rootPath).not.toBe(primary.localRepository?.rootPath);
+      expect(unrelated.localRepository?.commonDir).not.toBe(primary.localRepository?.commonDir);
+      expect((yield* resolver.resolveForProject(parent)).localRepository).toBeNull();
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
   it.effect.each(["add", "replace"] as const)(
     "refreshes the primary upstream after %s before cache expiry",
     (change) =>

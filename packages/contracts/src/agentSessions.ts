@@ -188,12 +188,23 @@ export const ImportedSessionThreadSummary = Schema.Struct({
 });
 export type ImportedSessionThreadSummary = typeof ImportedSessionThreadSummary.Type;
 
+export const ImportedSessionThreadReference = Schema.Struct({
+  threadId: ThreadId,
+  title: TrimmedNonEmptyString,
+});
+export type ImportedSessionThreadReference = typeof ImportedSessionThreadReference.Type;
+
+export function isImportedAgentSessionThread(threadId: ThreadId): boolean {
+  return threadId.startsWith("import:") || threadId.startsWith("import-unified:");
+}
+
 export const UnifiedAgentSessionImportResult = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   importedCount: NonNegativeInt,
   skippedCount: NonNegativeInt,
   duplicateCount: NonNegativeInt,
   threads: Schema.Array(ImportedSessionThreadSummary),
+  existingThreads: Schema.optional(Schema.Array(ImportedSessionThreadReference)),
   instructionsMd: Schema.NullOr(Schema.String),
   handoffMarkdown: Schema.NullOr(Schema.String),
   diagnosticsSummary: AgentSessionImportDiagnosticsSummary,
