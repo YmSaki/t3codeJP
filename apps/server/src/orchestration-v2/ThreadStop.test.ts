@@ -703,17 +703,49 @@ it.effect("a repeated Stop that changes nothing still stops the delegated tasks"
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["thread.stop", "run.interrupt", "board"] as const)(
+it.effect.each(["thread.stop", "run.interrupt", "board", "board-owned"] as const)(
   "%s scopes buffered wakes and preserves durable queued messages",
   (type) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threads = yield* ThreadManagementService.ThreadManagementService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const board = type === "board" || type === "board-owned";
       const parentThreadId = ThreadId.make(`thread:stop-buffered:${type}`);
       yield* createWatchingThread(parentThreadId, 5);
       yield* send(parentThreadId, "active", "start_immediately");
       const threadId = yield* delegate(parentThreadId, `buffered wakes ${type}`);
-      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+      let task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+      if (type === "board-owned") {
+        const original = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* projections.apply({
+          id: EventId.make("event:buffered-owned:original-run"),
+          type: "run.updated",
+          threadId,
+          runId: original.id,
+          occurredAt: now,
+          payload: { ...original, status: "completed", startedAt: now, completedAt: now },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:buffered-owned:original-task"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          occurredAt: now,
+          payload: {
+            ...task,
+            status: "completed",
+            result: "Original result",
+            completedAt: now,
+            completionDelivery: { state: "acknowledged", observedByRunId: null },
+          },
+        });
+        yield* send(threadId, "active follow-up", "start_immediately");
+        task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (candidate) => candidate.id !== task.id,
+        )!;
+        assert.isDefined(task);
+      }
       for (const creationSource of ["provider", "server"] as const) {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -739,8 +771,10 @@ it.effect.each(["thread.stop", "run.interrupt", "board"] as const)(
           (message) => message.id === run.userMessageId && message.creationSource === "provider",
         ),
       )!;
+      const active = before.runs.find((run) => run.status === "starting")!;
+      assert.equal(buffered.delegatedTaskId, type === "board-owned" ? task.id : undefined);
       const stop = { commandId: CommandId.make(`stop:${type}`), threadId };
-      if (type === "board") {
+      if (board) {
         const result = yield* threads.cancelDelegatedTasks({
           parentThreadId,
           taskIds: [task.id],
@@ -748,14 +782,15 @@ it.effect.each(["thread.stop", "run.interrupt", "board"] as const)(
           reason: "Stopped from the PM board.",
         });
         assert.deepEqual(result.cancelled, [task.id]);
+        assert.isEmpty(result.failed);
       } else
         yield* orchestrator.dispatch(
           type === "run.interrupt"
-            ? { ...stop, type, runId: before.runs[0]!.id, holdQueue: true }
+            ? { ...stop, type, runId: active.id, holdQueue: true }
             : { ...stop, type },
         );
       const stopped = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(stopped.runs[0]!.status, "interrupted");
+      assert.equal(stopped.runs.find((run) => run.id === active.id)?.status, "interrupted");
       const bufferedStatus = type === "board" ? "queued" : "cancelled";
       assert.equal(stopped.runs.find((run) => run.id === buffered.id)?.status, bufferedStatus);
       assert.equal(
@@ -768,7 +803,7 @@ it.effect.each(["thread.stop", "run.interrupt", "board"] as const)(
       );
       assert.deepEqual(
         stopped.runs.filter((run) => run.status === "queued").map((run) => run.queueHeld),
-        type === "board" ? [true, true, true] : [true, true],
+        type === "board" ? [true, true, true] : type === "board-owned" ? [true] : [true, true],
       );
       if (type === "board") {
         yield* orchestrator.dispatch({

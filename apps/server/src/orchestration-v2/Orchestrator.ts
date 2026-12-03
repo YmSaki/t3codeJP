@@ -17265,7 +17265,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ownedRunsOnly ? ownedRunIds : undefined,
           );
           // Stop keeps the queue for Resume; cancelling the task also drops its queued turns.
-          for (const run of ownedQueuedRuns) {
+          const remainingQueuedRuns = ownedRunsOnly
+            ? own(yield* readChild).runs.filter((run) => run.status === "queued")
+            : [];
+          for (const run of remainingQueuedRuns) {
             yield* dispatchWithReceiptEffect({
               type: "queued-run.cancel",
               commandId: CommandId.make(`${command.commandId}:queued:${run.id}`),
