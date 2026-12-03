@@ -60,7 +60,7 @@ import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { m as resolveMessage } from "../../i18n/messages";
-import { useNowMinute } from "../../hooks/useNowMinute";
+import { useNowMinuteMs } from "../../hooks/useNowMinute";
 import { useSearchableSetting } from "./settingsSearch";
 
 // Console log labels for the atom commands.
@@ -150,8 +150,8 @@ function LinkedEnvironmentRow({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const nowMinute = useNowMinute();
-  const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
+  const nowMs = useNowMinuteMs();
+  const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMs));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, gt);

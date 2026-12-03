@@ -1,6 +1,8 @@
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import { EnvironmentId, ProjectId, ThreadId, type PmBoardWorkerSummary } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
+import { getNowMinuteMs } from "./hooks/useNowMinute";
 import {
   buildPmPendingInbox,
   classifyPmWorkerBucket,
@@ -57,6 +59,16 @@ describe("formatPmWorkerElapsed", () => {
     expect(formatPmWorkerElapsed("2026-11-22T10:00:00.000Z", baseMs + 42_000)).toBe("42s");
     expect(formatPmWorkerElapsed("2026-11-22T10:00:00.000Z", baseMs + 195_000)).toBe("3m 15s");
     expect(formatPmWorkerElapsed("2026-11-22T10:00:00.000Z", baseMs + 5_400_000)).toBe("1h 30m");
+  });
+
+  it("keeps worker elapsed time when the client is in Japan", () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    try {
+      using _minute = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-12-03T13:42");
+      expect(formatPmWorkerElapsed("2026-12-03T13:40:30Z", getNowMinuteMs())).toBe("1m 30s");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
