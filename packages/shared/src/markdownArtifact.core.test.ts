@@ -148,7 +148,21 @@ describe("line selections", () => {
 
   it("finds the source lines of a rendered selection, failing closed when they are ambiguous", () => {
     const source = "# Plan\n\nSame line\n\n- item **bold** text\n\nSame line\n\n- [ ] task\n";
-    const rendered = "Plan\nSame line\nitem bold text\nSame line\ntask\n";
+    const renderedNodes = [
+      "Plan",
+      "\n",
+      "Same line",
+      "\n",
+      "item ",
+      "bold",
+      " text",
+      "\n",
+      "Same line",
+      "\n",
+      "task",
+      "\n",
+    ];
+    const rendered = renderedNodes.join("");
     const at = (nodeText: string, occurrence: number, offset: number) => {
       let nodeStart = -1;
       for (let seen = 0; seen < occurrence; seen++) {
@@ -157,7 +171,7 @@ describe("line selections", () => {
       return { nodeText, nodeStart, offset };
     };
     const resolve = (start: ReturnType<typeof at>, end: ReturnType<typeof at>) =>
-      resolveRenderedSelection(source, rendered, start, end);
+      resolveRenderedSelection(source, renderedNodes, start, end);
 
     expect(resolve(at("Same line", 2, 0), at("Same line", 2, 9))).toEqual({
       startLine: 7,
@@ -173,13 +187,13 @@ describe("line selections", () => {
     expect(
       resolveRenderedSelection(
         "to be or not to be\n",
-        repeated.nodeText,
+        [repeated.nodeText],
         { ...repeated, offset: 13 },
         { ...repeated, offset: 18 },
       ),
     ).toBeNull();
     expect(
-      resolveRenderedSelection("Same\n\n[link](Same)\n", "Same\nlink", at("Same", 1, 0), {
+      resolveRenderedSelection("Same\n\n[link](Same)\n", ["Same", "\n", "link"], at("Same", 1, 0), {
         nodeText: "Same",
         nodeStart: 0,
         offset: 4,
@@ -193,7 +207,7 @@ describe("line selections", () => {
       expect(
         resolveRenderedSelection(
           linked,
-          "ab\nab\nx",
+          ["a", "b", "\n", "ab", "\n", "x"],
           { nodeText: "ab", nodeStart: 3, offset: 0 },
           { nodeText: "ab", nodeStart: 3, offset: 2 },
         ),
@@ -202,7 +216,7 @@ describe("line selections", () => {
     expect(
       resolveRenderedSelection(
         "Same\n\nS&#97;me\n\n[link](https://example.com/Same)\n",
-        "Same\nSame\nlink\n",
+        ["Same", "\n", "Same", "\n", "link", "\n"],
         { nodeText: "Same", nodeStart: 5, offset: 0 },
         { nodeText: "Same", nodeStart: 5, offset: 4 },
       ),

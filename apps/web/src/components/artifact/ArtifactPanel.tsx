@@ -327,10 +327,15 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     if (!text) return;
     const start = renderedTextBoundary(root, range.startContainer, range.startOffset, "start");
     const end = renderedTextBoundary(root, range.endContainer, range.endOffset, "end");
+    const nodes: Array<string> = [];
+    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      nodes.push(node.nodeValue ?? "");
+    }
     const resolved =
       start === null || end === null
         ? null
-        : resolveRenderedSelection(version.content, root.textContent ?? "", start, end);
+        : resolveRenderedSelection(version.content, nodes, start, end);
     setTextSelection({
       text,
       version: version.version,

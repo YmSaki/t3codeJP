@@ -179,9 +179,18 @@ function occurrences(haystack: string, needle: string): Array<number> {
   return found;
 }
 
-function sourceOffset(markdown: string, rendered: string, boundary: RenderedTextBoundary) {
+function sourceOffset(
+  markdown: string,
+  rendered: ReadonlyArray<string>,
+  boundary: RenderedTextBoundary,
+) {
   if (boundary.nodeText === "") return null;
-  const renderedAt = occurrences(rendered, boundary.nodeText);
+  let offset = 0;
+  const renderedAt = rendered.flatMap((nodeText) => {
+    const matches = occurrences(nodeText, boundary.nodeText).map((at) => at + offset);
+    offset += nodeText.length;
+    return matches;
+  });
   const sourceAt = occurrences(markdown, boundary.nodeText);
   const ordinal = renderedAt.indexOf(boundary.nodeStart);
   // Markup can hide or add copies of the text, and then the n-th copies need not match.
@@ -195,7 +204,7 @@ function sourceOffset(markdown: string, rendered: string, boundary: RenderedText
  */
 export function resolveRenderedSelection(
   markdown: string,
-  rendered: string,
+  rendered: ReadonlyArray<string>,
   start: RenderedTextBoundary,
   end: RenderedTextBoundary,
 ): MarkdownLineSelection | null {

@@ -47,7 +47,9 @@ vi.mock(import("../ChatMarkdown"), async (original) => {
   };
 });
 
-function setup() {
+function setup(
+  content = "# Plan\n- [ ] First task\nPrivate document body\n\nRepeated note\n\nRepeated note\n",
+) {
   mocks.query.mockReset();
   mocks.commands.mockReset();
   mocks.markdownRender.mockClear();
@@ -66,8 +68,6 @@ function setup() {
     updatedAt: "2026-11-01T00:00:00.000Z",
     archivedAt: null,
   };
-  const content =
-    "# Plan\n- [ ] First task\nPrivate document body\n\nRepeated note\n\nRepeated note\n";
   const saved = (version: number, text: string, author: "agent" | "user"): ArtifactResult => ({
     artifact: { ...artifact, currentVersion: version },
     version: {
@@ -189,6 +189,38 @@ it("saves a preview task click as a new version of the displayed one, never over
 });
 
 it("sends whole-document and optional line requests without rerendering the preview on typing", async () => {
+  {
+    const ambiguous = setup("1**2**\n\n12\n\n12. item");
+    await using preview = await render(
+      <ArtifactPanel
+        environmentId={ambiguous.artifact.environmentId}
+        threadId={ambiguous.artifact.threadId}
+        artifactId={ambiguous.artifact.id}
+        onSendPrompt={ambiguous.onSendPrompt}
+      />,
+    );
+    const paragraph = preview.getByText("12", { exact: true }).nth(1).element();
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    paragraph.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    await expect.element(preview.getByRole("button", { name: "Clear selection" })).toBeVisible();
+    await userEvent.type(
+      preview.getByRole("textbox", { name: "Request AI revision" }),
+      "Revise the selected paragraph",
+    );
+    await preview.getByRole("button", { name: "Send revision request" }).click();
+    await vi.waitFor(() =>
+      expect(
+        ambiguous.dispatchAction.mock.calls.length + mocks.toast.mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
+    for (const [request] of ambiguous.dispatchAction.mock.calls) {
+      expect(request.input.action.payload).toMatchObject({ startLine: 3, endLine: 3, version: 1 });
+      expect(request.input.action.promptText).not.toContain("12. item");
+    }
+  }
   const state = setup();
   await using screen = await render(
     <ArtifactPanel
