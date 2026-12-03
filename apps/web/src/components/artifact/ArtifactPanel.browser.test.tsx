@@ -189,8 +189,14 @@ it("saves a preview task click as a new version of the displayed one, never over
 });
 
 it("sends whole-document and optional line requests without rerendering the preview on typing", async () => {
-  for (const { content, selectedText, wrongQuote } of [
+  for (const { content, selectedText, wrongQuote, occurrence = 1 } of [
     { content: "1**2**\n\n12\n\n12. item", selectedText: "12", wrongQuote: "12. item" },
+    {
+      content: "- [x] a\n\nx\n\n    code",
+      selectedText: "x",
+      wrongQuote: "- [x] a",
+      occurrence: 0,
+    },
     {
       content: "/tmp/%61.ts\n\na.ts\n\n/tmp/a.ts/other.md",
       selectedText: "a.ts",
@@ -217,7 +223,7 @@ it("sends whole-document and optional line requests without rerendering the prev
         onSendPrompt={ambiguous.onSendPrompt}
       />,
     );
-    const paragraph = preview.getByText(selectedText, { exact: true }).nth(1).element();
+    const paragraph = preview.getByText(selectedText, { exact: true }).nth(occurrence).element();
     const range = document.createRange();
     range.selectNodeContents(paragraph);
     window.getSelection()!.removeAllRanges();

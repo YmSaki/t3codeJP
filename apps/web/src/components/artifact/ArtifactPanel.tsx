@@ -332,8 +332,9 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       nodes.push(node.nodeValue ?? "");
     }
-    // Copy labels may be generated from hidden attributes rather than the source passage.
-    const hasGeneratedCopy = root.querySelector("[data-markdown-copy]") !== null;
+    // Generated copy labels and code controls do not identify source passages.
+    const hasGeneratedCopy =
+      root.querySelector("[data-markdown-copy], [data-thread-find-ignore]") !== null;
     const resolved =
       start === null || end === null || hasGeneratedCopy
         ? null
