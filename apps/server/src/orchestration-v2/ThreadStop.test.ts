@@ -703,15 +703,17 @@ it.effect("a repeated Stop that changes nothing still stops the delegated tasks"
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["thread.stop", "run.interrupt"] as const)(
-  "%s cancels buffered wakes and preserves durable queued messages",
+it.effect.each(["thread.stop", "run.interrupt", "board"] as const)(
+  "%s scopes buffered wakes and preserves durable queued messages",
   (type) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make(`thread:stop-buffered:${type}`);
-      yield* createWatchingThread(threadId, 5);
-      yield* send(threadId, "active", "start_immediately");
-      yield* send(threadId, "user follow-up", "queue_after_active");
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const parentThreadId = ThreadId.make(`thread:stop-buffered:${type}`);
+      yield* createWatchingThread(parentThreadId, 5);
+      yield* send(parentThreadId, "active", "start_immediately");
+      const threadId = yield* delegate(parentThreadId, `buffered wakes ${type}`);
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
       for (const creationSource of ["provider", "server"] as const) {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -730,6 +732,7 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
           dispatchMode: { type: "queue_after_active" },
         });
       }
+      yield* send(threadId, "user follow-up", "queue_after_active");
       const before = yield* orchestrator.getThreadProjection(threadId);
       const buffered = before.runs.find((run) =>
         before.messages.some(
@@ -737,25 +740,49 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
         ),
       )!;
       const stop = { commandId: CommandId.make(`stop:${type}`), threadId };
-      yield* orchestrator.dispatch(
-        type === "run.interrupt"
-          ? { ...stop, type, runId: before.runs[0]!.id, holdQueue: true }
-          : { ...stop, type },
-      );
+      if (type === "board") {
+        const result = yield* threads.cancelDelegatedTasks({
+          parentThreadId,
+          taskIds: [task.id],
+          commandId: stop.commandId,
+          reason: "Stopped from the PM board.",
+        });
+        assert.deepEqual(result.cancelled, [task.id]);
+      } else
+        yield* orchestrator.dispatch(
+          type === "run.interrupt"
+            ? { ...stop, type, runId: before.runs[0]!.id, holdQueue: true }
+            : { ...stop, type },
+        );
       const stopped = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(stopped.runs.find((run) => run.id === buffered.id)?.status, "cancelled");
+      assert.equal(stopped.runs[0]!.status, "interrupted");
+      const bufferedStatus = type === "board" ? "queued" : "cancelled";
+      assert.equal(stopped.runs.find((run) => run.id === buffered.id)?.status, bufferedStatus);
       assert.equal(
         stopped.attempts.find((attempt) => attempt.runId === buffered.id)?.status,
-        "cancelled",
+        type === "board" ? "pending" : "cancelled",
       );
       assert.equal(
         stopped.nodes.find((node) => node.id === buffered.rootNodeId)?.status,
-        "cancelled",
+        type === "board" ? "pending" : "cancelled",
       );
       assert.deepEqual(
         stopped.runs.filter((run) => run.status === "queued").map((run) => run.queueHeld),
-        [true, true],
+        type === "board" ? [true, true, true] : [true, true],
       );
+      if (type === "board") {
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("resume-buffered"),
+          threadId,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.id === buffered.id,
+          )?.status,
+          "starting",
+        );
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 

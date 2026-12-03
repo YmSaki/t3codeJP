@@ -13306,6 +13306,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "subagents">;
     readonly cohortRunIds: ReadonlyArray<RunId>;
+    readonly ownedRunIds?: ReadonlySet<RunId> | undefined;
     readonly preservedCompletionTaskIds?: ReadonlySet<NodeId> | undefined;
     readonly now: DateTime.Utc;
   }) {
@@ -13380,7 +13381,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* markStoppedRun({ ...input, thread, run });
       }
       if (run.status !== "queued") continue;
-      if (bufferedMessageIds.has(run.userMessageId)) {
+      if (
+        bufferedMessageIds.has(run.userMessageId) &&
+        (input.ownedRunIds === undefined || input.ownedRunIds.has(run.id))
+      ) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -13755,6 +13759,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     preservedCompletionTaskIds?: ReadonlySet<NodeId>,
+    ownedRunIds?: ReadonlySet<RunId>,
   ) {
     const projection = yield* loadProjectionForCommand(
       command,
@@ -13834,6 +13839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             events,
             projection,
             cohortRunIds: [completionCohortRunId],
+            ownedRunIds,
             preservedCompletionTaskIds,
             now,
           })
@@ -14380,6 +14386,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     preservedCompletionTaskIds?: ReadonlySet<NodeId>,
+    ownedRunIds?: ReadonlySet<RunId>,
   ) {
     const projection = yield* projectionStore
       .getThreadRecords(command.threadId, ["runs", "providerThreads", "turnItems", "subagents"], {
@@ -14431,6 +14438,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           interruptEvents,
           interruptEffects,
           preservedCompletionTaskIds,
+          ownedRunIds,
         ),
       );
       // A failed interrupt may have written part of its events, so they are kept apart.
@@ -14496,6 +14504,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       cohortRunIds: [],
       now,
       preservedCompletionTaskIds,
+      ownedRunIds,
     });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
@@ -15691,6 +15700,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     sideChatIds: ReadonlyArray<ThreadId>,
     disposeRemoteCompletion: boolean,
     preservedCompletionTaskIds?: ReadonlySet<NodeId>,
+    ownedRunIds?: ReadonlySet<RunId>,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -15989,6 +15999,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           events,
           effects,
           preservedCompletionTaskIds,
+          ownedRunIds,
         );
         break;
       case "queued-message.promote-to-steer":
@@ -16219,6 +16230,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     disposeRemoteCompletion = false,
     initialization?: ThreadCreateDispatchOptions,
     preservedCompletionTaskIds?: ReadonlySet<NodeId>,
+    ownedRunIds?: ReadonlySet<RunId>,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -16278,6 +16290,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       sideChatIds,
       disposeRemoteCompletion,
       preservedCompletionTaskIds,
+      ownedRunIds,
     ).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
@@ -17249,6 +17262,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             false,
             undefined,
             ownedRunsOnly ? preservedCompletionTaskIds : undefined,
+            ownedRunsOnly ? ownedRunIds : undefined,
           );
           // Stop keeps the queue for Resume; cancelling the task also drops its queued turns.
           for (const run of ownedQueuedRuns) {
