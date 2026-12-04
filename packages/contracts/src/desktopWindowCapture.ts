@@ -2,9 +2,50 @@ import * as Schema from "effect/Schema";
 
 export const MAX_WINDOW_CAPTURE_PNG_BYTES = 4 * 1024 * 1024;
 const maxBase64Length = 4 * Math.ceil(MAX_WINDOW_CAPTURE_PNG_BYTES / 3);
+const maxWindowElements = 200;
+
+export const WindowObservationKind = Schema.Literals(["capture", "observe"]);
+export type WindowObservationKind = typeof WindowObservationKind.Type;
+
+const WindowElement = Schema.Struct({
+  name: Schema.String.check(Schema.isMaxLength(320)),
+  role: Schema.Literals([
+    "button",
+    "checkbox",
+    "combobox",
+    "edit",
+    "group",
+    "link",
+    "listitem",
+    "menu",
+    "menuitem",
+    "radio",
+    "scrollbar",
+    "slider",
+    "spinbutton",
+    "tab",
+    "treeitem",
+    "window",
+  ]),
+  enabled: Schema.Boolean,
+  focused: Schema.Boolean,
+});
+
+export const WindowElementList = Schema.Struct({
+  elements: Schema.Array(WindowElement).check(Schema.isMaxLength(maxWindowElements)),
+  truncated: Schema.Boolean,
+});
 
 const SessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
 const RequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+
+export const WindowElementObservation = Schema.Struct({
+  observationId: RequestId,
+  elements: Schema.Array(Schema.Struct({ ...WindowElement.fields, ref: RequestId })).check(
+    Schema.isMaxLength(maxWindowElements),
+  ),
+  truncated: Schema.Boolean,
+});
 
 const ShareConnection = Schema.Struct({ authSessionId: SessionId, mcpSessionId: SessionId });
 export type WindowShareConnection = typeof ShareConnection.Type;
@@ -14,6 +55,7 @@ export const DesktopWindowCaptureCommand = Schema.Union([
     requestId: RequestId,
     connection: ShareConnection,
     clientLabel: Schema.String.check(Schema.isMaxLength(160)),
+    operation: WindowObservationKind,
   }),
   Schema.TaggedStruct("cancel", { requestId: RequestId }),
   Schema.TaggedStruct("endShare", { connection: ShareConnection }),
@@ -25,6 +67,7 @@ export const DesktopWindowCaptureResult = Schema.Union([
   Schema.TaggedStruct("image", {
     png: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maxBase64Length)),
   }),
+  Schema.TaggedStruct("elements", WindowElementObservation.fields),
   Schema.TaggedStruct("approval_required", {
     approvalCode: Schema.String.check(Schema.isPattern(/^[0-9]{6}$/u)),
   }),
