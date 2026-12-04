@@ -13154,5 +13154,14 @@
   "a47b4493cfad3433": "从 {environment} 上的 T3 Code 中移除…",
   "0ad8139b912ad4fa": "从 T3 Code 中移除…",
   "aed763efb0a6d555": "新建会话",
-  "6e84ecf5a4e51f07": "{count, plural, other {至少 {count} 个会话}}"
+  "6e84ecf5a4e51f07": "{count, plural, other {至少 {count} 个会话}}",
+  "3514e9abb7178ade": "窗口共享",
+  "c8fb8a671a3736a0": "窗口已共享供查看",
+  "b898527a2ad39e17": "窗口查看请求",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "连接代码 {code}",
+  "e87f090d73dd3d7c": "共享此窗口",
+  "2b2947d34178313c": "停止共享",
+  "63505f517af0f8f2": "拒绝",
+  "421ef35d9b2f2e1e": "无法更新窗口共享。"
 }

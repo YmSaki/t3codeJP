@@ -13135,5 +13135,14 @@
   "a47b4493cfad3433": "Ta bort från T3 Code på {environment}…",
   "0ad8139b912ad4fa": "Ta bort från T3 Code…",
   "aed763efb0a6d555": "Ny tråd",
-  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
+  "3514e9abb7178ade": "Fönsterdelning",
+  "c8fb8a671a3736a0": "Fönstret delas för visning",
+  "b898527a2ad39e17": "Begäran om att visa fönstret",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Anslutningskod {code}",
+  "e87f090d73dd3d7c": "Dela det här fönstret",
+  "2b2947d34178313c": "Sluta dela",
+  "63505f517af0f8f2": "Avböj",
+  "421ef35d9b2f2e1e": "Det gick inte att uppdatera fönsterdelningen."
 }

@@ -13137,5 +13137,14 @@
   "a47b4493cfad3433": "Remove from T3 Code on {environment}…",
   "0ad8139b912ad4fa": "Remove from T3 Code…",
   "aed763efb0a6d555": "New thread",
-  "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
+  "3514e9abb7178ade": "Window sharing",
+  "c8fb8a671a3736a0": "Window shared for viewing",
+  "b898527a2ad39e17": "Window viewing request",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Connection code {code}",
+  "e87f090d73dd3d7c": "Share this window",
+  "2b2947d34178313c": "Stop sharing",
+  "63505f517af0f8f2": "Decline",
+  "421ef35d9b2f2e1e": "Could not update window sharing."
 }

@@ -68,6 +68,8 @@ import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import * as WindowCaptureMcp from "./WindowCaptureMcp.ts";
+import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCaptureChannel.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit, ThreadChangedFilesToolkit } from "./toolkits/orchestrator/tools.ts";
@@ -286,6 +288,9 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
+  const capture = yield* Effect.serviceOption(
+    DesktopWindowCaptureChannel.DesktopWindowCaptureChannel,
+  );
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const linksEnabled = serverSettings.getSettings.pipe(
@@ -347,7 +352,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(forgeOfThread, limited.thread.threadId);
-    return { ...limited, linkedEnvironments, origin, ...(forge === undefined ? {} : { forge }) };
+    const transportSessionId = request.headers["mcp-session-id"];
+    return {
+      ...limited,
+      linkedEnvironments,
+      origin,
+      ...(forge === undefined ? {} : { forge }),
+      ...(transportSessionId === undefined ? {} : { transportSessionId }),
+    };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
@@ -360,6 +372,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.tap((response) => {
+        const connection = WindowCaptureMcp.windowShareConnection(admitted);
+        return Option.isSome(capture) &&
+          connection &&
+          request.method === "DELETE" &&
+          response.status === 204
+          ? capture.value.endShare(connection)
+          : Effect.void;
+      }),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) =>
         linkExpiresAt === undefined
@@ -1430,7 +1451,9 @@ const layerToolExposure = Layer.effect(
     const server = yield* McpServer.McpServer;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
+        server.tools
+          .filter(({ tool }) => !WindowCaptureMcp.isWindowTool(tool.name))
+          .map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1464,4 +1487,51 @@ export const layerToolSearch = Layer.mergeAll(
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 
-export const layer = layerMcpTransport(Layer.mergeAll(layerTools, layerToolSearch));
+const layerWindowCaptureVisibility = McpServer.visibility(
+  ({ target }) =>
+    WindowCaptureMcp.isWindowTool(target)
+      ? Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
+          Effect.map(
+            (scope) =>
+              WindowCaptureMcp.windowShareConnection(Option.getOrUndefined(scope)) !== undefined,
+          ),
+        )
+      : Effect.succeed(true),
+  { global: true },
+);
+
+const layerWindowCapture = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const capture = yield* DesktopWindowCaptureChannel.DesktopWindowCaptureChannel;
+    if (!capture.available) return;
+    const server = yield* McpServer.McpServer;
+    yield* server.addTool({
+      annotations: Context.empty(),
+      tool: new McpSchema.Tool({
+        name: WindowCaptureMcp.toolName,
+        description:
+          "Capture one screenshot of the T3 Code window shared with this connection. Ask the user to approve in the desktop app if prompted.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      }),
+      handle: (payload) =>
+        Effect.withFiber((fiber) =>
+          WindowCaptureMcp.handle(
+            capture,
+            Option.getOrUndefined(
+              Context.getOption(fiber.context, McpInvocationContext.McpInvocationContext),
+            ),
+            payload,
+          ),
+        ),
+    });
+  }),
+);
+
+export const layerExternalWindowCapture = Layer.mergeAll(
+  layerWindowCapture,
+  layerWindowCaptureVisibility,
+);
+export const layer = layerMcpTransport(
+  Layer.mergeAll(layerTools, layerToolSearch, layerExternalWindowCapture),
+);
