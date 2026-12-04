@@ -6,7 +6,7 @@ import {
   EnvironmentId,
   type EnvironmentCloudLinkStateResult,
 } from "@t3tools/contracts";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { CloudLinkWorkflowError, ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   RelayEnvironmentLinkLimitExceededError,
   type RelayManagedEndpointProviderKind,
@@ -24,9 +24,8 @@ const testState = vi.hoisted(() => ({
   renderedSnapshot: null as EnvironmentCloudLinkStateResult | null,
   relayProviderKind: null as RelayManagedEndpointProviderKind | null,
   getToken: vi.fn<() => Promise<string | null>>(),
-  link: vi.fn(),
+  apply: vi.fn(),
   unlink: vi.fn(),
-  preferences: vi.fn(),
   refreshDiscovery: vi.fn(),
   refreshLink: vi.fn(),
   toast: vi.fn(),
@@ -49,7 +48,11 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 }));
 vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),
-  useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
+  useAuth: (() => ({
+    getToken: testState.getToken,
+    isSignedIn: true,
+    userId: "account-1",
+  })) as never,
 }));
 vi.mock(import("../components/ui/toast"), async (original) => {
   const actual = await original();
@@ -76,9 +79,8 @@ vi.mock(import("../state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("./linkEnvironmentAtoms"), async (original) => ({
   ...(await original()),
-  linkEnvironment: testState.link as never,
+  applyEnvironmentLink: testState.apply as never,
   unlinkEnvironment: testState.unlink as never,
-  updateEnvironmentPreferences: testState.preferences as never,
 }));
 vi.mock(import("./cloudLinkState"), async (original) => ({
   ...(await original()),
@@ -94,9 +96,9 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
 vi.mock(import("./publicConfig"), async (original) => ({
   ...(await original()),
   resolveRelayClerkTokenOptions: () => ({}) as never,
+  resolveCloudPublicConfig: () => ({ relayUrl: "https://relay.example.com" }) as never,
 }));
 
-import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 
 const target = { environmentId: EnvironmentId.make("service") };
@@ -131,11 +133,11 @@ async function mountController() {
   return Object.assign(screen, {
     // Object.assign would copy a getter's value once, so read the latest render through a function.
     controller: () => controller,
-    async reconcile(desired: CloudLinkDesiredState) {
+    async reconcile(desired: CloudLinkDesiredState, expectedPublishRelayUrl?: string) {
       let succeeded = false;
       await act(async () => {
         if (controller === null) throw new Error("Controller is not mounted.");
-        succeeded = await controller.reconcileCloudState(desired);
+        succeeded = await controller.reconcileCloudState(desired, expectedPublishRelayUrl);
       });
       return succeeded;
     },
@@ -143,9 +145,8 @@ async function mountController() {
 }
 
 function expectNoMutations() {
-  expect(testState.link).not.toHaveBeenCalled();
+  expect(testState.apply).not.toHaveBeenCalled();
   expect(testState.unlink).not.toHaveBeenCalled();
-  expect(testState.preferences).not.toHaveBeenCalled();
 }
 
 function setup() {
@@ -154,12 +155,7 @@ function setup() {
   testState.renderedSnapshot = linkedState;
   testState.relayProviderKind = null;
   testState.getToken.mockReset().mockResolvedValue("clerk-token");
-  for (const command of [
-    testState.link,
-    testState.unlink,
-    testState.preferences,
-    testState.refreshDiscovery,
-  ]) {
+  for (const command of [testState.apply, testState.unlink, testState.refreshDiscovery]) {
     command.mockReset().mockResolvedValue(AsyncResult.success({}));
   }
   testState.refreshLink.mockReset();
@@ -225,18 +221,34 @@ describe("useCloudLinkController", () => {
 
     expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
     expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target, clerkToken: null });
-    expect(testState.link).not.toHaveBeenCalled();
-    expect(testState.preferences).not.toHaveBeenCalled();
+    expect(testState.apply).not.toHaveBeenCalled();
+  });
+
+  it("stops when the activity destination changes after the user reviewed it", async () => {
+    using _setup = setup();
+    await using screen = await mountController();
+    testState.getToken.mockImplementationOnce(async () => {
+      testState.snapshot = { ...linkedState, relayUrl: "https://other-relay.example.com" };
+      return "clerk-token";
+    });
+
+    expect(
+      await screen.reconcile(
+        { managedTunnel: true, publish: true },
+        linkedState.relayUrl ?? undefined,
+      ),
+    ).toBe(false);
+    expectNoMutations();
   });
 
   it("reports a relay tunnel cap refusal as tunnelLimit instead of an error", async () => {
     using _setup = setup();
     testState.snapshot = { ...linkedState, linked: false, managedTunnelActive: false };
-    testState.link.mockResolvedValueOnce(
+    testState.apply.mockResolvedValueOnce(
       AsyncResult.failure(
         Cause.fail(
-          new CloudEnvironmentLinkError({
-            message: "environment-links failed",
+          new CloudLinkWorkflowError({
+            stage: "relay-registration",
             cause: new ManagedRelay.ManagedRelayRequestFailedError({
               action: "link relay environment",
               cause: null,

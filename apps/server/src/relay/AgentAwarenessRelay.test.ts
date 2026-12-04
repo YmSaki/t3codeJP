@@ -32,6 +32,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  CLOUD_LINKED_USER_ID,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -179,6 +180,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       ? []
       : [
           [PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true")],
+          [CLOUD_LINKED_USER_ID, new TextEncoder().encode("account")],
           [RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test")],
           [RELAY_ISSUER_SECRET, new TextEncoder().encode("https://relay.example.test")],
           [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-1")],

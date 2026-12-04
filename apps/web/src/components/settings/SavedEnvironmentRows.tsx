@@ -15,6 +15,7 @@ import {
   formatConnectReachable,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import {
   connectionRoutes,
   hasSavedBearerRoute,
@@ -585,6 +586,7 @@ function ConfiguredCloudLinkRow({
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
+    publicationRelayUrl,
     reconcileCloudState,
   } = useCloudLinkController(environmentId);
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
@@ -681,10 +683,20 @@ function ConfiguredCloudLinkRow({
     setIsUpdating(false);
   };
 
+  const publishingRelayUrl = publicationRelayUrl({
+    managedTunnel: managedTunnelActive,
+    publish: true,
+  });
+  const publishingRelayHost = publishingRelayUrl
+    ? (parseUrl(publishingRelayUrl)?.host ?? null)
+    : null;
   const updatePublishAgentActivity = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
+    const ok = await reconcileCloudState(
+      { managedTunnel: managedTunnelActive, publish: enabled },
+      publishingRelayUrl ?? undefined,
+    );
     if (ok) {
       toastManager.add({
         type: "success",
@@ -788,7 +800,12 @@ function ConfiguredCloudLinkRow({
           description={
             signedOut
               ? gt("Sign in to send activity to mobile notifications and Live Activities.")
-              : gt("Send activity to mobile notifications and Live Activities without T3 Connect.")
+              : publishingRelayHost
+                ? gt(
+                    "This environment will share project and thread titles, model names, activity status, and environment and thread IDs with {relay}.",
+                    { relay: publishingRelayHost },
+                  )
+                : gt("Relay URL is not configured.")
           }
           managed={connectDenial}
           control={
@@ -798,7 +815,11 @@ function ConfiguredCloudLinkRow({
               <CloudLinkSwitch
                 ariaLabel={gt("Publish agent activity to mobile clients")}
                 checked={publishAgentActivity}
-                disabled={switchDisabled || publishNeedsConfigure}
+                disabled={
+                  switchDisabled ||
+                  publishNeedsConfigure ||
+                  (!publishAgentActivity && !publishingRelayHost)
+                }
                 disabledReason={disabledReason ?? (publishNeedsConfigure ? configureReason : null)}
                 onCheckedChange={(enabled) => void updatePublishAgentActivity(enabled)}
               />

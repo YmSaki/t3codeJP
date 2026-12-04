@@ -55,7 +55,6 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServer from "effect/http/HttpServer";
@@ -68,6 +67,7 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
+  CLOUD_CLI_PENDING_ACTIVITY_DESTINATION,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
@@ -83,10 +83,12 @@ import {
   CLOUD_MINT_PUBLIC_KEY,
   decodeConfirmedOrigin,
   decodeRuntimeConfig,
+  encodeActivityDestination,
   encodeConfirmedOriginJson,
   encodeEndpointRuntimeConfigJson,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
+  readActivityPublication,
   readRelayConnection,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -178,6 +180,15 @@ export class CloudLinkAccountMismatchError extends Schema.TaggedError<CloudLinkA
 ) {
   override get message(): string {
     return "This environment is already linked to a different cloud account. Unlink it before switching accounts.";
+  }
+}
+
+export class CloudLinkActivityDestinationChangedError extends Schema.TaggedError<CloudLinkActivityDestinationChangedError>()(
+  "CloudLinkActivityDestinationChangedError",
+  {},
+) {
+  override get message(): string {
+    return "The T3 Connect activity destination changed. Review it and try again.";
   }
 }
 
@@ -381,6 +392,7 @@ type ManagedTunnelRecoveryProofInput = {
 
 export type CloudLinkError =
   | CloudLinkAccountMismatchError
+  | CloudLinkActivityDestinationChangedError
   | CloudLinkAuthorizationMissingError
   | CloudLinkEndpointUnavailableError
   | CloudLinkInternalError
@@ -444,7 +456,10 @@ export class CloudLink extends Context.Service<
       input: EnvironmentCloudPreferencesRequest,
     ) => Effect.Effect<
       EnvironmentCloudLinkStateResult,
-      CloudLinkNotLinkedError | CloudLinkInternalError | ManagedLimits.ManagedPolicyRefusedError
+      | CloudLinkNotLinkedError
+      | CloudLinkActivityDestinationChangedError
+      | CloudLinkInternalError
+      | ManagedLimits.ManagedPolicyRefusedError
     >;
     readonly updateLiveActivityPreference: (
       enabled: boolean,
@@ -802,23 +817,48 @@ const make = Effect.gen(function* () {
       const endpointRuntimeJson = payload.endpointRuntime
         ? yield* encodeEndpointRuntimeConfigJson(payload.endpointRuntime)
         : null;
+      const previousPublication = yield* readActivityPublication(secrets);
+      // Bind legacy consent before changing any of the destination's keys.
+      const previousPreference = yield* secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET);
+      if (Option.isSome(previousPreference) && bytesToString(previousPreference.value) === "true") {
+        yield* secrets.set(
+          PUBLISH_AGENT_ACTIVITY_SECRET,
+          stringToBytes(
+            previousPublication === null
+              ? "false"
+              : encodeActivityDestination(previousPublication.destination),
+          ),
+        );
+      } else if (
+        previousPublication?.enabled !== true &&
+        Option.isSome(previousPreference) &&
+        bytesToString(previousPreference.value) === encodeActivityDestination(payload)
+      ) {
+        yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("false"));
+      }
       yield* endpointRuntime.applyConfig(null);
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
       // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
+      if (
+        previousPublication?.destination.relayUrl !== payload.relayUrl ||
+        previousPublication.destination.cloudUserId !== payload.cloudUserId
+      ) {
+        yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+      }
       yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
       yield* secrets.set(
         RELAY_ISSUER_SECRET,
         stringToBytes(payload.relayIssuer ?? payload.relayUrl),
       );
       yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
+      yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       yield* secrets.set(
         RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
         stringToBytes(payload.environmentCredential),
       );
       yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       yield* awarenessRelay.requestCatchUp();
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
@@ -928,6 +968,19 @@ const make = Effect.gen(function* () {
           confirmedOrigin: parsedOrigin.origin,
         },
       );
+      const pendingActivityDestination = yield* secrets.get(CLOUD_CLI_PENDING_ACTIVITY_DESTINATION);
+      if (
+        Option.isSome(pendingActivityDestination) &&
+        bytesToString(pendingActivityDestination.value) ===
+          encodeActivityDestination({ relayUrl, cloudUserId: link.cloudUserId })
+      ) {
+        yield* secrets.set(
+          PUBLISH_AGENT_ACTIVITY_SECRET,
+          stringToBytes(encodeActivityDestination({ relayUrl, cloudUserId: link.cloudUserId })),
+        );
+        yield* secrets.remove(CLOUD_CLI_PENDING_ACTIVITY_DESTINATION);
+        yield* awarenessRelay.requestCatchUp();
+      }
       return mode;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
@@ -1298,7 +1351,7 @@ const make = Effect.gen(function* () {
       relayUrl,
       relayIssuer,
       endpointRuntimeConfig,
-      publishAgentActivity,
+      activityPublication,
       holdWebhooks,
       revoked,
       latestReachability,
@@ -1308,7 +1361,7 @@ const make = Effect.gen(function* () {
         secrets.get(RELAY_URL_SECRET),
         secrets.get(RELAY_ISSUER_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-        secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
+        readActivityPublication(secrets),
         secrets.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
         secrets.get(CLOUD_LINK_REVOKED),
         reachability.latest,
@@ -1327,15 +1380,15 @@ const make = Effect.gen(function* () {
         !(result.status === "unreachable" && result.cause === "not_linked"),
     );
     return {
-      linked: Option.isSome(cloudUserId),
+      linked:
+        activityPublication !== null || (Option.isSome(cloudUserId) && Option.isSome(revoked)),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
       cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
       relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
       relayIssuer: Option.isSome(relayIssuer) ? bytesToString(relayIssuer.value) : null,
       managedTunnelActive: Option.isSome(endpointRuntimeConfig),
-      publishAgentActivity: Option.isSome(publishAgentActivity)
-        ? bytesToString(publishAgentActivity.value) === "true"
-        : false,
+      publishAgentActivity: activityPublication?.enabled === true,
+      scopedActivityPublishing: true,
       holdWebhooksWhileOffline:
         Option.isSome(holdWebhooks) && bytesToString(holdWebhooks.value) === "true",
       ...(Option.isSome(currentReachability) ? { reachability: currentReachability.value } : {}),
@@ -1400,16 +1453,35 @@ const make = Effect.gen(function* () {
       .set(name, stringToBytes(String(value)))
       .pipe(Effect.catch(internalError("persist-preferences")));
 
-  const preferencesLock = yield* Semaphore.make(1);
-
   const savePreferences = Effect.fn("CloudPreferences.update")(
     function* (input: EnvironmentCloudPreferencesRequest) {
+      const destination = (yield* readActivityPublication(secrets))?.destination;
+      if (
+        input.expectedActivityDestination !== undefined &&
+        (destination === undefined ||
+          encodeActivityDestination(destination) !==
+            encodeActivityDestination(input.expectedActivityDestination))
+      ) {
+        return yield* new CloudLinkActivityDestinationChangedError({});
+      }
+      if (input.publishAgentActivity && destination === undefined) {
+        return yield* new CloudLinkNotLinkedError({});
+      }
       // Read rollback targets before changing anything; failed reads must abort.
       const readCurrent = (name: string) =>
         secrets.get(name).pipe(Effect.catch(internalError("read-preferences")));
       const previousActivity = yield* readCurrent(PUBLISH_AGENT_ACTIVITY_SECRET);
       const previousHold = yield* readCurrent(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET);
-      yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, input.publishAgentActivity);
+      yield* secrets
+        .set(
+          PUBLISH_AGENT_ACTIVITY_SECRET,
+          stringToBytes(
+            input.publishAgentActivity && destination !== undefined
+              ? encodeActivityDestination(destination)
+              : "false",
+          ),
+        )
+        .pipe(Effect.catch(internalError("persist-preferences")));
       if (input.holdWebhooksWhileOffline !== undefined) {
         const next = input.holdWebhooksWhileOffline;
         const previous = Option.match(previousHold, {
@@ -1438,7 +1510,7 @@ const make = Effect.gen(function* () {
     },
     // Finish or roll back even if the client disconnects mid-update.
     Effect.uninterruptible,
-    preferencesLock.withPermits(1),
+    endpointRuntime.withLinkStateLock,
   );
 
   const updatePreferences = Effect.fn("environment.cloud.preferences")(
