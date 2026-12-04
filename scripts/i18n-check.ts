@@ -1,20 +1,20 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
-// Fails when a committed GT catalog drifts from the source: `gt generate` would write a different
-// en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
+// Checks the extracted source, locale keys, and Japanese translations without GT credentials.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-// Desktop only depends on gt-i18n, so the gt CLI hides `generate` there; its script adds it back.
-// oxlint-disable-next-line t3code/no-global-process-runtime -- one-shot Node CLI script
-const isWin32 = NodeOS.platform() === "win32";
-const gtBin = NodePath.join("node_modules", ".bin", isWin32 ? "gt.cmd" : "gt");
-const GENERATE: Record<string, readonly [string, ...string[]]> = {
-  "apps/web": [gtBin, "generate"],
-  "apps/mobile": [gtBin, "generate"],
-  "apps/desktop": [process.execPath, "scripts/i18n-generate.mjs"],
+import { checkJapaneseCatalog } from "./i18n-catalog.ts";
+import unchangedJapanese from "./i18n-ja-unchanged.json" with { type: "json" };
+
+// Run the GT entry point with the same Node executable, including on Windows without working shims.
+const GT_GENERATE = ["node_modules/gt/bin/main.js", "generate", "--skip-version-check"];
+const GENERATE = {
+  "apps/web": GT_GENERATE,
+  "apps/mobile": GT_GENERATE,
+  "apps/desktop": ["scripts/i18n-generate.mjs"],
 };
 const APPS = Object.keys(GENERATE);
 
@@ -26,8 +26,9 @@ const missingFrom = (from: Catalog, catalog: Catalog) =>
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const problems: string[] = [];
+const unusedExceptions = new Set(Object.keys(unchangedJapanese));
 
-for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
+for (const [app, args] of Object.entries(GENERATE)) {
   const appDir = NodePath.join(root, app);
   const config = readJson(NodePath.join(appDir, "gt.config.json"));
   const catalogDir = NodePath.join(appDir, NodePath.dirname(config.files.gt.output));
@@ -41,13 +42,12 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
       tmpConfig,
       JSON.stringify({ ...config, locales: [], files: { gt: { output: `${tmp}/[locale].json` } } }),
     );
-    const gt = NodeChildProcess.spawnSync(command, [...args, "--config", tmpConfig], {
+    const gt = NodeChildProcess.spawnSync(process.execPath, [...args, "--config", tmpConfig], {
       cwd: appDir,
       encoding: "utf8",
-      shell: isWin32 && command.endsWith(".cmd"),
     });
     if (gt.status !== 0) {
-      problems.push(`${app}: gt generate failed\n${gt.stdout}${gt.stderr}`);
+      problems.push(`${app}: gt generate failed\n${gt.error ?? ""}${gt.stdout}${gt.stderr}`);
       continue;
     }
     const generated: Catalog = readJson(NodePath.join(tmp, `${config.defaultLocale}.json`));
@@ -69,6 +69,23 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
+    if (locale === "ja") {
+      problems.push(
+        ...checkJapaneseCatalog(source, catalog, unchangedJapanese).map(
+          (problem) => `${app}: ${problem}`,
+        ),
+      );
+      for (const key of Object.keys(unchangedJapanese)) {
+        if (
+          Object.hasOwn(source, key) &&
+          Object.hasOwn(catalog, key) &&
+          JSON.stringify(source[key]) === JSON.stringify(catalog[key])
+        ) {
+          unusedExceptions.delete(key);
+        }
+      }
+      continue;
+    }
     for (const key of missingFrom(source, catalog)) {
       problems.push(`${app}: ${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
     }
@@ -76,6 +93,10 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
       problems.push(`${app}: ${locale}.json has ${key}, which en.json lacks`);
     }
   }
+}
+
+for (const key of unusedExceptions) {
+  problems.push(`${key} is an unused exception in i18n-ja-unchanged.json`);
 }
 
 if (problems.length > 0) {

@@ -23,8 +23,11 @@ import {
   type RepoMonitorRuleId,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { listRepoMonitorPresets } from "@t3tools/shared/repoMonitorPresets.core";
-import { useGT } from "gt-react";
+import {
+  listRepoMonitorPresets,
+  type RepoMonitorPresetId,
+} from "@t3tools/shared/repoMonitorPresets.core";
+import { msg, useGT, useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   PencilIcon,
@@ -103,6 +106,25 @@ const RUNTIME_MODES: ReadonlyArray<RuntimeMode> = [
   "full-access",
 ];
 
+const presetMessages: Partial<Record<string, { name: string; description: string }>> = {
+  pr_review_comment_autofix: {
+    name: msg("Respond to PR review comments"),
+    description: msg("Start a thread to review and fix new PR comments in the target checkout."),
+  },
+  new_issue_notify_pm: {
+    name: msg("Notify PM of new issues"),
+    description: msg("Send new issues to the PM thread for triage and task breakdown."),
+  },
+  main_merge_verification: {
+    name: msg("Verify merges to main"),
+    description: msg("Start a build and regression test thread when a PR is merged into main."),
+  },
+  branch_push_review: {
+    name: msg("Review pushes to selected branches"),
+    description: msg("Start a diff review when commits are pushed to a matching branch."),
+  },
+} satisfies Record<RepoMonitorPresetId, { name: string; description: string }>;
+
 interface RuleFormDraft {
   readonly id?: RepoMonitorRuleId | undefined;
   readonly presetId?: string | undefined;
@@ -177,6 +199,7 @@ export function RepoMonitorPanel({
   onOpenThread,
 }: RepoMonitorPanelProps) {
   const gt = useGT();
+  const m = useMessages();
   const settingsScope = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -658,44 +681,53 @@ export function RepoMonitorPanel({
               </h3>
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {presets.map((preset) => (
-                <div
-                  key={preset.id}
-                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">{preset.name}</span>
-                      <Badge variant="outline" size="sm">
-                        {actionKindLabel(preset.actionKind)}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground">{preset.description}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap gap-1">
-                      {preset.eventKinds.map((kind) => (
-                        <Badge key={kind} variant="secondary" size="sm">
-                          {eventKindLabel(kind)}
+              {presets.map((preset) => {
+                const messages = Object.hasOwn(presetMessages, preset.id)
+                  ? presetMessages[preset.id]
+                  : undefined;
+                return (
+                  <div
+                    key={preset.id}
+                    className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-foreground">
+                          {messages ? m(messages.name) : preset.name}
+                        </span>
+                        <Badge variant="outline" size="sm">
+                          {actionKindLabel(preset.actionKind)}
                         </Badge>
-                      ))}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {messages ? m(messages.description) : preset.description}
+                      </p>
                     </div>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={activeProjectId === null || creatingPresetId !== null}
-                      onClick={() => void handleCreateFromPreset(preset)}
-                    >
-                      {creatingPresetId === preset.id ? (
-                        <Spinner className="size-3" />
-                      ) : (
-                        <PlusIcon />
-                      )}
-                      {gt("Add preset")}
-                    </Button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1">
+                        {preset.eventKinds.map((kind) => (
+                          <Badge key={kind} variant="secondary" size="sm">
+                            {eventKindLabel(kind)}
+                          </Badge>
+                        ))}
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={activeProjectId === null || creatingPresetId !== null}
+                        onClick={() => void handleCreateFromPreset(preset)}
+                      >
+                        {creatingPresetId === preset.id ? (
+                          <Spinner className="size-3" />
+                        ) : (
+                          <PlusIcon />
+                        )}
+                        {gt("Add preset")}
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -1044,9 +1076,10 @@ export function RepoMonitorPanel({
                   onChange={(event) => setDraft({ ...draft, promptTemplate: event.target.value })}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {gt(
-                    "Placeholders like {{title}}, {{body}}, {{author}}, {{branch}}, {{pr.number}}, {{issue.key}}, and {{url}} are framed as untrusted data.",
-                  )}
+                  {gt("Placeholders like {placeholders} are framed as untrusted data.", {
+                    placeholders:
+                      "{{title}}, {{body}}, {{author}}, {{branch}}, {{pr.number}}, {{issue.key}}, {{url}}",
+                  })}
                 </p>
               </div>
             </div>

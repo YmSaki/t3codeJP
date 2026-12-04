@@ -119,6 +119,9 @@ jobs:
       - name: Check i18n catalogs
         run: vp run i18n:check
 
+      - name: Test i18n checks
+        run: vp test run --project root scripts/i18n-catalog.test.ts oxlint-plugin-t3code/rules/no-untranslated-copy.test.ts
+
       - name: Check
         run: vp check
 
