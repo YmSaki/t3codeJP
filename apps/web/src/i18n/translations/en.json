@@ -13498,5 +13498,12 @@
   "137bf11a29363d75": "Expand tasks, {done} of {total} completed",
   "09735b0e3ab4e5b2": "Agent tasks",
   "8363b914aade0bdc": "Maximize panel ({shortcut})",
-  "6f9f7ac334779864": "Restore panel size ({shortcut})"
+  "6f9f7ac334779864": "Restore panel size ({shortcut})",
+  "64b7380f4187297c": "The speech engine is busy.",
+  "0f9626425493a0bf": "No speech model is loaded.",
+  "2dcf064bdd98aea1": "Model memory status is unavailable.",
+  "7a04546cd84a02fd": "The model reloads the next time you transcribe.",
+  "dc6f407ba5e69d41": "Model memory",
+  "eeb001ea5e6cefc8": "Could not unload the model",
+  "adbdddea9a7ee3ec": "Unload now"
 }

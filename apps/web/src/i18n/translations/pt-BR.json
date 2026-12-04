@@ -13489,5 +13489,12 @@
   "137bf11a29363d75": "Expand tasks, {done} of {total} completed",
   "09735b0e3ab4e5b2": "Agent tasks",
   "8363b914aade0bdc": "Maximizar painel ({shortcut})",
-  "6f9f7ac334779864": "Restaurar tamanho do painel ({shortcut})"
+  "6f9f7ac334779864": "Restaurar tamanho do painel ({shortcut})",
+  "64b7380f4187297c": "O mecanismo de reconhecimento de fala está ocupado.",
+  "0f9626425493a0bf": "Nenhum modelo de fala está carregado.",
+  "2dcf064bdd98aea1": "O estado do modelo na memória está indisponível.",
+  "7a04546cd84a02fd": "O modelo será recarregado na próxima transcrição.",
+  "dc6f407ba5e69d41": "Modelo na memória",
+  "eeb001ea5e6cefc8": "Não foi possível liberar o modelo",
+  "adbdddea9a7ee3ec": "Liberar agora"
 }

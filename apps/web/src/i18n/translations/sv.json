@@ -13496,5 +13496,12 @@
   "137bf11a29363d75": "Expand tasks, {done} of {total} completed",
   "09735b0e3ab4e5b2": "Agent tasks",
   "8363b914aade0bdc": "Maximera panelen ({shortcut})",
-  "6f9f7ac334779864": "Återställ panelens storlek ({shortcut})"
+  "6f9f7ac334779864": "Återställ panelens storlek ({shortcut})",
+  "64b7380f4187297c": "Taligenkänningen är upptagen.",
+  "0f9626425493a0bf": "Ingen taligenkänningsmodell är inläst.",
+  "2dcf064bdd98aea1": "Det går inte att kontrollera modellens minnesstatus.",
+  "7a04546cd84a02fd": "Modellen läses in igen nästa gång du transkriberar.",
+  "dc6f407ba5e69d41": "Modell i minnet",
+  "eeb001ea5e6cefc8": "Det gick inte att frigöra modellen",
+  "adbdddea9a7ee3ec": "Frigör nu"
 }

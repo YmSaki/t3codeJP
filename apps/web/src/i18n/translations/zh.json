@@ -13513,5 +13513,12 @@
   "137bf11a29363d75": "Expand tasks, {done} of {total} completed",
   "09735b0e3ab4e5b2": "Agent tasks",
   "8363b914aade0bdc": "最大化面板 ({shortcut})",
-  "6f9f7ac334779864": "恢复面板大小 ({shortcut})"
+  "6f9f7ac334779864": "恢复面板大小 ({shortcut})",
+  "64b7380f4187297c": "语音识别引擎正忙。",
+  "0f9626425493a0bf": "未加载语音识别模型。",
+  "2dcf064bdd98aea1": "无法获取模型的内存状态。",
+  "7a04546cd84a02fd": "下次转录时会重新加载模型。",
+  "dc6f407ba5e69d41": "模型内存",
+  "eeb001ea5e6cefc8": "无法卸载模型",
+  "adbdddea9a7ee3ec": "立即卸载"
 }
