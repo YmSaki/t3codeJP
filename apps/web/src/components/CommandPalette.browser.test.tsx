@@ -6,6 +6,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { useUiStateStore } from "../uiStateStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
@@ -152,8 +154,21 @@ describe("CommandPalette open intents", () => {
       updatedAt: "2026-03-01T00:00:00.000Z",
       scripts: [],
     });
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    __setClientSettingsForTests({ ...settings, sidebarProjectSortOrder: "updated_at" });
+    const order = useUiStateStore.getState().projectOrder;
+    stack.defer(() => useUiStateStore.setState({ projectOrder: order }));
+    useUiStateStore.setState({
+      projectOrder: [{ groupKey: "local:/work/beta", checkoutKeys: ["local:/work/beta"] }],
+    });
     setup({
-      projects: [project("acme", "Acme"), project("beta", "Beta"), project("gamma", "Gamma")],
+      projects: [
+        project("acme", "Acme"),
+        project("beta", "Beta"),
+        { ...project("gamma", "Gamma"), updatedAt: "2026-04-01T00:00:00.000Z" },
+      ],
     });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
@@ -168,7 +183,9 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Enter}");
 
     await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
-    await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
+    const first = page.getByRole("option").first();
+    await expect.element(first).toHaveAttribute("data-highlighted");
+    expect(first.element().textContent).toContain("Gamma");
     await expect.element(page.getByRole("option").nth(1)).not.toHaveAttribute("data-highlighted");
   });
 

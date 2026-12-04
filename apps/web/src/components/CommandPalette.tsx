@@ -534,8 +534,13 @@ function OpenCommandPaletteDialog(props: {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const metaProjectsQuery = useMetaProjects(primaryEnvironmentId);
-  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
-    useHandleNewThread();
+  const {
+    activeDraftThread,
+    activeThread,
+    defaultProjectRef,
+    lastUsedProjectRef,
+    handleNewThread,
+  } = useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const referenceThreadRef =
@@ -620,9 +625,21 @@ function OpenCommandPaletteDialog(props: {
     defaultProjectRef,
     handleNewThread,
   });
+  // Every group, so an archived project's thread still opens its own settings.
+  const currentProjectGroup =
+    (contextualProjectRef
+      ? projectGroups.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) =>
+              ref.environmentId === contextualProjectRef.environmentId &&
+              ref.projectId === contextualProjectRef.projectId,
+          ),
+        )
+      : null) ?? null;
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
-    preferredProjectRef: contextualProjectRef,
+    preferredProjectRef:
+      activeThread || activeDraftThread || lastUsedProjectRef ? contextualProjectRef : null,
   });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
     ...targetProject,
@@ -1373,9 +1390,9 @@ function OpenCommandPaletteDialog(props: {
 
   if (projects.length > 0) {
     const activeProjectTitle =
-      projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
-      currentProject?.title ??
-      null;
+      currentProjectGroup && !currentProjectGroup.archived
+        ? currentProjectGroup.displayName
+        : (currentProject?.title ?? null);
 
     if (activeProjectTitle) {
       actionItems.push({
@@ -1894,17 +1911,6 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  // Every group, so an archived project's thread still opens its own settings.
-  const currentProjectGroup =
-    (contextualProjectRef
-      ? projectGroups.find((group) =>
-          group.memberProjectRefs.some(
-            (ref) =>
-              ref.environmentId === contextualProjectRef.environmentId &&
-              ref.projectId === contextualProjectRef.projectId,
-          ),
-        )
-      : null) ?? null;
   if (currentProjectGroup && canPinProjectGroup(currentProjectGroup)) {
     actionItems.push({
       kind: "action",

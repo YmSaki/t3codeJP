@@ -5,6 +5,8 @@ import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
 export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
+// Only folder moves write this preference, so unrelated changes in other tabs cannot erase it.
+const PERSISTED_PROJECT_ORDER_KEY = "t3code:project-order:v1";
 const THREAD_CHANGED_FILES_EXPANSION_VERSION = 2;
 const LEGACY_PERSISTED_STATE_KEYS = [
   "t3code:renderer-state:v8",
@@ -201,7 +203,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   };
 }
 
-function readPersistedState(): UiState {
+function readPersistedUiState(): UiState {
   if (typeof window === "undefined") {
     return initialState;
   }
@@ -221,6 +223,30 @@ function readPersistedState(): UiState {
   } catch {
     return initialState;
   }
+}
+
+function readSavedProjectOrder(): ProjectOrderEntry[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PERSISTED_PROJECT_ORDER_KEY);
+    const parsed: unknown = raw === null ? null : JSON.parse(raw);
+    return Array.isArray(parsed) ? sanitizeProjectOrderEntries(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+function readPersistedState(): UiState {
+  const state = readPersistedUiState();
+  const projectOrder = readSavedProjectOrder();
+  return projectOrder === null ? state : { ...state, projectOrder };
+}
+
+function saveProjectOrder(projectOrder: readonly ProjectOrderEntry[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PERSISTED_PROJECT_ORDER_KEY, JSON.stringify(projectOrder));
+  } catch {}
 }
 
 function sanitizePersistedThreadChangedFilesExpanded(
@@ -256,12 +282,13 @@ export function persistState(state: UiState): void {
     return;
   }
   try {
+    const projectOrder = readSavedProjectOrder() ?? state.projectOrder;
     window.localStorage.setItem(
       PERSISTED_STATE_KEY,
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
-        projectOrder: projectCheckoutOrder(state.projectOrder),
-        projectOrderEntries: state.projectOrder,
+        projectOrder: projectCheckoutOrder(projectOrder),
+        projectOrderEntries: projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -517,7 +544,7 @@ interface UiStateStore extends UiState {
   ) => void;
 }
 
-export const useUiStateStore = create<UiStateStore>((set) => ({
+export const useUiStateStore = create<UiStateStore>((set, get) => ({
   ...readPersistedState(),
   markThreadVisited: (threadId, visitedAt) =>
     set((state) => markThreadVisited(state, threadId, visitedAt)),
@@ -532,8 +559,13 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentGroups, sourceKey, targetKey) =>
-    set((state) => reorderProjects(state, currentGroups, sourceKey, targetKey)),
+  reorderProjects: (currentGroups, sourceKey, targetKey) => {
+    const state = get();
+    const next = reorderProjects(state, currentGroups, sourceKey, targetKey);
+    if (next === state) return;
+    saveProjectOrder(next.projectOrder);
+    set(next);
+  },
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));

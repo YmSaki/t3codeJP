@@ -533,10 +533,16 @@ export function useHandleNewThread() {
     groupingSettings,
   );
 
+  const lastUsedProjectRef =
+    defaultProjectRef && scopedProjectKey(defaultProjectRef) === lastUsedProjectKey
+      ? defaultProjectRef
+      : null;
+
   return {
     activeDraftThread,
     activeThread,
     defaultProjectRef,
+    ...(lastUsedProjectRef ? { lastUsedProjectRef } : {}),
     defaultProjectFallbackReady,
     handleNewThread,
     routeDraftId,

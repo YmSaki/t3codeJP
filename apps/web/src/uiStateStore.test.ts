@@ -13,6 +13,7 @@ import {
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
+  useUiStateStore,
 } from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
@@ -276,6 +277,39 @@ describe("uiStateStore persistence", () => {
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
     });
+  });
+
+  it("keeps a saved folder move when a stale tab persists unrelated UI state", () => {
+    using stack = new DisposableStack();
+    const original = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(original, true));
+    const alpha = "local:/alpha";
+    const beta = "local:/beta";
+    const stale = makeUiState({ projectOrder: [alpha, beta] });
+    useUiStateStore.setState(stale);
+    useUiStateStore.getState().reorderProjects(
+      [
+        {
+          projectKey: alpha,
+          memberProjects: [{ physicalProjectKey: alpha, workspaceRoot: "/alpha" }],
+        },
+        {
+          projectKey: beta,
+          memberProjects: [{ physicalProjectKey: beta, workspaceRoot: "/beta" }],
+        },
+      ],
+      alpha,
+      beta,
+    );
+    const moved = useUiStateStore.getState().projectOrder;
+    persistState(useUiStateStore.getState());
+    persistState({ ...stale, projectExpandedById: { [alpha]: false } });
+
+    const persisted = parsePersistedState(
+      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}") as PersistedUiState,
+    );
+    expect(persisted.projectExpandedById[alpha]).toBe(false);
+    expect(persisted.projectOrder).toEqual(moved);
   });
 
   it("restores the sidebar project scope across reloads", () => {
