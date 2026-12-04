@@ -2590,6 +2590,9 @@ importers:
       '@electron/osx-sign':
         specifier: 2.7.0
         version: 2.7.0
+      '@generaltranslation/icu':
+        specifier: 0.1.2
+        version: 0.1.2
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
