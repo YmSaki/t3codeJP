@@ -13260,5 +13260,13 @@
   "bb9866823586b67a": "Usage database and Go key",
   "8380d6f1828fe191": "Conversation history",
   "1f2036cf25caaf16": "Account usage from Cursor",
-  "51aa7700c1f967d2": "Session history"
+  "51aa7700c1f967d2": "Session history",
+  "735721dc1728e03f": [
+    "API estimate excludes ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " unpriced records."
+  ]
 }

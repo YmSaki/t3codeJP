@@ -637,11 +637,11 @@ function ProviderSection(props: {
               {metric === "cost"
                 ? gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
                     n: Math.round(provider.totalTokens),
-                    share: formatPercent(share),
+                    share: formatPercent(share, undefined, locale),
                     tokens: formatTokens(provider.totalTokens),
                   })
                 : gt("{share} of tokens · {cost}", {
-                    share: formatPercent(share),
+                    share: formatPercent(share, undefined, locale),
                     cost: formatUsd(provider.costUsd, locale),
                   })}
             </Text>
@@ -699,7 +699,9 @@ function TotalsSection(props: {
           columns={props.columns}
           label={gt("Cached input")}
           value={formatTokens(merged.cachedInputTokens)}
-          detail={gt("{share} of observed input", { share: formatPercent(cachedShare) })}
+          detail={gt("{share} of observed input", {
+            share: formatPercent(cachedShare, undefined, locale),
+          })}
         />
         <MetricCell
           columns={props.columns}
@@ -719,7 +721,7 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Unpriced", { $context: "share of usage records with no known price" })}
-          value={formatPercent(merged.costQuality.unpricedShare)}
+          value={formatPercent(merged.costQuality.unpricedShare, undefined, locale)}
           detail={gt("of records, excluded from cost", {
             $context: "detail under a percentage of usage records that have no known price",
           })}
@@ -899,10 +901,10 @@ function ModelsSection(props: {
                 {metric === "tokens"
                   ? isModelCostUnknown(model)
                     ? gt("{share} of tokens · no known rates", {
-                        share: formatPercent(model.tokenShare),
+                        share: formatPercent(model.tokenShare, undefined, locale),
                       })
                     : gt("{share} of tokens · {cost}", {
-                        share: formatPercent(model.tokenShare),
+                        share: formatPercent(model.tokenShare, undefined, locale),
                         cost: formatUsd(model.costUsd, locale),
                       })
                   : isModelCostUnknown(model)
@@ -912,7 +914,7 @@ function ModelsSection(props: {
                       })
                     : gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
                         n: Math.round(model.totalTokens),
-                        share: formatPercent(model.costShare),
+                        share: formatPercent(model.costShare, undefined, locale),
                         tokens: formatTokens(model.totalTokens),
                       })}
               </Text>
