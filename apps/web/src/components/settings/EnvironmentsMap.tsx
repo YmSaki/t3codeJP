@@ -602,7 +602,7 @@ interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
   readonly onFind: (stackId: string, memberId: string) => void;
 }
 
-function FleetCanvas({
+export function FleetCanvas({
   shapeKey: graphKey,
   onClearTicked,
   onLinkSeveral,
