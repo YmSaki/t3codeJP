@@ -31,7 +31,6 @@ export function planForkRelease(options: {
   readonly validateSigning?: boolean;
   readonly signingMode?: string | undefined;
   readonly distribution?: string;
-  readonly now?: number;
 }): Promise<ForkReleasePlan>;
 
 export function assertForkReleaseSigningConfiguration(
