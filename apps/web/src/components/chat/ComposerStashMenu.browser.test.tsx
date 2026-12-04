@@ -108,3 +108,28 @@ it("leaves dialog, unrelated input and question button shortcuts alone while the
   expect(stash().element().textContent).toContain("second prompt");
   await expect.element(editor()).toHaveValue("Unsent draft");
 });
+
+it("leaves keys that confirm an IME conversion in the composer to the composer", async () => {
+  await using _screen = await render(<Composer />);
+  const composer = editor().element();
+  await focus(composer);
+
+  for (const key of ["Enter", "ArrowDown", "Escape"]) {
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        ...composition,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        composer.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented, key).toBe(false);
+    }
+  }
+
+  expect(stash().element().textContent).toContain("first prompt");
+  expect(stash().element().textContent).toContain("second prompt");
+  await expect.element(editor()).toHaveValue("Unsent draft");
+});
