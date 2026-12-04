@@ -44,6 +44,10 @@ import {
 } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import {
+  decodeDesktopUpdateBundleRepository,
+  DESKTOP_UPDATE_BUNDLE_FILE,
+} from "./lib/desktop-update-build.ts";
+import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
@@ -969,6 +973,7 @@ interface ResolvedBuildOptions {
   readonly verbose: boolean;
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
+  readonly untrustedBundle: boolean;
   readonly wslRuntime: string | undefined;
 }
 
@@ -1643,6 +1648,10 @@ const AzureTrustedSigningOptionsConfig = Config.all({
   ),
 });
 
+export const UntrustedDesktopBundleConfig = Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(
+  Config.withDefault(false),
+);
+
 const BuildEnvConfig = Config.all({
   platform: Config.schema(BuildPlatform, "T3CODE_DESKTOP_PLATFORM").pipe(Config.option),
   target: Config.String("T3CODE_DESKTOP_TARGET").pipe(Config.option),
@@ -1655,6 +1664,7 @@ const BuildEnvConfig = Config.all({
   verbose: Config.Boolean("T3CODE_DESKTOP_VERBOSE").pipe(Config.withDefault(false)),
   mockUpdates: Config.Boolean("T3CODE_DESKTOP_MOCK_UPDATES").pipe(Config.withDefault(false)),
   mockUpdateServerPort: Config.String("T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(Config.option),
+  untrustedBundle: UntrustedDesktopBundleConfig,
   wslRuntime: Config.String("T3CODE_DESKTOP_WSL_RUNTIME").pipe(Config.option),
 });
 
@@ -1761,6 +1771,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     verbose,
     mockUpdates,
     mockUpdateServerPort,
+    untrustedBundle: env.untrustedBundle,
     wslRuntime,
   } satisfies ResolvedBuildOptions;
 });
@@ -2213,9 +2224,13 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
 );
 
 export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBundleIsSelfContained")(
-  function* (input: { readonly asarPath: string; readonly verbose: boolean }) {
+  function* (input: {
+    readonly asarPath: string;
+    readonly verbose: boolean;
+    readonly untrustedBundle?: boolean;
+  }) {
     // A PR preview's bundle is untrusted and this job may hold signing secrets, so never run it.
-    if (yield* Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false))) {
+    if (input.untrustedBundle) {
       yield* Effect.log(
         "[desktop-artifact] Skipped the bundle self-check for an untrusted bundle.",
       );
@@ -2762,32 +2777,6 @@ export function resolveDesktopRuntimeDependencies(
   );
 }
 
-export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig")(function* (
-  updateChannel: "latest" | "nightly",
-) {
-  const env = yield* Config.all({
-    updateRepository: Config.String("T3CODE_DESKTOP_UPDATE_REPOSITORY").pipe(Config.option),
-    githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
-  });
-  const rawRepo = (
-    Option.getOrUndefined(env.updateRepository)?.trim() ||
-    Option.getOrUndefined(env.githubRepository)?.trim() ||
-    ""
-  ).trim();
-  if (!rawRepo) return undefined;
-
-  const [owner, repo, ...rest] = rawRepo.split("/");
-  if (!owner || !repo || rest.length > 0) return undefined;
-
-  return {
-    provider: "github",
-    owner,
-    repo,
-    releaseType: updateChannel === "nightly" ? "prerelease" : "release",
-    ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
-  };
-});
-
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
   return /-nightly\.\d{8}\.\d+$/.test(version) ? "nightly" : "latest";
 }
@@ -2813,6 +2802,49 @@ export function resolveMockUpdateServerUrl(mockUpdateServerPort: number | undefi
   return `http://localhost:${mockUpdateServerPort ?? 3000}`;
 }
 
+class InvalidDesktopUpdateBundleError extends Schema.TaggedError<
+  InvalidDesktopUpdateBundleError,
+  { readonly brand: unique symbol }
+>()("InvalidDesktopUpdateBundleError", { path: Schema.String }) {
+  override get message(): string {
+    return `Invalid desktop update configuration in ${this.path}.`;
+  }
+}
+
+export const resolveDesktopPublishConfig = Effect.fn("resolveDesktopPublishConfig")(function* (
+  clientDirectory: string,
+  version: string,
+  options: Pick<ResolvedBuildOptions, "mockUpdates" | "mockUpdateServerPort" | "untrustedBundle">,
+) {
+  if (options.untrustedBundle || isDesktopPreviewVersion(version)) return null;
+
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configPath = path.join(clientDirectory, DESKTOP_UPDATE_BUNDLE_FILE);
+  const contents = yield* fs.readFileString(configPath);
+  const repository = yield* Effect.try({
+    try: () => decodeDesktopUpdateBundleRepository(contents),
+    catch: () => new InvalidDesktopUpdateBundleError({ path: configPath }),
+  });
+  if (repository) {
+    const nightly = resolveDesktopUpdateChannel(version) === "nightly";
+    return {
+      provider: "github",
+      owner: repository.owner,
+      repo: repository.name,
+      releaseType: nightly ? "prerelease" : "release",
+      ...(nightly ? { channel: "nightly" } : {}),
+    } as const;
+  }
+  if (!options.mockUpdates) return null;
+  return {
+    provider: "generic",
+    url: resolveMockUpdateServerUrl(options.mockUpdateServerPort),
+  } as const;
+});
+
+type DesktopPublishConfig = Effect.Success<ReturnType<typeof resolveDesktopPublishConfig>>;
+
 // electron-builder reads user-agent syntax (pnpm/version), not packageManager syntax (pnpm@version).
 export function resolvePackageManagerUserAgent(packageManager: string): string {
   const trimmed = packageManager.trim();
@@ -2835,8 +2867,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   target: string,
   version: string,
   signed: boolean,
-  mockUpdates: boolean,
-  mockUpdateServerPort: number | undefined,
+  publishConfig: DesktopPublishConfig,
   macSigning: MacSigningFiles | undefined,
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
@@ -2880,21 +2911,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
-  // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
-  buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version)) {
-    const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
-    if (publishConfig) {
-      buildConfig.publish = [publishConfig];
-    } else if (mockUpdates) {
-      buildConfig.publish = [
-        {
-          provider: "generic",
-          url: resolveMockUpdateServerUrl(mockUpdateServerPort),
-        },
-      ];
-    }
-  }
+  // Electron Builder infers a GitHub feed from credentials unless publish is explicitly null.
+  buildConfig.publish = publishConfig ? [publishConfig] : null;
 
   if (platform === "mac") {
     const path = yield* Path.Path;
@@ -3452,6 +3470,7 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   readonly appExecutableName: string;
   readonly targetArch: typeof BuildArch.Type;
   readonly verbose: boolean;
+  readonly untrustedBundle?: boolean;
 }) {
   const path = yield* Path.Path;
   const asarPath = path.join(input.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE);
@@ -3463,7 +3482,11 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
     );
     return;
   }
-  yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
+  yield* verifyPackagedBundleIsSelfContained({
+    asarPath,
+    verbose: input.verbose,
+    untrustedBundle: input.untrustedBundle ?? false,
+  });
 });
 
 export const validateWindowsPackagedPayload = Effect.fn(
@@ -3476,6 +3499,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly expectWslRuntime?: boolean;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
+  readonly untrustedBundle?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -3702,6 +3726,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
     appExecutableName: input.appExecutableName,
     targetArch: input.targetArch,
     verbose: input.verbose ?? false,
+    untrustedBundle: input.untrustedBundle ?? false,
   });
 
   yield* Effect.log(
@@ -3720,7 +3745,11 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
 }
 
 export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
-  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+  function* (input: {
+    readonly stageDistDir: string;
+    readonly verbose?: boolean;
+    readonly untrustedBundle?: boolean;
+  }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const asarPaths: string[] = [];
@@ -3738,7 +3767,11 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
       return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
     }
     for (const asarPath of asarPaths) {
-      yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+      yield* verifyPackagedBundleIsSelfContained({
+        asarPath,
+        verbose: input.verbose ?? false,
+        untrustedBundle: input.untrustedBundle ?? false,
+      });
     }
     yield* Effect.log(
       `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
@@ -3757,7 +3790,11 @@ export class LinuxPackagedAppMissingError extends Schema.TaggedError<LinuxPackag
 
 export const validateLinuxPackagedPayload = Effect.fn(
   "desktopArtifact.validateLinuxPackagedPayload",
-)(function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+)(function* (input: {
+  readonly stageDistDir: string;
+  readonly verbose?: boolean;
+  readonly untrustedBundle?: boolean;
+}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const asarPaths = (yield* fs.readDirectory(input.stageDistDir))
@@ -3767,7 +3804,11 @@ export const validateLinuxPackagedPayload = Effect.fn(
     return yield* new LinuxPackagedAppMissingError({ stageDistDir: input.stageDistDir });
   }
   for (const asarPath of asarPaths) {
-    yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+    yield* verifyPackagedBundleIsSelfContained({
+      asarPath,
+      verbose: input.verbose ?? false,
+      untrustedBundle: input.untrustedBundle ?? false,
+    });
   }
   yield* Effect.log(
     `[desktop-artifact] Validated Linux payload (${String(asarPaths.length)} app bundle(s)).`,
@@ -3886,6 +3927,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       });
     }
   }
+
+  const publishConfig = yield* resolveDesktopPublishConfig(
+    path.dirname(bundledClientEntry),
+    appVersion,
+    options,
+  );
 
   // Inlined native loaders resolve relative to the bundle and can silently fall back to slower JS; reject them.
   {
@@ -4090,8 +4137,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       options.target,
       appVersion,
       options.signed,
-      options.mockUpdates,
-      options.mockUpdateServerPort,
+      publishConfig,
       macSigning,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
@@ -4264,6 +4310,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         runtimeArchivePath: options.wslRuntime,
       }),
       verbose: options.verbose,
+      untrustedBundle: options.untrustedBundle,
     });
   }
   // The probe runs on the host Node, so a cross-arch build skips it.
@@ -4272,11 +4319,19 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     hostPlatform === "linux" &&
     options.arch === (yield* HostProcess.Architecture)
   ) {
-    yield* validateLinuxPackagedPayload({ stageDistDir, verbose: options.verbose });
+    yield* validateLinuxPackagedPayload({
+      stageDistDir,
+      verbose: options.verbose,
+      untrustedBundle: options.untrustedBundle,
+    });
   }
   // x64 builds on arm64 runners; the arm64 check covers the shared JS bundle.
   if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
-    yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
+    yield* validateMacPackagedPayload({
+      stageDistDir,
+      verbose: options.verbose,
+      untrustedBundle: options.untrustedBundle,
+    });
   }
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
