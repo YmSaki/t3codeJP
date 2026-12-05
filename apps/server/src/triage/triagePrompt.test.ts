@@ -19,6 +19,10 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     "../../../../.github/triage/PLAYBOOK.md",
   );
   assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
+  // Pinned to the release: the playbook never sends the agent to another copy of itself.
+  assert.notInclude(TRIAGE_PLAYBOOK, "raw.githubusercontent.com");
+  assert.notInclude(TRIAGE_PLAYBOOK, "PLAYBOOK.md");
+  assert.notMatch(TRIAGE_PLAYBOOK, /newer playbook/iu);
   const repositories = Array.from(
     TRIAGE_PLAYBOOK.matchAll(
       /(?:https:\/\/(?:github\.com|raw\.githubusercontent\.com)\/|\brepos\/)([\w.-]+\/[\w.-]+)/gu,
