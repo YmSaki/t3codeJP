@@ -3002,6 +3002,8 @@
   "3ab928741d208f41": "Loading...",
   "0fdbb5fbbba9b979": "Syncing PCs...",
   "7230aa962e07bf63": "Week",
+  "d4fee7165147bb3b": "Month",
+  "dfa20b8d3ba8d142": "{count, plural, one {{count} block} other {{count} blocks}}",
   "5e2236ccf9b5ffba": "Day",
   "e6f6be1b188a8c24": "Filter",
   "625491718b737922": "Search Title or Project",
@@ -13188,5 +13190,7 @@
   "6dc47c4304158044": "PM thread",
   "a949f25dddfecc40": "Worker thread",
   "c64c5fb1bd30609d": "Standard thread",
-  "8ed9045a00efbced": "Placeholders like {placeholders} are framed as untrusted data."
+  "8ed9045a00efbced": "Placeholders like {placeholders} are framed as untrusted data.",
+  "63c9c5d51a923eee": "All conversations",
+  "a7133a04c11b724c": "All conversations in {project}"
 }

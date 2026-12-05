@@ -3002,6 +3002,8 @@
   "3ab928741d208f41": "Cargando...",
   "0fdbb5fbbba9b979": "Syncing PCs...",
   "7230aa962e07bf63": "Week",
+  "d4fee7165147bb3b": "Mes",
+  "dfa20b8d3ba8d142": "{count, plural, one {{count} bloque} other {{count} bloques}}",
   "5e2236ccf9b5ffba": "Día",
   "e6f6be1b188a8c24": "Filter",
   "625491718b737922": "Search Title or Project",
@@ -13174,5 +13176,7 @@
   "6dc47c4304158044": "Hilo de gestión",
   "a949f25dddfecc40": "Hilo de agente ejecutor",
   "c64c5fb1bd30609d": "Hilo estándar",
-  "8ed9045a00efbced": "Los marcadores como {placeholders} se delimitan como datos no fiables."
+  "8ed9045a00efbced": "Los marcadores como {placeholders} se delimitan como datos no fiables.",
+  "63c9c5d51a923eee": "Todas las conversaciones",
+  "a7133a04c11b724c": "Todas las conversaciones de {project}"
 }
