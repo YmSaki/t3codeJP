@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
-// Checks the extracted source, locale keys, and Japanese translations without GT credentials.
+// Checks the extracted source, catalog syntax, and Japanese translations without GT credentials.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { checkJapaneseCatalog } from "./i18n-catalog.ts";
+import { checkTranslationCatalog } from "./i18n-catalog.ts";
 import unchangedJapanese from "./i18n-ja-unchanged.json" with { type: "json" };
 
 // Run the GT entry point with the same Node executable, including on Windows without working shims.
@@ -77,20 +77,11 @@ for (const [app, args] of Object.entries(GENERATE)) {
 
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
-    if (locale === "ja") {
-      problems.push(
-        ...checkJapaneseCatalog(source, catalog, unchangedJapanese, (key, fragment) => {
-          unusedExceptions.delete(exceptionLabel(key, fragment));
-        }).map((problem) => `${app}: ${problem}`),
-      );
-      continue;
-    }
-    for (const key of missingFrom(source, catalog)) {
-      problems.push(`${app}: ${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
-    }
-    for (const key of missingFrom(catalog, source)) {
-      problems.push(`${app}: ${locale}.json has ${key}, which en.json lacks`);
-    }
+    problems.push(
+      ...checkTranslationCatalog(source, catalog, locale, unchangedJapanese, (key, fragment) => {
+        unusedExceptions.delete(exceptionLabel(key, fragment));
+      }).map((problem) => `${app}: ${problem}`),
+    );
   }
 }
 

@@ -2,7 +2,29 @@
 import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
-import { checkJapaneseCatalog } from "./i18n-catalog.ts";
+import { checkJapaneseCatalog, checkTranslationCatalog } from "./i18n-catalog.ts";
+
+describe("checkTranslationCatalog", () => {
+  it("accepts the flat German question count and rejects its nested form", () => {
+    const count = { i: 3, k: "_gt_value_3", v: "v" };
+    const label = (copy: string) => ({ t: "C2", i: 2, c: [count, copy] });
+    const plural = (one: unknown, other: unknown) => ({
+      t: "Plural",
+      i: 1,
+      d: { t: "p", b: { one, other } },
+    });
+    const source = { questionCount: plural(label(" question"), label(" questions")) };
+    const check = (one: unknown) =>
+      checkTranslationCatalog(source, { questionCount: plural(one, label(" Fragen")) }, "de");
+
+    expect(check(["Fragen: ", label(" Frage")])).toEqual([]);
+    expect(check(["Fragen: ", [label(" Frage")]])).toEqual([
+      expect.stringContaining(
+        "de.json questionCount has invalid message syntax: Nested arrays are invalid in JSX translations",
+      ),
+    ]);
+  });
+});
 
 describe("checkJapaneseCatalog", () => {
   it("requires a Japanese value for each source key and a reason to leave it unchanged", () => {

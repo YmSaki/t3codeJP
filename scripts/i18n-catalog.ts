@@ -4,11 +4,26 @@ import * as NodeUtil from "node:util";
 type Catalog = Readonly<Record<string, unknown>>;
 type UnchangedCopy = Readonly<Record<string, string | Readonly<Record<string, string>>>>;
 type TextParts = Array<string | null | { readonly choices: TextParts[] }>;
+type JsxTranslationNode = {
+  c?: unknown;
+  d?: { t: string; b: Record<string, unknown> };
+} & Record<string, unknown>;
 
 const codeTags = new Set(["code", "kbd", "pre", "samp"]);
 const hasLatinText = /\p{Script=Latin}/u;
 const wordCharacter = String.raw`[\p{Script=Latin}\p{M}\p{N}]`;
 const latinSpans = new RegExp(`${wordCharacter}+(?: ${wordCharacter}+)+`, "gu");
+const nestedJsxArrayProblem =
+  "has invalid message syntax: Nested arrays are invalid in JSX translations";
+
+function hasNestedJsxArray(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some((child) => Array.isArray(child) || hasNestedJsxArray(child));
+  }
+  if (value === null || typeof value !== "object") return false;
+  const { c, d } = value as JsxTranslationNode;
+  return hasNestedJsxArray(c) || Object.values(d?.b ?? {}).some(hasNestedJsxArray);
+}
 
 function normalizeCopy(text: string): string {
   return text
@@ -121,17 +136,10 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): Jsx
       parts?.push(node);
       return [];
     }
-    if (Array.isArray(node)) {
-      if (node.some(Array.isArray))
-        throw new Error("Nested arrays are invalid in JSX translations");
-      return node.flatMap((child) => visit(child, parts));
-    }
+    if (Array.isArray(node)) return node.flatMap((child) => visit(child, parts));
     if (node === null || typeof node !== "object") throw new Error("Invalid JSX translation node");
 
-    const { c, d, ...attributes } = node as {
-      c?: unknown;
-      d?: { t: string; b: Record<string, unknown> };
-    } & Record<string, unknown>;
+    const { c, d, ...attributes } = node as JsxTranslationNode;
     const visible =
       typeof attributes.t === "string" && codeTags.has(attributes.t) ? undefined : parts;
     const choices: TextParts[] = [];
@@ -150,7 +158,7 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): Jsx
     const branchStructures = new Map(
       Object.entries(d?.b ?? {}).flatMap(([key, branch]) => {
         if (locale === "ja" && isOptionalPlural(key) && !selectedPluralKeys?.includes(key)) {
-          // Catalog syntax still applies to branches that Japanese can't select.
+          // Validate node syntax even when Japanese cannot select the branch.
           visit(branch, undefined);
           return [];
         }
@@ -283,6 +291,10 @@ export function checkJapaneseCatalog(
 
     const translation = japanese[key];
     const label = `ja.json ${key} ${JSON.stringify(message)}`;
+    if (hasNestedJsxArray(translation) || hasNestedJsxArray(message)) {
+      problems.push(`${label} ${nestedJsxArrayProblem}`);
+      continue;
+    }
     if (NodeUtil.isDeepStrictEqual(message, translation)) {
       if (!usesException(key)) {
         problems.push(`${label} is unchanged from English`);
@@ -342,6 +354,30 @@ export function checkJapaneseCatalog(
   }
   for (const key of Object.keys(japanese)) {
     if (!Object.hasOwn(source, key)) problems.push(`ja.json has ${key}, which en.json lacks`);
+  }
+  return problems;
+}
+
+export function checkTranslationCatalog(
+  source: Catalog,
+  catalog: Catalog,
+  locale: string,
+  unchanged: UnchangedCopy = {},
+  onException?: (key: string, fragment?: string) => void,
+): string[] {
+  if (locale === "ja") return checkJapaneseCatalog(source, catalog, unchanged, onException);
+
+  const problems: string[] = [];
+  for (const key of Object.keys(source)) {
+    if (!Object.hasOwn(catalog, key)) {
+      problems.push(`${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
+    } else if (hasNestedJsxArray(catalog[key])) {
+      problems.push(`${locale}.json ${key} ${nestedJsxArrayProblem}`);
+    }
+  }
+  for (const key of Object.keys(catalog)) {
+    if (!Object.hasOwn(source, key))
+      problems.push(`${locale}.json has ${key}, which en.json lacks`);
   }
   return problems;
 }
