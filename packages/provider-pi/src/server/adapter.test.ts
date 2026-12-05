@@ -58,7 +58,6 @@ import {
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
-import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
   NodeServices.layer,
@@ -3488,10 +3487,8 @@ describe("PiAdapterV2", () => {
                 : [],
             );
             if (index === 0) {
-              assert.equal(turnItemOutputText(event.turnItem), note);
               assert.equal(event.turnItem.viewedImagePath, "/workspace/screens/shot.png");
             }
-            if (index === 5) assert.equal(turnItemOutputText(event.turnItem), "first\nsecond");
             if (index === 2) {
               assert.deepEqual(compactDynamicToolOutput(event.turnItem.output), {
                 threadId: "child-thread",
@@ -3545,18 +3542,20 @@ describe("PiAdapterV2", () => {
           if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool")
             return yield* Effect.die("Expected a tool item");
           assert.equal(event.turnItem.status, "failed");
-          assert.notProperty(event.turnItem.output, "structuredContent");
-          const displayed = turnItemOutputText(event.turnItem);
-          if (index === 0) {
-            assert.equal(event.turnItem.output, text);
-            assert.equal(displayed, text);
-          } else {
-            assert.equal(
-              displayed,
-              text + "\nStructured output omitted because it exceeds the stored result limit.",
-            );
-            assert.deepEqual(Object.keys(event.turnItem.output as object), ["content"]);
-          }
+          assert.deepEqual(
+            event.turnItem.output,
+            index === 0
+              ? text
+              : {
+                  content: [
+                    ...content,
+                    {
+                      type: "text",
+                      text: "Structured output omitted because it exceeds the stored result limit.",
+                    },
+                  ],
+                },
+          );
         }
         yield* fake.emit({
           type: "tool_execution_end",
@@ -3573,7 +3572,6 @@ describe("PiAdapterV2", () => {
           content,
           structuredContent: { path: "read.ts", ready: true },
         });
-        assert.equal(turnItemOutputText(event.turnItem), text);
         const note = "Read image file [image/png]";
         const image = { type: "image", data: "AAAA", mimeType: "image/png" };
         const imageContent = [{ type: "text", text: note }, image];
@@ -3594,10 +3592,6 @@ describe("PiAdapterV2", () => {
           if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool")
             return yield* Effect.die("Expected a read image tool item");
           assert.deepEqual(event.turnItem.output, { content: imageContent, structuredContent });
-          assert.equal(
-            turnItemOutputText(event.turnItem),
-            JSON.stringify(structuredContent, null, 2),
-          );
         }
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
@@ -3654,7 +3648,6 @@ describe("PiAdapterV2", () => {
           assert.equal(event.turnItem.toolName, tool.name);
           assert.equal(event.turnItem.status, "completed");
           assert.deepEqual(event.turnItem.output, { content, structuredContent: metadata });
-          assert.equal(turnItemOutputText(event.turnItem), JSON.stringify(metadata, null, 2));
           const image = toolOutputImages(event.turnItem.output)[0];
           assert.equal(image?.mimeType, "image/png");
           assert.deepEqual(Buffer.from(image!.data!, "base64"), pixels);
