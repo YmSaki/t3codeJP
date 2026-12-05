@@ -13676,5 +13676,8 @@
   "27d76249d09eb69f": "Przewodnik przeglądu gotowy",
   "faa3bb26abb39c93": "Przewodnik przeglądu nie powiódł się",
   "b7df38b7d8792d78": "Otwórz przewodnik",
-  "9e91e9a77b664e4e": "Nie udało się rozpocząć przewodnika przeglądu"
+  "9e91e9a77b664e4e": "Nie udało się rozpocząć przewodnika przeglądu",
+  "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3CodeJP, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
+  "889c35cc22f62748": "Brama MCP",
+  "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy"
 }

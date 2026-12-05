@@ -294,7 +294,10 @@ export const layerBrowserApiCors = Layer.unwrap(
       (httpEffect) => {
         const withCors = cors(httpEffect);
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-          request.url.split("?", 1)[0] === MCP_HTTP_PATH ? httpEffect : withCors,
+          request.url.split("?", 1)[0] === MCP_HTTP_PATH ||
+          request.url.startsWith(MCP_HTTP_PATH + "/up/")
+            ? httpEffect
+            : withCors,
         );
       },
       { global: true },
