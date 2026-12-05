@@ -14,7 +14,7 @@ const idle: Shell = {
   pendingRuntimeRequest: null,
 };
 
-const request = (kind: "approval" | "user_input"): Shell["pendingRuntimeRequest"] => ({
+const request = (kind: "command" | "user_input"): Shell["pendingRuntimeRequest"] => ({
   id: RuntimeRequestId.make("request-1"),
   kind,
   createdAt: DateTime.makeUnsafe(0),
@@ -26,7 +26,7 @@ describe("listedThreadRollupStatus", () => {
     ["running", { ...idle, activityRunStatus: "running" }, undefined, "running"],
     [
       "awaiting approval",
-      { ...idle, activityRunStatus: "waiting", pendingRuntimeRequest: request("approval") },
+      { ...idle, activityRunStatus: "waiting", pendingRuntimeRequest: request("command") },
       undefined,
       "waiting_approval",
     ],
