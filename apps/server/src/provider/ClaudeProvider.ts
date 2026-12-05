@@ -44,9 +44,9 @@ import {
   parseCliVersionResult,
   providerModelsFromSettings,
   providerProbeEnvironment,
-  spawnAndCollect,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { spawnAndCollect } from "@t3tools/shared/spawnAndCollect";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
 import {
   claudeSignedOutMessage,

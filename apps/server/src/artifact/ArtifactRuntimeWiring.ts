@@ -1,5 +1,5 @@
 import { CommandId, MessageId } from "@t3tools/contracts";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { randomUuidV4 } from "@t3tools/shared/randomUuid";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

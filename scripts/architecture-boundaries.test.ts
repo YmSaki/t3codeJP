@@ -503,7 +503,7 @@ describe("rules", () => {
     ],
     [
       "apps/web/src/a.ts",
-      "@t3tools/provider-core/server/randomUuid",
+      "@t3tools/provider-core/server/snapshotProbe",
       "client code must not import server-only implementations",
     ],
     ["apps/web/src/a.ts", "t3/src/ws", "client code must not import server-only implementations"],
