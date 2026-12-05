@@ -63,7 +63,7 @@ describe("checkJapaneseCatalog", () => {
 
   it.each([
     ["Open the ", "board."],
-    ["Op", ["en the board."]],
+    ["Op", "en the board."],
   ])("rejects English JSX text split across adjacent nodes (%j, %j)", (first, second) => {
     expect(checkJapaneseCatalog({ key: ["Open the board"] }, { key: [first, second] }, {})).toEqual(
       [expect.stringContaining('contains an untranslated JSX fragment "Open the board"')],
@@ -193,8 +193,8 @@ describe("checkJapaneseCatalog", () => {
     ]);
   });
 
-  it("ignores JSX plural text in branches that Japanese cannot select", () => {
-    const plural = (b: Record<string, string>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
+  it("ignores JSX plural copy in unselectable branches while checking their syntax", () => {
+    const plural = (b: Record<string, unknown>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
     const unused = {
       one: "One tab open",
       two: "Two tabs open",
@@ -215,6 +215,10 @@ describe("checkJapaneseCatalog", () => {
       other: "すべてのタブ",
     });
     expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([]);
+    const nested = plural({ ...translated.d.b, few: [["質問"]] });
+    expect(checkJapaneseCatalog({ key: source }, { key: nested }, {})).toEqual([
+      expect.stringContaining("Nested arrays are invalid in JSX translations"),
+    ]);
   });
 
   it("allows omitting a JSX plural branch when its Japanese fallback has matching markup", () => {
@@ -261,29 +265,44 @@ describe("checkJapaneseCatalog", () => {
   });
 
   it.each([
-    { name: "allows wrapping a single JSX element in text", sourceArray: false },
-    { name: "rejects collapsing a JSX list into a single element", sourceArray: true },
-  ])("$name in a retained plural branch", ({ sourceArray }) => {
+    {
+      name: "allows wrapping a single JSX element in a flat list",
+      sourceList: false,
+      target: "flat",
+      error: undefined,
+    },
+    {
+      name: "rejects wrapping a single JSX element in a nested list",
+      sourceList: false,
+      target: "nested",
+      error: "Nested arrays are invalid in JSX translations",
+    },
+    {
+      name: "rejects collapsing a JSX list into a single element",
+      sourceList: true,
+      target: "single",
+      error: "changes placeholders or JSX structure",
+    },
+  ] as const)("$name in a retained plural branch", ({ sourceList, target, error }) => {
     const count = { i: 3, k: "_gt_value_3", v: "v" };
     const label = (copy: string) => ({ t: "C2", i: 2, c: [count, copy] });
     const plural = (b: Record<string, unknown>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
     const singular = label(" question");
     const one = label(" 件の質問");
+    const translated = { flat: ["質問：", one], nested: ["質問：", [one]], single: one }[target];
 
     expect(
       checkJapaneseCatalog(
         {
           key: plural({
-            singular: sourceArray ? ["Question: ", singular] : singular,
+            singular: sourceList ? ["Question: ", singular] : singular,
             other: label(" questions"),
           }),
         },
-        { key: plural({ one: sourceArray ? one : ["質問：", one], other: label(" 件の質問") }) },
+        { key: plural({ one: translated, other: label(" 件の質問") }) },
         {},
       ),
-    ).toEqual(
-      sourceArray ? [expect.stringContaining("changes placeholders or JSX structure")] : [],
-    );
+    ).toEqual(error ? [expect.stringContaining(error)] : []);
   });
 
   it("does not match an English fragment inside a different Latin word", () => {

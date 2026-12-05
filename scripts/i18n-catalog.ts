@@ -121,7 +121,11 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): Jsx
       parts?.push(node);
       return [];
     }
-    if (Array.isArray(node)) return node.flatMap((child) => visit(child, parts));
+    if (Array.isArray(node)) {
+      if (node.some(Array.isArray))
+        throw new Error("Nested arrays are invalid in JSX translations");
+      return node.flatMap((child) => visit(child, parts));
+    }
     if (node === null || typeof node !== "object") throw new Error("Invalid JSX translation node");
 
     const { c, d, ...attributes } = node as {
@@ -146,6 +150,8 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): Jsx
     const branchStructures = new Map(
       Object.entries(d?.b ?? {}).flatMap(([key, branch]) => {
         if (locale === "ja" && isOptionalPlural(key) && !selectedPluralKeys?.includes(key)) {
+          // Catalog syntax still applies to branches that Japanese can't select.
+          visit(branch, undefined);
           return [];
         }
         return [[key, visitChild(branch)] as const];
