@@ -244,3 +244,17 @@ it("tells screen readers whether a new project will be published", async () => {
   await option.click();
   await expect.element(option).toHaveAttribute("aria-checked", "true");
 });
+
+it("offers the add-project sources without a search field and picks one by keyboard", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const input = page.getByRole("combobox");
+  await expect.element(input).toHaveAttribute("placeholder", "Add project");
+  await userEvent.keyboard("x");
+  await expect.element(input).toHaveValue("");
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await expect.element(input).toHaveAttribute("placeholder", "Project name");
+  await input.fill("demo-project");
+  await expect.element(input).toHaveValue("demo-project");
+});
