@@ -5533,5 +5533,8 @@
   "da143293b2d69fad": "Tiempo de agentes",
   "5b2b9f7296cddea8": "Bloques",
   "980ced59ef134a1a": "Sin trabajo de agentes este día.",
-  "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}",
+  "ab94a098e562cedc": "Cerrar la barra de navegación",
+  "f2d004982f8d8538": "Contraer la barra de navegación",
+  "55d2990daffe13fd": "Expandir la barra de navegación"
 }

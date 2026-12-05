@@ -41,7 +41,15 @@ interface NativeNavigationProps extends ViewProps {
   readonly floating: boolean;
   readonly tabs: readonly string[];
   readonly labels: Readonly<
-    Record<AndroidWorkspaceNavigationTab | "expandedPullRequests" | "newThread", string>
+    Record<
+      | AndroidWorkspaceNavigationTab
+      | "expandedPullRequests"
+      | "newThread"
+      | "closeRail"
+      | "collapseRail"
+      | "expandRail",
+      string
+    >
   >;
   readonly selectedTab: AndroidWorkspaceNavigationTab;
   readonly dark: boolean;
@@ -138,6 +146,9 @@ export function AndroidWorkspaceNavigation(props: {
           settings: gt("Settings"),
           expandedPullRequests: gt("Pull requests"),
           newThread: gt("New thread"),
+          closeRail: gt("Close navigation rail"),
+          collapseRail: gt("Collapse navigation rail"),
+          expandRail: gt("Expand navigation rail"),
         }}
         selectedTab={selectedTab}
         dark={themeAppearance === "dark"}

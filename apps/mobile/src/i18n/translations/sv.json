@@ -5539,5 +5539,8 @@
   "da143293b2d69fad": "Agenttid",
   "5b2b9f7296cddea8": "Block",
   "980ced59ef134a1a": "Inget agentarbete den här dagen.",
-  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
+  "ab94a098e562cedc": "Stäng navigeringsfältet",
+  "f2d004982f8d8538": "Fäll ihop navigeringsfältet",
+  "55d2990daffe13fd": "Fäll ut navigeringsfältet"
 }

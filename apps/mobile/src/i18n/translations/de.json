@@ -5539,5 +5539,8 @@
   "da143293b2d69fad": "Agentenzeit",
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
-  "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
+  "ab94a098e562cedc": "Navigationsleiste schließen",
+  "f2d004982f8d8538": "Navigationsleiste einklappen",
+  "55d2990daffe13fd": "Navigationsleiste ausklappen"
 }

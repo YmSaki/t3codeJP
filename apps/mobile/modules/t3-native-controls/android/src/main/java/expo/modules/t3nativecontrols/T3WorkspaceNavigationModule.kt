@@ -291,7 +291,7 @@ class T3WorkspaceNavigationView(
       val railShape = RoundedCornerShape(topEnd = 16.dp * fraction, bottomEnd = 16.dp * fraction)
       if (fraction > 0f) {
         Scrim(
-          contentDescription = "Close navigation rail",
+          contentDescription = labels["closeRail"] ?: "Close navigation rail",
           onClick = { expanded = false },
           alpha = { fraction },
         )
@@ -313,8 +313,11 @@ class T3WorkspaceNavigationView(
           IconButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.semantics {
-              contentDescription =
-                if (expanded) "Collapse navigation rail" else "Expand navigation rail"
+              contentDescription = if (expanded) {
+                labels["collapseRail"] ?: "Collapse navigation rail"
+              } else {
+                labels["expandRail"] ?: "Expand navigation rail"
+              }
             },
           ) {
             Icon(

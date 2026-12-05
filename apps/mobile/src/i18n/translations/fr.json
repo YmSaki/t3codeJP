@@ -5533,5 +5533,8 @@
   "da143293b2d69fad": "Temps des agents",
   "5b2b9f7296cddea8": "Blocs",
   "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
-  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
+  "ab94a098e562cedc": "Fermer la barre de navigation",
+  "f2d004982f8d8538": "Réduire la barre de navigation",
+  "55d2990daffe13fd": "Développer la barre de navigation"
 }
