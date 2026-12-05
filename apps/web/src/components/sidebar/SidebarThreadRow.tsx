@@ -1165,7 +1165,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     thread.environmentId,
     leaseLiveStatus ? thread.issues : undefined,
   );
-  const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
+  const issueStatus =
+    issueState && firstIssue
+      ? issueStatePresentation(issueState, firstIssue.tracker, messages)
+      : null;
   const IssueIcon = issueStatus?.Icon ?? IssueGlyph.issue;
   const issueLabel =
     issueCount === 1 && firstIssue
