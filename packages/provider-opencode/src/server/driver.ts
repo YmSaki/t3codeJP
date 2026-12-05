@@ -638,6 +638,7 @@ export const OpenCodeDriver: ProviderDriver<
             ),
             Effect.provideService(AgentScope, agentScope),
             Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, pathService),
           )

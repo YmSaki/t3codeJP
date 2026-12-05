@@ -1067,12 +1067,15 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     }),
   );
 
-  it.effect("resolves against the effective environment when extending host env", () =>
+  it.effect.each([
+    { extendEnv: true, env: { CODEX_HOME: "C:\\Users\\tester\\.codex" } },
+    { extendEnv: false, env: undefined },
+  ])("uses only the requested environment when extendEnv is $extendEnv", ({ extendEnv, env }) =>
     Effect.gen(function* () {
       let resolvedEnvironment: NodeJS.ProcessEnv | undefined;
       yield* resolveSpawnCommand("codex", ["app-server"], {
-        env: { CODEX_HOME: "C:\\Users\\tester\\.codex" },
-        extendEnv: true,
+        ...(env === undefined ? {} : { env }),
+        extendEnv,
       }).pipe(
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.provideService(CommandResolutionCache, new Map()),
@@ -1086,11 +1089,15 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         }),
       );
 
-      expect(resolvedEnvironment).toEqual({
-        PATH: "C:\\Users\\tester\\AppData\\Roaming\\npm",
-        PATHEXT: ".COM;.EXE;.BAT;.CMD",
-        CODEX_HOME: "C:\\Users\\tester\\.codex",
-      });
+      expect(resolvedEnvironment).toEqual(
+        extendEnv
+          ? {
+              PATH: "C:\\Users\\tester\\AppData\\Roaming\\npm",
+              PATHEXT: ".COM;.EXE;.BAT;.CMD",
+              ...env,
+            }
+          : {},
+      );
     }),
   );
 
