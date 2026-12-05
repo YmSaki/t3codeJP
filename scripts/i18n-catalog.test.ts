@@ -260,6 +260,32 @@ describe("checkJapaneseCatalog", () => {
     }
   });
 
+  it.each([
+    { name: "allows wrapping a single JSX element in text", sourceArray: false },
+    { name: "rejects collapsing a JSX list into a single element", sourceArray: true },
+  ])("$name in a retained plural branch", ({ sourceArray }) => {
+    const count = { i: 3, k: "_gt_value_3", v: "v" };
+    const label = (copy: string) => ({ t: "C2", i: 2, c: [count, copy] });
+    const plural = (b: Record<string, unknown>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
+    const singular = label(" question");
+    const one = label(" 件の質問");
+
+    expect(
+      checkJapaneseCatalog(
+        {
+          key: plural({
+            singular: sourceArray ? ["Question: ", singular] : singular,
+            other: label(" questions"),
+          }),
+        },
+        { key: plural({ one: sourceArray ? one : ["質問：", one], other: label(" 件の質問") }) },
+        {},
+      ),
+    ).toEqual(
+      sourceArray ? [expect.stringContaining("changes placeholders or JSX structure")] : [],
+    );
+  });
+
   it("does not match an English fragment inside a different Latin word", () => {
     const source = ["Open ", { t: "a", i: 1, c: "settings" }];
     const translated = ["OpenCode の設定を開く：", { t: "a", i: 1, c: "設定" }];

@@ -73,8 +73,50 @@ const japanesePluralChoices = [
   ["other", "plural"],
 ];
 
-function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): string[] {
-  const visit = (node: unknown, parts: TextParts | undefined): unknown[] => {
+type JsxNodes = readonly JsxNodeStructure[];
+type JsxPluralBranch = { readonly isList: boolean; readonly nodes: JsxNodes };
+type JsxNodeStructure = {
+  readonly attributes: string;
+  readonly children: JsxNodes;
+  readonly branchKind: string | undefined;
+  readonly branches: ReadonlyArray<readonly [string, JsxNodes]>;
+  readonly pluralBranches: ReadonlyArray<JsxPluralBranch | null>;
+};
+
+function matchesJsxStructure(source: JsxNodes, translation: JsxNodes): boolean {
+  return (
+    source.length === translation.length &&
+    source.every((node, index) => {
+      const translated = translation[index];
+      return (
+        translated !== undefined &&
+        node.attributes === translated.attributes &&
+        node.branchKind === translated.branchKind &&
+        matchesJsxStructure(node.children, translated.children) &&
+        node.branches.length === translated.branches.length &&
+        node.branches.every(([key, children], branchIndex) => {
+          const branch = translated.branches[branchIndex];
+          return branch?.[0] === key && matchesJsxStructure(children, branch[1]);
+        }) &&
+        node.pluralBranches.every((sourceBranch, branchIndex) => {
+          const targetBranch = translated.pluralBranches[branchIndex];
+          if (sourceBranch === null) return targetBranch === null;
+          // GT can wrap a lone source node for a translated list.
+          return (
+            targetBranch != null &&
+            (!sourceBranch.isList || targetBranch.isList) &&
+            matchesJsxStructure(sourceBranch.nodes, targetBranch.nodes)
+          );
+        })
+      );
+    })
+  );
+}
+
+function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): JsxNodes {
+  const byAttributes = (left: JsxNodeStructure, right: JsxNodeStructure) =>
+    left.attributes.localeCompare(right.attributes);
+  const visit = (node: unknown, parts: TextParts | undefined): JsxNodeStructure[] => {
     if (typeof node === "string") {
       parts?.push(node);
       return [];
@@ -90,10 +132,10 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): str
       typeof attributes.t === "string" && codeTags.has(attributes.t) ? undefined : parts;
     const choices: TextParts[] = [];
     const visitChild = (child: unknown) => {
-      if (!d || !visible) return sortedSignatures(visit(child, visible));
+      if (!d || !visible) return visit(child, visible).sort(byAttributes);
       const choice: TextParts = [];
       choices.push(choice);
-      return sortedSignatures(visit(child, choice));
+      return visit(child, choice).sort(byAttributes);
     };
     const children = c === undefined ? [] : visitChild(c);
     const selectedPluralKeys =
@@ -109,14 +151,16 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): str
         return [[key, visitChild(branch)] as const];
       }),
     );
-    const branches = [...branchStructures].filter(([key]) => !isOptionalPlural(key));
-    const renderedPluralBranches = selectedPluralKeys?.map((key) => {
-      const branch = key === undefined ? c : d?.b[key];
-      if (branch === undefined) return null;
-      const structure = key === undefined ? children : branchStructures.get(key);
-      // GT renders a list of JSX nodes differently from a lone element.
-      return [Array.isArray(branch) && !!structure?.length, structure];
-    });
+    const branches = [...branchStructures]
+      .filter(([key]) => !isOptionalPlural(key))
+      .sort(([left], [right]) => left.localeCompare(right));
+    const pluralBranches =
+      selectedPluralKeys?.map((key) => {
+        const branch = key === undefined ? c : d?.b[key];
+        if (branch === undefined) return null;
+        const nodes = key === undefined ? children : (branchStructures.get(key) ?? []);
+        return { isList: Array.isArray(branch) && nodes.length > 0, nodes };
+      }) ?? [];
     if (!visible || (c === undefined && !d)) {
       parts?.push(null);
     } else if (d) {
@@ -125,16 +169,18 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): str
       visible.push(choices.length > 0 ? { choices } : null);
     }
     return [
-      [
-        Object.entries(attributes).sort(([left], [right]) => left.localeCompare(right)),
+      {
+        attributes: JSON.stringify(
+          Object.entries(attributes).sort(([left], [right]) => left.localeCompare(right)),
+        ),
         children,
-        d?.t,
-        sortedSignatures(branches),
-        renderedPluralBranches,
-      ],
+        branchKind: d?.t,
+        branches,
+        pluralBranches,
+      },
     ];
   };
-  return sortedSignatures(visit(value, text));
+  return visit(value, text).sort(byAttributes);
 }
 
 function jsxTextRuns(parts: TextParts, literals?: Set<string>): string[] {
@@ -245,18 +291,19 @@ export function checkJapaneseCatalog(
     try {
       const sourceText: TextParts = [];
       const translatedText: TextParts = [];
-      const original =
-        typeof message === "string"
-          ? messageStructure(message, sourceText)
-          : jsxStructure(message, sourceText, "en");
-      const translated =
-        typeof translation === "string"
-          ? messageStructure(translation, translatedText)
-          : jsxStructure(translation, translatedText, "ja");
-      if (
-        typeof message !== typeof translation ||
-        !NodeUtil.isDeepStrictEqual(original, translated)
-      ) {
+      const matchesStructure =
+        typeof message === "string" && typeof translation === "string"
+          ? NodeUtil.isDeepStrictEqual(
+              messageStructure(message, sourceText),
+              messageStructure(translation, translatedText),
+            )
+          : typeof message !== "string" &&
+            typeof translation !== "string" &&
+            matchesJsxStructure(
+              jsxStructure(message, sourceText, "en"),
+              jsxStructure(translation, translatedText, "ja"),
+            );
+      if (!matchesStructure) {
         problems.push(`${label} changes placeholders or JSX structure`);
       } else if (typeof message === "string" && typeof translation === "string") {
         if (
