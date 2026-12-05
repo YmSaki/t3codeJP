@@ -58,6 +58,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
@@ -877,6 +878,16 @@ function useEditableAfterHighlight(file: FileContents) {
     if (workerPool?.getFileResultCache(file) !== undefined) setHighlightedFile(file);
   };
   return { ready, onPostRender };
+}
+
+function WorkspaceSourcePreview({
+  cwd,
+  name,
+  text,
+  ...props
+}: Omit<ComponentProps<typeof SourceFilePreview>, "cacheKey"> & { cwd: string }) {
+  const cacheKey = projectFileCacheKey(cwd, name, text);
+  return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
 
 interface EditableFileSurfaceProps {
@@ -1901,10 +1912,10 @@ export default function FilePreviewPanel({
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated || isHostFile || !canWriteFiles ? (
-              <SourceFilePreview
+              <WorkspaceSourcePreview
+                cwd={cwd}
                 name={relativePath}
                 text={file.data.contents}
-                cacheKey={projectFileCacheKey(cwd, relativePath, file.data.contents)}
                 onPostRender={onFilePostRender}
                 wordWrap={wordWrap}
               />
