@@ -1,4 +1,9 @@
 import type { OrchestrationV2ThreadShell, OrchestratorMcpThreadListItem } from "@t3tools/contracts";
+import { pendingRequestKindForUser, type RolledUpRequest } from "@t3tools/shared/agentAwareness";
+import {
+  rollupThreadStatusFromListedThread,
+  type RollupThreadStatus,
+} from "@t3tools/shared/metaProjectRollup.core";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 type ListedThreadStatus = OrchestratorMcpThreadListItem["status"];
@@ -14,6 +19,36 @@ export function threadStatus(
   return backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []) ? "waiting" : settledStatus;
 }
 
-export function listedThreadStatus(shell: OrchestrationV2ThreadShell): ListedThreadStatus {
+export function listedThreadStatus(
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "activityRunStatus" | "status" | "pendingBackgroundTasks"
+  >,
+): ListedThreadStatus {
   return threadStatus(shell.activityRunStatus, shell.status, shell.pendingBackgroundTasks);
+}
+
+export function isListedThreadSettled(
+  shell: Pick<OrchestrationV2ThreadShell, "settledOverride">,
+): boolean {
+  return shell.settledOverride === "settled";
+}
+
+/** The rollup status a linked environment derives from this thread's `t3_thread_list` item. */
+export function listedThreadRollupStatus(
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    | "activityRunStatus"
+    | "status"
+    | "pendingBackgroundTasks"
+    | "settledOverride"
+    | "pendingRuntimeRequest"
+  >,
+  descendantRequest: RolledUpRequest | undefined,
+): RollupThreadStatus {
+  return rollupThreadStatusFromListedThread({
+    status: listedThreadStatus(shell),
+    settled: isListedThreadSettled(shell),
+    pendingRequestKind: pendingRequestKindForUser(shell, descendantRequest),
+  });
 }

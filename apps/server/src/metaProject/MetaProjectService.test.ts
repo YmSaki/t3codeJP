@@ -214,20 +214,27 @@ it.effect("resolves local member-project threads from the projections", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const at = "2026-03-01T10:00:00.000Z";
-    yield* sql`
-      INSERT INTO projection_projects (
-        project_id, title, workspace_root, scripts_json, created_at, updated_at
-      ) VALUES (${projWeb}, 'Web App', '/work/web', '[]', ${at}, ${at})
-    `;
-    for (const [threadId, title] of [
-      [thPm, "Product PM Thread"],
-      [ThreadId.make("th-web"), "Web Thread"],
+    for (const [projectId, title] of [
+      [projWeb, "Web App"],
+      [projSolo, "Solo"],
+    ] as const) {
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, scripts_json, created_at, updated_at
+        ) VALUES (${projectId}, ${title}, '/work', '[]', ${at}, ${at})
+      `;
+    }
+    // The PM lives outside every member project and its link stores no projectId.
+    for (const [threadId, projectId, title, settledOverride] of [
+      [thPm, projSolo, "Product PM Thread", null],
+      [ThreadId.make("th-web"), projWeb, "Web Thread", null],
+      [ThreadId.make("th-done"), projWeb, "Done Thread", "settled"],
     ] as const) {
       const payload = JSON.stringify({
         createdBy: "user",
         creationSource: "web",
         id: threadId,
-        projectId: projWeb,
+        projectId,
         title,
         providerInstanceId: "codex",
         modelSelection: { instanceId: "codex", model: "gpt-5.4" },
@@ -242,8 +249,8 @@ it.effect("resolves local member-project threads from the projections", () =>
         createdAt: at,
         updatedAt: at,
         archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
+        settledOverride,
+        settledAt: settledOverride === null ? null : at,
         snoozedUntil: null,
         snoozedAt: null,
         lastVisitedAt: null,
@@ -254,7 +261,7 @@ it.effect("resolves local member-project threads from the projections", () =>
           thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
           created_at, updated_at, payload_json, provider_instance_id
         ) VALUES (
-          ${threadId}, ${projWeb}, ${title}, 'codex', 'full-access', 'default',
+          ${threadId}, ${projectId}, ${title}, 'codex', 'full-access', 'default',
           ${at}, ${at}, ${payload}, 'codex'
         )
       `;
@@ -265,14 +272,19 @@ it.effect("resolves local member-project threads from the projections", () =>
       id: mpCore,
       title: "Acme Core",
       members: [{ environmentId: envLocal, projectId: projWeb, role: "frontend", sortOrder: 0 }],
-      threadLinks: [{ environmentId: envLocal, threadId: thPm, role: "pm", projectId: projWeb }],
+      threadLinks: [{ environmentId: envLocal, threadId: thPm, role: "pm" }],
     });
 
     const [metaProject] = (yield* service.getTree()).metaProjects;
     expect(metaProject?.pmThreads.map((t) => [t.threadId, t.missing, t.isActive])).toEqual([
       ["th-pm", false, false],
     ]);
-    expect(metaProject?.repositories[0]?.threads.map((t) => t.threadId)).toEqual(["th-web"]);
+    expect(metaProject?.repositories[0]?.threads.map((t) => t.threadId).toSorted()).toEqual([
+      "th-done",
+      "th-web",
+    ]);
+    const { counts } = yield* service.getRollup({ metaProjectId: mpCore });
+    expect(counts.threads).toMatchObject({ total: 3, pm: 1, standard: 1, settled: 1 });
   }).pipe(
     Effect.provide(
       MetaProjectService.layer.pipe(

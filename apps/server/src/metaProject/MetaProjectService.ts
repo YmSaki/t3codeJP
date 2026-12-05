@@ -28,9 +28,11 @@ import {
   type MetaProjectUnlinkThreadResult,
   type MetaProjectUpdateInput,
   type MetaProjectUpdateResult,
+  type OrchestrationV2ThreadShell,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { pendingSubagentRequestsByThread } from "@t3tools/shared/agentAwareness";
 import {
   formatMetaProjectAgentContext,
   type MetaProjectContextFormat,
@@ -67,7 +69,10 @@ import * as Option from "effect/Option";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { listedThreadStatus } from "../orchestration-v2/threadListStatus.core.ts";
+import {
+  listedThreadRollupStatus,
+  listedThreadStatus,
+} from "../orchestration-v2/threadListStatus.core.ts";
 import * as MetaProjectStore from "./MetaProjectStore.ts";
 
 export interface MetaProjectEnvironmentSnapshot {
@@ -196,36 +201,68 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     return MetaProjectId.make(`mp-${epochMs}-${generatedCounter}`);
   });
 
-  /** Mirrors a linked environment's snapshot: listed threads of the projects the MetaProjects reach. */
+  /**
+   * Mirrors a linked environment's snapshot: listed threads of the member projects and of the
+   * projects holding linked threads. A link resolves by thread id; its stored projectId is optional.
+   */
   const readLocalThreads = Effect.fn("MetaProjectService.readLocalThreads")(function* (
     environmentId: EnvironmentId,
-    projectIds: ReadonlySet<ProjectId>,
+    metaProjects: ReadonlyArray<MetaProject>,
   ) {
-    if (Option.isNone(projectionStore) || projectIds.size === 0) return [];
-    const threads: MetaProjectThreadInput[] = [];
-    for (const projectId of projectIds) {
-      const snapshot = yield* projectionStore.value.getShellSnapshot({
-        location: "active",
-        projectId,
-      });
-      for (const shell of snapshot.threads) {
-        if (!isListedThreadLineage(shell.lineage) || isDelegatedAppThread(shell)) continue;
-        threads.push({
-          environmentId,
-          projectId: shell.projectId,
-          threadId: shell.id,
-          title: shell.title,
-          updatedAt: DateTime.formatIso(shell.updatedAt),
-          isActive: isUnfinishedRunStatus(listedThreadStatus(shell)),
-        });
+    if (Option.isNone(projectionStore)) return { threads: [], rollupThreads: [] };
+    const projections = projectionStore.value;
+    const projectIds = new Set<ProjectId>();
+    const linkedThreadIds: ThreadId[] = [];
+    for (const mp of metaProjects) {
+      for (const member of mp.members) {
+        if (member.environmentId === environmentId) projectIds.add(member.projectId);
+      }
+      for (const link of mp.threadLinks) {
+        if (link.environmentId === environmentId) linkedThreadIds.push(link.threadId);
       }
     }
-    return threads;
+    if (linkedThreadIds.length > 0) {
+      const linked = yield* projections.getShellSnapshot({
+        location: "active",
+        threadIds: linkedThreadIds,
+      });
+      for (const shell of linked.threads) projectIds.add(shell.projectId);
+    }
+    const shells: OrchestrationV2ThreadShell[] = [];
+    for (const projectId of projectIds) {
+      const snapshot = yield* projections.getShellSnapshot({ location: "active", projectId });
+      shells.push(...snapshot.threads);
+    }
+    // Subagents share their parent's project, so their requests roll up without another read.
+    const descendantRequests = pendingSubagentRequestsByThread(shells, [], shells);
+    const listed = shells.filter(
+      (shell) => isListedThreadLineage(shell.lineage) && !isDelegatedAppThread(shell),
+    );
+    return {
+      threads: listed.map((shell): MetaProjectThreadInput => ({
+        environmentId,
+        projectId: shell.projectId,
+        threadId: shell.id,
+        title: shell.title,
+        updatedAt: DateTime.formatIso(shell.updatedAt),
+        isActive: isUnfinishedRunStatus(listedThreadStatus(shell)),
+      })),
+      rollupThreads: listed.map((shell): RollupThreadInput => ({
+        environmentId,
+        projectId: shell.projectId,
+        threadId: shell.id,
+        title: shell.title,
+        status: listedThreadRollupStatus(shell, descendantRequests.get(shell.id)),
+        updatedAt: DateTime.formatIso(shell.updatedAt),
+      })),
+    };
   });
 
+  /** Threads are read only for the callers that show them, not for shared context. */
   const readDefaultLocalSnapshot = Effect.fn("MetaProjectService.readDefaultLocalSnapshot")(
     function* (
       metaProjects: ReadonlyArray<MetaProject>,
+      includeThreads: boolean,
     ): Effect.fn.Return<MetaProjectEnvironmentSnapshot> {
       const descriptor = Option.isSome(serverEnvironment)
         ? yield* serverEnvironment.value.getDescriptor.pipe(Effect.orElseSucceed(() => null))
@@ -247,22 +284,15 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
         deletedAt: row.deletedAt,
       }));
 
-      const reachedProjectIds = new Set<ProjectId>();
-      for (const mp of metaProjects) {
-        for (const member of mp.members) {
-          if (member.environmentId === localEnvironmentId) reachedProjectIds.add(member.projectId);
-        }
-        for (const link of mp.threadLinks) {
-          if (link.environmentId === localEnvironmentId && link.projectId != null) {
-            reachedProjectIds.add(link.projectId);
-          }
-        }
-      }
-      const threads = yield* readLocalThreads(localEnvironmentId, reachedProjectIds).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("local MetaProject threads unavailable", { cause }).pipe(Effect.as([])),
-        ),
-      );
+      const { threads, rollupThreads } = includeThreads
+        ? yield* readLocalThreads(localEnvironmentId, metaProjects).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("local MetaProject threads unavailable", { cause }).pipe(
+                Effect.as({ threads: [], rollupThreads: [] }),
+              ),
+            ),
+          )
+        : { threads: [], rollupThreads: [] };
 
       return {
         environment: {
@@ -273,6 +303,7 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
         },
         physicalProjects,
         threads,
+        rollupThreads,
       };
     },
   );
@@ -281,11 +312,12 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     "MetaProjectService.collectSnapshotsForMetaProjects",
   )(function* (
     metaProjects: ReadonlyArray<MetaProject>,
+    { includeLocalThreads }: { readonly includeLocalThreads: boolean },
   ): Effect.fn.Return<ReadonlyArray<MetaProjectEnvironmentSnapshot>> {
     const localSnapshot =
       dataSource.getLocalSnapshot !== undefined
         ? yield* dataSource.getLocalSnapshot()
-        : yield* readDefaultLocalSnapshot(metaProjects);
+        : yield* readDefaultLocalSnapshot(metaProjects, includeLocalThreads);
 
     const snapshots: MetaProjectEnvironmentSnapshot[] = [localSnapshot];
     if (dataSource.fetchRemoteEnvironmentSnapshot === undefined) {
@@ -506,7 +538,9 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     function* (options) {
       const includeArchived = options?.includeArchived ?? false;
       const metaProjects = yield* store.list({ includeArchived });
-      const snapshots = yield* collectSnapshotsForMetaProjects(metaProjects);
+      const snapshots = yield* collectSnapshotsForMetaProjects(metaProjects, {
+        includeLocalThreads: true,
+      });
 
       const environments: MetaProjectEnvironmentInput[] = [];
       const physicalProjects: MetaProjectPhysicalProjectInput[] = [];
@@ -553,7 +587,9 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
 
     if (targetMeta === null) return null;
 
-    const snapshots = yield* collectSnapshotsForMetaProjects([targetMeta]);
+    const snapshots = yield* collectSnapshotsForMetaProjects([targetMeta], {
+      includeLocalThreads: false,
+    });
     const envLabelById = new Map<EnvironmentId, string>();
     const physicalProjectByKey = new Map<string, MetaProjectPhysicalProjectInput>();
 
@@ -600,7 +636,9 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
   const getRollup: MetaProjectServiceShape["getRollup"] = Effect.fn("MetaProjectService.getRollup")(
     function* (input) {
       const { metaProject } = yield* get({ metaProjectId: input.metaProjectId });
-      const snapshots = yield* collectSnapshotsForMetaProjects([metaProject]);
+      const snapshots = yield* collectSnapshotsForMetaProjects([metaProject], {
+        includeLocalThreads: true,
+      });
 
       const memberProjectKeys = new Set<string>(
         metaProject.members.map((m) => `${m.environmentId}\u0000${m.projectId}`),
