@@ -42,6 +42,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as PmTurnContext from "../pm/PmTurnContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -89,6 +90,21 @@ type ProviderTerminalEvent = Extract<
   ProviderAdapter.ProviderAdapterV2Event,
   { readonly type: "turn.terminal" }
 >;
+
+// A missing PM or Meta-Project context is the thread's own state, not the provider's fault.
+function makeContextOrStartFailure(
+  cause: unknown,
+  startClass: "unknown" | "provider_error",
+): ReturnType<typeof makeProviderFailure> {
+  if (!PmTurnContext.isPmTurnContextError(cause)) {
+    return makeProviderFailure({ cause, class: startClass });
+  }
+  return makeProviderFailure({
+    cause,
+    message: cause.message,
+    class: cause._tag === "PmTurnContextUnsupportedProviderError" ? "validation_error" : "unknown",
+  });
+}
 
 function isTerminalProviderTurnStatus(status: OrchestrationV2ProviderTurn["status"]): boolean {
   return (
@@ -707,6 +723,7 @@ export const layer: Layer.Layer<
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ServerSettings.ServerSettingsService
   | McpAppModelContext.McpAppModelContext
+  | PmTurnContext.PmTurnContext
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
@@ -720,6 +737,7 @@ export const layer: Layer.Layer<
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const pmTurnContext = yield* PmTurnContext.PmTurnContext;
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
@@ -2265,10 +2283,18 @@ export const layer: Layer.Layer<
           }),
         );
         yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
+        // A failed read fails the start below, so the turn never runs without required context.
+        const roleContext = yield* Effect.exit(
+          pmTurnContext.forTurn({
+            threadId: input.run.threadId,
+            projectId: input.appThread.projectId,
+            providerDriver: input.session.driver,
+          }),
         );
+        const appContext = [
+          ...(Exit.isSuccess(roleContext) ? roleContext.value : []),
+          ...(yield* McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)),
+        ];
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2306,8 +2332,14 @@ export const layer: Layer.Layer<
           input.message.attachments.length === 0 &&
           input.message.text.trim().toLowerCase() === "/compact";
         const { message: _message, ...resumeInput } = turnInput;
-        const startTurn =
-          input.resume === true
+        const startTurn: Effect.Effect<
+          void,
+          | ProviderAdapter.ProviderAdapterV2Error
+          | PmTurnContext.PmTurnContextReadError
+          | PmTurnContext.PmTurnContextUnsupportedProviderError
+        > = Exit.isFailure(roleContext)
+          ? Effect.failCause(roleContext.cause)
+          : input.resume === true
             ? (input.session.resumeTurn?.({ ...resumeInput, messageId: input.message.messageId }) ??
               Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -2369,10 +2401,10 @@ export const layer: Layer.Layer<
                           },
                           openRunOwnedSubagents: openSubagents,
                           terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
+                            makeContextOrStartFailure(
+                              Cause.squash(cause),
+                              Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                            ),
                             latestItemOrdinal + 1,
                           ),
                           failureItemPersisted: false,
