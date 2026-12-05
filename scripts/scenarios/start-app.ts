@@ -19,8 +19,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { ScenarioError } from "./shell.ts";
 
-// The dev runner's web port is 5733 plus an offset. Mirror of BASE_WEB_PORT in dev-runner.ts.
-const BASE_WEB_PORT = 5733;
 // The replay agent `vp run dev` registers: free, recorded turns through the real adapter.
 const REPLAY = { instanceId: "devReplay", model: "showcase" };
 // Generated text (titles) cannot go to the replay agent: the server swaps an ACP agent for the
@@ -128,7 +126,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
   yield* prepareHome(input.home);
   const env = {
     ...hostEnvironment,
-    PATH: `${path.join(input.home, "bin")}:${hostEnvironment.PATH ?? ""}`,
+    PATH: `${path.join(input.home, "bin")}${(yield* HostProcess.isWindows) ? ";" : ":"}${hostEnvironment.PATH ?? ""}`,
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,
   };
@@ -149,13 +147,13 @@ const startApp = Effect.fn("startApp")(function* (input: {
     const serverPort = String(yield* net.reserveLoopbackPort());
     const token = yield* (yield* SecureRandom.SecureRandom).uuidV4();
     const ports = ["--port", serverPort, "--dev-url", origin];
-    const webEnv = { ...env, T3CODE_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
+    const serverEnv = { ...env, T3CODE_PORT_OFFSET: "0" };
     const server = yield* start({
       cwd: checkout,
       command: node,
       args: devRunner("dev:server", ports),
       env: {
-        ...webEnv,
+        ...serverEnv,
         T3CODE_DEV_ALLOWED_ORIGINS: origin,
         // Makes the startup pairing link reusable, so every test can sign in with it.
         T3CODE_DEV_AUTH_TOKEN: `${token}${token}`.replaceAll("-", ""),
@@ -170,10 +168,20 @@ const startApp = Effect.fn("startApp")(function* (input: {
           .pipe(Effect.ignore);
       },
     });
+    // e2e owns the public port, which can be below the dev runner's offset range.
+    const webEnv: NodeJS.ProcessEnv = {
+      ...env,
+      PORT: webPort,
+      T3CODE_PORT: serverPort,
+      T3CODE_SINGLE_ORIGIN_DEV: "1",
+    };
+    delete webEnv.HOST;
+    delete webEnv.VITE_HTTP_URL;
+    delete webEnv.VITE_WS_URL;
     const web = yield* start({
       cwd: checkout,
-      command: node,
-      args: devRunner("dev:web", [...ports, "--", "--host", host]),
+      command: "vp",
+      args: ["run", "--filter=@t3tools/web", "dev", "--host", host, "--port", webPort],
       env: webEnv,
       onLine: Console.log,
     });

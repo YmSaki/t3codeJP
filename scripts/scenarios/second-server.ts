@@ -1,3 +1,4 @@
+// @effect-diagnostics processEnvInEffect:off -- Vite's config loader reads its backend port from the process startup environment.
 // A second T3 server for scenarios that need another machine: its own T3 home, the replay
 // agent, and a pairing token for Settings > Connections > Add environment.
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -9,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
+import { createServer, loadConfigFromFile } from "vite-plus";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
@@ -21,6 +23,7 @@ export const SECOND_HOME = `${T3_HOME}-second-environment`;
 const runSecondServer = Effect.fn("scenario.secondServer")(function* (
   devUrl: string,
   paired: (target: { readonly host: string; readonly token: string }) => void,
+  viaVite: boolean,
 ) {
   const path = yield* Path.Path;
   const node = yield* HostProcess.ExecutablePath;
@@ -61,18 +64,57 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
         new ScenarioError({ message: `The second server exited with code ${code} at startup.` }),
     ),
   );
-  paired({
-    host: `http://127.0.0.1:${port}`,
-    token: yield* Effect.raceFirst(Deferred.await(token), exited),
-  });
+  const pairingToken = yield* Effect.raceFirst(Deferred.await(token), exited);
+  const host = viaVite
+    ? yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: async () => {
+            const previousPort = process.env.T3CODE_PORT;
+            let loaded;
+            try {
+              process.env.T3CODE_PORT = String(port);
+              loaded = await loadConfigFromFile(
+                { command: "serve", mode: "development" },
+                path.join(APP_DIR, "apps/web/vite.config.ts"),
+              );
+            } finally {
+              if (previousPort === undefined) delete process.env.T3CODE_PORT;
+              else process.env.T3CODE_PORT = previousPort;
+            }
+            if (!loaded?.config.server?.proxy) throw new Error("Missing application Vite proxy");
+            const proxy = await createServer({
+              configFile: false,
+              server: {
+                host: "127.0.0.1",
+                port: 0,
+                proxy: loaded.config.server.proxy,
+              },
+            });
+            try {
+              await proxy.listen();
+              const address = proxy.httpServer?.address();
+              if (!address || typeof address === "string") throw new Error("Missing Vite address");
+              return { proxy, origin: `http://127.0.0.1:${address.port}` };
+            } catch (error) {
+              await proxy.close();
+              throw error;
+            }
+          },
+          catch: (cause) =>
+            new ScenarioError({ message: `Could not start the Vite peer: ${cause}` }),
+        }),
+        ({ proxy }) => Effect.promise(() => proxy.close()),
+      ).pipe(Effect.map(({ origin }) => origin))
+    : `http://127.0.0.1:${port}`;
+  paired({ host, token: pairingToken });
   return yield* Effect.never;
 });
 
 /** Starts the second server for the web app at `devUrl`. `ready` settles with its pairing input. */
-export function startSecondServer(devUrl: string) {
+export function startSecondServer(devUrl: string, options?: { readonly viaVite: boolean }) {
   const pairing = Promise.withResolvers<{ readonly host: string; readonly token: string }>();
   const server = Effect.runFork(
-    runSecondServer(devUrl, pairing.resolve).pipe(
+    runSecondServer(devUrl, pairing.resolve, options?.viaVite ?? false).pipe(
       Effect.scoped,
       Effect.provide([NodeServices.layer, NetService.layer]),
     ),
