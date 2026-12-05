@@ -3002,6 +3002,8 @@
   "3ab928741d208f41": "Läser in...",
   "0fdbb5fbbba9b979": "Syncing PCs...",
   "7230aa962e07bf63": "Week",
+  "d4fee7165147bb3b": "Månad",
+  "dfa20b8d3ba8d142": "{count} block",
   "5e2236ccf9b5ffba": "Dag",
   "e6f6be1b188a8c24": "Filter",
   "625491718b737922": "Search Title or Project",
@@ -3540,7 +3542,7 @@
   "a4f8a7db663bbc79": "Kodspråk: {language}",
   "249192edde7f4932": "Sök språk",
   "71d8b593668d2106": "Inga matchande språk.",
-  "326bc17df66a7f05": "Filer och mappar",
+  "d384fcf737bd3c54": "Omnämnanden",
   "13087312bc6a0b45": "Pull requests",
   "0e83c3bf28f8958e": "Kommandon",
   "75d18dac06f4f037": "Färdigheter",
@@ -13137,5 +13139,9 @@
   "aed763efb0a6d555": "Ny tråd",
   "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
   "035b0115bf807d00": "Flytta upp",
-  "2b6c4d8b81e325b5": "Flytta ned"
+  "2b6c4d8b81e325b5": "Flytta ned",
+  "63c9c5d51a923eee": "Alla konversationer",
+  "a7133a04c11b724c": "Alla konversationer i {project}",
+  "8e96e844c031d3e0": "Insticksprogram",
+  "4532ebb7ce1d3257": "Inga matchande omnämnanden."
 }

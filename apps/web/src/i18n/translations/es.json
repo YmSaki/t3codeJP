@@ -3002,6 +3002,8 @@
   "3ab928741d208f41": "Cargando...",
   "0fdbb5fbbba9b979": "Syncing PCs...",
   "7230aa962e07bf63": "Week",
+  "d4fee7165147bb3b": "Mes",
+  "dfa20b8d3ba8d142": "{count, plural, one {{count} bloque} other {{count} bloques}}",
   "5e2236ccf9b5ffba": "Día",
   "e6f6be1b188a8c24": "Filter",
   "625491718b737922": "Search Title or Project",
@@ -3540,7 +3542,7 @@
   "a4f8a7db663bbc79": "Lenguaje del código: {language}",
   "249192edde7f4932": "Buscar lenguajes",
   "71d8b593668d2106": "No hay lenguajes que coincidan.",
-  "326bc17df66a7f05": "Archivos y carpetas",
+  "d384fcf737bd3c54": "Menciones",
   "13087312bc6a0b45": "Pull requests",
   "0e83c3bf28f8958e": "Comandos",
   "75d18dac06f4f037": "Skills",
@@ -13125,5 +13127,9 @@
   "aed763efb0a6d555": "Nuevo hilo",
   "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}",
   "035b0115bf807d00": "Subir",
-  "2b6c4d8b81e325b5": "Bajar"
+  "2b6c4d8b81e325b5": "Bajar",
+  "63c9c5d51a923eee": "Todas las conversaciones",
+  "a7133a04c11b724c": "Todas las conversaciones de {project}",
+  "8e96e844c031d3e0": "Complemento",
+  "4532ebb7ce1d3257": "No hay menciones coincidentes."
 }

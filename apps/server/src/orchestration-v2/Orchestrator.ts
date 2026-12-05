@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -136,6 +137,7 @@ import {
   resolveMessageDispatch,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
+import { selectedSkillMentions } from "@t3tools/shared/composerTrigger";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
@@ -196,6 +198,7 @@ import {
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
+  type ProjectionStoreV2Shape,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
@@ -529,13 +532,18 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly countThreads: () => Effect.Effect<number, OrchestratorV2Error>;
-  readonly listActiveShellIndex: () => Effect.Effect<
-    ReadonlyArray<ActiveShellIndexEntry>,
-    OrchestratorV2Error
-  >;
+  readonly listActiveShellIndex: (
+    projectRecentHiddenTags?: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, OrchestratorV2Error>;
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
+  readonly listRecentDelegatedParents: (
+    query: Parameters<ProjectionStoreV2Shape["listRecentDelegatedParents"]>[0],
+  ) => Effect.Effect<ReadonlyArray<ScopedThreadRef>, OrchestratorV2Error>;
+  readonly listRecentDelegatedThreadIds: (
+    query: Parameters<ProjectionStoreV2Shape["listRecentDelegatedThreadIds"]>[0],
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
@@ -7480,6 +7488,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    if (
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
+      selectedSkillMentions(command).length > 0
+    ) {
+      dispatchMode = { type: "queue_after_active" };
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -9885,7 +9899,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchDelegatedTaskRequest = Effect.fn("orchestrationV2.dispatch.delegatedTaskRequest")(
     function* (
-      command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "delegated_task.request" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
@@ -10093,7 +10107,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
         text: command.task,
-        attachments: [],
+        attachments: "attachments" in command ? command.attachments : [],
         modelSelection: command.modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined
@@ -11850,6 +11864,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "Automatic completion deliveries cannot be promoted to Steer.",
+      });
+    }
+    if (selectedSkillMentions(queuedMessage).length > 0) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A selected skill runs in a child thread and requires a new turn.",
       });
     }
 
@@ -17273,14 +17294,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     countThreads: Effect.fn("OrchestratorV2.countThreads")(function () {
       return projectionStore.countThreads().pipe(Effect.mapError(shellProjectionError));
     }),
-    listActiveShellIndex: Effect.fn("OrchestratorV2.listActiveShellIndex")(function () {
-      return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
-    }),
+    listActiveShellIndex: Effect.fn("OrchestratorV2.listActiveShellIndex")(function (
+      projectRecentHiddenTags?: ReadonlyArray<string>,
+    ) {
+      return projectionStore.listActiveShellIndex(projectRecentHiddenTags);
+    }, Effect.mapError(shellProjectionError)),
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(function (projectId) {
       return projectionStore
         .listActiveThreads(projectId)
         .pipe(Effect.mapError(shellProjectionError));
     }),
+    listRecentDelegatedParents: Effect.fn("OrchestratorV2.listRecentDelegatedParents")(
+      projectionStore.listRecentDelegatedParents,
+      Effect.mapError(shellProjectionError),
+    ),
+    listRecentDelegatedThreadIds: Effect.fn("OrchestratorV2.listRecentDelegatedThreadIds")(
+      projectionStore.listRecentDelegatedThreadIds,
+      Effect.mapError(shellProjectionError),
+    ),
     listOlderSettledThreads: Effect.fn("OrchestratorV2.listOlderSettledThreads")(function (query) {
       return projectionStore
         .listOlderSettledThreads(query)
