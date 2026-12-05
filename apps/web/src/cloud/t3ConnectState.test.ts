@@ -72,7 +72,12 @@ describe("cloudChangeReplacesLink", () => {
     },
   ])("$name → $expected", ({ state, tunnel, publish, expected }) => {
     expect(
-      cloudChangeReplacesLink(linkState(state), undefined, { managedTunnel: tunnel, publish }),
+      cloudChangeReplacesLink(
+        linkState(state),
+        undefined,
+        { managedTunnel: tunnel, publish },
+        "user",
+      ),
     ).toBe(expected);
   });
 });
