@@ -715,6 +715,10 @@
       "types": "./src/metaProjectContext.core.ts",
       "import": "./src/metaProjectContext.core.ts"
     },
+    "./repositoryThreadPriority.core": {
+      "types": "./src/repositoryThreadPriority.core.ts",
+      "import": "./src/repositoryThreadPriority.core.ts"
+    },
     "./metaProjectRollup.core": {
       "types": "./src/metaProjectRollup.core.ts",
       "import": "./src/metaProjectRollup.core.ts"

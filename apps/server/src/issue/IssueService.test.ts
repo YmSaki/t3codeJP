@@ -672,6 +672,60 @@ describe("IssueService", () => {
       expect(through.entries.map((entry) => entry.key)).toEqual(["4"]);
     }),
   );
+
+  it.effect("reads the named projects' shared scopes once, at most four at a time", () =>
+    Effect.gen(function* () {
+      const listed: string[] = [];
+      let inFlight = 0;
+      let peak = 0;
+      const scopes = ["a", "b", "c", "d", "e", "f"];
+      const service = yield* makeService({
+        projects: [
+          ...scopes.map((scope) => project({ id: scope, repository: `acme/${scope}` })),
+          project({ id: "a-worktree", repository: "acme/a" }),
+          project({ id: "b-worktree", repository: "acme/b" }),
+          project({ id: "unnamed", repository: "acme/unnamed" }),
+        ],
+        trackers: [
+          fakeTracker({
+            listIssues: (input) =>
+              Effect.gen(function* () {
+                listed.push(input.scope);
+                inFlight += 1;
+                peak = Math.max(peak, inFlight);
+                // Lets the other scope reads start before this one ends.
+                yield* Effect.yieldNow;
+                inFlight -= 1;
+                return { items: [issue(input.scope)], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+      const result = yield* service.list(
+        { state: "open" },
+        { projectIds: [...scopes, "a-worktree", "b-worktree"].map((id) => id as ProjectId) },
+      );
+      expect(listed.toSorted()).toEqual(scopes.map((scope) => `acme/${scope}`));
+      expect(peak).toBe(4);
+      expect(result.entries.map((entry) => entry.projectId).toSorted()).toEqual(scopes);
+      for (const [projectIds, excludeProjectIds, expected] of [
+        [["a-worktree"], [], ["a-worktree"]],
+        [["a"], [], []],
+        [["a-worktree"], ["a-worktree"], []],
+        [[], [], []],
+      ] as const) {
+        const selected = yield* service.list(
+          {
+            state: "open",
+            projectId: ProjectId.make("a-worktree"),
+            excludeProjectIds: excludeProjectIds.map(ProjectId.make),
+          },
+          { projectIds: projectIds.map(ProjectId.make) },
+        );
+        expect(selected.entries.map((entry) => entry.projectId)).toEqual(expected);
+      }
+    }),
+  );
 });
 
 describe("IssueService with a standalone tracker", () => {
@@ -730,10 +784,127 @@ describe("IssueService with a standalone tracker", () => {
     }),
   );
 
+  it.effect("keeps unfiltered issues when an optional viewer cannot be resolved", () =>
+    Effect.gen(function* () {
+      let viewerCalls = 0;
+      const service = yield* makeService({
+        projects: [project({ id: "web" })],
+        trackers: [
+          fakeStandaloneTracker({
+            getViewer: () =>
+              Effect.suspend(() => {
+                viewerCalls += 1;
+                return Effect.fail(
+                  new IssueTrackerError({
+                    tracker: LINEAR,
+                    operation: "getViewer",
+                    reason: "failed",
+                    detail: "Viewer unavailable",
+                  }),
+                );
+              }),
+            listIssues: () => Effect.succeed({ items: [issue("ENG-1")], nextCursor: null }),
+          }),
+        ],
+        bindings: { web: { tracker: LINEAR, scope: "ENG", additionalScopes: ["OPS"] } },
+      });
+      const result = yield* service.list({ state: "open" }, { includeViewers: true });
+      expect(viewerCalls).toBe(1);
+      expect(result.viewers).toEqual({});
+      expect(result.entries).toHaveLength(2);
+      expect(result.errors).toEqual([
+        { projectId: "web", projectTitle: "web", message: "Viewer unavailable" },
+      ]);
+      const narrowed = yield* service.list(
+        { state: "open", involvement: "assigned" },
+        { includeViewers: false },
+      );
+      expect(viewerCalls).toBe(2);
+      expect(narrowed.entries).toEqual([]);
+      expect(narrowed.errors).toHaveLength(2);
+
+      // A continuation resolves viewers only on the hosts of the scopes its cursors name.
+      const githubViewers: string[] = [];
+      const paged = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getViewer: (input) =>
+              Effect.sync(() => {
+                githubViewers.push(input.host);
+                return "julius";
+              }),
+            listIssues: () => Effect.succeed({ items: [issue("1")], nextCursor: "github-next" }),
+          }),
+          fakeStandaloneTracker({
+            getViewer: () =>
+              Effect.suspend(() => {
+                viewerCalls += 1;
+                return Effect.fail(
+                  new IssueTrackerError({
+                    tracker: LINEAR,
+                    operation: "getViewer",
+                    reason: "failed",
+                    detail: "Viewer unavailable",
+                  }),
+                );
+              }),
+            listIssues: (input) =>
+              Effect.succeed({ items: [issue(`${input.scope}-1`)], nextCursor: "linear-next" }),
+          }),
+        ],
+        bindings: { web: { tracker: LINEAR, scope: "ENG" } },
+      });
+      const first = yield* paged.list({ state: "open" });
+      const githubKey = Object.keys(first.nextCursors).find((key) => key.startsWith("github.com"))!;
+      const linearKey = Object.keys(first.nextCursors).find((key) => key.startsWith("linear.app"))!;
+      expect([githubKey, linearKey]).toEqual(["github.com acme/web", "linear.app eng"]);
+      const page = (cursors: Record<string, string>) =>
+        paged.list({ state: "open", cursors }, { includeViewers: true }).pipe(
+          Effect.map((result) => ({
+            githubViewers: githubViewers.splice(0),
+            linearViewerCalls: viewerCalls,
+            viewers: result.viewers,
+            keys: result.entries.map((entry) => entry.key).sort(),
+            errors: result.errors.map((error) => error.message),
+          })),
+        );
+      expect(
+        yield* page({ [githubKey]: first.nextCursors[githubKey]!, [linearKey]: "linear-next" }),
+      ).toEqual({
+        githubViewers: ["github.com"],
+        linearViewerCalls: 3,
+        viewers: { "github.com": "julius" },
+        keys: ["1", "ENG-1"],
+        errors: ["Viewer unavailable"],
+      });
+      expect(yield* page({ [githubKey]: "github-next" })).toEqual({
+        githubViewers: ["github.com"],
+        linearViewerCalls: 3,
+        viewers: { "github.com": "julius" },
+        keys: ["1"],
+        errors: [],
+      });
+      expect(yield* page({ [linearKey]: "linear-next" })).toEqual({
+        githubViewers: [],
+        linearViewerCalls: 4,
+        viewers: {},
+        keys: ["ENG-1"],
+        errors: ["Viewer unavailable"],
+      });
+    }),
+  );
+
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
     Effect.gen(function* () {
       const listed: string[] = [];
+      const viewers: string[] = [];
       const record = (tracker: IssueTrackerKind): Partial<IssueTrackerApi> => ({
+        getViewer: (input) =>
+          Effect.sync(() => {
+            viewers.push(input.host);
+            return tracker === LINEAR ? "usr_julius" : "julius";
+          }),
         listIssues: (input) =>
           Effect.sync(() => {
             listed.push(`${tracker} ${input.host} ${input.scope}`);
@@ -776,6 +947,16 @@ describe("IssueService with a standalone tracker", () => {
         ["github", "github.com", 2],
         ["linear", "linear.app", 1],
       ]);
+      expect(viewers).toEqual([]);
+      const withViewers = yield* bound.list({ state: "open" }, { includeViewers: true });
+      expect(withViewers.viewers).toEqual({ "github.com": "julius", "linear.app": "usr_julius" });
+      expect(viewers.sort()).toEqual(["github.com", "linear.app"]);
+      expect(withViewers.entries).toEqual(result.entries);
+      viewers.length = 0;
+      yield* bound.list({ state: "open" }, { includeViewers: false });
+      expect(viewers).toEqual([]);
+      yield* bound.list({ state: "open", host: "linear.app" }, { includeViewers: true });
+      expect(viewers).toEqual(["linear.app"]);
       expect(result.scopes).toContainEqual({
         projectId: "web",
         tracker: "linear",
