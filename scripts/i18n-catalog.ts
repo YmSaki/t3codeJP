@@ -17,7 +17,7 @@ function normalizeCopy(text: string): string {
     .trim();
 }
 
-// Japanese uses "other"; exact-count branches and non-plural selectors still have to match.
+// Locale-specific categories can be omitted. Exact-count branches and non-plural selectors must match.
 const pluralCategories = new Set([
   "zero",
   "one",
@@ -65,6 +65,24 @@ function messageStructure(message: string, text: TextParts): string[] {
   return visit(parse(message, { ignoreTag: true, shouldParseSkeletons: false }));
 }
 
+// GT's JSX plural aliases for 0, 1, and 2 override the locale's plural rules.
+function isVisibleJapanesePluralBranch(key: string, branches: Readonly<Record<string, unknown>>) {
+  switch (key) {
+    case "zero":
+    case "singular":
+    case "dual":
+      return true;
+    case "one":
+      return !Object.hasOwn(branches, "singular");
+    case "two":
+      return !Object.hasOwn(branches, "dual");
+    case "plural":
+      return !Object.hasOwn(branches, "other");
+    default:
+      return false;
+  }
+}
+
 function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): string[] {
   const visit = (node: unknown, parts: TextParts | undefined): unknown[] => {
     if (typeof node === "string") {
@@ -91,8 +109,9 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): str
     const branches = d
       ? Object.entries(d.b).flatMap(([key, branch]) => {
           if (d.t === "p" && pluralCategories.has(key)) {
-            // Japanese can omit these branches, but their English wording can still be copied.
-            if (locale === "en" && visible) visitChild(branch);
+            if (visible && (locale === "en" || isVisibleJapanesePluralBranch(key, d.b))) {
+              visitChild(branch);
+            }
             return [];
           }
           return [[key, visitChild(branch)]];

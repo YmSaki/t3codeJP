@@ -168,6 +168,55 @@ describe("checkJapaneseCatalog", () => {
     ]);
   });
 
+  it.each([
+    ["zero", "No tabs open"],
+    ["one", "One tab open"],
+    ["singular", "One tab open"],
+    ["two", "Two tabs open"],
+    ["dual", "Two tabs open"],
+    ["plural", "Several tabs open"],
+  ])("checks a visible Japanese JSX %s branch when present", (category, english) => {
+    const plural = (fallback: string, b: Record<string, string>) => ({
+      t: "Plural",
+      i: 1,
+      c: fallback,
+      d: { t: "p", b },
+    });
+    const source = { key: plural("Open browser tabs", { [category]: english }) };
+    const check = (branches: Record<string, string>) =>
+      checkJapaneseCatalog(source, { key: plural("開いているタブ", branches) }, {});
+
+    expect(check({})).toEqual([]);
+    expect(check({ [category]: "タブを開いています" })).toEqual([]);
+    expect(check({ [category]: english })).toEqual([
+      expect.stringContaining(`contains an untranslated JSX fragment ${JSON.stringify(english)}`),
+    ]);
+  });
+
+  it("ignores JSX plural text in branches that Japanese cannot select", () => {
+    const plural = (b: Record<string, string>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
+    const unused = {
+      one: "One tab open",
+      two: "Two tabs open",
+      few: "A few tabs open",
+      many: "Many tabs open",
+      plural: "Several tabs open",
+    };
+    const source = plural({
+      ...unused,
+      singular: "One active tab",
+      dual: "Two active tabs",
+      other: "All tabs",
+    });
+    const translated = plural({
+      ...unused,
+      singular: "タブ1個",
+      dual: "タブ2個",
+      other: "すべてのタブ",
+    });
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([]);
+  });
+
   it("does not match an English fragment inside a different Latin word", () => {
     const source = ["Open ", { t: "a", i: 1, c: "settings" }];
     const translated = ["OpenCode の設定を開く：", { t: "a", i: 1, c: "設定" }];
