@@ -122,8 +122,9 @@ of \`main\` for that work, never the tag-pinned diagnosis clone.
 - Under Version, give the version the bug happened on from step 3, or say it is
   unknown. Name the triage CLI version only as the CLI's.
 - Label it \`via-triage\`. Use a plain, specific title with no prefix.
-- Show the user the complete final issue text and get an explicit yes before
-  posting. Never post without it.
+- Before you post an issue or a comment, show the user the complete final text
+  and where it will go (the YmSaki/t3codeJP repository, or the existing issue
+  for a comment), and get an explicit yes. Never post without it.
 - Note at the end of the issue which model and agent produced it.
 - If \`gh\` is authenticated to github.com, post through the "Triage report"
   issue template. It applies \`via-triage\` for every reporter, while

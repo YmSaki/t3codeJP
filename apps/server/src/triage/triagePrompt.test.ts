@@ -30,6 +30,11 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     ([, repository]) => repository,
   );
   assert.deepEqual([...new Set(repositories)], [CLI_RELEASE_REPOSITORY]);
+  // The user approves where a report goes, not only what it says.
+  const approval = TRIAGE_PLAYBOOK.split("\n- ")
+    .map((bullet) => bullet.replaceAll(/\s+/gu, " "))
+    .find((bullet) => bullet.includes("explicit yes"));
+  assert.include(approval ?? "", `the ${CLI_RELEASE_REPOSITORY} repository`);
 });
 
 it("launch prompt stays a single argv-safe line naming the prompt file", () => {
