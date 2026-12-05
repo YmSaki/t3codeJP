@@ -51,6 +51,15 @@ const reasonMessages: Partial<Record<string, string>> = {
   unsupported_role: msg("Unsupported role"),
 };
 
+const scopeMessages: Partial<Record<string, string>> = {
+  message: msg("Message", { $context: "scope of an import diagnostic" }),
+  part: msg("Message part"),
+  rules: msg("Project rules", { $context: "scope of an import diagnostic" }),
+  session: msg("Session"),
+  sqlite: msg("SQLite database"),
+  transcript: msg("Transcript"),
+};
+
 function sourceBadgeLabel(
   source: ExtendedAgentSessionSource,
   gt: ReturnType<typeof useGT>,
@@ -104,6 +113,10 @@ export function ImportDiagnosticsDrawer({
   const reasonLabel = (reason: string) => {
     const message = Object.hasOwn(reasonMessages, reason) ? reasonMessages[reason] : undefined;
     return message === undefined ? reason : m(message);
+  };
+  const scopeLabel = (scope: string) => {
+    const message = Object.hasOwn(scopeMessages, scope) ? scopeMessages[scope] : undefined;
+    return message === undefined ? scope : m(message);
   };
 
   return (
@@ -243,7 +256,7 @@ export function ImportDiagnosticsDrawer({
                           {reasonLabel(item.reason)}
                         </Badge>
                         <Badge variant="secondary" size="sm">
-                          {item.scope}
+                          {scopeLabel(item.scope)}
                         </Badge>
                         {item.line !== undefined && item.line !== null ? (
                           <span className="text-muted-foreground">

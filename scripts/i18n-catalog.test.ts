@@ -153,6 +153,21 @@ describe("checkJapaneseCatalog", () => {
     ]);
   });
 
+  it("checks text from English-only JSX plural branches against the Japanese branch", () => {
+    const plural = (b: Record<string, string>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
+    const source = ["Review ", plural({ one: "the draft", other: "all changes" }), " now."];
+    const check = (other: string) =>
+      checkJapaneseCatalog({ key: source }, { key: [plural({ other })] }, {});
+
+    expect(check("変更を今すぐ確認する。")).toEqual([]);
+    expect(check("the draft を確認する。")).toEqual([
+      expect.stringContaining('contains an untranslated JSX fragment "the draft"'),
+    ]);
+    expect(check("Review the draft now と表示します。")).toEqual([
+      expect.stringContaining('contains an untranslated JSX fragment "Review the draft now."'),
+    ]);
+  });
+
   it("does not match an English fragment inside a different Latin word", () => {
     const source = ["Open ", { t: "a", i: 1, c: "settings" }];
     const translated = ["OpenCode の設定を開く：", { t: "a", i: 1, c: "設定" }];

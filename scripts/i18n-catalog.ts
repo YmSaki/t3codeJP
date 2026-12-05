@@ -65,7 +65,7 @@ function messageStructure(message: string, text: TextParts): string[] {
   return visit(parse(message, { ignoreTag: true, shouldParseSkeletons: false }));
 }
 
-function jsxStructure(value: unknown, text: TextParts): string[] {
+function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): string[] {
   const visit = (node: unknown, parts: TextParts | undefined): unknown[] => {
     if (typeof node === "string") {
       parts?.push(node);
@@ -89,9 +89,14 @@ function jsxStructure(value: unknown, text: TextParts): string[] {
     };
     const children = c === undefined ? [] : visitChild(c);
     const branches = d
-      ? Object.entries(d.b)
-          .filter(([key]) => d.t !== "p" || !pluralCategories.has(key))
-          .map(([key, branch]) => [key, visitChild(branch)])
+      ? Object.entries(d.b).flatMap(([key, branch]) => {
+          if (d.t === "p" && pluralCategories.has(key)) {
+            // Japanese can omit these branches, but their English wording can still be copied.
+            if (locale === "en" && visible) visitChild(branch);
+            return [];
+          }
+          return [[key, visitChild(branch)]];
+        })
       : [];
     if (!visible || (c === undefined && !d)) {
       parts?.push(null);
@@ -223,11 +228,11 @@ export function checkJapaneseCatalog(
       const original =
         typeof message === "string"
           ? messageStructure(message, sourceText)
-          : jsxStructure(message, sourceText);
+          : jsxStructure(message, sourceText, "en");
       const translated =
         typeof translation === "string"
           ? messageStructure(translation, translatedText)
-          : jsxStructure(translation, translatedText);
+          : jsxStructure(translation, translatedText, "ja");
       if (
         typeof message !== typeof translation ||
         !NodeUtil.isDeepStrictEqual(original, translated)

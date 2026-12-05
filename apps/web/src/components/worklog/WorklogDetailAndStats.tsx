@@ -49,7 +49,7 @@ import {
   useWorklogIcalFeeds,
 } from "~/state/worklog";
 
-import { worklogRoleMessages } from "./worklogCopy";
+import { worklogRoleMessages, worklogStatusMessages } from "./worklogCopy";
 
 function formatLocalTimestamp(isoOrMs: string | number, timeZone: string, locale: string): string {
   const date = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(Date.parse(isoOrMs));
@@ -130,7 +130,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline">{`[${shortCode}] ${target.provider}`}</Badge>
-            <Badge variant={statusBadgeVariant}>{target.status}</Badge>
+            <Badge variant={statusBadgeVariant}>{m(worklogStatusMessages[target.status])}</Badge>
             <Badge variant="secondary">{m(worklogRoleMessages[target.threadRole])}</Badge>
           </div>
           <Button aria-label={gt("Close")} size="icon-xs" variant="ghost" onClick={props.onClose}>
