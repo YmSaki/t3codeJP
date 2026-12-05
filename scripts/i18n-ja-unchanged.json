@@ -1,5 +1,6 @@
 {
   "0226edfcba8db105": "Layout for values already supplied by the caller",
+  "02d9667ff2c8e0b8": "Issue is the established Japanese UI term and only the separator is localized",
   "0835bf90f7895d7a": "Example repository keyword, label or account value",
   "08427653b6d2118d": "Named appearance option",
   "0b3768657d3d4e30": "Key name and standard confirmation label",
@@ -38,6 +39,9 @@
   "68b989c06486c4e0": "Standard name or abbreviation used in Japanese",
   "7a37a2e282601c98": "Example repository keyword, label or account value",
   "7cd227412920d2ed": "Example repository keyword, label or account value",
+  "7f76b2cee0b477c7": {
+    "ms": "Millisecond unit"
+  },
   "807d5b4fc4d41cc6": "Layout for values already supplied by the caller",
   "82583b5a529f0ee4": "Layout for values already supplied by the caller",
   "826cb862b4a11fb3": "Layout for values already supplied by the caller",
@@ -51,12 +55,19 @@
   "a1190e56375f2032": "Layout for values already supplied by the caller",
   "a242fe71fb5f579e": "Unit and value formatting",
   "a29b52836275e0b3": "Standard name or abbreviation used in Japanese",
+  "a6eeff30440d26a2": "Issue is the established Japanese UI term and only the separator is localized",
   "a7d6c6076a72a924": "Product or provider name",
+  "ac298836b1483a1a": {
+    "t3.chat": "Service hostname"
+  },
   "ac9e85e35d103d39": "Layout for values already supplied by the caller",
   "b0b5de2fdc9514b5": "Product or provider name",
   "b2bc6bd92ea24e5c": "Unit and value formatting",
   "b2c5419d306bbc16": "Standard name or abbreviation used in Japanese",
   "b6e5b31255e011c5": "Key name and standard confirmation label",
+  "b8366d1d16d38d54": {
+    "Whoosh": "Sound name"
+  },
   "b922f4a5b6f53dff": "Standard name or abbreviation used in Japanese",
   "b93dc3faeb8d9b2e": "Layout for values already supplied by the caller",
   "bdb3f19ad674d592": "Layout for values already supplied by the caller",
@@ -64,6 +75,9 @@
   "c80e4bb3201efd71": "Named appearance option",
   "c95f71b09b6a1b77": "Unit and value formatting",
   "caaba3154aaea948": "Issue is the established Japanese UI term for a tracker item",
+  "ce6a3933a976ac7e": {
+    "Simlock": "Product name"
+  },
   "d2e2dd39875fcb5e": "Example repository keyword, label or account value",
   "d5365c5e28a18442": "Layout for values already supplied by the caller",
   "d8e83802e474db8a": "Layout for values already supplied by the caller",

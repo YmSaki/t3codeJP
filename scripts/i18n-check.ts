@@ -26,7 +26,15 @@ const missingFrom = (from: Catalog, catalog: Catalog) =>
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const problems: string[] = [];
-const unusedExceptions = new Set(Object.keys(unchangedJapanese));
+const exceptionLabel = (key: string, fragment?: string) =>
+  fragment === undefined ? key : `${key} ${JSON.stringify(fragment)}`;
+const unusedExceptions = new Set(
+  Object.entries(unchangedJapanese).flatMap(([key, exception]) =>
+    typeof exception === "string"
+      ? [key]
+      : Object.keys(exception).map((fragment) => exceptionLabel(key, fragment)),
+  ),
+);
 
 for (const [app, args] of Object.entries(GENERATE)) {
   const appDir = NodePath.join(root, app);
@@ -71,19 +79,10 @@ for (const [app, args] of Object.entries(GENERATE)) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
     if (locale === "ja") {
       problems.push(
-        ...checkJapaneseCatalog(source, catalog, unchangedJapanese).map(
-          (problem) => `${app}: ${problem}`,
-        ),
+        ...checkJapaneseCatalog(source, catalog, unchangedJapanese, (key, fragment) => {
+          unusedExceptions.delete(exceptionLabel(key, fragment));
+        }).map((problem) => `${app}: ${problem}`),
       );
-      for (const key of Object.keys(unchangedJapanese)) {
-        if (
-          Object.hasOwn(source, key) &&
-          Object.hasOwn(catalog, key) &&
-          JSON.stringify(source[key]) === JSON.stringify(catalog[key])
-        ) {
-          unusedExceptions.delete(key);
-        }
-      }
       continue;
     }
     for (const key of missingFrom(source, catalog)) {

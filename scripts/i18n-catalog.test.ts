@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Reads the checked-in bridge sources as test fixtures.
+import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
 import { checkJapaneseCatalog } from "./i18n-catalog.ts";
@@ -36,6 +38,48 @@ describe("checkJapaneseCatalog", () => {
     ).toEqual([]);
   });
 
+  it.each(["Open the board.", "  Open the board  ", "Open, the board"])(
+    "rejects a translation that changes only punctuation or whitespace (%s)",
+    (translation) => {
+      expect(checkJapaneseCatalog({ key: "Open the board" }, { key: translation }, {})).toEqual([
+        'ja.json key "Open the board" is unchanged from English',
+      ]);
+    },
+  );
+
+  it("allows punctuation adapted for Japanese in a message containing only placeholders", () => {
+    expect(
+      checkJapaneseCatalog({ key: "{first}, {rest}" }, { key: "{first}、{rest}" }, {}),
+    ).toEqual([]);
+  });
+
+  it("rejects an untranslated JSX fragment even after another fragment was translated", () => {
+    const source = ["Open ", { t: "a", i: 1, c: "settings" }];
+    const translated = ["Open: ", { t: "a", i: 1, c: "設定" }];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([
+      expect.stringContaining('contains an untranslated JSX fragment "Open"'),
+    ]);
+  });
+
+  it("allows code and reasoned JSX fragment exceptions without exempting the rest of the message", () => {
+    const code = { t: "code", i: 1, c: "OpenConfiguration()" };
+    const link = { t: "a", i: 2, c: "Simlock" };
+    const source = ["Open ", link, " by running ", code];
+    const translated = ["開く：", link, " を使うには次を実行します：", code];
+    const unchanged = { key: { Simlock: "Product name" } };
+    const used: string[] = [];
+
+    expect(
+      checkJapaneseCatalog({ key: source }, { key: translated }, unchanged, (key, fragment) =>
+        used.push(fragment ?? key),
+      ),
+    ).toEqual([]);
+    expect(used).toEqual(["Simlock"]);
+    expect(
+      checkJapaneseCatalog({ key: source }, { key: ["Open ", ...translated.slice(1)] }, unchanged),
+    ).toEqual([expect.stringContaining('contains an untranslated JSX fragment "Open"')]);
+  });
+
   it.each([
     ["{count} runs in {environment}", "{total}件の実行"],
     ["{count, plural, =0 {No runs} other {{count} runs}}", "{count, plural, other {{count}件}}"],
@@ -53,6 +97,47 @@ describe("checkJapaneseCatalog", () => {
   it("rejects malformed ICU syntax", () => {
     expect(checkJapaneseCatalog({ count: "Runs: {count}" }, { count: "実行：{count" }, {})).toEqual(
       [expect.stringContaining("invalid message syntax")],
+    );
+  });
+});
+
+const reactSource = NodeFS.readFileSync(
+  new URL(
+    "../apps/mobile/src/features/layout/workspace/AndroidWorkspaceNavigation.android.tsx",
+    import.meta.url,
+  ),
+  "utf8",
+);
+const kotlinSource = NodeFS.readFileSync(
+  new URL(
+    "../apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3WorkspaceNavigationModule.kt",
+    import.meta.url,
+  ),
+  "utf8",
+);
+
+describe("Android workspace rail translation bridge", () => {
+  // Catalog checks see the TypeScript calls but cannot see what Compose ultimately reads.
+  it("passes translated labels to the native view and updates its Compose state", () => {
+    const labels = reactSource.match(
+      /<NativeNavigation\b[\s\S]+?\blabels=\{\{([\s\S]+?)\}\}/u,
+    )?.[1];
+    expect(labels).toMatch(/\bcloseRail:\s*gt\(/u);
+    expect(labels).toMatch(/\bcollapseRail:\s*gt\(/u);
+    expect(labels).toMatch(/\bexpandRail:\s*gt\(/u);
+    expect(kotlinSource).toMatch(/Prop\("labels"\)[^{]*\{[^}]*view\.labels\s*=\s*value/u);
+    expect(kotlinSource).toMatch(/\bvar labels by mutableStateOf\(/u);
+  });
+
+  it("uses the translated close label in the expanded rail scrim", () => {
+    expect(kotlinSource).toMatch(/Scrim\(\s*contentDescription\s*=\s*labels\["closeRail"\]/u);
+  });
+
+  it("uses the corresponding translated menu label for each expansion state", () => {
+    expect(kotlinSource).toMatch(/val collapseLabel\s*=\s*labels\["collapseRail"\]/u);
+    expect(kotlinSource).toMatch(/val expandLabel\s*=\s*labels\["expandRail"\]/u);
+    expect(kotlinSource).toMatch(
+      /IconButton\([\s\S]*?Modifier\.semantics\s*\{\s*contentDescription\s*=\s*if\s*\(expanded\)\s*collapseLabel\s*else\s*expandLabel/u,
     );
   });
 });
