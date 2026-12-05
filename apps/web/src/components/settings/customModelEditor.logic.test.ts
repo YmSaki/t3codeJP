@@ -3,10 +3,13 @@ import { ProviderDriverKind, type ModelCapabilities } from "@t3tools/contracts";
 
 import {
   DESCRIPTOR_PRESETS_BY_KIND,
+  createEditorKeySource,
   descriptorFromPreset,
   definitionFromDraft,
   descriptorsFromCapabilities,
   draftFromDefinition,
+  emptyEditorChoice,
+  emptyEditorDescriptor,
   validateDraft,
   type CustomModelDraft,
 } from "./customModelEditor.logic";
@@ -69,6 +72,16 @@ describe("customModelEditor.logic", () => {
       false,
       true,
     ]);
+    expect(draftFromDefinition(definition)).toEqual(draftFromDefinition(definition));
+    const newKey = createEditorKeySource(reopened.descriptors);
+    const existingKeys = reopened.descriptors.flatMap((descriptor) => [
+      descriptor.key,
+      ...descriptor.choices.map((choice) => choice.key),
+    ]);
+    const addedKeys = [emptyEditorDescriptor(newKey).key, emptyEditorChoice(newKey).key];
+    expect(new Set([...existingKeys, ...addedKeys]).size).toBe(
+      existingKeys.length + addedKeys.length,
+    );
   });
 
   it("preserves the current choice when it differs from the built-in default", () => {
@@ -93,6 +106,24 @@ describe("customModelEditor.logic", () => {
     expect(
       definitionFromDraft(draft({ descriptors })).capabilities?.optionDescriptors?.[0],
     ).toMatchObject({ currentValue: "high" });
+    const current = draft({ descriptors });
+    const update = (value: CustomModelDraft) => ({
+      ...value,
+      descriptors: descriptorsFromCapabilities(
+        { optionDescriptors: definitionFromDraft(current).capabilities!.optionDescriptors },
+        ProviderDriverKind.make("claudeAgent"),
+        value.descriptors,
+      ),
+    });
+    const next = update(current);
+    expect(update(current)).toEqual(next);
+    const newKey = createEditorKeySource(next.descriptors);
+    const keys = next.descriptors.flatMap((descriptor) => [
+      descriptor.key,
+      ...descriptor.choices.map((choice) => choice.key),
+    ]);
+    expect(keys).not.toContain(emptyEditorDescriptor(newKey).key);
+    expect(keys).not.toContain(emptyEditorChoice(newKey).key);
   });
 
   it("drops prompt-injected choices when copying a built-in's descriptors", () => {
@@ -130,12 +161,17 @@ describe("customModelEditor.logic", () => {
     };
     const claude = ProviderDriverKind.make("claudeAgent");
     const copied = definitionFromDraft(
-      draft({ descriptors: descriptorsFromCapabilities(capabilities, claude) }),
+      draft({
+        descriptors: descriptorsFromCapabilities(capabilities, claude),
+      }),
     );
     expect(copied.capabilities?.optionDescriptors).toEqual([capabilities.optionDescriptors![1]]);
+    const newKey = createEditorKeySource();
     const presets = definitionFromDraft(
       draft({
-        descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map(descriptorFromPreset),
+        descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map((preset) =>
+          descriptorFromPreset(preset, newKey),
+        ),
       }),
     );
     expect(
