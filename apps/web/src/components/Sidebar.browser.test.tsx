@@ -870,3 +870,83 @@ describe("sidebar settled pagination", () => {
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
   });
 });
+
+describe("sidebar ongoing threads", () => {
+  it("opens a thread that needs the user from above closed project folders", async () => {
+    using stack = new DisposableStack();
+    const initialUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(initialUiState, true));
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "projects" });
+    const projects = [project("active"), project("idle")];
+    vi.mocked(useProjects).mockReturnValue(projects);
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      projectExpandedById: Object.fromEntries(
+        buildSidebarProjectSnapshots({
+          projects,
+          settings: DEFAULT_CLIENT_SETTINGS,
+          primaryEnvironmentId: null,
+          resolveEnvironmentLabel: () => null,
+        }).map((group) => [group.projectKey, false]),
+      ),
+    });
+    const asks = threadShell(projects[0]!.id, 0);
+    const waits = threadShell(projects[1]!.id, 1);
+    const runtime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: asks.providerInstanceId,
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...asks, runtime, hasPendingApprovals: true },
+      {
+        ...waits,
+        runtime: { ...runtime, status: "idle" },
+        pendingBackgroundTasks: [
+          { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+        ],
+      },
+      threadShell(projects[1]!.id, 2),
+    ]);
+    const openThreadRef = scopeThreadRef(waits.environmentId, waits.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: openThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: openThreadRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByTestId("sidebar-ongoing-toggle")).toBeInTheDocument();
+    expect(
+      screen
+        .getByTestId("sidebar-ongoing-row")
+        .elements()
+        .map((row) => row.getAttribute("aria-label")),
+    ).toEqual(["Thread 0, Approval, active", "Thread 1, Waiting, idle"]);
+    // Workspace focus goes to the first current row, which must stay the thread's own row.
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-row][aria-current="page"]')
+        ?.getAttribute("data-sidebar-row"),
+    ).toBe("local:thread-1");
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-0"]')).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Thread 0, Approval, active", exact: true }),
+    );
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-0"));
+  });
+});
