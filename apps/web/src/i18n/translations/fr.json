@@ -3542,7 +3542,7 @@
   "a4f8a7db663bbc79": "Langage du code : {language}",
   "249192edde7f4932": "Rechercher un langage",
   "71d8b593668d2106": "Aucun langage correspondant.",
-  "326bc17df66a7f05": "Fichiers et dossiers",
+  "d384fcf737bd3c54": "Mentions",
   "13087312bc6a0b45": "Pull requests",
   "0e83c3bf28f8958e": "Commandes",
   "75d18dac06f4f037": "Skills",
@@ -6738,6 +6738,10 @@
   "a591f9613f3f7731": "Start PM Session",
   "3434195c56a433ea": "Worker thread",
   "1bbacb0632211351": "PM thread",
+  "988218034b068f15": "Démarrer plutôt un fil standard",
+  "ff22baac6efeff10": "Session PM pour {workspace}",
+  "f38f058ff0e74040": "Session PM",
+  "aa283781f77af65c": "Démarre dans {project} sur {environment}",
   "32fe2ebd935fa02d": "Erreur réseau",
   "11657a3265f539e2": "Afficher dans le Finder",
   "a41d6c3a9ed7fde7": "Afficher dans l’Explorateur de fichiers",
@@ -13145,5 +13149,7 @@
   "035b0115bf807d00": "Monter",
   "2b6c4d8b81e325b5": "Descendre",
   "63c9c5d51a923eee": "Toutes les conversations",
-  "a7133a04c11b724c": "Toutes les conversations dans {project}"
+  "a7133a04c11b724c": "Toutes les conversations dans {project}",
+  "8e96e844c031d3e0": "Plugin",
+  "4532ebb7ce1d3257": "Aucune mention correspondante."
 }
