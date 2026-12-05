@@ -6,6 +6,7 @@ import type {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { ownPostsCutoff, type OwnPostsSince } from "./pullRequestWatch.core.ts";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -51,12 +52,15 @@ export function evaluatePullRequestWatch(
     | "checks"
     | "mergeability"
     | "viewer"
+    | "provider"
+    | "baseRepositoryUserOwnerLogin"
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  ownPostsSince: OwnPostsSince = {},
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -209,19 +213,23 @@ export function evaluatePullRequestWatch(
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  const ownCutoff = Math.floor(ownPostsCutoff(detail, ownPostsSince) / 1000) * 1000;
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  const fresh = (remarks ?? []).filter((remark) => {
+  const unseen = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
-    return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
-    );
+    return at > through || (at === through && !watch.remarkIds.includes(remark.id));
   });
+  // Keep observed IDs even while disabled. An unseen GitHub post in the enable second
+  // can be up to one second older than the opt-in.
+  const fresh = unseen.filter(
+    (remark) =>
+      remark.author?.login.toLowerCase() !== own || Date.parse(activeAt(remark)) >= ownCutoff,
+  );
   if (fresh.length > 0) changes.push({ kind: "remarks", remarks: fresh });
-  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
+  const latest = Math.max(through, ...unseen.map((remark) => Date.parse(activeAt(remark))));
+  const atLatest = unseen.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
   const remarkIds = [
     ...(latest === through ? watch.remarkIds : []),
