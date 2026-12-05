@@ -118,13 +118,13 @@ const kotlinSource = NodeFS.readFileSync(
 
 describe("Android workspace rail translation bridge", () => {
   // Catalog checks see the TypeScript calls but cannot see what Compose ultimately reads.
-  it("passes translated labels to the native view and updates its Compose state", () => {
+  it("passes the correct translation for each rail action to Compose", () => {
     const labels = reactSource.match(
       /<NativeNavigation\b[\s\S]+?\blabels=\{\{([\s\S]+?)\}\}/u,
     )?.[1];
-    expect(labels).toMatch(/\bcloseRail:\s*gt\(/u);
-    expect(labels).toMatch(/\bcollapseRail:\s*gt\(/u);
-    expect(labels).toMatch(/\bexpandRail:\s*gt\(/u);
+    expect(labels).toMatch(/\bcloseRail\s*:\s*gt\(\s*"Close navigation rail"\s*[,)]/u);
+    expect(labels).toMatch(/\bcollapseRail\s*:\s*gt\(\s*"Collapse navigation rail"\s*[,)]/u);
+    expect(labels).toMatch(/\bexpandRail\s*:\s*gt\(\s*"Expand navigation rail"\s*[,)]/u);
     expect(kotlinSource).toMatch(/Prop\("labels"\)[^{]*\{[^}]*view\.labels\s*=\s*value/u);
     expect(kotlinSource).toMatch(/\bvar labels by mutableStateOf\(/u);
   });
