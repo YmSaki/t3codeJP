@@ -3,10 +3,12 @@ import * as NodeUtil from "node:util";
 
 type Catalog = Readonly<Record<string, unknown>>;
 type UnchangedCopy = Readonly<Record<string, string | Readonly<Record<string, string>>>>;
-type TextParts = Array<string | null>;
+type TextParts = Array<string | null | { readonly choices: TextParts[] }>;
 
 const codeTags = new Set(["code", "kbd", "pre", "samp"]);
 const hasLatinText = /\p{Script=Latin}/u;
+const wordCharacter = String.raw`[\p{Script=Latin}\p{M}\p{N}]`;
+const latinSpans = new RegExp(`${wordCharacter}+(?: ${wordCharacter}+)+`, "gu");
 
 function normalizeCopy(text: string): string {
   return text
@@ -64,32 +66,40 @@ function messageStructure(message: string, text: TextParts): string[] {
 }
 
 function jsxStructure(value: unknown, text: TextParts): string[] {
-  const visit = (node: unknown, collectText: boolean): unknown[] => {
+  const visit = (node: unknown, parts: TextParts | undefined): unknown[] => {
     if (typeof node === "string") {
-      if (collectText) text.push(node);
+      parts?.push(node);
       return [];
     }
-    if (Array.isArray(node)) return node.flatMap((child) => visit(child, collectText));
+    if (Array.isArray(node)) return node.flatMap((child) => visit(child, parts));
     if (node === null || typeof node !== "object") throw new Error("Invalid JSX translation node");
 
     const { c, d, ...attributes } = node as {
       c?: unknown;
       d?: { t: string; b: Record<string, unknown> };
     } & Record<string, unknown>;
-    const collectChildren =
-      collectText && !(typeof attributes.t === "string" && codeTags.has(attributes.t));
-    // Variables, code and alternative branches interrupt the visible text.
-    if (collectText && (!collectChildren || c === undefined || d)) text.push(null);
-    const children = c === undefined ? [] : sortedSignatures(visit(c, collectChildren));
+    const visible =
+      typeof attributes.t === "string" && codeTags.has(attributes.t) ? undefined : parts;
+    const choices: TextParts[] = [];
+    const visitChild = (child: unknown) => {
+      if (!d || !visible) return sortedSignatures(visit(child, visible));
+      const choice: TextParts = [];
+      choices.push(choice);
+      return sortedSignatures(visit(child, choice));
+    };
+    const children = c === undefined ? [] : visitChild(c);
     const branches = d
       ? Object.entries(d.b)
           .filter(([key]) => d.t !== "p" || !pluralCategories.has(key))
-          .map(([key, branch]) => {
-            if (collectChildren) text.push(null);
-            return [key, sortedSignatures(visit(branch, collectChildren))];
-          })
+          .map(([key, branch]) => [key, visitChild(branch)])
       : [];
-    if (collectText && d) text.push(null);
+    if (!visible || (c === undefined && !d)) {
+      parts?.push(null);
+    } else if (d) {
+      // Branch without default children renders nothing when no named choice matches.
+      if (d.t === "b" && c === undefined) choices.push([]);
+      visible.push(choices.length > 0 ? { choices } : null);
+    }
     return [
       [
         Object.entries(attributes).sort(([left], [right]) => left.localeCompare(right)),
@@ -99,37 +109,70 @@ function jsxStructure(value: unknown, text: TextParts): string[] {
       ],
     ];
   };
-  return sortedSignatures(visit(value, true));
+  return sortedSignatures(visit(value, text));
 }
 
-function jsxTextRuns(parts: TextParts): string[] {
-  const runs: string[] = [];
-  let run = "";
-  for (const part of parts) {
-    if (part === null) {
-      if (run) runs.push(run);
-      run = "";
-    } else {
-      run += part;
+function jsxTextRuns(parts: TextParts, literals?: Set<string>): string[] {
+  const completed = new Set<string>();
+  const append = (items: TextParts, prefixes: Set<string>): Set<string> => {
+    let open = prefixes;
+    for (const item of items) {
+      if (item === null) {
+        for (const run of open) completed.add(run);
+        open = new Set([""]);
+      } else if (typeof item === "string") {
+        literals?.add(item.trim());
+        open = new Set([...open].map((run) => run + item));
+      } else {
+        // Each alternative continues the same prefixes, and the suffix continues each result.
+        open = new Set(item.choices.flatMap((choice) => [...append(choice, open)]));
+      }
     }
-  }
-  if (run) runs.push(run);
-  return runs;
+    return open;
+  };
+  for (const run of append(parts, new Set([""]))) completed.add(run);
+  return [...completed].map((run) => run.trim()).filter(Boolean);
+}
+
+function containsCopy(runs: readonly string[], text: string): boolean {
+  // Japanese can touch English without whitespace, but a Latin word must match in full.
+  const fragment = RegExp.escape(normalizeCopy(text));
+  const pattern = new RegExp(`(?<!${wordCharacter})${fragment}(?!${wordCharacter})`, "u");
+  return runs.some((run) => pattern.test(run));
 }
 
 function unchangedJsxFragments(source: TextParts, translated: TextParts): string[] {
+  const literals = new Set<string>();
+  const sourceText = jsxTextRuns(source, literals);
+  const sourceRuns = sourceText.map(normalizeCopy);
   const targetRuns = jsxTextRuns(translated).map(normalizeCopy);
-  const fragments = [...source, ...jsxTextRuns(source)]
-    .filter((text) => text !== null)
-    .map((text) => text.trim())
-    .filter((text) => hasLatinText.test(text));
-  // Japanese can touch English without whitespace, but a Latin word must match in full.
-  const wordCharacter = String.raw`[\p{Script=Latin}\p{M}\p{N}]`;
-  return [...new Set(fragments)].filter((text) => {
-    const fragment = RegExp.escape(normalizeCopy(text));
-    const pattern = new RegExp(`(?<!${wordCharacter})${fragment}(?!${wordCharacter})`, "u");
-    return targetRuns.some((run) => pattern.test(run));
-  });
+  const copied = new Set(
+    [...literals, ...sourceText].filter(
+      (text) => hasLatinText.test(text) && containsCopy(targetRuns, text),
+    ),
+  );
+  const normalizedCopies = new Set([...copied].map(normalizeCopy));
+  const addIfCopied = (phrase: string) => {
+    if (!containsCopy(sourceRuns, phrase)) return false;
+    if (!normalizedCopies.has(phrase)) {
+      normalizedCopies.add(phrase);
+      copied.add(phrase);
+    }
+    return true;
+  };
+  for (const run of targetRuns) {
+    for (const span of run.match(latinSpans) ?? []) {
+      const words = span.split(" ");
+      if (words.filter((word) => hasLatinText.test(word)).length < 2 || addIfCopied(span)) continue;
+      for (const [index, word] of words.slice(1).entries()) {
+        const previous = words[index];
+        if (previous && hasLatinText.test(previous) && hasLatinText.test(word)) {
+          addIfCopied(`${previous} ${word}`);
+        }
+      }
+    }
+  }
+  return [...copied];
 }
 
 export function checkJapaneseCatalog(
@@ -192,15 +235,23 @@ export function checkJapaneseCatalog(
         problems.push(`${label} changes placeholders or JSX structure`);
       } else if (typeof message === "string" && typeof translation === "string") {
         if (
-          sourceText.some((text) => text !== null && hasLatinText.test(text)) &&
+          sourceText.some((text) => typeof text === "string" && hasLatinText.test(text)) &&
           normalizeCopy(message) === normalizeCopy(translation) &&
           !usesException(key)
         ) {
           problems.push(`${label} is unchanged from English`);
         }
       } else {
-        for (const fragment of unchangedJsxFragments(sourceText, translatedText)) {
-          if (!usesException(key, fragment)) {
+        const fragments = unchangedJsxFragments(sourceText, translatedText).filter(
+          (fragment) => !usesException(key, fragment),
+        );
+        for (const fragment of fragments) {
+          const covered = fragments.some(
+            (other) =>
+              normalizeCopy(other).length > normalizeCopy(fragment).length &&
+              containsCopy([normalizeCopy(other)], fragment),
+          );
+          if (!covered) {
             problems.push(
               `${label} contains an untranslated JSX fragment ${JSON.stringify(fragment)}`,
             );

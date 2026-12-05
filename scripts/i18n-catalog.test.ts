@@ -86,6 +86,73 @@ describe("checkJapaneseCatalog", () => {
     ]);
   });
 
+  it.each([
+    "pull requests をブランチで絞り込む。",
+    "Track pull requests をブランチで絞り込む。",
+    "選択したpull requestsをブランチで絞り込む。",
+  ])("rejects a multiword phrase copied from part of a source JSX node (%s)", (translated) => {
+    expect(
+      checkJapaneseCatalog({ key: ["Filter pull requests by branch."] }, { key: [translated] }, {}),
+    ).toEqual([expect.stringContaining('contains an untranslated JSX fragment "pull requests"')]);
+  });
+
+  it("keeps a single Latin word that only matches part of a source phrase", () => {
+    expect(
+      checkJapaneseCatalog(
+        { key: ["Save the document locally."] },
+        { key: ["document をローカルに保存する。"] },
+        {},
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["default", "board", "アーカイブ"],
+    ["named", "ボード", "board"],
+  ])("checks common text on both sides of a %s JSX branch", (_, fallback, alternative) => {
+    const branch = (c: string, archived: string) => ({
+      t: "Branch",
+      i: 1,
+      c,
+      d: { t: "b", b: { archived } },
+    });
+    const source = ["Open the board settings ", branch("now", "later")];
+    const translated = ["Open the ", branch(fallback, alternative), " settings を確認する。"];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('contains an untranslated JSX fragment "Open the board settings"'),
+      ]),
+    );
+  });
+
+  it("uses the surrounding source text when the untranslated phrase crosses a source branch", () => {
+    const branch = (c: string, archived: string) => ({
+      t: "Branch",
+      i: 1,
+      c,
+      d: { t: "b", b: { archived } },
+    });
+    const source = ["Review ", branch("pull", "draft"), " requests by branch."];
+    const translated = ["pull requests を絞り込む：", branch("レビュー中", "下書き")];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([
+      expect.stringContaining('contains an untranslated JSX fragment "pull requests"'),
+    ]);
+  });
+
+  it("combines choices from independent JSX branches", () => {
+    const branch = (i: number, c: string, alternate: string) => ({
+      t: "Branch",
+      i,
+      c,
+      d: { t: "b", b: { alternate } },
+    });
+    const source = ["Open the board ", branch(1, "from", "in"), branch(2, "here", "there")];
+    const translated = ["表示：", branch(1, "閉じる", "Open the "), branch(2, "board", "一覧")];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([
+      expect.stringContaining('contains an untranslated JSX fragment "Open the board"'),
+    ]);
+  });
+
   it("does not match an English fragment inside a different Latin word", () => {
     const source = ["Open ", { t: "a", i: 1, c: "settings" }];
     const translated = ["OpenCode の設定を開く：", { t: "a", i: 1, c: "設定" }];
@@ -99,13 +166,13 @@ describe("checkJapaneseCatalog", () => {
       i: 3,
       d: { t: "s", b: { active, other } },
     });
-    const source = ["Open the board", variable, code, select("Enabled", "Unavailable"), " now"];
+    const source = ["Open board", variable, code, select("Enabled", "Unavailable"), " now"];
     const translated = [
-      "Open the ",
+      "Open ",
       variable,
       "board の詳細",
       code,
-      select("Open the ", "board を確認"),
+      select("Open ", "board を確認"),
       "を表示",
     ];
     expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([]);
@@ -127,7 +194,7 @@ describe("checkJapaneseCatalog", () => {
     expect(used).toEqual(["Simlock"]);
     expect(
       checkJapaneseCatalog({ key: source }, { key: ["Open ", ...translated.slice(1)] }, unchanged),
-    ).toEqual([expect.stringContaining('contains an untranslated JSX fragment "Open"')]);
+    ).toEqual([expect.stringContaining('contains an untranslated JSX fragment "Open Simlock"')]);
   });
 
   it.each([
