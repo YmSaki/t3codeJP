@@ -687,7 +687,10 @@ function TotalsSection(props: {
           detail={
             merged.costUsd > 0
               ? gt("{ratio}x the raw cost", {
-                  ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1),
+                  ratio: new Intl.NumberFormat(locale, {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  }).format(merged.costQuality.cacheSavingsUsd / merged.costUsd),
                 })
               : gt("vs full input rates", {
                   $context:
