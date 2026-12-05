@@ -499,6 +499,10 @@ describe("ChatMarkdown streaming", () => {
     await rerender(message("- [ ] A longer first task\n- [ ] Second"));
     expect(checkboxes()[1]).toBe(original);
     expect(checkboxes()[1]!.checked).toBe(false);
+
+    await rerender(message("# Plan\r\n\r\n- [ ] First\r\n- [ ] Second"));
+    await act(async () => checkboxes()[1]!.click());
+    expect(editedText).toBe("# Plan\r\n\r\n- [ ] First\r\n- [x] Second");
   });
 
   it.each([
