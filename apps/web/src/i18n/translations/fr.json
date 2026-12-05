@@ -3002,6 +3002,8 @@
   "3ab928741d208f41": "Chargement...",
   "0fdbb5fbbba9b979": "Syncing PCs...",
   "7230aa962e07bf63": "Week",
+  "d4fee7165147bb3b": "Mois",
+  "dfa20b8d3ba8d142": "{count, plural, one {{count} bloc} other {{count} blocs}}",
   "5e2236ccf9b5ffba": "Jour",
   "e6f6be1b188a8c24": "Filter",
   "625491718b737922": "Search Title or Project",
@@ -13139,5 +13141,9 @@
   "a47b4493cfad3433": "Retirer de T3 Code sur {environment}…",
   "0ad8139b912ad4fa": "Retirer de T3 Code…",
   "aed763efb0a6d555": "Nouveau fil",
-  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
+  "035b0115bf807d00": "Monter",
+  "2b6c4d8b81e325b5": "Descendre",
+  "63c9c5d51a923eee": "Toutes les conversations",
+  "a7133a04c11b724c": "Toutes les conversations dans {project}"
 }

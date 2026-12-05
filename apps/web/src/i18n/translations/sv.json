@@ -3002,6 +3002,8 @@
   "3ab928741d208f41": "Läser in...",
   "0fdbb5fbbba9b979": "Syncing PCs...",
   "7230aa962e07bf63": "Week",
+  "d4fee7165147bb3b": "Månad",
+  "dfa20b8d3ba8d142": "{count} block",
   "5e2236ccf9b5ffba": "Dag",
   "e6f6be1b188a8c24": "Filter",
   "625491718b737922": "Search Title or Project",
@@ -13146,5 +13148,9 @@
   "a47b4493cfad3433": "Ta bort från T3 Code på {environment}…",
   "0ad8139b912ad4fa": "Ta bort från T3 Code…",
   "aed763efb0a6d555": "Ny tråd",
-  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
+  "035b0115bf807d00": "Flytta upp",
+  "2b6c4d8b81e325b5": "Flytta ned",
+  "63c9c5d51a923eee": "Alla konversationer",
+  "a7133a04c11b724c": "Alla konversationer i {project}"
 }

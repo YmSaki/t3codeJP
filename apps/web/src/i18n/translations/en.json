@@ -3002,6 +3002,8 @@
   "3ab928741d208f41": "Loading...",
   "0fdbb5fbbba9b979": "Syncing PCs...",
   "7230aa962e07bf63": "Week",
+  "d4fee7165147bb3b": "Month",
+  "dfa20b8d3ba8d142": "{count, plural, one {{count} block} other {{count} blocks}}",
   "5e2236ccf9b5ffba": "Day",
   "e6f6be1b188a8c24": "Filter",
   "625491718b737922": "Search Title or Project",
@@ -13148,5 +13150,9 @@
   "a47b4493cfad3433": "Remove from T3 Code on {environment}…",
   "0ad8139b912ad4fa": "Remove from T3 Code…",
   "aed763efb0a6d555": "New thread",
-  "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
+  "035b0115bf807d00": "Move up",
+  "2b6c4d8b81e325b5": "Move down",
+  "63c9c5d51a923eee": "All conversations",
+  "a7133a04c11b724c": "All conversations in {project}"
 }

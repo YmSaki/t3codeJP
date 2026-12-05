@@ -144,6 +144,8 @@ function layerProjectionStore(
       listActiveThreads: () => Effect.die("unused listActiveThreads"),
       listRepositoryThreadCandidateIds: () => Effect.die("unused listRepositoryThreadCandidateIds"),
       listOlderSettledThreads: () => Effect.die("unused listOlderSettledThreads"),
+      listRecentDelegatedParents: () => Effect.die("unused listRecentDelegatedParents"),
+      listRecentDelegatedThreadIds: () => Effect.die("unused listRecentDelegatedThreadIds"),
       readShellSnapshot: () => Effect.die("unused readShellSnapshot"),
       getThreadShell: () => Effect.die("unused getThreadShell"),
       getThreadTitles: () => Effect.die("unused getThreadTitles"),
