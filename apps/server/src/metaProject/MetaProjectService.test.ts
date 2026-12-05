@@ -3,7 +3,11 @@ import { EnvironmentId, MetaProjectId, ProjectId, ThreadId } from "@t3tools/cont
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as MetaProjectService from "./MetaProjectService.ts";
 import * as MetaProjectStore from "./MetaProjectStore.ts";
 
@@ -204,4 +208,79 @@ it.effect(
       expect(cleanedAfterEnvDelete).toHaveLength(1);
       expect(cleanedAfterEnvDelete[0]?.members.map((m) => m.projectId)).toEqual(["proj-web"]);
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("resolves local member-project threads from the projections", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-03-01T10:00:00.000Z";
+    yield* sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at
+      ) VALUES (${projWeb}, 'Web App', '/work/web', '[]', ${at}, ${at})
+    `;
+    for (const [threadId, title] of [
+      [thPm, "Product PM Thread"],
+      [ThreadId.make("th-web"), "Web Thread"],
+    ] as const) {
+      const payload = JSON.stringify({
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId: projWeb,
+        title,
+        providerInstanceId: "codex",
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        pullRequests: [],
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: at,
+        updatedAt: at,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json, provider_instance_id
+        ) VALUES (
+          ${threadId}, ${projWeb}, ${title}, 'codex', 'full-access', 'default',
+          ${at}, ${at}, ${payload}, 'codex'
+        )
+      `;
+    }
+
+    const service = yield* MetaProjectService.MetaProjectService;
+    yield* service.create({
+      id: mpCore,
+      title: "Acme Core",
+      members: [{ environmentId: envLocal, projectId: projWeb, role: "frontend", sortOrder: 0 }],
+      threadLinks: [{ environmentId: envLocal, threadId: thPm, role: "pm", projectId: projWeb }],
+    });
+
+    const [metaProject] = (yield* service.getTree()).metaProjects;
+    expect(metaProject?.pmThreads.map((t) => [t.threadId, t.missing, t.isActive])).toEqual([
+      ["th-pm", false, false],
+    ]);
+    expect(metaProject?.repositories[0]?.threads.map((t) => t.threadId)).toEqual(["th-web"]);
+  }).pipe(
+    Effect.provide(
+      MetaProjectService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(MetaProjectStore.layer, ProjectStore.layer, ProjectionStoreV2.layer),
+        ),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
 );
