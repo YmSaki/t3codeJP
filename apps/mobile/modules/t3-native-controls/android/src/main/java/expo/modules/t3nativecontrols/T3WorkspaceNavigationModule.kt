@@ -310,14 +310,12 @@ class T3WorkspaceNavigationView(
           Modifier.height(headerHeight.dp).padding(start = RAIL_INSET),
           contentAlignment = Alignment.CenterStart,
         ) {
+          val collapseLabel = labels["collapseRail"] ?: "Collapse navigation rail"
+          val expandLabel = labels["expandRail"] ?: "Expand navigation rail"
           IconButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.semantics {
-              contentDescription = if (expanded) {
-                labels["collapseRail"] ?: "Collapse navigation rail"
-              } else {
-                labels["expandRail"] ?: "Expand navigation rail"
-              }
+              contentDescription = if (expanded) collapseLabel else expandLabel
             },
           ) {
             Icon(
