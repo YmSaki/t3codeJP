@@ -65,23 +65,13 @@ function messageStructure(message: string, text: TextParts): string[] {
   return visit(parse(message, { ignoreTag: true, shouldParseSkeletons: false }));
 }
 
-// GT's JSX plural aliases for 0, 1, and 2 override the locale's plural rules.
-function isVisibleJapanesePluralBranch(key: string, branches: Readonly<Record<string, unknown>>) {
-  switch (key) {
-    case "zero":
-    case "singular":
-    case "dual":
-      return true;
-    case "one":
-      return !Object.hasOwn(branches, "singular");
-    case "two":
-      return !Object.hasOwn(branches, "dual");
-    case "plural":
-      return !Object.hasOwn(branches, "other");
-    default:
-      return false;
-  }
-}
+// GT pairs the source and translation using the target locale, including its aliases for 0, 1, and 2.
+const japanesePluralChoices = [
+  ["zero", "other", "plural"],
+  ["singular", "one", "other", "plural"],
+  ["dual", "two", "other", "plural"],
+  ["other", "plural"],
+];
 
 function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): string[] {
   const visit = (node: unknown, parts: TextParts | undefined): unknown[] => {
@@ -106,17 +96,27 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): str
       return sortedSignatures(visit(child, choice));
     };
     const children = c === undefined ? [] : visitChild(c);
-    const branches = d
-      ? Object.entries(d.b).flatMap(([key, branch]) => {
-          if (d.t === "p" && pluralCategories.has(key)) {
-            if (visible && (locale === "en" || isVisibleJapanesePluralBranch(key, d.b))) {
-              visitChild(branch);
-            }
-            return [];
-          }
-          return [[key, visitChild(branch)]];
-        })
-      : [];
+    const selectedPluralKeys =
+      d?.t === "p"
+        ? japanesePluralChoices.map((keys) => keys.find((key) => Object.hasOwn(d.b, key)))
+        : undefined;
+    const isOptionalPlural = (key: string) => d?.t === "p" && pluralCategories.has(key);
+    const branchStructures = new Map(
+      Object.entries(d?.b ?? {}).flatMap(([key, branch]) => {
+        if (locale === "ja" && isOptionalPlural(key) && !selectedPluralKeys?.includes(key)) {
+          return [];
+        }
+        return [[key, visitChild(branch)] as const];
+      }),
+    );
+    const branches = [...branchStructures].filter(([key]) => !isOptionalPlural(key));
+    const renderedPluralBranches = selectedPluralKeys?.map((key) => {
+      const branch = key === undefined ? c : d?.b[key];
+      if (branch === undefined) return null;
+      const structure = key === undefined ? children : branchStructures.get(key);
+      // GT renders a list of JSX nodes differently from a lone element.
+      return [Array.isArray(branch) && !!structure?.length, structure];
+    });
     if (!visible || (c === undefined && !d)) {
       parts?.push(null);
     } else if (d) {
@@ -130,6 +130,7 @@ function jsxStructure(value: unknown, text: TextParts, locale: "en" | "ja"): str
         children,
         d?.t,
         sortedSignatures(branches),
+        renderedPluralBranches,
       ],
     ];
   };

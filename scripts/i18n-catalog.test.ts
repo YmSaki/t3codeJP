@@ -217,6 +217,49 @@ describe("checkJapaneseCatalog", () => {
     expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([]);
   });
 
+  it("allows omitting a JSX plural branch when its Japanese fallback has matching markup", () => {
+    const count = { i: 3, k: "_gt_value_3", v: "v" };
+    const label = (copy: string) => ({ t: "C2", i: 2, c: [count, copy] });
+    const plural = (b: Record<string, unknown>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
+    const translated = { key: plural({ other: label("件の質問") }) };
+
+    expect(
+      checkJapaneseCatalog(
+        { key: plural({ one: label(" question"), other: label(" questions") }) },
+        translated,
+        {},
+      ),
+    ).toEqual([]);
+    expect(
+      checkJapaneseCatalog(
+        { key: plural({ singular: "One question", other: label(" questions") }) },
+        translated,
+        {},
+      ),
+    ).toEqual([expect.stringContaining("changes placeholders or JSX structure")]);
+    expect(
+      checkJapaneseCatalog({ key: plural({ singular: "One question" }) }, { key: plural({}) }, {}),
+    ).toEqual([expect.stringContaining("changes placeholders or JSX structure")]);
+  });
+
+  it("checks retained JSX plural branches against the source branch selected at the same count", () => {
+    const count = { i: 3, k: "_gt_value_3", v: "v" };
+    const label = (c: unknown) => ({ t: "C2", i: 2, c });
+    const plural = (b: Record<string, unknown>) => ({ t: "Plural", i: 1, d: { t: "p", b } });
+    const source = {
+      key: plural({ singular: [label([count, " question"])], other: label([count, " questions"]) }),
+    };
+    const check = (one: unknown) =>
+      checkJapaneseCatalog(source, { key: plural({ one, other: label([count, "件の質問"]) }) }, {});
+
+    expect(check([label(["質問", count, "件"])])).toEqual([]);
+    for (const changed of [[label("件の質問")], [count, "件の質問"], label([count, "件の質問"])]) {
+      expect(check(changed)).toEqual([
+        expect.stringContaining("changes placeholders or JSX structure"),
+      ]);
+    }
+  });
+
   it("does not match an English fragment inside a different Latin word", () => {
     const source = ["Open ", { t: "a", i: 1, c: "settings" }];
     const translated = ["OpenCode の設定を開く：", { t: "a", i: 1, c: "設定" }];
