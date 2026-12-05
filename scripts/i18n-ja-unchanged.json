@@ -14,6 +14,10 @@
   "1e4a72dbba811f3d": "Named appearance option",
   "204ac030de627c0a": "Standard name or abbreviation used in Japanese",
   "23fbc551faa10aac": "Standard name or abbreviation used in Japanese",
+  "25f5b6b352b36e7c": {
+    "MR": "Standard abbreviation for merge request in Japanese",
+    "PR": "Standard abbreviation for pull request in Japanese"
+  },
   "2e7a6dca2e27d9f5": "Standard name or abbreviation used in Japanese",
   "3260b22f72f7effb": "Layout for values already supplied by the caller",
   "3328503592789bed": "Named appearance option",

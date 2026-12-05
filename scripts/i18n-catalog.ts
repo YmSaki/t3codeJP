@@ -3,6 +3,7 @@ import * as NodeUtil from "node:util";
 
 type Catalog = Readonly<Record<string, unknown>>;
 type UnchangedCopy = Readonly<Record<string, string | Readonly<Record<string, string>>>>;
+type TextParts = Array<string | null>;
 
 const codeTags = new Set(["code", "kbd", "pre", "samp"]);
 const hasLatinText = /\p{Script=Latin}/u;
@@ -30,7 +31,7 @@ function sortedSignatures(nodes: readonly unknown[]): string[] {
   return nodes.map((node) => JSON.stringify(node)).sort();
 }
 
-function messageStructure(message: string, text: string[]): string[] {
+function messageStructure(message: string, text: TextParts): string[] {
   const visit = (elements: MessageFormatElement[]): string[] =>
     sortedSignatures(
       elements.flatMap((element): unknown[] => {
@@ -62,7 +63,7 @@ function messageStructure(message: string, text: string[]): string[] {
   return visit(parse(message, { ignoreTag: true, shouldParseSkeletons: false }));
 }
 
-function jsxStructure(value: unknown, text: string[]): string[] {
+function jsxStructure(value: unknown, text: TextParts): string[] {
   const visit = (node: unknown, collectText: boolean): unknown[] => {
     if (typeof node === "string") {
       if (collectText) text.push(node);
@@ -77,15 +78,22 @@ function jsxStructure(value: unknown, text: string[]): string[] {
     } & Record<string, unknown>;
     const collectChildren =
       collectText && !(typeof attributes.t === "string" && codeTags.has(attributes.t));
+    // Variables, code and alternative branches interrupt the visible text.
+    if (collectText && (!collectChildren || c === undefined || d)) text.push(null);
+    const children = c === undefined ? [] : sortedSignatures(visit(c, collectChildren));
     const branches = d
       ? Object.entries(d.b)
           .filter(([key]) => d.t !== "p" || !pluralCategories.has(key))
-          .map(([key, branch]) => [key, sortedSignatures(visit(branch, collectChildren))])
+          .map(([key, branch]) => {
+            if (collectChildren) text.push(null);
+            return [key, sortedSignatures(visit(branch, collectChildren))];
+          })
       : [];
+    if (collectText && d) text.push(null);
     return [
       [
         Object.entries(attributes).sort(([left], [right]) => left.localeCompare(right)),
-        c === undefined ? [] : sortedSignatures(visit(c, collectChildren)),
+        children,
         d?.t,
         sortedSignatures(branches),
       ],
@@ -94,12 +102,34 @@ function jsxStructure(value: unknown, text: string[]): string[] {
   return sortedSignatures(visit(value, true));
 }
 
-function unchangedJsxFragments(source: string[], translated: string[]): string[] {
-  const target = new Set(translated.map(normalizeCopy));
-  const fragments = source
+function jsxTextRuns(parts: TextParts): string[] {
+  const runs: string[] = [];
+  let run = "";
+  for (const part of parts) {
+    if (part === null) {
+      if (run) runs.push(run);
+      run = "";
+    } else {
+      run += part;
+    }
+  }
+  if (run) runs.push(run);
+  return runs;
+}
+
+function unchangedJsxFragments(source: TextParts, translated: TextParts): string[] {
+  const targetRuns = jsxTextRuns(translated).map(normalizeCopy);
+  const fragments = [...source, ...jsxTextRuns(source)]
+    .filter((text) => text !== null)
     .map((text) => text.trim())
-    .filter((text) => hasLatinText.test(text) && target.has(normalizeCopy(text)));
-  return [...new Set(fragments)];
+    .filter((text) => hasLatinText.test(text));
+  // Japanese can touch English without whitespace, but a Latin word must match in full.
+  const wordCharacter = String.raw`[\p{Script=Latin}\p{M}\p{N}]`;
+  return [...new Set(fragments)].filter((text) => {
+    const fragment = RegExp.escape(normalizeCopy(text));
+    const pattern = new RegExp(`(?<!${wordCharacter})${fragment}(?!${wordCharacter})`, "u");
+    return targetRuns.some((run) => pattern.test(run));
+  });
 }
 
 export function checkJapaneseCatalog(
@@ -145,8 +175,8 @@ export function checkJapaneseCatalog(
       continue;
     }
     try {
-      const sourceText: string[] = [];
-      const translatedText: string[] = [];
+      const sourceText: TextParts = [];
+      const translatedText: TextParts = [];
       const original =
         typeof message === "string"
           ? messageStructure(message, sourceText)
@@ -162,7 +192,7 @@ export function checkJapaneseCatalog(
         problems.push(`${label} changes placeholders or JSX structure`);
       } else if (typeof message === "string" && typeof translation === "string") {
         if (
-          sourceText.some((text) => hasLatinText.test(text)) &&
+          sourceText.some((text) => text !== null && hasLatinText.test(text)) &&
           normalizeCopy(message) === normalizeCopy(translation) &&
           !usesException(key)
         ) {

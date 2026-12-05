@@ -61,6 +61,56 @@ describe("checkJapaneseCatalog", () => {
     ]);
   });
 
+  it.each([
+    ["Open the ", "board."],
+    ["Op", ["en the board."]],
+  ])("rejects English JSX text split across adjacent nodes (%j, %j)", (first, second) => {
+    expect(checkJapaneseCatalog({ key: ["Open the board"] }, { key: [first, second] }, {})).toEqual(
+      [expect.stringContaining('contains an untranslated JSX fragment "Open the board"')],
+    );
+  });
+
+  it("rejects an untranslated JSX phrase split across inline markup", () => {
+    const source = ["Open the board ", { t: "strong", i: 1, c: "now" }];
+    const translated = ["Open the ", { t: "strong", i: 1, c: "board" }, "を確認してください。"];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([
+      expect.stringContaining('contains an untranslated JSX fragment "Open the board"'),
+    ]);
+  });
+
+  it("rejects an English JSX fragment inside Japanese text in the same node", () => {
+    const source = ["Open ", { t: "a", i: 1, c: "settings" }];
+    const translated = ["先にOpenしてください：", { t: "a", i: 1, c: "設定" }];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([
+      expect.stringContaining('contains an untranslated JSX fragment "Open"'),
+    ]);
+  });
+
+  it("does not match an English fragment inside a different Latin word", () => {
+    const source = ["Open ", { t: "a", i: 1, c: "settings" }];
+    const translated = ["OpenCode の設定を開く：", { t: "a", i: 1, c: "設定" }];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([]);
+  });
+
+  it("does not join JSX text across variables, code or exclusive branches", () => {
+    const variable = { i: 1, k: "_gt_value_1", v: "v" };
+    const code = { t: "code", i: 2, c: "board" };
+    const select = (active: string, other: string) => ({
+      i: 3,
+      d: { t: "s", b: { active, other } },
+    });
+    const source = ["Open the board", variable, code, select("Enabled", "Unavailable"), " now"];
+    const translated = [
+      "Open the ",
+      variable,
+      "board の詳細",
+      code,
+      select("Open the ", "board を確認"),
+      "を表示",
+    ];
+    expect(checkJapaneseCatalog({ key: source }, { key: translated }, {})).toEqual([]);
+  });
+
   it("allows code and reasoned JSX fragment exceptions without exempting the rest of the message", () => {
     const code = { t: "code", i: 1, c: "OpenConfiguration()" };
     const link = { t: "a", i: 2, c: "Simlock" };
