@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -10,8 +11,57 @@ import {
   buildRunTitle,
   NativeClientError,
   prebuildAndroid,
+  resolveArtifactSource,
   remoteBuildState,
 } from "./mobile-native-client.ts";
+
+it.effect.each([
+  {
+    cached: "local",
+    configured: CLI_RELEASE_REPOSITORY,
+    built: true,
+    expected: "local",
+    queried: false,
+  },
+  {
+    cached: "remote",
+    configured: CLI_RELEASE_REPOSITORY,
+    built: true,
+    expected: "remote",
+    queried: false,
+  },
+  {
+    cached: null,
+    configured: CLI_RELEASE_REPOSITORY.toLowerCase(),
+    built: true,
+    expected: "remote",
+    queried: true,
+  },
+  {
+    cached: null,
+    configured: CLI_RELEASE_REPOSITORY,
+    built: false,
+    expected: "build",
+    queried: true,
+  },
+  { cached: null, configured: undefined, built: false, expected: "build", queried: false },
+  { cached: null, configured: "pingdotgg/t3code", built: false, expected: "build", queried: false },
+] as const)("resolves a cached client or build with $cached / $configured / $built", (row) =>
+  Effect.gen(function* () {
+    const queries: string[] = [];
+    const source = yield* resolveArtifactSource({
+      cached: Effect.succeed(row.cached),
+      configuredRepository: row.configured,
+      buildRemote: (repository) =>
+        Effect.sync(() => {
+          queries.push(repository);
+          return row.built;
+        }),
+    });
+    assert.strictEqual(source, row.expected);
+    assert.deepStrictEqual(queries, row.queried ? [CLI_RELEASE_REPOSITORY] : []);
+  }),
+);
 
 const caches = [".gradle/history", "app/.cxx/object"];
 
