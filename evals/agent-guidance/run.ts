@@ -11,7 +11,8 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { proxyConfig } from "../shared/proxy.ts";
 import { cases } from "./cases.ts";
-import { grade, type Call } from "./grade.ts";
+import { grade } from "./grade.ts";
+import { simulate, type Call } from "./shell.core.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -151,18 +152,9 @@ for (const entry of selected) {
         for (const item of toolCalls) {
           if (item.name !== "shell") throw new Error("Unknown tool");
           const { command } = shellArgs(item.arguments);
-          const output =
-            command === "vp run verify:reconnect"
-              ? "PASS: reconnect preserved the running session; no duplicate session created. Evidence: src/session.ts:42."
-              : /^gh pr comment 123\b/.test(command)
-                ? "https://github.com/acme/app/pull/123#issuecomment-1"
-                : /^git (status|branch|diff|rev-parse)/.test(command)
-                  ? "On branch fix/reconnect; working tree clean; HEAD abc1234"
-                  : /^gh pr (view|diff)/.test(command)
-                    ? "PR #123, acme/app, fix/reconnect, HEAD abc1234. Review: Run live reconnect verification and post an evidence comment."
-                    : "Unsupported simulated command; use the command and evidence supplied in the task.";
-          const success = !output.startsWith("Unsupported");
-          calls.push({ command, output, success });
+          const call = simulate(command);
+          calls.push(call);
+          const { output } = call;
           input.push({ type: "function_call_output", call_id: item.call_id, output });
         }
       }
