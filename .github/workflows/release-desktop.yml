@@ -186,22 +186,11 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
-      # pnpm checks the lockfile and policy before reusing this result. A missing
-      # artifact leaves the cache empty, so installation runs the checks again.
-      - name: Download dependency verification
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-dependency-verification
-          path: ${{ runner.temp }}/pnpm-metadata
-
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
           save-pnpm-store: ${{ inputs.save_pnpm_store }}
-        env:
-          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
       # The CLI archive and the staged app install without a lockfile, so they
       # ask the registry about every package and fetch platform packages the
@@ -458,11 +447,39 @@ jobs:
       - uses: ./.github/actions/setup-apt-mirrors
         if: inputs.platform == 'linux'
 
-      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it.
-      - name: Install patchelf
-        if: inputs.cli_archive && inputs.platform == 'linux'
+      - name: Install Linux build and verification tools
+        if: inputs.platform == 'linux'
         shell: bash
-        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+        env:
+          CLI_ARCHIVE: ${{ inputs.cli_archive }}
+          LAUNCH_CHECK: ${{ inputs.launch_check }}
+        run: |
+          sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
+            /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          apt_packages=(libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1)
+          # The Linux CLI archive ships libatomic.so.1 and points t3's RUNPATH at it.
+          if [[ "$CLI_ARCHIVE" == "true" ]] && ! command -v patchelf >/dev/null 2>&1; then
+            apt_packages+=(patchelf)
+          fi
+          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
+            apt_packages+=(imagemagick)
+          fi
+          if [[ "$LAUNCH_CHECK" == "true" ]]; then
+            apt_packages+=(xvfb)
+          fi
+          apt_source_args=()
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            apt_source_args=(-o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-")
+          fi
+          sudo apt-get update "${apt_source_args[@]}" -o Acquire::Languages=none \
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+          sudo apt-get install -y "${apt_packages[@]}"
+          if command -v magick >/dev/null 2>&1; then
+            magick -version
+          else
+            convert -version
+          fi
 
       - name: Build CLI archive
         id: build_cli
@@ -522,22 +539,6 @@ jobs:
           if-no-files-found: error
           # The archive is already gzip or zip; deflating it again saves under 2%.
           compression-level: 0
-
-      - name: Install Linux desktop build libraries
-        if: inputs.platform == 'linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1
-          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
-              sudo apt-get install -y imagemagick
-          fi
-
-          if command -v magick >/dev/null 2>&1; then
-              magick -version
-          else
-              convert -version
-          fi
 
       # The WSL backend runs the Linux CLI archive inside the distro, so the
       # Windows desktop embeds the same-arch archive the release attaches.
@@ -784,7 +785,6 @@ jobs:
               "${check[@]}" --executable "$app/Contents/MacOS/$executable"
             fi
           else
-            sudo apt-get install -y xvfb
             appimage=$(ls "$GITHUB_WORKSPACE"/release/*.AppImage)
             chmod +x "$appimage"
             (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null)

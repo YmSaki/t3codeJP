@@ -4,6 +4,7 @@ const test = require("node:test");
 const {
   assertForkReleaseSigningConfiguration,
   planForkRelease,
+  resolveReleaseQualityDecision,
 } = require("./fork-release-policy.cjs");
 
 const now = Date.parse("2026-11-25T12:00:00Z");
@@ -507,4 +508,163 @@ test("pausing Nightly skips only automatic runs", async () => {
     (await fixture({ dispatchChannel: "nightly", pauseNightly: true }).run()).shouldBuild,
     true,
   );
+});
+
+test("resolveReleaseQualityDecision skips quality on Nightly/Stable when main CI Check passed on target SHA", async () => {
+  const calls = [];
+  const github = {
+    rest: {
+      actions: {
+        listWorkflowRuns: async (params) => {
+          calls.push(["runs", params]);
+          return {
+            data: {
+              workflow_runs: [
+                {
+                  id: 901,
+                  head_sha: candidate,
+                  event: "pull_request",
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                },
+                {
+                  id: 902,
+                  head_sha: candidate,
+                  event: "push",
+                  head_branch: "feature",
+                  status: "completed",
+                  conclusion: "success",
+                },
+                {
+                  id: 903,
+                  head_sha: candidate,
+                  event: "push",
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                },
+              ],
+            },
+          };
+        },
+        listJobsForWorkflowRun: async (params) => {
+          calls.push(["jobs", params]);
+          return {
+            data: {
+              jobs: [
+                { name: "Lint", status: "completed", conclusion: "success" },
+                { name: "Check", status: "completed", conclusion: "success" },
+              ],
+            },
+          };
+        },
+      },
+    },
+  };
+  const context = { repo, payload: { repository: { default_branch: "main" } } };
+
+  const nightly = await resolveReleaseQualityDecision({
+    github,
+    context,
+    channel: "nightly",
+    sha: candidate,
+  });
+  assert.equal(nightly.runQuality, false);
+  assert.equal(nightly.verifiedRunId, 903);
+  assert.equal(calls[0][1].workflow_id, "ci.yml");
+  assert.equal(calls[1][1].run_id, 903);
+
+  const stable = await resolveReleaseQualityDecision({
+    github,
+    context,
+    channel: "stable",
+    sha: candidate,
+  });
+  assert.equal(stable.runQuality, false);
+  assert.equal(stable.verifiedRunId, 903);
+});
+
+test("resolveReleaseQualityDecision enforces quality for preview, forceQuality, missing Check, or API failures", async () => {
+  let called = false;
+  const untouchedGithub = {
+    rest: {
+      actions: {
+        listWorkflowRuns: async () => {
+          called = true;
+          return { data: { workflow_runs: [] } };
+        },
+        listJobsForWorkflowRun: async () => ({ data: { jobs: [] } }),
+      },
+    },
+  };
+  const context = { repo, payload: { repository: { default_branch: "main" } } };
+
+  const forced = await resolveReleaseQualityDecision({
+    github: untouchedGithub,
+    context,
+    channel: "nightly",
+    sha: candidate,
+    forceQuality: true,
+  });
+  assert.equal(forced.runQuality, true);
+  assert.equal(called, false);
+
+  const preview = await resolveReleaseQualityDecision({
+    github: untouchedGithub,
+    context,
+    channel: "preview",
+    sha: candidate,
+  });
+  assert.equal(preview.runQuality, true);
+  assert.equal(called, false);
+
+  const missingCheck = await resolveReleaseQualityDecision({
+    github: {
+      rest: {
+        actions: {
+          listWorkflowRuns: async () => ({
+            data: {
+              workflow_runs: [
+                {
+                  id: 904,
+                  head_sha: candidate,
+                  event: "push",
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                },
+              ],
+            },
+          }),
+          listJobsForWorkflowRun: async () => ({
+            data: { jobs: [{ name: "Lint", status: "completed", conclusion: "success" }] },
+          }),
+        },
+      },
+    },
+    context,
+    channel: "stable",
+    sha: candidate,
+  });
+  assert.equal(missingCheck.runQuality, true);
+  assert.equal(missingCheck.verifiedRunId, null);
+
+  const apiError = await resolveReleaseQualityDecision({
+    github: {
+      rest: {
+        actions: {
+          listWorkflowRuns: async () => {
+            throw new Error("rate limit");
+          },
+          listJobsForWorkflowRun: async () => ({ data: { jobs: [] } }),
+        },
+      },
+    },
+    context,
+    channel: "nightly",
+    sha: candidate,
+  });
+  assert.equal(apiError.runQuality, true);
+  assert.match(apiError.reason, /rate limit/);
 });

@@ -39,3 +39,17 @@ export function assertForkReleaseSigningConfiguration(
   env: Environment,
   options?: { readonly distribution?: string },
 ): void;
+
+export interface ReleaseQualityDecision {
+  readonly runQuality: boolean;
+  readonly reason: string;
+  readonly verifiedRunId: number | null;
+}
+
+export function resolveReleaseQualityDecision(options: {
+  readonly github: unknown;
+  readonly context: unknown;
+  readonly channel: string;
+  readonly sha: string;
+  readonly forceQuality?: boolean;
+}): Promise<ReleaseQualityDecision>;

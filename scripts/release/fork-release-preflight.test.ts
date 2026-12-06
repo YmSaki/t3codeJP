@@ -51,6 +51,7 @@ describe("fork release preflight", () => {
     await plan({ ...nightly, WEB_PUBLISH_ENABLED: "true", ...web, ...connect }, core);
     expect(core.outputs).toEqual({
       should_build: true,
+      run_quality: true,
       release_channel: "nightly",
       ref: sha,
       version: "1.0.0-nightly.20261124.23",
@@ -194,5 +195,60 @@ describe("fork release preflight", () => {
     );
     expect(core.outputs).toEqual({ should_build: false, release_channel: "nightly" });
     expect(core.notices).toEqual(["Scheduled Nightly is paused."]);
+  });
+
+  it("skips duplicate quality checks only when main CI verified Check and force_quality is false", async () => {
+    const ciVerifiedGithub = {
+      ...github,
+      rest: {
+        ...github.rest,
+        actions: {
+          ...github.rest.actions,
+          listWorkflowRuns: async () => ({
+            data: {
+              workflow_runs: [
+                {
+                  id: 777,
+                  head_sha: sha,
+                  event: "push",
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                },
+              ],
+            },
+          }),
+          listJobsForWorkflowRun: async () => ({
+            data: { jobs: [{ name: "Check", status: "completed", conclusion: "success" }] },
+          }),
+        },
+      },
+    };
+    const ctx = {
+      eventName: "workflow_dispatch",
+      ref: "refs/heads/main",
+      repo: { owner: "YmSaki", repo: "t3codeJP" },
+      payload: { repository: { default_branch: "main" } },
+      sha,
+      runId: 100,
+      runNumber: 23,
+    };
+    const skippedCore = captureCore();
+    await run({
+      github: ciVerifiedGithub,
+      context: ctx,
+      core: skippedCore,
+      env: { ...nightly, ...connect },
+    });
+    expect(skippedCore.outputs.run_quality).toBe(false);
+
+    const forcedCore = captureCore();
+    await run({
+      github: ciVerifiedGithub,
+      context: ctx,
+      core: forcedCore,
+      env: { ...nightly, ...connect, FORCE_QUALITY: "true" },
+    });
+    expect(forcedCore.outputs.run_quality).toBe(true);
   });
 });

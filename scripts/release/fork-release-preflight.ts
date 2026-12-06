@@ -1,4 +1,7 @@
-import { planForkRelease } from "../../.github/scripts/fork-release-policy.cjs";
+import {
+  planForkRelease,
+  resolveReleaseQualityDecision,
+} from "../../.github/scripts/fork-release-policy.cjs";
 import { resolveProductConfig } from "../../packages/shared/src/productConfig.ts";
 import type { ActionsCore, Environment } from "./githubScript.ts";
 
@@ -48,8 +51,17 @@ export async function run({
     );
   }
 
+  const qualityDecision = await resolveReleaseQualityDecision({
+    github,
+    context,
+    channel: plan.channel,
+    sha: plan.ref,
+    forceQuality: env.FORCE_QUALITY === "true",
+  });
+
   for (const [name, value] of Object.entries({
     should_build: true,
+    run_quality: qualityDecision.runQuality,
     release_channel: plan.channel,
     ref: plan.ref,
     version: plan.version,
@@ -70,5 +82,5 @@ export async function run({
   })) {
     core.setOutput(name, value);
   }
-  core.notice(`Planned ${plan.name} at ${plan.ref}.`);
+  core.notice(`${qualityDecision.reason} Planned ${plan.name} at ${plan.ref}.`);
 }

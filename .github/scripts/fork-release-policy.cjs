@@ -318,4 +318,105 @@ async function planForkRelease({
   };
 }
 
-module.exports = { assertForkReleaseSigningConfiguration, planForkRelease };
+async function resolveReleaseQualityDecision({
+  github,
+  context,
+  channel,
+  sha,
+  forceQuality = false,
+}) {
+  if (forceQuality) {
+    return {
+      runQuality: true,
+      reason: "Release quality checks forced via workflow dispatch.",
+      verifiedRunId: null,
+    };
+  }
+  if (channel === "preview") {
+    return {
+      runQuality: true,
+      reason: "Preview releases always run release quality checks.",
+      verifiedRunId: null,
+    };
+  }
+  const owner = context?.repo?.owner;
+  const repo = context?.repo?.repo;
+  const listWorkflowRuns = github?.rest?.actions?.listWorkflowRuns;
+  const listJobsForWorkflowRun = github?.rest?.actions?.listJobsForWorkflowRun;
+  if (!owner || !repo || !sha || !listWorkflowRuns || !listJobsForWorkflowRun) {
+    return {
+      runQuality: true,
+      reason: "GitHub Actions API unavailable to verify main CI; running release quality checks.",
+      verifiedRunId: null,
+    };
+  }
+
+  const defaultBranch = context?.payload?.repository?.default_branch || "main";
+  const shortSha = sha.slice(0, 12);
+  try {
+    const runsResponse = await listWorkflowRuns({
+      owner,
+      repo,
+      workflow_id: "ci.yml",
+      head_sha: sha,
+      event: "push",
+      status: "completed",
+      per_page: 20,
+    });
+    const runs = Array.isArray(runsResponse?.data?.workflow_runs)
+      ? runsResponse.data.workflow_runs
+      : [];
+    const candidates = runs.filter(
+      (run) =>
+        run &&
+        run.head_sha === sha &&
+        run.event === "push" &&
+        run.head_branch === defaultBranch &&
+        run.status === "completed" &&
+        run.conclusion === "success",
+    );
+    for (const run of candidates) {
+      const jobsResponse = await listJobsForWorkflowRun({
+        owner,
+        repo,
+        run_id: run.id,
+        filter: "latest",
+        per_page: 100,
+      });
+      const jobs = Array.isArray(jobsResponse?.data?.jobs) ? jobsResponse.data.jobs : [];
+      if (
+        jobs.some(
+          (job) =>
+            job &&
+            job.name === "Check" &&
+            job.status === "completed" &&
+            job.conclusion === "success",
+        )
+      ) {
+        return {
+          runQuality: false,
+          reason: `Verified passing main CI run ${run.id} (Check succeeded) for ${shortSha}; skipping duplicate release quality checks.`,
+          verifiedRunId: run.id,
+        };
+      }
+    }
+    return {
+      runQuality: true,
+      reason: `No passing main CI Check job found for ${shortSha}; running release quality checks.`,
+      verifiedRunId: null,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      runQuality: true,
+      reason: `Failed to verify main CI status (${message}); running release quality checks.`,
+      verifiedRunId: null,
+    };
+  }
+}
+
+module.exports = {
+  assertForkReleaseSigningConfiguration,
+  planForkRelease,
+  resolveReleaseQualityDecision,
+};
