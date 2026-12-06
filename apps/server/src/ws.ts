@@ -3807,7 +3807,9 @@ export const layerWsRpc = (
         [WS_METHODS.kanbanListBoard]: (input) => kanbanService.listBoard(input),
         [WS_METHODS.kanbanMoveCard]: (input) => kanbanService.moveCard(input),
         [WS_METHODS.pmGetBoard]: (input) =>
-          pmService.getBoardSnapshot(input.pmThreadId).pipe(Effect.mapError(toPmRpcError)),
+          pmService
+            .getBoardSnapshot(input.pmThreadId, { includeDelegatedTasks: true })
+            .pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmSetRole]: (input) =>
           pmService.setThreadRole(input).pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmSetKillSwitch]: (input) =>

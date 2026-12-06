@@ -310,6 +310,20 @@ export function RightPanelSurfaceContent(props: {
                 });
               }
             }}
+            onOpenDelegatedTask={(task) => {
+              if (task.threadId === null) return;
+              if (task.environmentId === props.environmentId) {
+                useRightPanelStore.getState().openThread(threadRef, task.threadId);
+              } else {
+                useRightPanelStore.getState().openLinkedThread(threadRef, {
+                  viaEnvironmentId: props.environmentId,
+                  environmentId: task.environmentId,
+                  threadId: task.threadId,
+                  label: task.label ?? task.environmentId,
+                  title: task.title ?? task.threadId,
+                });
+              }
+            }}
           />
         </Suspense>
       );

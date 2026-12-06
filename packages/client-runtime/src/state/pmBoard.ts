@@ -1,5 +1,7 @@
 import {
   type EnvironmentId,
+  isOrchestrationV2WorkActive,
+  type PmBoardDelegatedTask,
   type PmBoardWorkerSummary,
   type PmWorkerPolicy,
   type ThreadId,
@@ -104,6 +106,58 @@ export function buildPmPolicyUpdateInput(target: PmPolicyUpdateTarget): {
       ...(target.metaProjectId === undefined ? {} : { metaProjectId: target.metaProjectId }),
     },
   };
+}
+
+export interface PmBoardDelegations {
+  readonly tasks: ReadonlyArray<PmBoardDelegatedTask>;
+  readonly activeCount: number;
+  /** Direct tasks the board leaves out; they stay visible in the PM thread's chat. */
+  readonly omittedCount: number;
+}
+
+/**
+ * The board's delegated tasks, or null when the environment cannot list them. Then the board
+ * speaks only for PM workers and never claims delegations are empty or stopped.
+ */
+export function pmBoardDelegations(
+  board: {
+    readonly delegatedTasks?: ReadonlyArray<PmBoardDelegatedTask> | undefined;
+    readonly delegatedTaskCount?: number | undefined;
+  },
+  capabilities: { readonly pmBoardDelegatedTasks?: boolean | undefined } | undefined,
+): PmBoardDelegations | null {
+  if (capabilities?.pmBoardDelegatedTasks !== true || board.delegatedTasks === undefined) {
+    return null;
+  }
+  const tasks = board.delegatedTasks;
+  return {
+    tasks,
+    activeCount: tasks.filter((task) => isOrchestrationV2WorkActive(task.status)).length,
+    omittedCount: Math.max(0, (board.delegatedTaskCount ?? tasks.length) - tasks.length),
+  };
+}
+
+export function buildPmStopAllInput(input: {
+  readonly pmThreadId: ThreadId;
+  readonly activateKillSwitch: boolean;
+  readonly delegations: PmBoardDelegations | null;
+}) {
+  return {
+    pmThreadId: input.pmThreadId,
+    activateKillSwitch: input.activateKillSwitch,
+    ...(input.delegations === null ? {} : { includeDelegatedTasks: true }),
+  };
+}
+
+/** Delegated tasks Stop all stopped, or null when they were not part of it. */
+export function stoppedDelegatedTaskCount(
+  result: { readonly stoppedDelegatedTaskIds?: ReadonlyArray<string> | undefined },
+  requested: boolean,
+): number | null {
+  // An older server drops the opt-in, so its answer has no count and stopped none.
+  return requested && result.stoppedDelegatedTaskIds !== undefined
+    ? result.stoppedDelegatedTaskIds.length
+    : null;
 }
 
 export function countActivePmWorkers(workers: ReadonlyArray<PmBoardWorkerSummary>): number {

@@ -6656,6 +6656,7 @@
   "0b897e573bab7cbb": "Could not stop active workers",
   "00dd504d896f8e9a": "PM workers stopped",
   "55bf5c1d265ddccf": "Stopped {count} active workers and activated the kill switch.",
+  "a3135cd642858abf": "Se detuvieron {workers} workers activos y {tasks} tareas delegadas, y se activó el interruptor de emergencia.",
   "02bbb900da9a1588": "Could not update kill switch",
   "bdf1d206c90e11aa": "Could not save PM policy",
   "def79a5627f0e7aa": "Active ({count})",
@@ -6667,6 +6668,8 @@
   "4d36552fa6ebc340": "Pending Approval & Question Inbox",
   "2a1419da20c2bb27": "Queued",
   "9e8a30593cf1dc7d": "Needs input",
+  "2f6abe7b7fd39e7e": "Tareas delegadas ({count})",
+  "0a1ab3194d17d5de": "En pausa",
   "d7c59b9cc7834137": "PM Control Board",
   "6ba3c2f42d8d65f7": [
     {
@@ -6696,6 +6699,14 @@
     " ",
     "turns"
   ],
+  "2162d0db51d3d264": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " tareas delegadas activas"
+  ],
   "d27331fa50dc946f": "Policy",
   "3d9761e81798fcd8": "Resume",
   "22846f707d082550": "Stop all",
@@ -6711,6 +6722,7 @@
   "570d51edcd07fd89": "Pending Approval & Question Inbox",
   "df20d45c44c1d604": "Respond",
   "a7eb923c92109e8e": "Open worker",
+  "393ecfeb2fcf48ed": "Aún no hay workers de PM",
   "83bcca1087590c2b": "No delegated workers yet",
   "a422e2f55e1b27bc": "Ask this PM thread to delegate work across repositories and worker threads will appear here.",
   "39448219ddf7be71": [
@@ -6721,6 +6733,16 @@
     },
     " turns"
   ],
+  "292f91a07747fa84": "«Stop all» no puede detenerla",
+  "b8e5f01382f63111": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " tareas terminadas más antiguas, delegaciones anidadas y subagentes del proveedor no aparecen; consúltalos en el chat de cada hilo."
+  ],
+  "e26cae47882b6b62": "Las delegaciones anidadas y los subagentes del proveedor no aparecen; consúltalos en el chat de cada hilo.",
   "4e7b1ec9fd0a1c2a": "Start PM session for {name}",
   "d15872ec61972755": "Toggle PM role for this thread",
   "a591f9613f3f7731": "Start PM Session",
@@ -7795,7 +7817,6 @@
   "c6a3d9e794bacb41": "No monitor rules configured",
   "d9ac2a6527552e59": "Add a preset above or create a custom rule to monitor repository activity.",
   "370aa80e162adbf6": "Active",
-  "0a1ab3194d17d5de": "En pausa",
   "10e3b1efa85ed4b3": "Ramas",
   "0efa84392b628d67": "Bots excluded",
   "9eeb7459d55ab658": "Cooldown {sec}s / {max} per hour",

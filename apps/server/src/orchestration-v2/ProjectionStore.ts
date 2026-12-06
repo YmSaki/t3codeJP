@@ -552,6 +552,28 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+export interface DirectAppOwnedTaskSummary {
+  readonly id: NodeId;
+  readonly status: OrchestrationV2Subagent["status"];
+  readonly title: string | null;
+  readonly childThreadId: ThreadId | null;
+  /** The child thread here exists and is not deleted. */
+  readonly childThreadLive: boolean;
+  readonly remoteChild: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly label: string;
+  } | null;
+  readonly startedAt: string | null;
+  readonly updatedAt: string;
+}
+
+export interface DirectAppOwnedTasks {
+  /** Unfinished tasks first, then finished ones newest first. */
+  readonly tasks: ReadonlyArray<DirectAppOwnedTaskSummary>;
+  readonly total: number;
+}
+
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -587,6 +609,18 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** The thread's own app-owned tasks without their prompts or results: every unfinished one and the newest finished. */
+  readonly listDirectAppOwnedTasks: (
+    threadId: ThreadId,
+    options: {
+      readonly finishedLimit: number;
+      readonly excludedLocalThreadIds?: ReadonlyArray<ThreadId>;
+      readonly excludedRemoteTargets?: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+      }>;
+    },
+  ) => Effect.Effect<DirectAppOwnedTasks, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -6783,6 +6817,91 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listDirectAppOwnedTasks: ProjectionStoreV2Shape["listDirectAppOwnedTasks"] = Effect.fn(
+      "ProjectionStore.listDirectAppOwnedTasks",
+    )(
+      function* (threadId, options) {
+        interface Row {
+          readonly subagent_id: string;
+          readonly status: OrchestrationV2Subagent["status"];
+          readonly child_thread_id: string | null;
+          readonly child_live: number;
+          readonly started_at: string | null;
+          readonly updated_at: string;
+          readonly title: string | null;
+          readonly remote_environment_id: string | null;
+          readonly remote_thread_id: string | null;
+          readonly remote_label: string | null;
+        }
+        const columns = sql`task.subagent_id, task.status, task.child_thread_id,
+        task.started_at, task.updated_at,
+        (child.thread_id IS NOT NULL AND child.deleted_at IS NULL) AS child_live,
+        json_extract(task.payload_json, '$.title') AS title,
+        json_extract(task.payload_json, '$.remoteChild.environmentId') AS remote_environment_id,
+        json_extract(task.payload_json, '$.remoteChild.threadId') AS remote_thread_id,
+        json_extract(task.payload_json, '$.remoteChild.label') AS remote_label
+        FROM orchestration_v2_projection_subagents AS task
+        LEFT JOIN orchestration_v2_projection_threads AS child
+          ON child.thread_id = task.child_thread_id`;
+        const localExclusions = options.excludedLocalThreadIds ?? [];
+        const targetFilters = [
+          ...(localExclusions.length === 0
+            ? []
+            : [
+                sql`NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads AS excluded_child
+                  WHERE excluded_child.thread_id = task.child_thread_id
+                    AND excluded_child.deleted_at IS NULL
+                    AND excluded_child.thread_id IN ${sql.in(localExclusions)}
+                )`,
+              ]),
+          ...(options.excludedRemoteTargets ?? []).map(
+            (target) => sql`NOT (
+              json_extract(task.payload_json, '$.remoteChild.environmentId') IS ${target.environmentId}
+              AND json_extract(task.payload_json, '$.remoteChild.threadId') IS ${target.threadId}
+            )`,
+          ),
+        ];
+        const includeTarget =
+          targetFilters.length === 0 ? sql`1` : sql.join(" AND ", false)(targetFilters);
+        const unfinished = yield* sql<Row>`SELECT ${columns}
+        WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+          AND ${includeTarget}
+          AND task.status IN ('idle', 'pending', 'running', 'waiting')
+        ORDER BY COALESCE(task.started_at, ''), task.subagent_id`;
+        const finished = yield* sql<Row>`SELECT ${columns}
+        WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+          AND ${includeTarget}
+          AND task.status NOT IN ('idle', 'pending', 'running', 'waiting')
+        ORDER BY COALESCE(task.completed_at, task.updated_at) DESC,
+          task.subagent_id DESC
+        LIMIT ${options.finishedLimit}`;
+        const counted = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
+        FROM orchestration_v2_projection_subagents AS task
+        WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned' AND ${includeTarget}`;
+        return {
+          tasks: [...unfinished, ...finished].map((row) => ({
+            id: NodeId.make(row.subagent_id),
+            status: row.status,
+            title: row.title,
+            childThreadId: row.child_thread_id === null ? null : ThreadId.make(row.child_thread_id),
+            childThreadLive: row.child_live === 1,
+            remoteChild:
+              row.remote_environment_id === null || row.remote_thread_id === null
+                ? null
+                : {
+                    environmentId: EnvironmentId.make(row.remote_environment_id),
+                    threadId: ThreadId.make(row.remote_thread_id),
+                    label: row.remote_label ?? "",
+                  },
+            startedAt: row.started_at,
+            updatedAt: row.updated_at,
+          })),
+          total: counted[0]?.count ?? 0,
+        };
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -9978,6 +10097,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
+      listDirectAppOwnedTasks: readOnReader(listDirectAppOwnedTasks),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),

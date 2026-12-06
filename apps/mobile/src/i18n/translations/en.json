@@ -88,6 +88,10 @@
   "7d6fc963ebf9a9c5": "Another environment answered",
   "85b2c80d3832bd14": "Could not get a pairing code there",
   "c7b1524d9b492428": "Could not link",
+  "0a1ab3194d17d5de": "Paused",
+  "2f6abe7b7fd39e7e": "Delegated tasks ({count})",
+  "ef80eb39f3c8f32a": "{count} older finished tasks, nested delegations, and provider subagents are not listed; see them in each thread's chat.",
+  "94f7cacb3e43f7e0": "Nested delegations and provider subagents are not listed; see them in each thread's chat.",
   "b455e8f32a9d4c40": "a machine",
   "4cded869dea19ab2": "Waiting for an answer in the original thread",
   "2b94dca2d528688f": "Linked a machine",
@@ -5545,6 +5549,7 @@
   "da143293b2d69fad": "Agent time",
   "5b2b9f7296cddea8": "Blocks",
   "980ced59ef134a1a": "No agent work on this day.",
+  "3111b88deb4b55de": "Active delegated tasks",
   "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
   "8e96e844c031d3e0": "Plugin"
 }

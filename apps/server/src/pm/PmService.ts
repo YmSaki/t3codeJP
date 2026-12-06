@@ -4,6 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   type EnvironmentId,
+  type NodeId,
+  type PmBoardDelegatedTask,
   type PmBoardSnapshot,
   type PmBoardWorkerSummary,
   type PmDispatchAccepted,
@@ -46,6 +48,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import type { DirectAppOwnedTasks } from "../orchestration-v2/ProjectionStore.ts";
+import { boardDelegatedTasks, stoppableDelegatedTaskIds } from "./pmBoardDelegations.core.ts";
 import * as PmStore from "./PmStore.ts";
 
 export type PmServiceError = PmStore.PmStoreError | PmThreadNotFoundError | PmDispatchError;
@@ -59,6 +63,9 @@ export interface PmPendingQuestionSummary {
 
 export interface PmBoardSnapshotWithQuestions extends PmBoardSnapshot {
   readonly pendingQuestions: ReadonlyArray<PmPendingQuestionSummary>;
+  /** Present only when the caller asked for delegated tasks. */
+  readonly delegatedTasks?: ReadonlyArray<PmBoardDelegatedTask> | undefined;
+  readonly delegatedTaskCount?: number | undefined;
 }
 
 export interface PmWorkerLaunchRequest {
@@ -100,9 +107,28 @@ export type PmMetaProjectResolver = (
   metaProjectId: string,
 ) => Effect.Effect<PmContextMetaProject | null, PmServiceError>;
 
+export type PmDelegatedTaskLister = (
+  pmThreadId: ThreadId,
+  workers: ReadonlyArray<Pick<PmStore.PmWorkerDispatchRecord, "environmentId" | "workerThreadId">>,
+) => Effect.Effect<DirectAppOwnedTasks, PmDispatchError>;
+
+export type PmDelegatedTaskCanceller = (input: {
+  readonly pmThreadId: ThreadId;
+  readonly taskIds: ReadonlyArray<NodeId>;
+  readonly reason: string;
+}) => Effect.Effect<
+  {
+    readonly cancelled: ReadonlyArray<NodeId>;
+    readonly failed: ReadonlyArray<{ readonly taskId: NodeId; readonly cause: unknown }>;
+  },
+  PmDispatchError
+>;
+
 export interface PmServiceOptions {
   readonly launchWorker?: PmWorkerLauncher | undefined;
   readonly stopWorker?: PmWorkerStopper | undefined;
+  readonly listDelegatedTasks?: PmDelegatedTaskLister | undefined;
+  readonly cancelDelegatedTasks?: PmDelegatedTaskCanceller | undefined;
   readonly resolveMetaProject?: PmMetaProjectResolver | undefined;
   /** The environment whose workers can run in a worktree; unset applies no such limit. */
   readonly localEnvironmentId?: EnvironmentId | undefined;
@@ -122,6 +148,8 @@ export interface PmStopAllWorkersResult {
   readonly pmThreadId: ThreadId;
   readonly killSwitchActive: boolean;
   readonly stoppedWorkerThreadIds: ReadonlyArray<ThreadId>;
+  /** Present only when the caller asked to stop delegated tasks. */
+  readonly stoppedDelegatedTaskIds?: ReadonlyArray<NodeId> | undefined;
 }
 
 export class PmService extends Context.Service<
@@ -155,6 +183,7 @@ export class PmService extends Context.Service<
     >;
     readonly getBoardSnapshot: (
       pmThreadId: ThreadId,
+      options?: { readonly includeDelegatedTasks?: boolean | undefined },
     ) => Effect.Effect<PmBoardSnapshotWithQuestions, PmServiceError>;
     readonly buildTurnContextPrefix: (input: {
       readonly threadId: ThreadId;
@@ -175,6 +204,8 @@ export class PmService extends Context.Service<
         readonly pmThreadId: ThreadId;
         readonly activateKillSwitch?: boolean | undefined;
         readonly reason?: string | undefined;
+        /** Off by default, so an older client never stops tasks it does not show. */
+        readonly includeDelegatedTasks?: boolean | undefined;
       },
       options?: {
         readonly stopWorker?: PmWorkerStopper | undefined;
@@ -218,6 +249,11 @@ const notConfigured = (what: "launcher" | "stopper") =>
     cause: new Error(
       `PM worker ${what} is not configured; no worker was ${what === "launcher" ? "started" : "stopped"}.`,
     ),
+  });
+
+const delegationsNotConfigured = () =>
+  new PmDispatchError({
+    cause: new Error("Delegated tasks cannot be read or stopped on this server."),
   });
 
 /** @public */
@@ -296,12 +332,30 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     },
   );
 
+  // Board rows and Stop all's targets come from this one read, so the two cannot differ.
+  const readDelegatedTasks = Effect.fn("PmService.readDelegatedTasks")(function* (
+    pmThreadId: ThreadId,
+    workers: ReadonlyArray<PmStore.PmWorkerDispatchRecord>,
+  ) {
+    const lister = serviceOptions?.listDelegatedTasks;
+    const hereEnvironmentId = serviceOptions?.localEnvironmentId;
+    if (lister === undefined || hereEnvironmentId === undefined) {
+      return yield* delegationsNotConfigured();
+    }
+    const { tasks, total } = yield* lister(pmThreadId, workers);
+    return boardDelegatedTasks({ tasks, total, hereEnvironmentId, workers });
+  });
+
   const getBoardSnapshot: PmService["Service"]["getBoardSnapshot"] = Effect.fn(
     "PmService.getBoardSnapshot",
-  )(function* (pmThreadId) {
+  )(function* (pmThreadId, options) {
     const config = yield* getConfig(pmThreadId);
     const globalKillSwitch = yield* store.getGlobalKillSwitch;
     const workerRecords = yield* store.listWorkersByPmThread(pmThreadId);
+    const delegated =
+      options?.includeDelegatedTasks === true
+        ? yield* readDelegatedTasks(pmThreadId, workerRecords)
+        : undefined;
     const generatedAt = DateTime.formatIso(yield* DateTime.now);
     const pendingQuestions: Array<PmPendingQuestionSummary> = [];
     for (const record of workerRecords) {
@@ -324,6 +378,9 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       workers: workerRecords.map(toBoardWorkerSummary),
       pendingQuestions,
       generatedAt,
+      ...(delegated === undefined
+        ? {}
+        : { delegatedTasks: delegated.rows, delegatedTaskCount: delegated.count }),
     };
   });
 
@@ -563,11 +620,28 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
         summary: reason,
       });
     }
-    if (unstopped.length > 0) {
+    // Selected again on every call, so a retry reaches only the tasks still running.
+    const delegations =
+      input.includeDelegatedTasks === true
+        ? yield* Effect.gen(function* () {
+            const canceller = serviceOptions?.cancelDelegatedTasks;
+            if (canceller === undefined) return yield* delegationsNotConfigured();
+            const { rows } = yield* readDelegatedTasks(input.pmThreadId, existingWorkers);
+            const taskIds = stoppableDelegatedTaskIds(rows);
+            return taskIds.length === 0
+              ? { cancelled: [], failed: [] }
+              : yield* canceller({ pmThreadId: input.pmThreadId, taskIds, reason });
+          })
+        : undefined;
+    const failures: ReadonlyArray<{ readonly id: string; readonly cause: unknown }> = [
+      ...unstopped.map((entry) => ({ id: entry.workerThreadId, cause: entry.cause })),
+      ...(delegations?.failed ?? []).map((entry) => ({ id: entry.taskId, cause: entry.cause })),
+    ];
+    if (failures.length > 0) {
       return yield* new PmDispatchError({
         cause: new AggregateError(
-          unstopped.map((entry) => entry.cause),
-          `Could not stop workers: ${unstopped.map((entry) => entry.workerThreadId).join(", ")}.`,
+          failures.map((entry) => entry.cause),
+          `Could not stop: ${failures.map((entry) => entry.id).join(", ")}.`,
         ),
       });
     }
@@ -576,6 +650,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       pmThreadId: input.pmThreadId,
       killSwitchActive: updatedConfig.killSwitchActive,
       stoppedWorkerThreadIds: activeWorkers.map((worker) => worker.workerThreadId),
+      ...(delegations === undefined ? {} : { stoppedDelegatedTaskIds: delegations.cancelled }),
     };
   });
 

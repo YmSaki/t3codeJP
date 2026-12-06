@@ -88,6 +88,10 @@
   "7d6fc963ebf9a9c5": "Eine andere Umgebung hat geantwortet",
   "85b2c80d3832bd14": "Dort konnte kein Kopplungscode erstellt werden",
   "c7b1524d9b492428": "Verknüpfen fehlgeschlagen",
+  "0a1ab3194d17d5de": "Pausiert",
+  "2f6abe7b7fd39e7e": "Delegierte Aufgaben ({count})",
+  "ef80eb39f3c8f32a": "{count} ältere abgeschlossene Aufgaben, verschachtelte Delegationen und Provider-Subagenten werden nicht aufgeführt; sie stehen im Chat des jeweiligen Threads.",
+  "94f7cacb3e43f7e0": "Verschachtelte Delegationen und Provider-Subagenten werden nicht aufgeführt; sie stehen im Chat des jeweiligen Threads.",
   "b455e8f32a9d4c40": "einen Rechner",
   "4cded869dea19ab2": "Wartet auf eine Antwort im ursprünglichen Thread",
   "2b94dca2d528688f": "Rechner verknüpft",
@@ -5543,6 +5547,7 @@
   "da143293b2d69fad": "Agentenzeit",
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
+  "3111b88deb4b55de": "Aktive delegierte Aufgaben",
   "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
   "8e96e844c031d3e0": "Plug-in"
 }
