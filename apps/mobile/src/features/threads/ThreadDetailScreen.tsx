@@ -1,4 +1,6 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { ThreadWorkChecklist } from "./ThreadWorkChecklist";
+import type { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -253,6 +255,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
+  readonly activeChecklist?: ReturnType<typeof activeTurnChecklist>;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
   readonly providerSubagentStatus?: ProviderSubagentStatus | null;
@@ -1914,6 +1917,17 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {props.activeChecklist && (
+                        <View
+                          className="mb-1.5 w-full self-center px-3"
+                          style={{ maxWidth: contentMaxWidth }}
+                        >
+                          <ThreadWorkChecklist
+                            key={props.activeChecklist.runId}
+                            steps={props.activeChecklist.steps}
+                          />
+                        </View>
+                      )}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
