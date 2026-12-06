@@ -13,9 +13,54 @@ import {
   type FleetEnvironmentInput,
 } from "./environmentsMap.logic";
 
-const environment = (name: string): FleetEnvironmentInput => ({
-  environmentId: EnvironmentId.make(name),
-  label: name,
+vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+// One linked machine on the map, so a search can reach a node that is not this browser.
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironments: () => ({
+    isReady: true,
+    networkStatus: "online" as const,
+    environments: [
+      {
+        environmentId: EnvironmentId.make("desk"),
+        label: "Desk",
+        displayUrl: "http://localhost:12345",
+        relayManaged: false,
+        pinned: false,
+        entry: {
+          target: new PrimaryConnectionTarget({
+            environmentId: EnvironmentId.make("desk"),
+            label: "Desk",
+            httpBaseUrl: "http://localhost:12345",
+            wsBaseUrl: "ws://localhost:12345/ws",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+        connection: { phase: "connected", error: null, traceId: null },
+        refusedRouteIds: [],
+        serverConfig: null,
+      },
+    ],
+    presentationById: new Map(),
+  }),
+}));
+
+const linkedAt = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
+const hubLinks: ReadonlyArray<PeerLinkSummary> = Array.from({ length: 10 }, (_, index) => ({
+  environmentId: EnvironmentId.make(`vm-${index + 1}`),
+  label: `vm-${index + 1}`,
+  urls: [],
+  access: "approval-required",
+  linkedAt,
+  expiresAt: DateTime.makeUnsafe("2027-01-01T00:00:00.000Z"),
+  lastReachedAt: null,
+  lastError: null,
+  status: "reachable",
+}));
+const hub: FleetEnvironmentInput = {
+  environmentId: EnvironmentId.make("hub"),
+  label: "hub",
   machine: "server",
   phase: "connected",
   enabled: true,
