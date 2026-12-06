@@ -371,7 +371,7 @@ jobs:
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test release checks
-        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/ci-changes.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/fork-release*.test.cjs
+        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/ci-changes.test.cjs .github/scripts/mobile-fingerprint-workflow.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/fork-release*.test.cjs
 
       - name: Finish installing browser secret helper build libraries
         if: ${{ !cancelled() && needs.changes.outputs.test_1_desktop == 'true' }}
