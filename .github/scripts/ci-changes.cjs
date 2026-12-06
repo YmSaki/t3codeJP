@@ -72,7 +72,56 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/mobile", "@t3tools/monorepo"]);
+
+// Approximate test durations (seconds) from Linux CI to balance the two `test` runners.
+const DEFAULT_TEST_PACKAGE_WEIGHT = 10;
+const TEST_PACKAGE_WEIGHTS = {
+  "@t3tools/client-runtime": 189,
+  "@t3tools/oxlint-plugin-t3code": 114,
+  "@t3tools/desktop": 113,
+  "@t3tools/ssh": 108,
+  "t3code-relay": 93,
+  "@t3tools/shared": 80,
+  "@t3tools/scripts": 36,
+  "@t3tools/source-control-github": 25,
+  "@t3tools/provider-acp-registry": 20,
+  "@t3tools/issue-tracker-linear": 16,
+  "@t3tools/source-control-tanstack-source": 14,
+  "@t3tools/provider-core": 14,
+  "@t3tools/source-control-forgejo": 12,
+  "@t3tools/task-cache": 11,
+  "@t3tools/provider-kiro": 10,
+  "@t3tools/source-control-bitbucket": 10,
+  "@t3tools/evals": 10,
+};
+
+function splitTestPackages(tested) {
+  if (tested.length === 0) return { bucket1: [], bucket2: [] };
+  if (tested.length === 1) return { bucket1: [tested[0].name], bucket2: [] };
+
+  const weighted = tested
+    .map((pkg) => ({
+      name: pkg.name,
+      weight: TEST_PACKAGE_WEIGHTS[pkg.name] ?? DEFAULT_TEST_PACKAGE_WEIGHT,
+    }))
+    .sort((a, b) => b.weight - a.weight || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  let load1 = 0;
+  let load2 = 0;
+  const bucket1 = [];
+  const bucket2 = [];
+  for (const pkg of weighted) {
+    if (load1 <= load2) {
+      load1 += pkg.weight;
+      bucket1.push(pkg.name);
+    } else {
+      load2 += pkg.weight;
+      bucket2.push(pkg.name);
+    }
+  }
+  return { bucket1, bucket2 };
+}
 
 function readWorkspace() {
   const patterns = [];
@@ -171,6 +220,7 @@ function decide(files, packages, full) {
   const tested = packages.filter(
     (pkg) => pkg.hasTest && !OWN_TEST_JOB.has(pkg.name) && affected.has(pkg.name),
   );
+  const { bucket1, bucket2 } = splitTestPackages(tested);
   const has = (name) => affected.has(name);
   const desktopLaunch =
     everything ||
@@ -185,8 +235,14 @@ function decide(files, packages, full) {
       build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,
+      test_2: bucket2.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
+      test_packages_1: bucket1.join(" "),
+      test_packages_2: bucket2.join(" "),
+      test_1_desktop: bucket1.includes("@t3tools/desktop"),
+      test_2_desktop: bucket2.includes("@t3tools/desktop"),
+      test_mobile: has("@t3tools/mobile"),
       test_web: has("@t3tools/web"),
       test_server: has("t3"),
       rust: everything || rust,
@@ -212,6 +268,6 @@ function main() {
   for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);
 }
 
-module.exports = { readWorkspace, decide };
+module.exports = { readWorkspace, decide, splitTestPackages };
 
 if (require.main === module) main();
