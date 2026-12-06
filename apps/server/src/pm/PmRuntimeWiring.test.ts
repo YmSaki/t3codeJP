@@ -2,23 +2,38 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MetaProjectError,
   NodeId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
   PmDispatchError,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import type * as PmService from "./PmService.ts";
-import { makePmRuntimeOptions, type PmRuntimeDeps } from "./PmRuntimeWiring.ts";
+import * as PmService from "./PmService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { DEFAULT_PM_WORKER_POLICY } from "./PmStore.ts";
+import {
+  makePmRuntimeOptions,
+  startPmWorkerStatusSync,
+  type PmRuntimeDeps,
+} from "./PmRuntimeWiring.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
@@ -89,9 +104,11 @@ const makeHarness = () => {
         input: ThreadLaunch.ThreadLaunchInput,
       ) => Effect.Success<ReturnType<ThreadLaunch.ThreadLaunchService["Service"]["launch"]>>)
     | undefined;
+  let resumedShell: OrchestrationV2ThreadShell | null = null;
   const deps: PmRuntimeDeps = {
     hereEnvironmentId: here,
     threads: {
+      getThreadShell: () => Effect.succeed(resumedShell),
       getThreadRecords: (() =>
         Effect.succeed({
           thread: pmThread,
@@ -142,6 +159,9 @@ const makeHarness = () => {
     delegated,
     delegateScopes,
     cancelled,
+    setResumedShell: (shell: OrchestrationV2ThreadShell) => {
+      resumedShell = shell;
+    },
     setLaunchOverride: (
       fn: (
         input: ThreadLaunch.ThreadLaunchInput,
@@ -240,29 +260,150 @@ it.effect("resolves a deleted meta-project as none", () =>
   }),
 );
 
-it.effect("recovers terminal worker status from launch projection on local replay", () =>
+it.effect("recovers terminal status and current request waits on local launch replay", () =>
   Effect.gen(function* () {
     const harness = makeHarness();
-    harness.setLaunchOverride(
-      () =>
-        ({
-          threadId: ThreadId.make("thread-local-worker"),
-          resumed: true,
-          projection: {
-            runs: [
-              { ordinal: 1, status: "running" },
-              { ordinal: 2, status: "completed" },
-            ],
-          },
-        }) as unknown as Effect.Success<
-          ReturnType<ThreadLaunch.ThreadLaunchService["Service"]["launch"]>
-        >,
-    );
     const options = makePmRuntimeOptions(harness.deps);
-    const launched = yield* options.launchWorker!(launchRequest());
-    expect(launched).toEqual({
-      workerThreadId: "thread-local-worker",
-      status: "completed",
-    });
+    for (const row of [
+      { status: "completed", request: null, expected: "completed" },
+      { status: "waiting", request: null, expected: "running" },
+      { status: "waiting", request: "dynamic_tool_call", expected: "waiting_approval" },
+      { status: "running", request: "user_input", expected: "waiting_input" },
+    ] as const) {
+      harness.setResumedShell({
+        status: row.status,
+        activityRunStatus: row.status,
+        pendingRuntimeRequest:
+          row.request === null
+            ? null
+            : {
+                id: RuntimeRequestId.make("replayed-request"),
+                kind: row.request,
+                createdAt: DateTime.makeUnsafe("2026-12-01T00:00:00.000Z"),
+              },
+      } as OrchestrationV2ThreadShell);
+      harness.setLaunchOverride(
+        () =>
+          ({
+            threadId: ThreadId.make("thread-local-worker"),
+            resumed: true,
+            projection: {
+              runs: [
+                { ordinal: 1, status: "running" },
+                { ordinal: 2, status: row.status },
+              ],
+            },
+          }) as unknown as Effect.Success<
+            ReturnType<ThreadLaunch.ThreadLaunchService["Service"]["launch"]>
+          >,
+      );
+      const launched = yield* options.launchWorker!(launchRequest());
+      expect(launched).toEqual({
+        workerThreadId: "thread-local-worker",
+        status: row.expected,
+      });
+    }
   }),
+);
+
+it.effect("syncs PM worker waits from current requests and clears them without a run update", () =>
+  Effect.gen(function* () {
+    const at = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+    const worker = ThreadId.make("worker-wait-reason");
+    const request = (kind: "dynamic_tool_call" | "user_input" | "auth_refresh") => ({
+      id: RuntimeRequestId.make("request-wait-reason"),
+      kind,
+      createdAt: at,
+    });
+    const rows = [
+      { type: "run.updated", status: "waiting", pending: null },
+      { type: "runtime-request.updated", status: "running", pending: request("dynamic_tool_call") },
+      { type: "runtime-request.updated", status: "running", pending: request("auth_refresh") },
+      {
+        type: "runtime-request.updated",
+        status: "running",
+        pending: { ...request("user_input"), blocking: false },
+      },
+      { type: "runtime-request.updated", status: "running", pending: request("user_input") },
+      {
+        type: "turn-item.updated",
+        itemType: "link_request",
+        status: "waiting",
+        pending: { ...request("user_input"), userOnly: true },
+      },
+      { type: "turn-item.updated", itemType: "user_message", status: "waiting", pending: null },
+      { type: "run.updated", status: "completed", pending: null },
+      {
+        type: "turn-item.updated",
+        itemType: "assistant_message",
+        status: "running",
+        pending: null,
+      },
+      { type: "run.updated", status: "waiting", pending: null, standard: true },
+    ] as const;
+    let current: (typeof rows)[number] = rows[0];
+    const updates: Array<Parameters<PmService.PmService["Service"]["recordWorkerUpdate"]>[0]> = [];
+    const stream = Stream.fromIterable(rows).pipe(
+      Stream.rechunk(1),
+      Stream.map((row) => {
+        current = row;
+        return {
+          id: EventId.make(`worker-wait:${updates.length}`),
+          threadId: "standard" in row ? pmThreadId : worker,
+          occurredAt: at,
+          type: row.type,
+          payload:
+            row.type === "turn-item.updated" ? { type: row.itemType } : { status: row.status },
+        } as OrchestrationV2DomainEvent;
+      }),
+    );
+    const dependencies = Layer.mergeAll(
+      Layer.mock(ServerEnvironment.ServerEnvironment)({ getEnvironmentId: Effect.succeed(here) }),
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        streamDomainEvents: stream,
+        getThreadShell: () =>
+          Effect.sync(
+            () =>
+              ({
+                status: current.status,
+                activityRunStatus: current.status,
+                pendingRuntimeRequest: current.pending,
+              }) as OrchestrationV2ThreadShell,
+          ),
+      }),
+      Layer.mock(PmService.PmService)({
+        workerRegistrations: Stream.empty,
+        getConfig: (threadId) =>
+          Effect.succeed({
+            threadId,
+            metaProjectId: null,
+            role: threadId === worker ? "worker" : "standard",
+            delegationDepth: 1,
+            policy: DEFAULT_PM_WORKER_POLICY,
+            killSwitchActive: false,
+            delegatedTurnCount: 0,
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          }),
+        recordWorkerUpdate: (input) =>
+          Effect.sync(() => {
+            updates.push(input);
+            return {} as Effect.Success<
+              ReturnType<PmService.PmService["Service"]["recordWorkerUpdate"]>
+            >;
+          }),
+      }),
+    );
+    yield* startPmWorkerStatusSync().pipe(Effect.flatMap(Fiber.join), Effect.provide(dependencies));
+    expect(updates.map(({ status }) => status)).toEqual([
+      "running",
+      "waiting_approval",
+      "running",
+      "running",
+      "waiting_input",
+      "waiting_input",
+      "running",
+      "completed",
+    ]);
+  }).pipe(Effect.scoped),
 );
