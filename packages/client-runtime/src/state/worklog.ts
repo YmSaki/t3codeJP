@@ -2,6 +2,7 @@ import {
   type AgentWorklogEntry,
   type EnvironmentId,
   type WorklogFilter,
+  type WorklogPeerSyncStatus,
   WS_METHODS,
 } from "@t3tools/contracts";
 import {
@@ -292,6 +293,29 @@ export function mergeEnvironmentWorklogs(input: {
     dayLayouts,
     stats,
   };
+}
+
+/**
+ * Linked environments known only through another environment's cache, one status each.
+ * A peer the client loaded directly is live, so its cached copy's freshness says nothing.
+ */
+export function collectWorklogPeerSync(input: {
+  readonly responses: ReadonlyArray<ReadonlyArray<WorklogPeerSyncStatus>>;
+  readonly loadedEnvironmentIds: ReadonlySet<EnvironmentId>;
+}): ReadonlyArray<WorklogPeerSyncStatus> {
+  const byEnvironment = new Map<EnvironmentId, WorklogPeerSyncStatus>();
+  for (const statuses of input.responses) {
+    for (const status of statuses) {
+      if (input.loadedEnvironmentIds.has(status.environmentId)) continue;
+      const existing = byEnvironment.get(status.environmentId);
+      if (existing === undefined || (status.lastSyncedAt ?? "") > (existing.lastSyncedAt ?? "")) {
+        byEnvironment.set(status.environmentId, status);
+      }
+    }
+  }
+  return [...byEnvironment.values()].sort((a, b) =>
+    (a.label ?? a.environmentId).localeCompare(b.label ?? b.environmentId),
+  );
 }
 
 export function buildWorklogWindowRange(input: {

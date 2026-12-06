@@ -212,6 +212,8 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "auth_sessions",
   "auth_pairing_links",
   "peer_environment_links",
+  "peer_worklog_entries",
+  "peer_worklog_sync_state",
   "web_push_subscriptions",
   "web_push_vapid_keys",
   "repo_monitor_rules",

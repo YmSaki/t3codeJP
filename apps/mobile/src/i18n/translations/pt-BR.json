@@ -5538,5 +5538,11 @@
   "5b2b9f7296cddea8": "Blocos",
   "980ced59ef134a1a": "Nenhum trabalho de agentes neste dia.",
   "6e84ecf5a4e51f07": "{count, plural, one {Pelo menos {count} thread} other {Pelo menos {count} threads}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "8671fc4062b4967d": "Sincronizado há {time}",
+  "51c48c925d4f29a9": "Sincronizado",
+  "59175b3887f565e4": "Aguardando a primeira sincronização",
+  "9ffb92e3767d3b0d": "Falha na sincronização. Última sincronização há {time}",
+  "f10194087b25d28c": "Falha na sincronização",
+  "3b67610529ccebb0": "Atualize este ambiente para sincronizar o registro de trabalho"
 }

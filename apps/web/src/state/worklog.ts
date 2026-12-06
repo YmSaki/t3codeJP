@@ -1,5 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
+  collectWorklogPeerSync,
   createWorklogEnvironmentAtoms,
   mergeEnvironmentWorklogs,
   type MergedWorklogViewModel,
@@ -11,6 +12,7 @@ import {
   type EnvironmentId,
   type IcalFeedId,
   type WorklogFilter,
+  type WorklogPeerSyncStatus,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -32,6 +34,7 @@ export interface EnvironmentWorklogStatus {
   readonly isPending: boolean;
   readonly error: string | null;
   readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  readonly peerSync: ReadonlyArray<WorklogPeerSyncStatus>;
 }
 
 interface MultiEnvironmentWorklogAtomKey {
@@ -59,6 +62,7 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
           isPending: false,
           error: null,
           entries: [],
+          peerSync: [],
         });
         continue;
       }
@@ -73,7 +77,7 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
             },
             mode: "raw",
             timeZone: parsed.timeZone,
-            includePeers: false,
+            includePeers: true,
           },
         }),
       );
@@ -87,6 +91,7 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
         error:
           result._tag === "Failure" ? m(msg("Failed to load worklog from environment.")) : null,
         entries: data?.entries ?? [],
+        peerSync: data?.peerSync ?? [],
       });
     }
 
@@ -96,6 +101,8 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
 
 export interface MultiEnvironmentWorklogState {
   readonly environmentStatuses: ReadonlyArray<EnvironmentWorklogStatus>;
+  /** Linked environments this client sees only through another environment's cache. */
+  readonly peerSync: ReadonlyArray<WorklogPeerSyncStatus>;
   readonly merged: MergedWorklogViewModel;
   readonly isPending: boolean;
   readonly isPartial: boolean;
@@ -119,18 +126,9 @@ export function useMultiEnvironmentWorklog(params: {
   const environmentStatuses = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
 
-  const selectedEnvIds =
-    params.filter?.environmentIds !== undefined && params.filter.environmentIds.length > 0
-      ? new Set<string>(params.filter.environmentIds)
-      : null;
-
-  const activeStatuses =
-    selectedEnvIds === null
-      ? environmentStatuses
-      : environmentStatuses.filter((status) => selectedEnvIds.has(status.environmentId));
-
+  // Any environment may carry a linked one's entries, so the environment filter applies per entry.
   const merged = mergeEnvironmentWorklogs({
-    entriesByEnvironment: activeStatuses.map((status) => status.entries),
+    entriesByEnvironment: environmentStatuses.map((status) => status.entries),
     mode: params.mode,
     gapToleranceMinutes: params.gapToleranceMinutes,
     timeZone: params.timeZone,
@@ -139,13 +137,18 @@ export function useMultiEnvironmentWorklog(params: {
     until: params.until,
   });
 
-  const pendingCount = activeStatuses.filter((status) => status.isPending).length;
-  const loadedCount = activeStatuses.filter(
+  const loaded = environmentStatuses.filter(
     (status) => status.isConnected && !status.isPending && status.error === null,
-  ).length;
+  );
+  const pendingCount = environmentStatuses.filter((status) => status.isPending).length;
+  const loadedCount = loaded.length;
 
   return {
     environmentStatuses,
+    peerSync: collectWorklogPeerSync({
+      responses: environmentStatuses.map((status) => status.peerSync),
+      loadedEnvironmentIds: new Set(loaded.map((status) => status.environmentId)),
+    }),
     merged,
     isPending: pendingCount > 0 && loadedCount === 0,
     isPartial: pendingCount > 0 && loadedCount > 0,

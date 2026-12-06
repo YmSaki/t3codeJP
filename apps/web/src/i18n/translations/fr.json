@@ -13146,5 +13146,11 @@
   "32f5640d4605b627": "Afficher moins",
   "a7133a04c11b724c": "Toutes les conversations dans {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "Aucune mention correspondante."
+  "4532ebb7ce1d3257": "Aucune mention correspondante.",
+  "74de55e78f1f9ce6": "Synchronisé {time}",
+  "51c48c925d4f29a9": "Synchronisé",
+  "59175b3887f565e4": "En attente de la première synchronisation",
+  "f9b3f8c4f7a55819": "Échec de la synchronisation. Dernière synchronisation {time}",
+  "f10194087b25d28c": "Échec de la synchronisation",
+  "3b67610529ccebb0": "Mettez à jour cet environnement pour synchroniser son journal de travail"
 }

@@ -184,6 +184,11 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             (id, rule_id, project_id, event_kind, dedupe_key, summary, outcome, occurred_at)
             VALUES ('monitor-event-1', 'rule-1', 'project-kept', 'branch_push', 'commit-1',
               'Production event', 'triggered', '2026-08-01')`;
+          yield* sql`INSERT INTO peer_worklog_entries
+            (environment_id, entry_id, started_at, ended_at, entry_json)
+            VALUES ('env-peer', 'wl-peer', '2026-08-01', '2026-08-01', '{}')`;
+          yield* sql`INSERT INTO peer_worklog_sync_state (environment_id, state)
+            VALUES ('env-peer', 'synced')`;
           yield* sql`INSERT INTO ical_feeds (id, name, token_hash, created_at, updated_at)
             VALUES ('feed-1', 'Production calendar',
               ${WorklogStore.hashIcalFeedToken("production-feed-token")}, '2026-08-01', '2026-08-01')`;
@@ -228,6 +233,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             monitorCursors: number;
             monitorEvents: number;
             icalFeeds: number;
+            peerWorklog: number;
           }>`
             SELECT
               (SELECT COUNT(*) FROM auth_sessions) AS auth,
@@ -241,7 +247,9 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
               (SELECT COUNT(*) FROM repo_monitor_rules) AS monitorRules,
               (SELECT COUNT(*) FROM repo_monitor_cursors) AS monitorCursors,
               (SELECT COUNT(*) FROM repo_monitor_events) AS monitorEvents,
-              (SELECT COUNT(*) FROM ical_feeds) AS icalFeeds`;
+              (SELECT COUNT(*) FROM ical_feeds) AS icalFeeds,
+              (SELECT COUNT(*) FROM peer_worklog_entries) +
+                (SELECT COUNT(*) FROM peer_worklog_sync_state) AS peerWorklog`;
           const store = yield* WorklogStore.WorklogStore;
           assert.isNull(yield* store.verifyFeedToken("production-feed-token"));
           return { threads, events, sessions, pullRequest, project, leftovers };
@@ -297,6 +305,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         monitorCursors: 0,
         monitorEvents: 0,
         icalFeeds: 0,
+        peerWorklog: 0,
       });
     }),
   );

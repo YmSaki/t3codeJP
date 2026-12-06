@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
-  type AgentWorklogEntry,
+  AgentWorklogEntry,
   EnvironmentId,
   type IcalFeedConfig,
   IcalFeedId,
@@ -22,6 +22,8 @@ import {
   WorklogSource,
   type WorklogStatsSummary,
   WorklogThreadRole,
+  type WorklogChangeCursor,
+  WorklogPeerSyncState,
 } from "@t3tools/contracts";
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
 import * as Context from "effect/Context";
@@ -89,6 +91,36 @@ export interface CreatedIcalFeedResult {
   readonly config: IcalFeedConfig;
 }
 
+export interface WorklogChangePage {
+  readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  /** Where the next read resumes; `null` only while the feed has never had a row. */
+  readonly nextCursor: WorklogChangeCursor | null;
+}
+
+export interface StoredPeerSyncState {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+  readonly state: WorklogPeerSyncState;
+  readonly cursor: WorklogChangeCursor | null;
+  readonly lastSyncedAt: string | null;
+  readonly error: string | null;
+}
+
+export interface ApplyPeerChangesInput {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+  readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  readonly cursor: WorklogChangeCursor | null;
+  readonly syncedAt: string;
+}
+
+export interface PeerSyncProblemInput {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+  readonly state: "failed" | "unsupported";
+  readonly error: string;
+}
+
 export class WorklogStore extends Context.Service<
   WorklogStore,
   {
@@ -122,6 +154,25 @@ export class WorklogStore extends Context.Service<
     ) => Effect.Effect<CreatedIcalFeedResult, WorklogError>;
     readonly revokeFeed: (feedId: IcalFeedId) => Effect.Effect<void, WorklogError>;
     readonly deleteFeed: (feedId: IcalFeedId) => Effect.Effect<void, WorklogError>;
+    /** This environment's own entries changed after `after`, oldest change first. */
+    readonly listChangesAfter: (
+      after: WorklogChangeCursor | null,
+      limit: number,
+    ) => Effect.Effect<WorklogChangePage, WorklogError>;
+    /** Caches a page of a linked environment's changes and advances its cursor atomically. */
+    readonly applyPeerChanges: (input: ApplyPeerChangesInput) => Effect.Effect<void, WorklogError>;
+    /** Records why a linked environment did not sync, keeping its cache and cursor. */
+    readonly recordPeerSyncProblem: (
+      input: PeerSyncProblemInput,
+    ) => Effect.Effect<void, WorklogError>;
+    readonly listPeerSyncStates: Effect.Effect<ReadonlyArray<StoredPeerSyncState>, WorklogError>;
+    readonly queryPeerEntries: (
+      filter?: WorklogFilter,
+    ) => Effect.Effect<ReadonlyArray<AgentWorklogEntry>, WorklogError>;
+    /** Drops everything cached from these environments. */
+    readonly removePeers: (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<void, WorklogError>;
   }
 >()("t3/worklog/WorklogStore") {}
 
@@ -163,6 +214,33 @@ const WorklogEntryRow = Schema.Struct({
   threadUrl: Schema.NullOr(TrimmedNonEmptyString),
 });
 type WorklogEntryRow = typeof WorklogEntryRow.Type;
+
+const WorklogChangeRow = Schema.Struct({
+  ...WorklogEntryRow.fields,
+  updatedAt: Schema.String,
+});
+
+const ChangesAfterRequest = Schema.Struct({
+  updatedAt: Schema.NullOr(Schema.String),
+  id: Schema.NullOr(Schema.String),
+  limit: Schema.Number,
+});
+
+const PeerEntryRow = Schema.Struct({ entryJson: Schema.String });
+
+const PeerSyncStateRow = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.NullOr(Schema.String),
+  state: WorklogPeerSyncState,
+  cursorUpdatedAt: Schema.NullOr(Schema.String),
+  cursorId: Schema.NullOr(WorklogEntryId),
+  lastSyncedAt: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+});
+
+const AgentWorklogEntryFromJson = Schema.fromJsonString(AgentWorklogEntry);
+const encodeEntryJson = Schema.encodeEffect(AgentWorklogEntryFromJson);
+const decodeEntryJson = Schema.decodeUnknownOption(AgentWorklogEntryFromJson);
 
 const IcalFeedRow = Schema.Struct({
   id: IcalFeedId,
@@ -804,6 +882,170 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const findChangesAfterSql = SqlSchema.findAll({
+    Request: ChangesAfterRequest,
+    Result: WorklogChangeRow,
+    execute: ({ updatedAt, id, limit }) => sql`
+      SELECT ${entryColumns}, updated_at AS "updatedAt"
+      FROM agent_worklog_entries
+      WHERE ${updatedAt} IS NULL
+        OR updated_at > ${updatedAt}
+        OR (updated_at = ${updatedAt} AND id > ${id})
+      ORDER BY updated_at ASC, id ASC
+      LIMIT ${limit}
+    `,
+  });
+
+  const findPeerEntriesInRangeSql = SqlSchema.findAll({
+    Request: RangeQueryRequest,
+    Result: PeerEntryRow,
+    execute: ({ since, until }) => sql`
+      SELECT entry_json AS "entryJson"
+      FROM peer_worklog_entries
+      WHERE (${since} IS NULL OR ended_at >= ${since})
+        AND (${until} IS NULL OR started_at <= ${until})
+      ORDER BY started_at ASC, ended_at ASC, environment_id ASC, entry_id ASC
+    `,
+  });
+
+  const listPeerSyncStateRowsSql = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: PeerSyncStateRow,
+    execute: () => sql`
+      SELECT
+        environment_id AS "environmentId",
+        label,
+        state,
+        cursor_updated_at AS "cursorUpdatedAt",
+        cursor_id AS "cursorId",
+        last_synced_at AS "lastSyncedAt",
+        error
+      FROM peer_worklog_sync_state
+      ORDER BY environment_id ASC
+    `,
+  });
+
+  const listChangesAfter: WorklogStore["Service"]["listChangesAfter"] = Effect.fn(
+    "WorklogStore.listChangesAfter",
+  )(function* (after, limit) {
+    const rows = yield* findChangesAfterSql({
+      updatedAt: after?.updatedAt ?? null,
+      id: after?.id ?? null,
+      limit,
+    }).pipe(Effect.mapError(queryFailed("Could not read worklog changes.")));
+    const last = rows.at(-1);
+    return {
+      entries: rows.map(rowToAgentWorklogEntry),
+      nextCursor: last !== undefined ? { updatedAt: last.updatedAt, id: last.id } : after,
+    };
+  });
+
+  const applyPeerChanges: WorklogStore["Service"]["applyPeerChanges"] = Effect.fn(
+    "WorklogStore.applyPeerChanges",
+  )(function* (input) {
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          for (const entry of input.entries) {
+            const entryJson = yield* encodeEntryJson(entry);
+            yield* sql`
+              INSERT INTO peer_worklog_entries (
+                environment_id, entry_id, started_at, ended_at, entry_json
+              ) VALUES (
+                ${input.environmentId}, ${entry.id}, ${entry.startedAt}, ${entry.endedAt}, ${entryJson}
+              )
+              ON CONFLICT (environment_id, entry_id) DO UPDATE SET
+                started_at = excluded.started_at,
+                ended_at = excluded.ended_at,
+                entry_json = excluded.entry_json
+            `;
+          }
+          yield* sql`
+            INSERT INTO peer_worklog_sync_state (
+              environment_id, label, state, cursor_updated_at, cursor_id, last_synced_at, error
+            ) VALUES (
+              ${input.environmentId},
+              ${input.label},
+              'synced',
+              ${input.cursor?.updatedAt ?? null},
+              ${input.cursor?.id ?? null},
+              ${input.syncedAt},
+              NULL
+            )
+            ON CONFLICT (environment_id) DO UPDATE SET
+              label = excluded.label,
+              state = excluded.state,
+              cursor_updated_at = excluded.cursor_updated_at,
+              cursor_id = excluded.cursor_id,
+              last_synced_at = excluded.last_synced_at,
+              error = NULL
+          `;
+        }),
+      )
+      .pipe(Effect.mapError(queryFailed("Could not cache a linked environment's worklog.")));
+  });
+
+  const recordPeerSyncProblem: WorklogStore["Service"]["recordPeerSyncProblem"] = Effect.fn(
+    "WorklogStore.recordPeerSyncProblem",
+  )(function* (input) {
+    yield* sql`
+      INSERT INTO peer_worklog_sync_state (environment_id, label, state, error)
+      VALUES (${input.environmentId}, ${input.label}, ${input.state}, ${input.error})
+      ON CONFLICT (environment_id) DO UPDATE SET
+        label = excluded.label,
+        state = excluded.state,
+        error = excluded.error
+    `.pipe(Effect.mapError(queryFailed("Could not record a worklog sync problem.")));
+  });
+
+  const listPeerSyncStates: WorklogStore["Service"]["listPeerSyncStates"] =
+    listPeerSyncStateRowsSql(undefined).pipe(
+      Effect.map((rows) =>
+        rows.map((row) => ({
+          environmentId: row.environmentId,
+          label: row.label,
+          state: row.state,
+          cursor:
+            row.cursorUpdatedAt !== null && row.cursorId !== null
+              ? { updatedAt: row.cursorUpdatedAt, id: row.cursorId }
+              : null,
+          lastSyncedAt: row.lastSyncedAt,
+          error: row.error,
+        })),
+      ),
+      Effect.mapError(queryFailed("Could not read worklog sync states.")),
+      Effect.withSpan("WorklogStore.listPeerSyncStates"),
+    );
+
+  const queryPeerEntries: WorklogStore["Service"]["queryPeerEntries"] = Effect.fn(
+    "WorklogStore.queryPeerEntries",
+  )(function* (filter) {
+    const rows = yield* findPeerEntriesInRangeSql({
+      since: filter?.since ?? null,
+      until: filter?.until ?? null,
+    }).pipe(Effect.mapError(queryFailed("Could not query cached worklog entries.")));
+    return rows.flatMap((row) => {
+      const entry = decodeEntryJson(row.entryJson);
+      return Option.isSome(entry) && matchesWorklogFilter(entry.value, filter) ? [entry.value] : [];
+    });
+  });
+
+  const removePeers: WorklogStore["Service"]["removePeers"] = Effect.fn("WorklogStore.removePeers")(
+    function* (environmentIds) {
+      if (environmentIds.length === 0) return;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM peer_worklog_entries
+              WHERE environment_id IN ${sql.in(environmentIds)}`;
+            yield* sql`DELETE FROM peer_worklog_sync_state
+              WHERE environment_id IN ${sql.in(environmentIds)}`;
+          }),
+        )
+        .pipe(Effect.mapError(queryFailed("Could not drop cached worklog entries.")));
+    },
+  );
+
   return WorklogStore.of({
     upsertEntry,
     upsertEntries,
@@ -816,6 +1058,12 @@ const make = Effect.gen(function* () {
     rotateFeedToken,
     revokeFeed,
     deleteFeed,
+    listChangesAfter,
+    applyPeerChanges,
+    recordPeerSyncProblem,
+    listPeerSyncStates,
+    queryPeerEntries,
+    removePeers,
   });
 });
 
