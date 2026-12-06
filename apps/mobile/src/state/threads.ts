@@ -53,6 +53,7 @@ const steadyShells = createSteadyShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   rowActionsAtom: threadEnvironment.rowActionsAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 /**
  * The threads that lists arrange. Rows wait while their environment synchronizes, so a list

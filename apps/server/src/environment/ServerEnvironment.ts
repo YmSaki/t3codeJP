@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
+import { readAlwaysOn } from "../cloud/alwaysOn.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveConfiguredRelayOrigin } from "../cloud/publicConfig.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
@@ -330,9 +331,10 @@ export const make = Effect.gen(function* () {
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     // Publishing opt-in and relay links change at runtime; read the capability per request.
-    getDescriptor: readAgentActivityPublishingActive(secrets, configuredRelayOrigin).pipe(
-      Effect.map((agentActivityPublishing) => ({
+    getDescriptor: Effect.all({agentActivityPublishing: readAgentActivityPublishingActive(secrets, configuredRelayOrigin), alwaysOn: readAlwaysOn(secrets)}).pipe(
+      Effect.map(({agentActivityPublishing, alwaysOn}) => ({
         ...descriptor,
+        ...(alwaysOn === undefined ? {} : { alwaysOn }),
         capabilities: { ...descriptor.capabilities, agentActivityPublishing },
       })),
       Effect.timeoutOrElse({
