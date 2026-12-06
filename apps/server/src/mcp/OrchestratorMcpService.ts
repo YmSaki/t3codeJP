@@ -1,5 +1,7 @@
 import {
+  isUnfinishedRunStatus,
   CommandId,
+  type CheckpointRunChangedFilesResult,
   type RunId,
   isProviderAvailable,
   MessageId,
@@ -36,6 +38,7 @@ import {
   type OrchestratorMcpUpdateScheduledTaskInput,
   type OrchestratorMcpListScheduledTasksInput,
   type ProjectId,
+  type OrchestratorMcpThreadChangedFilesInput,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadInterruptResult,
@@ -67,6 +70,12 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import {
+  type RolledUpRequest,
+  pendingRequestKindForUser,
+  pendingSubagentRequestsByThread,
+  threadRequestDescendants,
+} from "@t3tools/shared/agentAwareness";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -90,6 +99,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -221,6 +231,14 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
+  readonly listThreadChangedFiles: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadChangedFilesInput,
+  ) => Effect.Effect<
+    CheckpointRunChangedFilesResult,
+    OrchestratorMcpFailure,
+    CheckpointDiffQuery.CheckpointDiffQuery
+  >;
   readonly readThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
@@ -962,14 +980,6 @@ function threadStatus(
   return backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []) ? "waiting" : settledStatus;
 }
 
-const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["status"]> = new Set([
-  "queued",
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
-
 function listedThreadStatus(shell: OrchestrationV2ThreadShell) {
   return threadStatus(shell.activityRunStatus, shell.status, shell.pendingBackgroundTasks);
 }
@@ -978,6 +988,7 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  descendantRequest: RolledUpRequest | undefined,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -998,6 +1009,8 @@ function listItemFromShell(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
+    // Always sent, null included: a linked environment reads its absence as a server that predates it.
+    pendingRequestKind: pendingRequestKindForUser(shell, descendantRequest),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
@@ -3428,19 +3441,19 @@ const make = Effect.gen(function* () {
           ? null
           : new Set(input.statuses);
       const titleContains = input.titleContains?.toLocaleLowerCase();
+      const listShellIndex = threadManagement
+        .listActiveShellIndex()
+        .pipe(Effect.mapError(listFailure));
       // A live status needs a source the index's mayBeLive covers, so a live-only filter
       // skips building shells for every thread that cannot match.
-      const mayBeLiveIds =
-        statuses !== null &&
-        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status))
-          ? new Set(
-              (yield* threadManagement
-                .listActiveShellIndex()
-                .pipe(Effect.mapError(listFailure))).flatMap((entry) =>
-                entry.mayBeLive ? [entry.id] : [],
-              ),
-            )
+      const liveFilterIndex =
+        statuses !== null && [...statuses].every(isUnfinishedRunStatus)
+          ? yield* listShellIndex
           : null;
+      const mayBeLiveIds =
+        liveFilterIndex === null
+          ? null
+          : new Set(liveFilterIndex.flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])));
       const candidates = projectThreads
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
@@ -3487,15 +3500,47 @@ const make = Effect.gen(function* () {
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
       }
+      const shellIndex = page.length === 0 ? [] : (liveFilterIndex ?? (yield* listShellIndex));
+      // A request needs a live source, so descendants the index rules out skip their shells.
+      const liveDescendants = yield* shellsOf(
+        threadRequestDescendants(shellIndex, page).filter((entry) => entry.mayBeLive),
+      );
+      const descendantRequests = pendingSubagentRequestsByThread(
+        [...page, ...liveDescendants],
+        [],
+        shellIndex,
+      );
       const nextCursor = cursor + limit < total ? cursor + limit : null;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) =>
+          listItemFromShell(scope, shell, nowMs, descendantRequests.get(shell.id)),
+        ),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
     }),
+    listThreadChangedFiles: Effect.fn("OrchestratorMcpService.listThreadChangedFiles")(
+      function* (scope, input) {
+        const { target } = yield* loadScopedThread(scope, input.threadId, []);
+        const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+        return yield* query
+          .getRunChangedFiles({
+            threadId: input.threadId,
+            runId: input.runId,
+            projectId: target.thread.projectId,
+            worktreePath: target.thread.worktreePath,
+            cursor: input.cursor,
+            limit: input.limit,
+          })
+          .pipe(
+            Effect.mapError(() =>
+              failure("run_not_found", "The run was not found in the requested thread."),
+            ),
+          );
+      },
+    ),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const runLimit = input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT;
       const { parent, target, shell, runCount } = yield* loadReadableThread(

@@ -1,7 +1,7 @@
 import * as NodeUtil from "node:util";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -14,6 +14,11 @@ import { ChildProcessSpawner } from "effect/process";
 import * as CodexError from "../errors.ts";
 
 const encoder = new TextEncoder();
+
+export const Platform = Context.Reference<NodeJS.Platform>("effect-codex-app-server/Platform", {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone protocol library cannot depend on @t3tools/shared/HostProcess.
+  defaultValue: () => process.platform,
+});
 
 export const makeChildStdio = (
   handle: Pick<ChildProcessSpawner.ChildProcessHandle, "stdin" | "stdout">,
@@ -129,12 +134,31 @@ const feedStderrLine = (line: StderrLineState, segment: Uint8Array, stream: bool
 export const makeStderrTail = Effect.fn("makeStderrTail")(function* (
   stderr: ChildProcessSpawner.ChildProcessHandle["stderr"],
 ) {
-  const platform = yield* HostProcess.Platform;
+  const platform = yield* Platform;
   // Stream each line through dual decoders so output is independent of chunk boundaries.
-  const tail = yield* Ref.make({ text: "", line: makeStderrLineState(platform) });
+  // Strip the byte-order mark before either decoder can select a fallback.
+  const tail = yield* Ref.make({
+    text: "",
+    line: makeStderrLineState(platform),
+    bom: [] as number[] | null,
+  });
   const drain = yield* stderr.pipe(
     Stream.runForEach((chunk) =>
-      Ref.update(tail, ({ text, line }) => {
+      Ref.update(tail, ({ text, line, bom }) => {
+        if (bom !== null) {
+          let offset = 0;
+          const expected = [0xef, 0xbb, 0xbf];
+          while (offset < chunk.length && bom.length < 3) {
+            const byte = chunk[offset++]!;
+            bom.push(byte);
+            if (byte !== expected[bom.length - 1]) break;
+          }
+          const matches = bom.every((byte, index) => byte === expected[index]);
+          if (bom.length < 3 && matches) return { text, line, bom };
+          const prefix = bom.length === 3 && matches ? [] : bom;
+          chunk = Uint8Array.from([...prefix, ...chunk.subarray(offset)]);
+          bom = null;
+        }
         let start = 0;
         let currentLine = line;
         for (let end = chunk.indexOf(0x0a); end !== -1; end = chunk.indexOf(0x0a, start)) {
@@ -149,15 +173,17 @@ export const makeStderrTail = Effect.fn("makeStderrTail")(function* (
         if (start < chunk.length) {
           feedStderrLine(currentLine, chunk.subarray(start), true);
         }
-        return { text, line: currentLine };
+        return { text, line: currentLine, bom };
       }),
     ),
     Effect.andThen(
-      Ref.update(tail, ({ text, line }) => {
+      Ref.update(tail, ({ text, line, bom }) => {
+        if (bom !== null) feedStderrLine(line, Uint8Array.from(bom), true);
         feedStderrLine(line, new Uint8Array(0), false);
         return {
           text: appendStderrTail(text, line.utf8Valid ? line.utf8Tail : line.fallbackTail),
           line: makeStderrLineState(platform),
+          bom: null,
         };
       }),
     ),

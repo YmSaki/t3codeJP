@@ -91,6 +91,11 @@ T3 Code.
 - To hand off work, start a thread with `t3_thread_launch`, then follow it with
   `t3_thread_wait` or `t3_thread_read`, instead of `create_threads` or
   `delegate_task`.
+- To list a completed run's changed files in a single Git repository, call
+  `t3_thread_changed_files` with its `threadId` and `runId`. It returns
+  repository-relative paths and change types. Like the turn diff, it skips
+  changes brought in only by a pull, merge, or rebase. Retry if the run is
+  still `pending`. Pass `nextCursor` as `cursor` for the next page.
 - Tools that default to the caller's own project or thread need an explicit
   `projectId` or `threadId`.
 - To list threads across projects, call `t3_thread_list` with
@@ -109,6 +114,40 @@ paste the final URL back when asked. `claude mcp list` shows `t3` as connected
 once you approve.
 
 ## Codex
+
+### Use the T3CodeJP plugin
+
+[Copy the environment's MCP URL](#get-the-mcp-url) from T3CodeJP. Use its loopback
+URL on the host or a reachable HTTPS hostname, such as its T3 Connect address,
+from another computer. Some Codex versions reject OAuth discovery for private
+IP addresses even over HTTPS. With the T3CodeJP CLI installed, replace the
+example URL with the copied URL to generate the plugin in a new directory.
+
+```sh
+t3 mcp codex-plugin --url 'https://<environment-address>/mcp' --output t3codejp-codex
+```
+
+On the computer running Codex, add that directory by its absolute path. If you
+generated it on another computer, copy the entire directory, including `.agents`
+and the hidden files under `t3codejp`.
+
+```sh
+codex plugin marketplace add "<absolute-path-to-t3codejp-codex>"
+codex plugin add t3codejp@t3codejp-local
+codex mcp login t3codejp
+```
+
+Approve the connection and choose its access level. Start a new Codex session and
+select **T3CodeJP** from the plugin mentions. Keep the generated directory while
+the marketplace is registered.
+
+The plugin points at one environment. To switch, run `codex mcp logout t3codejp`,
+`codex plugin remove t3codejp@t3codejp-local`, and
+`codex plugin marketplace remove t3codejp-local`. Generate a new directory with
+the new URL, then install and approve it. To revoke access on the old
+environment, remove the connection in **Settings → Sharing & access**.
+
+### Register the MCP server directly
 
 ```sh
 codex mcp add t3 --url https://<environment-address>/mcp
