@@ -1,5 +1,11 @@
 import { useDraggable, useDroppable, type DragEndEvent } from "@dnd-kit/core";
-import type { EnvironmentId, MetaProjectId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  MetaProjectId,
+  ProjectId,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import type {
   MetaProjectHierarchyTree,
   MetaProjectRepositoryNode,
@@ -32,6 +38,7 @@ import {
   DEFAULT_SIDEBAR_META_PROJECT_EXPANSION,
   filterMetaProjectTree,
   formatEnvironmentBadgeLabel,
+  isActiveMetaProjectThread,
   isMetaProjectExpanded,
   makeMetaProjectDropId,
   makeSidebarProjectDragId,
@@ -83,7 +90,7 @@ interface ProjectFolderDropActions {
 export interface MetaProjectSidebarSectionProps {
   readonly environmentId: EnvironmentId | null;
   readonly activeMetaProjectId?: string | null | undefined;
-  readonly activeThreadId?: ThreadId | null | undefined;
+  readonly activeThreadRef?: ScopedThreadRef | null | undefined;
   readonly searchQuery?: string | undefined;
   readonly appearances?: Readonly<Record<string, MetaProjectAppearancePreference>> | undefined;
   readonly onOpenMetaProject?: (metaProjectId: MetaProjectId) => void;
@@ -372,7 +379,7 @@ function MetaProjectNodeRow(props: {
   readonly node: MetaProjectTreeNode;
   readonly expanded: boolean;
   readonly active: boolean;
-  readonly activeThreadId?: ThreadId | null | undefined;
+  readonly activeThreadRef?: ScopedThreadRef | null | undefined;
   readonly appearance?: MetaProjectAppearancePreference | undefined;
   readonly onToggle: () => void;
   readonly onOpenMetaProject?: MetaProjectSidebarSectionProps["onOpenMetaProject"];
@@ -471,20 +478,11 @@ function MetaProjectNodeRow(props: {
 
       <CollapsiblePanel>
         <div className="ml-4 space-y-1 border-l border-border/70 pl-2 pt-1 pb-1.5">
-          {props.node.pmThreads.map((thread) => (
+          {[...props.node.pmThreads, ...props.node.crossCuttingThreads].map((thread) => (
             <SidebarMetaProjectThreadRow
               key={`${thread.environmentId}:${thread.threadId}`}
               thread={thread}
-              active={props.activeThreadId === thread.threadId}
-              onSelectThread={props.onSelectThread}
-            />
-          ))}
-
-          {props.node.crossCuttingThreads.map((thread) => (
-            <SidebarMetaProjectThreadRow
-              key={`${thread.environmentId}:${thread.threadId}`}
-              thread={thread}
-              active={props.activeThreadId === thread.threadId}
+              active={isActiveMetaProjectThread(thread, props.activeThreadRef ?? null)}
               onSelectThread={props.onSelectThread}
             />
           ))}
@@ -572,7 +570,7 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
               node={node}
               expanded={isMetaProjectExpanded(expansion, node.metaProjectId)}
               active={props.activeMetaProjectId === node.metaProjectId}
-              activeThreadId={props.activeThreadId}
+              activeThreadRef={props.activeThreadRef}
               appearance={props.appearances?.[node.metaProjectId]}
               onToggle={() =>
                 setExpansion((prev) => toggleMetaProjectExpanded(prev, node.metaProjectId))
