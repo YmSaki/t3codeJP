@@ -34,8 +34,8 @@ import {
   providerModelsFromSettings,
   type ServerProviderDraft,
   providerProbeEnvironment,
-  spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { spawnAndCollect } from "@t3tools/shared/spawnAndCollect";
 
 const KIRO_DRIVER_KIND = ProviderDriverKind.make("kiro");
 const KIRO_PRESENTATION = {
