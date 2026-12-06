@@ -3,7 +3,8 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   ThreadId,
-  type WorklogFilter,
+  type WorklogChangeCursor,
+  WorklogEntryId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,16 +30,23 @@ it("exports provider-compatible object schemas for all Worklog tools", () => {
   }
 });
 
-it.effect("worklog_query_local forces includePeers: false", () =>
+it.effect("worklog_query_local serves only this environment's own entries", () =>
   Effect.gen(function* () {
-    const seenFilters: Array<WorklogFilter | undefined> = [];
+    const seenQueries: Array<WorklogService.QueryWorklogInput | undefined> = [];
+    const seenChanges: Array<{ after: WorklogChangeCursor | null; limit: number }> = [];
     const callerThreadId = ThreadId.make("thread:worklog-caller");
+    const cursor = { updatedAt: "2026-12-06T10:00:00.000Z", id: WorklogEntryId.make("wl-1") };
 
     const mockWorklog = WorklogService.WorklogService.of({
-      queryWorklog: (filter?: WorklogFilter) =>
+      queryWorklog: (input?: WorklogService.QueryWorklogInput) =>
         Effect.sync(() => {
-          seenFilters.push(filter);
-          return { entries: [], nextCursor: null, totalCount: 0 };
+          seenQueries.push(input);
+          return { entries: [], blocks: [], dailySummaries: [], dayLayouts: {} };
+        }),
+      listLocalChanges: (after: WorklogChangeCursor | null, limit: number) =>
+        Effect.sync(() => {
+          seenChanges.push({ after, limit });
+          return { entries: [], nextCursor: after };
         }),
     } as unknown as WorklogService.WorklogService["Service"]);
 
@@ -60,18 +68,20 @@ it.effect("worklog_query_local forces includePeers: false", () =>
       Layer.provideMerge(Layer.succeed(WorklogService.WorklogService, mockWorklog)),
     );
 
-    const result = yield* Effect.gen(function* () {
+    const filter = { since: "2026-12-01T00:00:00.000Z" };
+    const results = yield* Effect.gen(function* () {
       const toolkit = yield* WorklogToolkit;
-      return yield* toolkit
-        .handle("worklog_query_local", { filter: { includePeers: true, limit: 10 } })
-        .pipe(
+      const run = (input: Parameters<typeof toolkit.handle<"worklog_query_local">>[1]) =>
+        toolkit.handle("worklog_query_local", input).pipe(
           Stream.unwrap,
           Stream.runCollect,
           Effect.map((parts) => parts.at(-1)?.result),
         );
+      return [yield* run({ filter }), yield* run({ changes: { after: cursor, limit: 10_000 } })];
     }).pipe(Effect.provide(layer));
 
-    expect(result).toEqual({ entries: [] });
-    expect(seenFilters).toEqual([{ includePeers: false }]);
+    expect(results).toEqual([{ entries: [] }, { entries: [], nextCursor: cursor }]);
+    expect(seenQueries).toEqual([{ filter, includePeers: false }]);
+    expect(seenChanges).toEqual([{ after: cursor, limit: 500 }]);
   }),
 );

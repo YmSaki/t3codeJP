@@ -532,6 +532,16 @@ ends, as for any delegated task. It keeps following the task across restarts.
 If the other machine revokes the link, or the link is removed here, the task
 fails with that reason.
 
+### Worklog across linked machines
+
+Each machine keeps a copy of its linked machines' worklogs, so the Worklog page
+and iCal feeds show their agent work even while they are asleep or offline. A
+machine copies new and changed entries from its links every five minutes, and
+within half a minute of a new link. Removing a link removes that machine's
+copy. The Worklog page lists each machine it sees only through a link and when
+that machine last synced (in the filter menu on web and desktop). A machine on
+an older version that cannot share its worklog is marked as needing an update.
+
 ### Read a linked machine's threads
 
 You can read a thread on a linked machine without connecting this app to it. Open

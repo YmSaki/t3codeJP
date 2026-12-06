@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest } from "effect/http";
 
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
+import Migration113WorklogPeerSync from "../persistence/Migrations/113_WorklogPeerSync.ts";
 import { WorklogStore, layer as worklogStoreLayer } from "./WorklogStore.ts";
 import { WorklogService, layer as worklogServiceLayer } from "./WorklogService.ts";
 import * as WorklogHttpRoute from "./WorklogHttpRoute.ts";
@@ -26,6 +27,7 @@ describe("WorklogHttpRoute", () => {
     () =>
       Effect.gen(function* () {
         yield* Migration110Worklog;
+        yield* Migration113WorklogPeerSync;
         const service = yield* WorklogService;
         const store = yield* WorklogStore;
 
@@ -108,6 +110,7 @@ describe("WorklogHttpRoute", () => {
       const routeWithMigratedDb = Layer.effectDiscard(
         Effect.gen(function* () {
           yield* Migration110Worklog;
+          yield* Migration113WorklogPeerSync;
           const service = yield* WorklogService;
           yield* service.createIcalFeed({
             name: "WebHandler Feed",

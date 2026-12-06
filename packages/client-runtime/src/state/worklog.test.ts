@@ -51,6 +51,7 @@ vi.mock("./session.ts", () => ({
 }));
 import {
   buildWorklogWindowRange,
+  collectWorklogPeerSync,
   createWorklogEnvironmentAtoms,
   mergeEnvironmentWorklogs,
   shiftWorklogAnchorMs,
@@ -134,6 +135,34 @@ describe("client-runtime worklog state", () => {
     expect(merged.stats.byProvider).toHaveLength(2);
     expect(merged.dayLayouts["2026-11-22"]).toHaveLength(2);
     expect(merged.dayLayouts["2026-11-22"]?.[0]?.columnCount).toBe(2);
+  });
+
+  it("reports each cache-only peer once, by its freshest copy", () => {
+    const mac = EnvironmentId.make("env-mac");
+    const linux = EnvironmentId.make("env-linux");
+    const peerSync = collectWorklogPeerSync({
+      responses: [
+        [
+          {
+            environmentId: mac,
+            label: TrimmedNonEmptyString.make("Mac"),
+            state: "failed",
+            lastSyncedAt: "2026-12-06T09:00:00.000Z",
+          },
+          { environmentId: linux, state: "synced", lastSyncedAt: "2026-12-06T10:00:00.000Z" },
+        ],
+        [
+          {
+            environmentId: mac,
+            label: TrimmedNonEmptyString.make("Mac"),
+            state: "synced",
+            lastSyncedAt: "2026-12-06T10:05:00.000Z",
+          },
+        ],
+      ],
+      loadedEnvironmentIds: new Set([linux]),
+    });
+    expect(peerSync.map((peer) => [peer.environmentId, peer.state])).toEqual([[mac, "synced"]]);
   });
 
   it("builds deterministic week/day windows and shifts anchor timestamps", () => {

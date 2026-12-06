@@ -12,13 +12,23 @@ function toMcpFailure(error: WorklogError): OrchestratorMcpFailure {
   });
 }
 
+const MAX_CHANGES_PAGE = 500;
+
 export const layer = McpToolAccess.toLayer(WorklogToolkit, {
   worklog_query_local: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const worklog = yield* WorklogService.WorklogService;
-      // Always force includePeers: false so linked peers never recurse into each other.
+      if (input.changes !== undefined) {
+        return yield* worklog
+          .listLocalChanges(
+            input.changes.after ?? null,
+            Math.min(input.changes.limit ?? MAX_CHANGES_PAGE, MAX_CHANGES_PAGE),
+          )
+          .pipe(Effect.mapError(toMcpFailure));
+      }
+      // Never serve cached peer entries, or linked environments would pass copies around.
       const result = yield* worklog
-        .queryWorklog({ ...input.filter, includePeers: false })
+        .queryWorklog({ filter: input.filter, includePeers: false })
         .pipe(Effect.mapError(toMcpFailure));
       return { entries: result.entries };
     }),

@@ -19,8 +19,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
+import Migration113WorklogPeerSync from "../persistence/Migrations/113_WorklogPeerSync.ts";
 import { WorklogService, layer as worklogServiceLayer } from "./WorklogService.ts";
-import { layer as worklogStoreLayer } from "./WorklogStore.ts";
+import { layer as worklogStoreLayer, WorklogStore } from "./WorklogStore.ts";
 
 const testLayer = worklogServiceLayer.pipe(
   Layer.provideMerge(worklogStoreLayer),
@@ -33,6 +34,7 @@ describe("WorklogService", () => {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
       yield* Migration110Worklog;
+      yield* Migration113WorklogPeerSync;
 
       yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
@@ -78,12 +80,13 @@ describe("WorklogService", () => {
   );
 
   it.effect(
-    "ingests external CLI sessions idempotently while skipping overlaps with T3 runs, and merges peer entries",
+    "ingests external CLI sessions idempotently while skipping overlaps with T3 runs, and merges cached peer entries",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations();
         yield* Migration110Worklog;
+        yield* Migration113WorklogPeerSync;
 
         yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
@@ -157,44 +160,51 @@ describe("WorklogService", () => {
         ]);
         assert.strictEqual(reIngest.ingestedCount, 1);
 
-        // Query with peer fetcher injecting a remote PC's worklog entry
-        const queried = yield* service.queryWorklog({
-          timeZone: "UTC",
-          peerFetcher: () =>
-            Effect.succeed([
-              {
-                id: WorklogEntryId.make("wl-peer-1"),
-                source: "t3_run",
-                environmentId: EnvironmentId.make("env-remote-mac"),
-                projectId: ProjectId.make("proj-remote"),
-                projectTitle: TrimmedNonEmptyString.make("Remote Mac Project"),
-                threadId: ThreadId.make("thread-remote-1"),
-                runId: RunId.make("run-remote-1"),
-                threadRole: "worker",
-                provider: ProviderDriverKind.make("cursor"),
-                title: TrimmedNonEmptyString.make("Remote Cursor Run"),
-                status: "completed",
-                startedAt: "2026-11-22T10:15:00.000Z",
-                endedAt: "2026-11-22T11:15:00.000Z",
-                durationMs: NonNegativeInt.make(3_600_000),
-                turnCount: PositiveInt.make(3),
-                stats: {
-                  changedFilesCount: NonNegativeInt.make(2),
-                  commandsCount: NonNegativeInt.make(3),
-                  inputTokens: NonNegativeInt.make(4000),
-                  outputTokens: NonNegativeInt.make(1000),
-                  cachedTokens: NonNegativeInt.make(1000),
-                  estimatedCostUsd: 0.15,
-                },
+        // A linked Mac's entry, already cached by peer sync.
+        yield* (yield* WorklogStore).applyPeerChanges({
+          environmentId: EnvironmentId.make("env-remote-mac"),
+          label: "Mac",
+          cursor: null,
+          syncedAt: "2026-11-22T12:00:00.000Z",
+          entries: [
+            {
+              id: WorklogEntryId.make("wl-peer-1"),
+              source: "t3_run",
+              environmentId: EnvironmentId.make("env-remote-mac"),
+              projectId: ProjectId.make("proj-remote"),
+              projectTitle: TrimmedNonEmptyString.make("Remote Mac Project"),
+              threadId: ThreadId.make("thread-remote-1"),
+              runId: RunId.make("run-remote-1"),
+              threadRole: "worker",
+              provider: ProviderDriverKind.make("cursor"),
+              title: TrimmedNonEmptyString.make("Remote Cursor Run"),
+              status: "completed",
+              startedAt: "2026-11-22T10:15:00.000Z",
+              endedAt: "2026-11-22T11:15:00.000Z",
+              durationMs: NonNegativeInt.make(3_600_000),
+              turnCount: PositiveInt.make(3),
+              stats: {
+                changedFilesCount: NonNegativeInt.make(2),
+                commandsCount: NonNegativeInt.make(3),
+                inputTokens: NonNegativeInt.make(4000),
+                outputTokens: NonNegativeInt.make(1000),
+                cachedTokens: NonNegativeInt.make(1000),
+                estimatedCostUsd: 0.15,
               },
-            ]),
+            },
+          ],
         });
+        const queried = yield* service.queryWorklog({ timeZone: "UTC" });
 
         assert.strictEqual(queried.entries.length, 3);
-        const stats = yield* service.getStats({
-          timeZone: "UTC",
-          peerEntries: queried.entries.filter((e) => e.environmentId === "env-remote-mac"),
-        });
+        assert.deepStrictEqual(
+          queried.peerSync?.map((peer) => [peer.environmentId, peer.state]),
+          [["env-remote-mac", "synced"]],
+        );
+        const stats = yield* service.getStats({ timeZone: "UTC" });
+        const localOnly = yield* service.queryWorklog({ includePeers: false });
+        assert.strictEqual(localOnly.entries.length, 2);
+        assert.isUndefined(localOnly.peerSync);
         assert.strictEqual(stats.totalEntriesCount, 3);
         assert.strictEqual(stats.maxConcurrency, 2);
         assert.strictEqual(stats.byProvider.length, 3);
@@ -204,6 +214,7 @@ describe("WorklogService", () => {
   it.effect("manages iCal feeds and renders deterministic RFC 5545 output and ETag by token", () =>
     Effect.gen(function* () {
       yield* Migration110Worklog;
+      yield* Migration113WorklogPeerSync;
       const service = yield* WorklogService;
 
       yield* service.ingestExternalSessions([
@@ -248,6 +259,7 @@ describe("WorklogService", () => {
   it.effect("handles large datasets and produces RFC 5545 compliant folded iCal output", () =>
     Effect.gen(function* () {
       yield* Migration110Worklog;
+      yield* Migration113WorklogPeerSync;
       const service = yield* WorklogService;
 
       const baseTime = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");

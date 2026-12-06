@@ -13140,5 +13140,11 @@
   "63c9c5d51a923eee": "Todas as conversas",
   "a7133a04c11b724c": "Todas as conversas em {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "Nenhuma menção correspondente."
+  "4532ebb7ce1d3257": "Nenhuma menção correspondente.",
+  "74de55e78f1f9ce6": "Sincronizado {time}",
+  "51c48c925d4f29a9": "Sincronizado",
+  "59175b3887f565e4": "Aguardando a primeira sincronização",
+  "f9b3f8c4f7a55819": "Falha na sincronização. Última sincronização {time}",
+  "f10194087b25d28c": "Falha na sincronização",
+  "3b67610529ccebb0": "Atualize este ambiente para sincronizar o registro de trabalho"
 }

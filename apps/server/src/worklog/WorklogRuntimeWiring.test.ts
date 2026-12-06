@@ -14,13 +14,16 @@ import {
   WorklogEntryId,
   type AgentWorklogEntry,
   type OrchestrationV2DomainEvent,
+  type WorklogChangeCursor,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -28,8 +31,16 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
 import * as WorklogRuntimeWiring from "./WorklogRuntimeWiring.ts";
-import { WorklogService, layer as worklogServiceLayer } from "./WorklogService.ts";
-import { layer as worklogStoreLayer, WorklogStore } from "./WorklogStore.ts";
+import {
+  make as makeWorklogService,
+  WorklogService,
+  layer as worklogServiceLayer,
+} from "./WorklogService.ts";
+import {
+  layer as worklogStoreLayer,
+  type StoredWorklogEntryInput,
+  WorklogStore,
+} from "./WorklogStore.ts";
 
 const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
 
@@ -61,7 +72,35 @@ function runUpdated(runId: string, completedAt: string | null): OrchestrationV2D
   };
 }
 
-function peerEntry(id: string, startedAt: string, endedAt: string): AgentWorklogEntry {
+const zeroStats = {
+  changedFilesCount: NonNegativeInt.make(0),
+  commandsCount: NonNegativeInt.make(0),
+  inputTokens: NonNegativeInt.make(0),
+  outputTokens: NonNegativeInt.make(0),
+  cachedTokens: NonNegativeInt.make(0),
+  estimatedCostUsd: 0,
+};
+
+function originEntry(runId: string, endedAt: string): StoredWorklogEntryInput {
+  return {
+    id: `wl-run-${runId}`,
+    sourceKey: `t3_run:${runId}`,
+    source: "t3_run",
+    environmentId: EnvironmentId.make("env-local"),
+    provider: ProviderDriverKind.make("claudeAgent"),
+    projectId: ProjectId.make("proj-remote"),
+    threadId: ThreadId.make(`thread-${runId}`),
+    runId: RunId.make(runId),
+    title: "Remote run",
+    threadRole: "standard",
+    status: "completed",
+    startedAt: "2026-12-06T09:00:00.000Z",
+    endedAt,
+    stats: zeroStats,
+  };
+}
+
+function originEntryContract(id: string): AgentWorklogEntry {
   return {
     id: WorklogEntryId.make(id),
     source: "t3_run",
@@ -73,18 +112,11 @@ function peerEntry(id: string, startedAt: string, endedAt: string): AgentWorklog
     provider: ProviderDriverKind.make("claudeAgent"),
     title: TrimmedNonEmptyString.make("Remote run"),
     status: "completed",
-    startedAt,
-    endedAt,
+    startedAt: "2026-12-06T09:00:00.000Z",
+    endedAt: "2026-12-06T10:00:00.000Z",
     durationMs: NonNegativeInt.make(3_600_000),
     turnCount: PositiveInt.make(1),
-    stats: {
-      changedFilesCount: NonNegativeInt.make(0),
-      commandsCount: NonNegativeInt.make(0),
-      inputTokens: NonNegativeInt.make(0),
-      outputTokens: NonNegativeInt.make(0),
-      cachedTokens: NonNegativeInt.make(0),
-      estimatedCostUsd: 0,
-    },
+    stats: zeroStats,
   };
 }
 
@@ -151,53 +183,119 @@ describe("WorklogRuntimeWiring", () => {
     ),
   );
 
-  it.effect("merges linked environments' entries, skipping a peer that does not answer", () => {
-    const calls: Array<{ readonly environmentId: string; readonly arguments: unknown }> = [];
-    const call: PeerMcpClient.PeerMcpClient["Service"]["call"] = (input) => {
-      calls.push({ environmentId: input.environmentId, arguments: input.arguments });
-      assert.strictEqual(input.tool, WorklogRuntimeWiring.WORKLOG_PEER_TOOL);
-      return input.environmentId === "env-mac"
-        ? Effect.succeed({
-            entries: [peerEntry("mac-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z")],
-          })
-        : Effect.die("peer unreachable");
-    };
+  it.effect("caches linked environments' worklogs and keeps them in step with links", () => {
+    const envMac = EnvironmentId.make("env-mac");
+    const envOld = EnvironmentId.make("env-old");
+    const originLayer = Layer.effect(
+      WorklogService,
+      makeWorklogService({ defaultEnvironmentId: "env-mac-self" }),
+    ).pipe(
+      // Fresh, or the build reuses the test's memoized store and both sides share one database.
+      Layer.provideMerge(Layer.fresh(worklogStoreLayer)),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    let linked = [
+      { environmentId: envMac, label: "Mac" },
+      { environmentId: envOld, label: "Old" },
+    ];
+    let failNextSecondPage = false;
+
     return Effect.gen(function* () {
-      yield* Migration110Worklog;
-      const service = yield* WorklogService;
+      yield* runMigrations();
+      const origin = yield* Layer.build(originLayer);
+      const onOrigin = <A, E>(
+        effect: Effect.Effect<A, E, WorklogService | WorklogStore | SqlClient.SqlClient>,
+      ) => effect.pipe(Effect.provideContext(origin));
+      const record = (runId: string, endedAt: string) =>
+        onOrigin(
+          Effect.gen(function* () {
+            yield* (yield* WorklogStore).upsertEntry(originEntry(runId, endedAt));
+          }),
+        );
+      yield* onOrigin(runMigrations());
 
-      const queried = yield* service.queryWorklog({
-        filter: {
-          since: "2026-11-22T00:00:00.000Z",
-          environmentIds: [EnvironmentId.make("env-mac"), EnvironmentId.make("env-down")],
-        },
-      });
-
-      assert.deepStrictEqual(
-        queried.entries.map((entry) => [entry.id, entry.environmentId]),
-        [["mac-1", "env-mac"]],
-      );
-      assert.deepStrictEqual(calls.map((c) => c.environmentId).toSorted(), ["env-down", "env-mac"]);
-      assert.deepStrictEqual(calls[0]?.arguments, {
-        filter: { since: "2026-11-22T00:00:00.000Z", environmentIds: undefined },
-      });
-    }).pipe(
-      Effect.provide(
-        WorklogRuntimeWiring.layerWithPeers().pipe(
-          Layer.provideMerge(worklogStoreLayer),
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(PeerLinks.PeerLinks)({
-                enabled: Effect.succeed(true),
-                names: Effect.succeed([
-                  { environmentId: EnvironmentId.make("env-mac"), label: "Mac" },
-                  { environmentId: EnvironmentId.make("env-down"), label: "Down" },
-                  { environmentId: EnvironmentId.make("env-filtered"), label: "Filtered out" },
-                ]),
-              }),
-              Layer.mock(PeerMcpClient.PeerMcpClient)({ call }),
-            ),
+      let callsThisSync = 0;
+      const call: PeerMcpClient.PeerMcpClient["Service"]["call"] = (input) => {
+        assert.strictEqual(input.tool, WorklogRuntimeWiring.WORKLOG_PEER_TOOL);
+        if (input.environmentId === envOld) {
+          // A peer from before the change feed ignores `changes` and answers a plain query.
+          return Effect.succeed({ entries: [originEntryContract("old-1")] });
+        }
+        callsThisSync += 1;
+        if (failNextSecondPage && callsThisSync === 2) {
+          failNextSecondPage = false;
+          return Effect.die(new Error("connection dropped"));
+        }
+        const changes = (
+          input.arguments as { changes: { after?: WorklogChangeCursor; limit: number } }
+        ).changes;
+        return onOrigin(
+          Effect.flatMap(WorklogService, (service) =>
+            service.listLocalChanges(changes.after ?? null, changes.limit),
           ),
+        ).pipe(Effect.orDie);
+      };
+      const peerLayer = Layer.mergeAll(
+        Layer.mock(PeerLinks.PeerLinks)({
+          enabled: Effect.succeed(true),
+          names: Effect.sync(() => linked),
+        }),
+        Layer.mock(PeerMcpClient.PeerMcpClient)({ call }),
+      );
+      const tick = (attempts: Map<EnvironmentId, number>) => {
+        callsThisSync = 0;
+        return WorklogRuntimeWiring.runWorklogPeerSyncTick(attempts).pipe(
+          Effect.provide(peerLayer),
+        );
+      };
+      const service = yield* WorklogService;
+      const cached = () =>
+        service.queryWorklog().pipe(
+          Effect.map((result) => ({
+            entries: result.entries.map(
+              (entry) => `${entry.environmentId}|${entry.id}|${entry.status}`,
+            ),
+            peerSync: result.peerSync?.map((peer) => `${peer.environmentId}|${peer.state}`),
+          })),
+        );
+
+      // More than one page, and the connection drops before the second page arrives.
+      for (let index = 0; index <= WorklogRuntimeWiring.WORKLOG_SYNC_PAGE_LIMIT; index += 1) {
+        yield* record(`run-${String(index).padStart(4, "0")}`, "2026-12-06T10:00:00.000Z");
+      }
+      failNextSecondPage = true;
+      yield* tick(new Map());
+      const afterDrop = yield* cached();
+      assert.strictEqual(afterDrop.entries.length, WorklogRuntimeWiring.WORKLOG_SYNC_PAGE_LIMIT);
+      assert.deepStrictEqual(afterDrop.peerSync, ["env-mac|failed", "env-old|unsupported"]);
+
+      // The retry finishes the copy and picks up the update; rereading the window adds no copies.
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* record("run-0000", "2026-12-06T11:00:00.000Z");
+      yield* tick(new Map());
+      const resumed = yield* cached();
+      assert.strictEqual(resumed.entries.length, WorklogRuntimeWiring.WORKLOG_SYNC_PAGE_LIMIT + 1);
+      assert.include(resumed.entries, "env-mac|wl-run-run-0000|completed");
+      assert.notInclude(resumed.entries.join(","), "env-mac-self");
+      assert.notInclude(resumed.entries.join(","), "old-1");
+      assert.deepStrictEqual(resumed.peerSync, ["env-mac|synced", "env-old|unsupported"]);
+      const updated = yield* service.queryWorklog({
+        filter: { since: "2026-12-06T10:30:00.000Z" },
+      });
+      assert.deepStrictEqual(
+        updated.entries.map((entry) => entry.id),
+        [WorklogEntryId.make("wl-run-run-0000")],
+      );
+
+      // Unlinking drops the copy.
+      linked = [];
+      yield* tick(new Map());
+      assert.deepStrictEqual(yield* cached(), { entries: [], peerSync: [] });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        worklogServiceLayer.pipe(
+          Layer.provideMerge(worklogStoreLayer),
           Layer.provideMerge(sqliteLayer),
         ),
       ),

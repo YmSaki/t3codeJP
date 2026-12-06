@@ -13140,5 +13140,11 @@
   "63c9c5d51a923eee": "Alle Unterhaltungen",
   "a7133a04c11b724c": "Alle Unterhaltungen in {project}",
   "8e96e844c031d3e0": "Plug-in",
-  "4532ebb7ce1d3257": "Keine passenden Erwähnungen."
+  "4532ebb7ce1d3257": "Keine passenden Erwähnungen.",
+  "74de55e78f1f9ce6": "Synchronisiert {time}",
+  "51c48c925d4f29a9": "Synchronisiert",
+  "59175b3887f565e4": "Warte auf die erste Synchronisierung",
+  "f9b3f8c4f7a55819": "Synchronisierung fehlgeschlagen. Zuletzt synchronisiert {time}",
+  "f10194087b25d28c": "Synchronisierung fehlgeschlagen",
+  "3b67610529ccebb0": "Aktualisiere diese Umgebung, um ihr Arbeitsprotokoll zu synchronisieren"
 }

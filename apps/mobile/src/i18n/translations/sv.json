@@ -5540,5 +5540,11 @@
   "5b2b9f7296cddea8": "Block",
   "980ced59ef134a1a": "Inget agentarbete den här dagen.",
   "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
-  "8e96e844c031d3e0": "Insticksprogram"
+  "8e96e844c031d3e0": "Insticksprogram",
+  "8671fc4062b4967d": "Synkroniserad för {time} sedan",
+  "51c48c925d4f29a9": "Synkroniserad",
+  "59175b3887f565e4": "Väntar på första synkroniseringen",
+  "9ffb92e3767d3b0d": "Synkroniseringen misslyckades. Senast synkroniserad för {time} sedan",
+  "f10194087b25d28c": "Synkroniseringen misslyckades",
+  "3b67610529ccebb0": "Uppdatera den här miljön för att synkronisera dess arbetslogg"
 }

@@ -8,7 +8,7 @@ import { useWorklogWindow } from "../../state/worklog";
 
 const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** One local day of agent work across every connected machine, merged on this device. */
+/** One local day of agent work across connected and linked machines, merged on this device. */
 export function useWorklogDay(anchorMs: number) {
   const timeZone = deviceTimeZone();
   const range = buildWorklogWindowRange({ anchorMs, viewMode: "day", timeZone });
@@ -30,6 +30,7 @@ export function useWorklogDay(anchorMs: number) {
     day,
     pending: window.pending,
     failedEnvironmentIds: window.failedEnvironmentIds,
+    peerSync: window.peerSync,
     refresh: window.refresh,
     view,
     summary: view.dailySummaries.find((summary) => summary.dayKey === day.dayKey) ?? null,

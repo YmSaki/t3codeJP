@@ -43,6 +43,7 @@ import {
   WorklogStatsDialog,
 } from "~/components/worklog/WorklogDetailAndStats";
 import { WorklogMonthGrid } from "~/components/worklog/WorklogMonthGrid";
+import { WorklogPeerSyncList } from "~/components/worklog/WorklogPeerSyncList";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -184,10 +185,19 @@ function WorklogCalendarPage() {
     blocksById.set(block.id, block);
   }
 
-  const environmentLabels = new Map<string, string>();
-  for (const env of worklog.environmentStatuses) {
-    environmentLabels.set(env.environmentId, env.label);
-  }
+  const environmentOptions = [
+    ...worklog.environmentStatuses.map((env) => ({
+      environmentId: env.environmentId,
+      label: env.label,
+    })),
+    ...worklog.peerSync.map((peer) => ({
+      environmentId: peer.environmentId,
+      label: peer.label ?? peer.environmentId,
+    })),
+  ];
+  const environmentLabels = new Map<string, string>(
+    environmentOptions.map((env) => [env.environmentId, env.label]),
+  );
 
   const rangeKey = `${windowRange.sinceIso}/${windowRange.untilIso}`;
   const anchorDayKey = getLocalDateTimeParts(anchorMs, timeZone).dayKey;
@@ -408,13 +418,13 @@ function WorklogCalendarPage() {
                   </div>
                 </div>
 
-                {worklog.environmentStatuses.length > 1 ? (
+                {environmentOptions.length > 1 ? (
                   <div className="space-y-1.5">
                     <div className="text-xs font-medium text-muted-foreground">
                       {gt("Environments")}
                     </div>
                     <div className="space-y-1">
-                      {worklog.environmentStatuses.map((env) => (
+                      {environmentOptions.map((env) => (
                         <label
                           key={env.environmentId}
                           className="flex cursor-pointer items-center gap-2 text-xs"
@@ -431,6 +441,8 @@ function WorklogCalendarPage() {
                     </div>
                   </div>
                 ) : null}
+
+                <WorklogPeerSyncList peers={worklog.peerSync} nowMs={nowMs} />
 
                 <Separator />
 

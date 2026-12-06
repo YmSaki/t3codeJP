@@ -5534,5 +5534,11 @@
   "5b2b9f7296cddea8": "Blocs",
   "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
   "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "8671fc4062b4967d": "Synchronisé il y a {time}",
+  "51c48c925d4f29a9": "Synchronisé",
+  "59175b3887f565e4": "En attente de la première synchronisation",
+  "9ffb92e3767d3b0d": "Échec de la synchronisation. Dernière synchronisation il y a {time}",
+  "f10194087b25d28c": "Échec de la synchronisation",
+  "3b67610529ccebb0": "Mettez à jour cet environnement pour synchroniser son journal de travail"
 }

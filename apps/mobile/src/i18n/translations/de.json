@@ -5540,5 +5540,11 @@
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
   "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
-  "8e96e844c031d3e0": "Plug-in"
+  "8e96e844c031d3e0": "Plug-in",
+  "8671fc4062b4967d": "Vor {time} synchronisiert",
+  "51c48c925d4f29a9": "Synchronisiert",
+  "59175b3887f565e4": "Warte auf die erste Synchronisierung",
+  "9ffb92e3767d3b0d": "Synchronisierung fehlgeschlagen. Zuletzt vor {time} synchronisiert",
+  "f10194087b25d28c": "Synchronisierung fehlgeschlagen",
+  "3b67610529ccebb0": "Aktualisiere diese Umgebung, um ihr Arbeitsprotokoll zu synchronisieren"
 }

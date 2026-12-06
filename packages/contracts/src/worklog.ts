@@ -102,6 +102,26 @@ export const MergedWorklogBlock = Schema.Struct({
 });
 export type MergedWorklogBlock = typeof MergedWorklogBlock.Type;
 
+/** Position in an environment's own change feed: the last entry read, by `updatedAt` then `id`. */
+export const WorklogChangeCursor = Schema.Struct({
+  updatedAt: IsoDateTime,
+  id: WorklogEntryId,
+});
+export type WorklogChangeCursor = typeof WorklogChangeCursor.Type;
+
+export const WorklogPeerSyncState = Schema.Literals(["pending", "synced", "failed", "unsupported"]);
+export type WorklogPeerSyncState = typeof WorklogPeerSyncState.Type;
+
+/** How fresh this environment's cached copy of one linked environment's worklog is. */
+export const WorklogPeerSyncStatus = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.optional(TrimmedNonEmptyString),
+  state: WorklogPeerSyncState,
+  lastSyncedAt: Schema.NullOr(IsoDateTime),
+  error: Schema.optional(Schema.String),
+});
+export type WorklogPeerSyncStatus = typeof WorklogPeerSyncStatus.Type;
+
 export const WorklogFilter = Schema.Struct({
   since: Schema.optional(IsoDateTime),
   until: Schema.optional(IsoDateTime),

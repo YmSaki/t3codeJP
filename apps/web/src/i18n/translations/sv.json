@@ -13147,5 +13147,11 @@
   "63c9c5d51a923eee": "Alla konversationer",
   "a7133a04c11b724c": "Alla konversationer i {project}",
   "8e96e844c031d3e0": "Insticksprogram",
-  "4532ebb7ce1d3257": "Inga matchande omnämnanden."
+  "4532ebb7ce1d3257": "Inga matchande omnämnanden.",
+  "74de55e78f1f9ce6": "Synkroniserad {time}",
+  "51c48c925d4f29a9": "Synkroniserad",
+  "59175b3887f565e4": "Väntar på första synkroniseringen",
+  "f9b3f8c4f7a55819": "Synkroniseringen misslyckades. Senast synkroniserad {time}",
+  "f10194087b25d28c": "Synkroniseringen misslyckades",
+  "3b67610529ccebb0": "Uppdatera den här miljön för att synkronisera dess arbetslogg"
 }
