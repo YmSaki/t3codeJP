@@ -1,7 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
-  MetaProjectId,
+  type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
   PmDispatchError,
@@ -9,10 +9,13 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -24,7 +27,10 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as PmService from "./PmService.ts";
+import { makeMetaProjectResolver } from "./PmTurnContext.ts";
 
 export interface PmRuntimeDeps {
   readonly hereEnvironmentId: EnvironmentId;
@@ -35,6 +41,8 @@ export interface PmRuntimeDeps {
   readonly threadLaunch: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
   readonly remote: Pick<RemoteDelegation.RemoteDelegation["Service"], "delegate" | "cancel">;
   readonly metaProjects: Pick<MetaProjectService.MetaProjectService["Service"], "get">;
+  readonly projects: Pick<ProjectService.ProjectService["Service"], "getById">;
+  readonly settings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
 }
 
 const dispatchError = (cause: unknown, clientKey?: string) =>
@@ -60,73 +68,86 @@ const requirePmCallerScope = Effect.fn("PmRuntimeWiring.requirePmCallerScope")(f
 });
 
 export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOptions => {
-  const { threads, threadLaunch, remote, metaProjects } = deps;
-
-  // A meta-project deleted since the PM thread was linked reads as none, as an unlinked thread does.
-  const resolveMetaProject: PmService.PmMetaProjectResolver = (metaProjectId) =>
-    metaProjects.get({ metaProjectId: MetaProjectId.make(metaProjectId) }).pipe(
-      Effect.map(({ metaProject }) => ({
-        id: metaProject.id,
-        name: metaProject.title,
-        handbookMarkdown: metaProject.instructionsMd,
-        members: metaProject.members.map((member) => ({
-          environmentId: member.environmentId,
-          projectId: member.projectId,
-          role: member.role,
-          name: member.label ?? member.projectId,
-        })),
-      })),
-      Effect.catchIf(
-        (error) => error.reason === "not_found",
-        () => Effect.succeed(null),
-      ),
-      Effect.mapError((cause) => dispatchError(cause)),
-    );
+  const { threads, threadLaunch, remote, metaProjects, projects, settings } = deps;
+  const resolveMetaProject = makeMetaProjectResolver(metaProjects);
 
   const pmRecords = (pmThreadId: ThreadId, clientKey?: string) =>
     threads
       .getThreadRecords(pmThreadId, ["subagents"])
       .pipe(Effect.mapError((cause) => dispatchError(cause, clientKey)));
 
+  // Another provider has no model to inherit; only the target project's default names one.
+  const workerModelSelection = Effect.fn("PmRuntimeWiring.workerModelSelection")(function* (
+    request: PmService.PmWorkerLaunchRequest,
+    pmSelection: ModelSelection,
+  ) {
+    const instanceId = request.providerInstanceId;
+    if (instanceId === null || instanceId === pmSelection.instanceId) return pmSelection;
+    const project = yield* projects
+      .getById(request.projectId)
+      .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+    const serverSettings = yield* settings.getSettings.pipe(
+      Effect.mapError((cause) => dispatchError(cause, request.clientKey)),
+    );
+    const projectDefault = resolveProjectSettings(
+      serverSettings,
+      request.projectId,
+      Option.getOrNull(project),
+    ).settings.defaultModelSelection;
+    if (projectDefault?.instanceId === instanceId) return projectDefault;
+    return yield* failWith(
+      `Worker provider ${instanceId} differs from the PM thread's ${pmSelection.instanceId}, and project ${request.projectId} has no default model on it. Omit providerInstanceId, or set that project's default model to ${instanceId}.`,
+      request.clientKey,
+    );
+  });
+
   const launchLocal = Effect.fn("PmRuntimeWiring.launchLocal")(function* (
     request: PmService.PmWorkerLaunchRequest,
   ) {
     const { thread: pm } = yield* pmRecords(request.pmThreadId, request.clientKey);
-    if (
-      request.providerInstanceId !== null &&
-      request.providerInstanceId !== pm.modelSelection.instanceId
-    ) {
-      return yield* failWith(
-        `Worker provider ${request.providerInstanceId} differs from the PM thread's ${pm.modelSelection.instanceId}, and no model is known for it.`,
-        request.clientKey,
-      );
-    }
+    const modelSelection = yield* workerModelSelection(request, pm.modelSelection);
     const runtimeMode = yield* resolveRuntimeMode(pm.runtimeMode, request.runtimeMode).pipe(
       Effect.mapError((cause) => dispatchError(cause, request.clientKey)),
     );
+    const initializeWorker = request.initializeWorker;
     const launched = yield* threadLaunch
-      .launch({
-        commandId: request.commandId,
-        projectId: request.projectId,
-        title: request.title,
-        titleRenamed: true,
-        modelSelection: pm.modelSelection,
-        runtimeMode,
-        interactionMode: pm.interactionMode,
-        workspaceStrategy: request.useWorktree
-          ? { type: "worktree", baseRef: "HEAD" }
-          : { type: "root" },
-        initialMessage: { text: request.promptPack.prompt, attachments: [] },
-        createdBy: "agent",
-        creationSource: "mcp",
-      })
+      .launch(
+        {
+          commandId: request.commandId,
+          projectId: request.projectId,
+          title: request.title,
+          titleRenamed: true,
+          modelSelection,
+          runtimeMode,
+          interactionMode: pm.interactionMode,
+          workspaceStrategy: request.useWorktree
+            ? { type: "worktree", baseRef: "HEAD" }
+            : { type: "root" },
+          initialMessage: { text: request.promptPack.prompt, attachments: [] },
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+        initializeWorker === undefined
+          ? undefined
+          : {
+              beforeInitialMessage: (threadId) =>
+                initializeWorker(threadId).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ThreadLaunch.ThreadLaunchError({
+                        operation: "update-thread",
+                        commandId: request.commandId,
+                        projectId: request.projectId,
+                        threadId,
+                        cause,
+                      }),
+                  ),
+                ),
+            },
+      )
       .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
-    const latestRun = launched.resumed
-      ? launched.projection?.runs.reduce<(typeof launched.projection.runs)[number] | undefined>(
-          (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
-          undefined,
-        )
-      : undefined;
+    const latestRun =
+      launched.resumed && launched.projection ? latestExecutedRun(launched.projection.runs) : null;
     const status = (latestRun ? toPmWorkerStatus(latestRun.status) : null) ?? "running";
     return { workerThreadId: launched.threadId, status } as const;
   });
@@ -217,7 +238,12 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
   const stopWorker: PmService.PmWorkerStopper = (input) =>
     input.environmentId === deps.hereEnvironmentId ? stopLocal(input) : stopRemote(input);
 
-  return { launchWorker, stopWorker, resolveMetaProject };
+  return {
+    launchWorker,
+    stopWorker,
+    resolveMetaProject,
+    localEnvironmentId: deps.hereEnvironmentId,
+  };
 };
 
 export const layer = Layer.unwrap(
@@ -231,6 +257,8 @@ export const layer = Layer.unwrap(
       threadLaunch: yield* ThreadLaunch.ThreadLaunchService,
       remote: yield* RemoteDelegation.RemoteDelegation,
       metaProjects: yield* MetaProjectService.MetaProjectService,
+      projects: yield* ProjectService.ProjectService,
+      settings: yield* ServerSettings.ServerSettingsService,
     });
     return PmService.makeLayer(options);
   }),
@@ -238,8 +266,11 @@ export const layer = Layer.unwrap(
 
 const STREAM_RETRY_DELAY = Duration.seconds(5);
 
+// Run status "waiting" is the checkpoint drain, not a worker waiting for input, so it maps to nothing.
 function toPmWorkerStatus(runStatus: string): PmWorkerStatus | null {
   switch (runStatus) {
+    case "running":
+      return "running";
     case "completed":
       return "completed";
     case "failed":
@@ -247,39 +278,150 @@ function toPmWorkerStatus(runStatus: string): PmWorkerStatus | null {
     case "cancelled":
     case "interrupted":
       return "cancelled";
-    case "waiting":
-      return "waiting_input";
     default:
       return null;
   }
 }
 
-/** Syncs PM worker slot status from `run.updated` domain events so completed/failed workers free concurrency slots. */
-const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusSync")(function* () {
+const SUMMARY_MAX_CHARS = 2_000;
+
+/** Syncs PM worker status, its latest reply, and its open questions so the board shows real progress. */
+export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusSync")(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const pmService = yield* PmService.PmService;
+  const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const lock = yield* Semaphore.make(1);
+  const threads = yield* ThreadManagement.ThreadManagementService;
 
-  const handle = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
-    if (event.type !== "run.updated") return;
-    const status = toPmWorkerStatus(event.payload.status);
-    if (status === null) return;
-    yield* pmService.recordWorkerUpdate({ workerThreadId: event.threadId, status }).pipe(
+  // Async questions outlive their run, so pending questions belong to the whole worker thread.
+  const syncRun = Effect.fn("PmRuntimeWiring.syncWorkerRun")(function* (
+    threadId: ThreadId,
+    fromRunEvent: boolean,
+  ) {
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+      runStatuses: [],
+      includeLatestExecutedRun: true,
+    });
+    let run = latestExecutedRun(runs);
+    if (run === null) {
+      const { runs: pending } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+        latestRunLimit: 1,
+      });
+      run = pending.find((candidate) => candidate.status === "queued") ?? pending.at(-1) ?? null;
+    }
+    const status = run === null ? null : toPmWorkerStatus(run.status);
+    if (status === null && fromRunEvent) return;
+    const requests = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["user_input_request"],
+      turnItemStatuses: ["pending", "waiting"],
+    });
+    const open = requests.turnItems.filter(
+      (item) =>
+        item.type === "user_input_request" &&
+        (item.status === "pending" || item.status === "waiting"),
+    );
+    const blocked = open.some(
+      (item) =>
+        item.type === "user_input_request" &&
+        item.runId === run?.id &&
+        item.responseMode !== "message",
+    );
+    const resultItems =
+      status === "running" || !fromRunEvent || run === null
+        ? []
+        : (yield* threads.getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunIds: [run.id],
+            turnItemTypes:
+              status === "cancelled"
+                ? ["assistant_message", "run_interrupt_request"]
+                : ["assistant_message"],
+          })).turnItems;
+    const reply = resultItems.findLast(
+      (item) => item.type === "assistant_message" && item.text.trim() !== "",
+    );
+    const interruption = resultItems.findLast(
+      (item) => item.type === "run_interrupt_request" && item.message.trim() !== "",
+    );
+    const summary =
+      interruption?.type === "run_interrupt_request"
+        ? interruption.message
+        : reply?.type === "assistant_message"
+          ? reply.text
+          : null;
+    yield* pmService.recordWorkerUpdate({
+      workerThreadId: threadId,
+      ...(status === "running"
+        ? { status: blocked ? ("waiting_input" as const) : ("running" as const) }
+        : fromRunEvent && status !== null
+          ? { status }
+          : {}),
+      pendingQuestions: open.flatMap((item) =>
+        item.type === "user_input_request"
+          ? item.questions.map((question) => question.question)
+          : [],
+      ),
+      ...(fromRunEvent && status !== null && status !== "running"
+        ? { summary: summary?.trim().slice(0, SUMMARY_MAX_CHARS) ?? null }
+        : {}),
+    });
+  });
+
+  // Per-event work for every thread; the span is the worker update it leads to.
+  const sync = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+    if (event.type === "turn-item.updated") {
+      const item = event.payload;
+      if (item.type !== "user_input_request" || item.runId === null) return;
+      yield* syncRun(event.threadId, false);
+      return;
+    }
+    if (event.type !== "run.updated" || toPmWorkerStatus(event.payload.status) === null) return;
+    yield* syncRun(event.threadId, true);
+  });
+
+  const handle = (event: OrchestrationV2DomainEvent) =>
+    lock.withPermit(sync(event)).pipe(
       Effect.catchTags({ PmThreadNotFoundError: () => Effect.void }),
       Effect.catchCause((cause) =>
-        Effect.logWarning("failed to sync PM worker status", {
+        Effect.logWarning("failed to sync PM worker progress", {
           threadId: event.threadId,
-          status,
+          eventType: event.type,
           cause,
         }),
       ),
     );
-  });
 
-  yield* Stream.runForEach(orchestrator.streamDomainEvents, handle).pipe(
-    Effect.tapError((error) =>
-      Effect.logWarning("PM worker status sync stream failed; resubscribing", { error }),
-    ),
-    Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
+  const reconcileRegistration = Effect.fn("PmRuntimeWiring.reconcileWorkerRegistration")(
+    function* (registration: {
+      readonly threadId: ThreadId;
+      readonly environmentId: EnvironmentId;
+    }) {
+      if (registration.environmentId !== here) return;
+      yield* lock.withPermit(syncRun(registration.threadId, true));
+    },
+  );
+
+  // Registration and event reconciliation share the permit through the PM write.
+  yield* Effect.all(
+    [
+      Stream.runForEach(pmService.workerRegistrations, (registration) =>
+        reconcileRegistration(registration).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("failed to reconcile registered PM worker", {
+              threadId: registration.threadId,
+              cause,
+            }),
+          ),
+        ),
+      ),
+      Stream.runForEach(orchestrator.streamDomainEvents, handle).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("PM worker status sync stream failed; resubscribing", { error }),
+        ),
+        Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
+      ),
+    ],
+    { concurrency: 2, discard: true },
   );
 });
 
