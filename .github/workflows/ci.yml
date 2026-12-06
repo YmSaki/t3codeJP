@@ -29,7 +29,13 @@ jobs:
       build: ${{ steps.detect.outputs.build }}
       desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
+      test_2: ${{ steps.detect.outputs.test_2 }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
+      test_packages_1: ${{ steps.detect.outputs.test_packages_1 }}
+      test_packages_2: ${{ steps.detect.outputs.test_packages_2 }}
+      test_1_desktop: ${{ steps.detect.outputs.test_1_desktop }}
+      test_2_desktop: ${{ steps.detect.outputs.test_2_desktop }}
+      test_mobile: ${{ steps.detect.outputs.test_mobile }}
       test_web: ${{ steps.detect.outputs.test_web }}
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
@@ -64,6 +70,7 @@ jobs:
       contents: read
       id-token: write
     name: Lint
+    needs: changes
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
@@ -89,38 +96,46 @@ jobs:
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
-      # electron's install.js (run by ensure:electron) reads this cache before it
-      # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
-
-      - name: Ensure Electron runtime is installed
-        run: vp run --filter @t3tools/desktop ensure:electron
-
       # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check fork icon exports
-        run: vp run icons:check
+      # Inert-only changes (`typecheck == 'false'`) skip code/schema/i18n checks and run `vp check` only.
+      - name: Run static checks
+        env:
+          TYPECHECK: ${{ needs.changes.outputs.typecheck }}
+        run: |
+          if [[ "$TYPECHECK" == "false" ]]; then
+            vp check
+            exit 0
+          fi
 
-      - name: Check unused code
-        run: vp run knip:check
-
-      - name: Check generated GitHub GraphQL operations
-        run: vp run --filter @t3tools/source-control-github generate --check
-
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter t3 generate --check
-
-      - name: Check generated Linear GraphQL operations
-        run: vp run --filter @t3tools/issue-tracker-linear generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
-
-      - name: Check
-        run: vp check
+          declare -a names=(icons knip graphql-github graphql-expo graphql-linear i18n vp-check)
+          declare -a cmds=(
+            "vp run icons:check"
+            "vp run knip:check"
+            "vp run --filter @t3tools/source-control-github generate --check"
+            "vp run --filter t3 generate --check"
+            "vp run --filter @t3tools/issue-tracker-linear generate --check"
+            "vp run i18n:check"
+            "vp check"
+          )
+          pids=()
+          for i in "${!names[@]}"; do
+            eval "${cmds[$i]}" > "$RUNNER_TEMP/lint-${names[$i]}.log" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for i in "${!names[@]}"; do
+            set +e
+            wait "${pids[$i]}"
+            status=$?
+            set -e
+            echo "::group::${names[$i]} (exit $status)"
+            cat "$RUNNER_TEMP/lint-${names[$i]}.log"
+            echo "::endgroup::"
+            if [[ "$status" != 0 ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   build:
     permissions:
@@ -148,42 +163,41 @@ jobs:
       # Xvfb is for the desktop launch check below.
       - name: Start installing browser secret helper build libraries
         if: needs.changes.outputs.build != 'false'
+        env:
+          DESKTOP_LAUNCH: ${{ needs.changes.outputs.desktop_launch }}
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
           # which a slow mirror can stretch past the wait below.
           sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          apt_packages=(libsecret-1-dev pkg-config)
+          if [[ "$DESKTOP_LAUNCH" != "false" ]]; then
+            apt_packages+=(xvfb)
+          fi
+          apt_source_args=()
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            apt_source_args=(-o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-")
+          fi
           (
             set +e
-            sudo apt-get update -o Acquire::Languages=none \
+            sudo apt-get update "${apt_source_args[@]}" -o Acquire::Languages=none \
               -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
               -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
-              sudo apt-get install -y libsecret-1-dev pkg-config xvfb
+              sudo apt-get install -y "${apt_packages[@]}"
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          save-pnpm-store: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-
-      # electron's install.js (run by ensure:electron) reads this cache before it
-      # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
-
-      - name: Ensure Electron runtime is installed
-        id: electron
-        run: vp run --filter @t3tools/desktop ensure:electron
 
       # Runs in the background while the build runs, and reports in the last
       # step: neither result hides the other.
       - name: Start typecheck
         id: typecheck
-        if: ${{ !cancelled() && steps.electron.outcome == 'success' && needs.changes.outputs.typecheck != 'false' }}
+        if: ${{ !cancelled() && needs.changes.outputs.typecheck != 'false' }}
         run: |
           (
             set +e
@@ -204,18 +218,32 @@ jobs:
 
       - name: Build desktop pipeline
         id: build
-        if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
+        if: ${{ !cancelled() && steps.apt.outcome == 'success' && needs.changes.outputs.build != 'false' }}
         run: vp run build:desktop
 
       - name: Verify preload bundle output
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
 
+      # electron's install.js (run by ensure:electron) reads this cache before it
+      # downloads from GitHub. The key changes only with the Electron version.
+      - name: Cache Electron download
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.desktop_launch != 'false' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        id: electron
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.desktop_launch != 'false' }}
+        run: vp run --filter @t3tools/desktop ensure:electron
+
       # The release launch check, run unpackaged against the same old-state fixture, for
       # startup and sidebar changes. Packaging and signing stay release-only.
       - name: Open the seeded thread in the built desktop app
         id: desktop_launch
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.desktop_launch != 'false' }}
+        if: ${{ !cancelled() && steps.electron.outcome == 'success' && steps.build.outcome == 'success' && needs.changes.outputs.desktop_launch != 'false' }}
         timeout-minutes: 4
         run: |
           electron=$(node -p "require('./apps/desktop/node_modules/electron')")
@@ -299,18 +327,24 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/setup-apt-mirrors
+        if: needs.changes.outputs.test_1_desktop == 'true'
 
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
+        if: needs.changes.outputs.test_1_desktop == 'true'
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
           # which a slow mirror can stretch past the wait below.
           sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          apt_source_args=()
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            apt_source_args=(-o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-")
+          fi
           (
             set +e
-            sudo apt-get update -o Acquire::Languages=none \
+            sudo apt-get update "${apt_source_args[@]}" -o Acquire::Languages=none \
               -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
               -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
               sudo apt-get install -y libsecret-1-dev pkg-config
@@ -320,36 +354,40 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          save-pnpm-store: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
+        if: needs.changes.outputs.test_1_desktop == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: needs.changes.outputs.test_1_desktop == 'true'
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test release checks
-        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/fork-release*.test.cjs
+        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/ci-changes.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/fork-release*.test.cjs
 
       - name: Finish installing browser secret helper build libraries
+        if: ${{ !cancelled() && needs.changes.outputs.test_1_desktop == 'true' }}
         timeout-minutes: 5
         run: |
           until test -s "$RUNNER_TEMP/apt-status"; do sleep 1; done
           cat "$RUNNER_TEMP/apt.log"
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
-      # `changes` lists the affected packages, or nothing when all of them are.
+      # `changes` lists the weighted package bucket for this runner.
       - name: Test
         env:
-          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_1 }}
         run: |
           set -o pipefail
-          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
+          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
@@ -361,18 +399,91 @@ jobs:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
 
-  # The web suite is the largest outside the server. In the shared Test job it
-  # started last and ran alone for about 40s after everything else finished.
-  # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job
-  # that gated every run.
-  test_web:
+  test_2:
     permissions:
       contents: read
       id-token: write
-    name: Test Web ${{ matrix.shard }}
+    name: Test 2
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.test_2 == 'true' }}
+    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 10 || 20 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/setup-apt-mirrors
+        if: needs.changes.outputs.test_2_desktop == 'true'
+
+      - name: Start installing browser secret helper build libraries
+        if: needs.changes.outputs.test_2_desktop == 'true'
+        run: |
+          sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
+            /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          apt_source_args=()
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            apt_source_args=(-o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-")
+          fi
+          (
+            set +e
+            sudo apt-get update "${apt_source_args[@]}" -o Acquire::Languages=none \
+              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
+              sudo apt-get install -y libsecret-1-dev pkg-config
+            echo "$?" > "$RUNNER_TEMP/apt-status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+
+      - name: Cache Electron download
+        if: needs.changes.outputs.test_2_desktop == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        if: needs.changes.outputs.test_2_desktop == 'true'
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Finish installing browser secret helper build libraries
+        if: ${{ !cancelled() && needs.changes.outputs.test_2_desktop == 'true' }}
+        timeout-minutes: 5
+        run: |
+          until test -s "$RUNNER_TEMP/apt-status"; do sleep 1; done
+          cat "$RUNNER_TEMP/apt.log"
+          exit "$(cat "$RUNNER_TEMP/apt-status")"
+
+      - name: Test
+        env:
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_2 }}
+        run: |
+          set -o pipefail
+          filters=()
+          for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
+          vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
+          import sys
+          for line in sys.stdin:
+              sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
+          '
+
+  test_mobile:
+    permissions:
+      contents: read
+      id-token: write
+    name: Test Mobile ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_mobile != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     strategy:
@@ -392,6 +503,67 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          save-pnpm-store: "false"
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+
+      - name: Test
+        run: vp run --filter @t3tools/mobile test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  test_web_unit:
+    permissions:
+      contents: read
+      id-token: write
+    name: Test Web Unit
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
+    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+
+      - name: Test
+        run: vp run --filter @t3tools/web test:unit
+
+  test_web_browser:
+    permissions:
+      contents: read
+      id-token: write
+    name: Test Web Browser ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
+    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # The browser project runs React tests in headless Chromium. Same cache key as
@@ -423,7 +595,7 @@ jobs:
         id: web_tests
         env:
           DEBUG: vitest:browser:pool,vitest:browser:api,vitest:browser:playwright,vitest:browser:gc,pw:browser
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: vp run --filter @t3tools/web test:browser --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Collect browser failure diagnostics
         if: ${{ failure() && steps.web_tests.outcome == 'failure' }}
@@ -445,59 +617,49 @@ jobs:
       contents: read
       id-token: write
     name: Test Server ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_server != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    # Shards take 2-5 minutes. When the shared task cache throttles reads, each
-    # failed fetch stalls vp for 15-90s, which pushed shards past 10 minutes.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4]
     steps:
-      # Depth 2 brings the base commit the change is diffed against.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 2
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      - name: Detect affected jobs
-        id: changes
-        uses: ./.github/actions/ci-changes
-
       - name: Setup Vite+
-        if: steps.changes.outputs.test_server != 'false'
         uses: ./.github/actions/setup-ci-deps
         with:
+          save-pnpm-store: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
-      # and none of its tests touch the runtime. Only the non-server `test`
-      # job, which covers @t3tools/desktop, needs the download.
+      # and none of its tests touch the runtime.
       # Cache the pinned browser and skip apt unless shared libraries are missing.
       - name: Resolve Playwright version
         id: playwright_version
-        if: steps.changes.outputs.test_server != 'false'
         run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
         id: chromium_cache
-        if: steps.changes.outputs.test_server != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
 
       - name: Install Chromium for server browser integration tests
-        if: steps.changes.outputs.test_server != 'false' && steps.chromium_cache.outputs.cache-hit != 'true'
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
 
       - name: Install missing Chromium system dependencies
-        if: steps.changes.outputs.test_server != 'false'
         run: |
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
           test -n "$browser"
@@ -505,11 +667,9 @@ jobs:
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
 
-      # Each server test file runs in its own Vitest process, and a fresh install starts
-      # Vitest's content-keyed module cache empty, so every file re-transformed its imports.
-      # Only pushes to main save it, so pull requests never evict each other's entries.
+      # Preserve Vitest module cache for upstream per-file `test:cached` runs.
       - name: Restore Vitest module cache
-        if: steps.changes.outputs.test_server != 'false'
+        if: github.repository == 'pingdotgg/t3code'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
@@ -517,19 +677,22 @@ jobs:
           restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Test
-        if: steps.changes.outputs.test_server != 'false'
         env:
           T3CODE_TRANSFER_BUDGET_REPORT_PATH: ${{ runner.temp }}/t3code-transfer-budget.md
           T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
           T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH: ${{ runner.temp }}/thread-transfer-scenarios.json
-        # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
-        run: >-
-          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
-          --uncached apps/server/integration/transferBudgetV2.integration.test.ts
-          --verify-hits 1 apps/server
+        run: |
+          if [[ "${{ github.repository }}" == "pingdotgg/t3code" ]]; then
+            vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
+              --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
+              --verify-hits 1 apps/server
+          else
+            vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+              --fileParallelism --maxWorkers=3 --pool=forks
+          fi
 
       - name: Save Vitest module cache
-        if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false'
+        if: github.repository == 'pingdotgg/t3code' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
@@ -582,16 +745,27 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+            native/resource-monitor
+            native/kde-snap-shot
+            native/hyprland-snap-shot
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
           components: rustfmt
+
+      - name: Cache Rust crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/*/target
+          key: rust-ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/*/Cargo.lock') }}
+          restore-keys: |
+            rust-ci-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Check Rust formatting
         run: |
@@ -621,13 +795,10 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/scripts...
+          install-args: --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
 
       - name: Install mobile native static analysis tools
         run: brew bundle install --file apps/mobile/Brewfile
@@ -657,6 +828,8 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          install-args: --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       - name: Exercise release-only workflow steps
@@ -676,7 +849,10 @@ jobs:
         lint,
         build,
         test,
-        test_web,
+        test_2,
+        test_mobile,
+        test_web_unit,
+        test_web_browser,
         test_server,
         rust,
         mobile_native_static_analysis,
@@ -691,10 +867,10 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           # A job may skip only when `changes` said every gate it represents was
-          # not needed. Gates are keyed by job name, except merged Build and the
-          # macOS lint.
+          # not needed. Gates are keyed by job name, except merged Build, split
+          # Web suites, and the macOS lint.
           echo "$RESULTS" | jq -e '.changes.outputs as $gates
-            | {build: ["build", "typecheck", "desktop_launch"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
+            | {build: ["build", "typecheck", "desktop_launch"], test_web_unit: ["test_web"], test_web_browser: ["test_web"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"

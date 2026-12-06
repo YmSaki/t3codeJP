@@ -42,9 +42,16 @@ jobs:
           # and compare against its first parent, rather than the event's base.
           ref: ${{ github.sha }}
           fetch-depth: 2
+          # Keep apps/mobile/modules/t3-terminal/Vendor/**/*.a: fingerprint.config.js hashes them.
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
 
       - id: changes
         name: Detect native fingerprint inputs
+        env:
+          HAS_NATIVE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, '📱 Native Change') }}
         run: |
           base_sha=$(git rev-parse HEAD^1)
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
@@ -52,30 +59,48 @@ jobs:
             apps/mobile/ packages/client-runtime/ packages/contracts/ packages/shared/ \
             assets/ scripts/ patches/ package.json pnpm-lock.yaml pnpm-workspace.yaml \
             .github/workflows/mobile-fingerprint-check.yml)
+          dep_paths=$(git diff --no-renames --name-only "$base_sha" HEAD -- \
+            pnpm-lock.yaml package.json pnpm-workspace.yaml apps/mobile/package.json)
+          if [[ -n "$dep_paths" ]]; then
+            echo "deps_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deps_changed=false" >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$paths" ]]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
+            echo "needs_label_sync=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No native fingerprint inputs changed; clearing any stale native change label." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$HAS_NATIVE_LABEL" == "true" ]]; then
+              echo "needs_label_sync=true" >> "$GITHUB_OUTPUT"
+              echo "No native fingerprint inputs changed; clearing the stale native change label." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "needs_label_sync=false" >> "$GITHUB_OUTPUT"
+              echo "No native fingerprint inputs changed and no native change label is set." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
       - name: Setup Vite+
         if: steps.changes.outputs.relevant == 'true'
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/mobile...
+          install-args: --filter=@t3tools/mobile...
+          save-pnpm-store: "false"
 
       - name: Expose pnpm
-        if: steps.changes.outputs.relevant == 'true'
+        if: steps.changes.outputs.relevant == 'true' && steps.changes.outputs.deps_changed == 'true'
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
           vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
-          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
-          "$vp_pnpm_bin/pnpm" --version
+          if [[ -x "$vp_pnpm_bin/pnpm" ]]; then
+            echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
+            "$vp_pnpm_bin/pnpm" --version
+          elif command -v pnpm >/dev/null 2>&1; then
+            pnpm --version
+          else
+            echo "::error::Could not locate pnpm $pnpm_version under $vp_pnpm_bin or PATH." >&2
+            exit 1
+          fi
 
       - name: Fingerprint merge result
         if: steps.changes.outputs.relevant == 'true'
@@ -90,12 +115,14 @@ jobs:
         if: steps.changes.outputs.relevant == 'true'
         env:
           BASE_SHA: ${{ steps.changes.outputs.base_sha }}
+          DEPS_CHANGED: ${{ steps.changes.outputs.deps_changed }}
         run: |
           git checkout --quiet "$BASE_SHA"
-          # Re-sync node_modules to the base commit's lockfile before
-          # fingerprinting — a dep-changing PR must not fingerprint the base
-          # against head's installed packages.
-          pnpm install --filter=@t3tools/mobile...
+          # Re-sync node_modules to the base commit's lockfile only when workspace
+          # dependency manifests changed — otherwise head's install already matches.
+          if [[ "$DEPS_CHANGED" == "true" ]]; then
+            pnpm install --filter=@t3tools/mobile...
+          fi
           cd apps/mobile
           for platform in ios android; do
             npx expo-updates fingerprint:generate --platform "$platform" > "$RUNNER_TEMP/fp/base/$platform.json"
@@ -132,6 +159,7 @@ jobs:
       # mobile-fingerprint-label.yml reads this from main with a write token
       # and syncs the label; this job's token is read-only for fork PRs.
       - name: Record changed platforms
+        if: steps.changes.outputs.needs_label_sync == 'true'
         env:
           CHANGED_PLATFORMS: ${{ steps.compare.outputs.changed_platforms }}
         run: |
@@ -139,6 +167,7 @@ jobs:
           printf '%s\n' "$CHANGED_PLATFORMS" > "$RUNNER_TEMP/fingerprint-result/changed-platforms"
 
       - name: Upload changed platforms
+        if: steps.changes.outputs.needs_label_sync == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fingerprint-result
