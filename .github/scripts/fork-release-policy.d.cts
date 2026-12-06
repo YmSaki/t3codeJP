@@ -46,6 +46,27 @@ export interface ReleaseQualityDecision {
   readonly verifiedRunId: number | null;
 }
 
+export interface MainCiEquivalenceEvaluation {
+  readonly equivalent: boolean;
+  readonly reason: string;
+}
+
+export const MAIN_CI_EQUIVALENCE_CONTRACT: {
+  readonly workflowId: string;
+  readonly event: string;
+  readonly requiredJobs: ReadonlyArray<string>;
+  readonly allowedSkippedJobs: ReadonlyArray<string>;
+};
+
+export function evaluateMainCiRunEquivalence(
+  jobs: ReadonlyArray<{
+    readonly name?: string;
+    readonly status?: string;
+    readonly conclusion?: string;
+  }>,
+  totalCount?: number,
+): MainCiEquivalenceEvaluation;
+
 export function resolveReleaseQualityDecision(options: {
   readonly github: unknown;
   readonly context: unknown;

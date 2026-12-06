@@ -197,8 +197,29 @@ describe("fork release preflight", () => {
     expect(core.notices).toEqual(["Scheduled Nightly is paused."]);
   });
 
-  it("skips duplicate quality checks only when main CI verified Check and force_quality is false", async () => {
-    const ciVerifiedGithub = {
+  it("skips duplicate quality checks only when full main CI equivalence passed and force_quality is false", async () => {
+    const completeJobs = [
+      { name: "Changes", status: "completed", conclusion: "success" },
+      { name: "Lint", status: "completed", conclusion: "success" },
+      { name: "Build and Typecheck", status: "completed", conclusion: "success" },
+      { name: "Test", status: "completed", conclusion: "success" },
+      { name: "Test 2", status: "completed", conclusion: "success" },
+      { name: "Test Mobile 1", status: "completed", conclusion: "success" },
+      { name: "Test Mobile 2", status: "completed", conclusion: "success" },
+      { name: "Test Web Unit", status: "completed", conclusion: "success" },
+      { name: "Test Web Browser 1", status: "completed", conclusion: "success" },
+      { name: "Test Web Browser 2", status: "completed", conclusion: "success" },
+      { name: "Test Web Browser 3", status: "completed", conclusion: "success" },
+      { name: "Test Server 1", status: "completed", conclusion: "success" },
+      { name: "Test Server 2", status: "completed", conclusion: "success" },
+      { name: "Test Server 3", status: "completed", conclusion: "success" },
+      { name: "Test Server 4", status: "completed", conclusion: "success" },
+      { name: "Rust", status: "completed", conclusion: "success" },
+      { name: "Release Smoke", status: "completed", conclusion: "success" },
+      { name: "Mobile Native Static Analysis", status: "completed", conclusion: "skipped" },
+      { name: "Check", status: "completed", conclusion: "success" },
+    ];
+    const makeGithubWithJobs = (jobs: ReadonlyArray<Record<string, string>>) => ({
       ...github,
       rest: {
         ...github.rest,
@@ -219,11 +240,15 @@ describe("fork release preflight", () => {
             },
           }),
           listJobsForWorkflowRun: async () => ({
-            data: { jobs: [{ name: "Check", status: "completed", conclusion: "success" }] },
+            data: { total_count: jobs.length, jobs },
           }),
         },
       },
-    };
+    });
+    const ciVerifiedGithub = makeGithubWithJobs(completeJobs);
+    const partialCheckOnlyGithub = makeGithubWithJobs([
+      { name: "Check", status: "completed", conclusion: "success" },
+    ]);
     const ctx = {
       eventName: "workflow_dispatch",
       ref: "refs/heads/main",
@@ -241,6 +266,15 @@ describe("fork release preflight", () => {
       env: { ...nightly, ...connect },
     });
     expect(skippedCore.outputs.run_quality).toBe(false);
+
+    const partialCore = captureCore();
+    await run({
+      github: partialCheckOnlyGithub,
+      context: ctx,
+      core: partialCore,
+      env: { ...nightly, ...connect },
+    });
+    expect(partialCore.outputs.run_quality).toBe(true);
 
     const forcedCore = captureCore();
     await run({

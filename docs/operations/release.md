@@ -12,9 +12,11 @@ not publish an npm package, AUR packages, a marketing site, or Discord announcem
 Publication is disabled unless the repository variable `T3CODEJP_RELEASE_PUBLISH` is
 `true`. With it unset, scheduled runs skip and manual runs retain validated Actions
 artifacts without creating a GitHub Release. For `nightly` and `stable` releases, preflight
-checks whether `ci.yml` already succeeded (push event on `main` with a passing `Check` job) on
-the exact target commit and skips duplicate `quality` jobs when verified (`run_quality=false`);
-`preview` dispatches, unverified commits, verification API failures (fail closed), and manual
+checks `ci.yml` (`push` on `main`) on the exact target commit and skips duplicate `quality`
+jobs (`run_quality=false`) only when every job in the Main CI equivalence contract succeeded
+(`Changes`, `Lint`, `Build and Typecheck`, `Rust`, `Release Smoke`, `Test`/`Test 2`/`Test Mobile`,
+`Test Web*`, `Test Server*`, and `Check`, with only `Mobile Native Static Analysis` allowed to skip).
+`preview` dispatches, unverified or incomplete runs, API errors (fail closed), and manual
 runs with `force_quality=true` run the full `quality` matrix. By default, Stable and Nightly desktop releases
 require macOS Developer ID signing and notarization and Windows Azure Trusted Signing (see
 [Unsigned desktop releases](#unsigned-desktop-releases) for the explicit exception). Set the
