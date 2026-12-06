@@ -20,7 +20,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
 
@@ -263,6 +263,24 @@ describe("GuestPage", () => {
     const notes = new File(["hello"], "notes.txt", { type: "text/plain" });
     await userEvent.upload(screen.getByLabelText("Files to attach"), notes);
     await expect.element(screen.getByText("notes.txt")).toBeVisible();
+    // Enter that confirms an IME conversion (Safari reports it as keyCode 229) does not send.
+    const message = screen.getByRole("textbox", { name: "Message" }).element();
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter",
+        ...composition,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        message.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(fetchSpy).not.toHaveBeenCalledWith(
+      `/api/guest/messages?share=${SHARE_ID}`,
+      expect.anything(),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await vi.waitFor(() =>
       expect(fetchSpy).toHaveBeenCalledWith(
