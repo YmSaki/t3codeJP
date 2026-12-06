@@ -1,5 +1,6 @@
 import {
   MessageId,
+  PlanId,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -137,6 +138,24 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
     "message",
   ]);
   expect(presented[2]).toMatchObject({ activities: [{ projectedItem: { item } }] });
+});
+
+it("keeps checklist steps available in the mobile work log after a turn ends", () => {
+  const item = {
+    ...base("work-checklist", "2026-08-29T00:00:00.000Z", 1),
+    type: "todo_list",
+    planId: PlanId.make("work-checklist-plan"),
+    steps: [
+      { id: "step-1", text: "Read package manifest", status: "completed" },
+      { id: "step-2", text: "Run tests", status: "pending" },
+    ],
+  } satisfies OrchestrationV2TurnItem;
+  const activities = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  );
+  expect(activities).toMatchObject([
+    { canExpand: true, detail: "1/2 completed", projectedItem: { item } },
+  ]);
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {

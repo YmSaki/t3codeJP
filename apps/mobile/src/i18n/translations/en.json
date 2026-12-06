@@ -5542,5 +5542,8 @@
   "5b2b9f7296cddea8": "Blocks",
   "980ced59ef134a1a": "No agent work on this day.",
   "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "ae23b684ff5aa6bd": "Work checklist",
+  "cd9e0573b4527cba": "Not started",
+  "9756b09ffd8a55c6": "In progress"
 }

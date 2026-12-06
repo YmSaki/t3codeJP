@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
+import { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -1049,6 +1050,10 @@ export function useThreadComposerState(input: {
     dismissFeedback,
     selectedThreadFeed,
     selectedThreadActivityRun,
+    activeChecklist: activeTurnChecklist(
+      selectedThreadProjection?.projection.plans,
+      selectedThreadActivityRun,
+    ),
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,

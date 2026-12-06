@@ -13141,5 +13141,9 @@
   "32f5640d4605b627": "Afficher moins",
   "a7133a04c11b724c": "Toutes les conversations dans {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "Aucune mention correspondante."
+  "4532ebb7ce1d3257": "Aucune mention correspondante.",
+  "cdb4f5dccb6476c3": "{completed}/{total} terminées",
+  "ae23b684ff5aa6bd": "Liste des tâches",
+  "cd9e0573b4527cba": "Non commencé",
+  "9756b09ffd8a55c6": "En cours"
 }

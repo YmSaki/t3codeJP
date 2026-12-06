@@ -13150,5 +13150,9 @@
   "32f5640d4605b627": "Show less",
   "a7133a04c11b724c": "All conversations in {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "No matching mentions."
+  "4532ebb7ce1d3257": "No matching mentions.",
+  "cdb4f5dccb6476c3": "{completed}/{total} completed",
+  "ae23b684ff5aa6bd": "Work checklist",
+  "cd9e0573b4527cba": "Not started",
+  "9756b09ffd8a55c6": "In progress"
 }

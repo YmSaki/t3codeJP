@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import type { AcpPlanUpdate, AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
@@ -41,6 +41,61 @@ const NativeToolFields = Schema.Struct({
   imagePath: Schema.optional(Schema.String),
 });
 const decodeNativeToolFields = Schema.decodeUnknownOption(NativeToolFields);
+
+const decodeChecklist = Schema.decodeUnknownOption(
+  Schema.Struct({
+    steps: Schema.Array(
+      Schema.Struct({
+        title: Schema.String,
+        status: Schema.Literals(["pending", "in_progress", "done"]),
+      }),
+    ),
+  }),
+);
+
+const checklistStatuses = {
+  pending: "pending",
+  in_progress: "inProgress",
+  done: "completed",
+} as const;
+
+function antigravityChecklistInput(toolCall: AcpToolCallState) {
+  const { name, title, meta, rawInput } = toolCall.data;
+  const toolName = Predicate.isObject(meta) ? meta.toolName : undefined;
+  if (
+    name !== "update_steps" &&
+    toolName !== "update_steps" &&
+    !(typeof title === "string" && /^(?:Run(?:ning)? )?update_steps\??$/.test(title))
+  ) {
+    return undefined;
+  }
+  return Option.getOrUndefined(decodeChecklist(rawInput));
+}
+
+export function extractAntigravityToolChecklist(
+  toolCall: AcpToolCallState,
+  previous: AcpToolCallState | undefined,
+): Extract<AcpPlanUpdate, { kind: "items" }> | undefined {
+  const input = antigravityChecklistInput(toolCall);
+  if (input === undefined) return undefined;
+  const prior = previous && antigravityChecklistInput(previous);
+  if (
+    prior?.steps.length === input.steps.length &&
+    input.steps.every(
+      (step, index) =>
+        step.title === prior.steps[index]?.title && step.status === prior.steps[index]?.status,
+    )
+  )
+    return undefined;
+  return {
+    nativePlanId: "update_steps",
+    kind: "items",
+    plan: input.steps.map(({ title, status }) => ({
+      step: title,
+      status: checklistStatuses[status],
+    })),
+  };
+}
 const decodeSingleAnswer = Schema.decodeUnknownOption(
   Schema.Union([Schema.String, Schema.Tuple([Schema.String])]),
 );
