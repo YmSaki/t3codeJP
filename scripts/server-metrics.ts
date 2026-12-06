@@ -624,32 +624,29 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
   const project = path.join(directory, "project");
   yield* fs.makeDirectory(project);
   yield* fs.writeFileString(path.join(project, "README.md"), "# bench\n");
-  for (const args of [
-    ["init", "-q", "-b", "main"],
-    ["add", "."],
-    ["-c", "user.email=bench@example.invalid", "-c", "user.name=bench", "commit", "-qm", "init"],
-  ]) {
-    yield* run("git", args, { cwd: project });
-  }
-  const baseDir = path.join(directory, "base");
-  // Branch names come from Claude too, so a worktree launch's naming call reaches the fake API.
-  yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
-  yield* fs.writeFileString(
-    path.join(baseDir, "userdata/settings.json"),
-    encodeJson({ textGenerationModelSelection: { instanceId: "claudeAgent", model: MODEL } }),
-  );
-  const dropped = new Set([
-    "ANTHROPIC_AUTH_TOKEN",
-    "T3CODE_HOME",
-    "CLAUDE_CONFIG_DIR",
-    ...(environment.noAgentScope ? ["XDG_RUNTIME_DIR"] : []),
+  // Keep provider credentials, proxy overrides and user configuration out of the benchmark.
+  const allowed = new Set([
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    ...(environment.noAgentScope ? [] : ["XDG_RUNTIME_DIR"]),
   ]);
   const env: Record<string, string> = {
     ...Object.fromEntries(
       Object.entries(hostEnvironment).filter(
-        (entry): entry is [string, string] => entry[1] !== undefined && !dropped.has(entry[0]),
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined && allowed.has(entry[0].toUpperCase()),
       ),
     ),
+    APPDATA: environment.home,
+    LOCALAPPDATA: environment.home,
+    GIT_CONFIG_NOSYSTEM: "1",
     HOME: environment.home,
     USERPROFILE: environment.home,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${environment.apiPort}`,
@@ -658,6 +655,20 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
     OTEL_SDK_DISABLED: "true",
     T3CODE_DEV_SEED: "0",
   };
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["add", "."],
+    ["-c", "user.email=bench@example.invalid", "-c", "user.name=bench", "commit", "-qm", "init"],
+  ]) {
+    yield* run("git", args, { cwd: project, env });
+  }
+  const baseDir = path.join(directory, "base");
+  // Branch names come from Claude too, so a worktree launch's naming call reaches the fake API.
+  yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
+  yield* fs.writeFileString(
+    path.join(baseDir, "userdata/settings.json"),
+    encodeJson({ textGenerationModelSelection: { instanceId: "claudeAgent", model: MODEL } }),
+  );
   const port = yield* freePort;
   const started = yield* nowMs;
   const child = yield* spawner.spawn(
@@ -1301,10 +1312,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   const measured: { -readonly [K in keyof Measured]: Measured[K] } = {};
   const profiles: Record<string, ProfileSummary> = {};
   let soakHeapGrowth: ReturnType<typeof heapGrowth> | undefined;
-  const withServer = <A, E, R>(
-    name: string,
-    body: (server: Server) => Effect.Effect<A, E, R>,
-  ) =>
+  const withServer = <A, E, R>(name: string, body: (server: Server) => Effect.Effect<A, E, R>) =>
     Effect.scoped(Effect.flatMap(startServer(environment, name), body)).pipe(
       // Names the scenario and its cause in one line, instead of a stack from deep in the RPC client.
       Effect.catchCauseIf(

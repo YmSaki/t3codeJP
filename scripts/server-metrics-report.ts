@@ -241,7 +241,7 @@ const informational = (pattern: RegExp): NoiseRule => ({ pattern, floor: 0, gate
 
 // Estimated from A/A runs on cups (16 cores, load 1 to 20) on 2026-11-23, with and without the
 // agent scope, rounded up and taking the larger of the two.
-// busy and soak had no A/A run and keep the earlier floors.
+// Soak had no A/A run and keep the earlier floors.
 export const NOISE_RULES: ReadonlyArray<NoiseRule> = [
   informational(/loopDelayP50Ms$/),
   informational(/^(rest|quiet|streaming|clients\.attached\.\d+)\.loopDelay(P99|Max)Ms$/),
@@ -288,8 +288,6 @@ export const NOISE_RULES: ReadonlyArray<NoiseRule> = [
   { pattern: /rssMB$/, floor: 4, gate: true },
   { pattern: /heapAfterGcMB$/, floor: 1, gate: true },
   { pattern: /MB$/, floor: 15, gate: true },
-  { pattern: /KB$/, floor: 20, gate: true },
-  { pattern: /\.(shellMs|openMs)\./, floor: 50, gate: true },
   { pattern: /loopDelayP99Ms$/, floor: 3, gate: true },
   { pattern: /loopDelayMaxMs$/, floor: 22, gate: true },
   { pattern: /gcPauseMs$/, floor: 55, gate: true },
@@ -337,12 +335,9 @@ const isMetric = (metric: string) =>
     metric === "soak.minutes" ||
     metric.startsWith("machine.") ||
     metric.endsWith("loopSamples") ||
-    metric === "busy.projects" ||
-    metric === "busy.ballastMB" ||
     metric.endsWith(".clients") ||
     metric.endsWith(".threadsPerClient") ||
     metric.endsWith(".threads") ||
-    metric === "busy.largeThread.messages" ||
     metric.startsWith("scaling.points")
   );
 
