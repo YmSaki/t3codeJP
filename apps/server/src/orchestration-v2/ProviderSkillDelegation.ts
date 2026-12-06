@@ -100,6 +100,8 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
             message: `Provider ${instanceId} has no available model.`,
           });
         }
+        // Codex parses only `$name` as a skill; Claude and Antigravity expand a leading `/name`.
+        const invocation = `${provider.driver === "codex" ? "$" : "/"}${skill.name}`;
         const modelSelection = { instanceId, model };
         const runtimeMode = yield* resolveRuntimeMode(thread.runtimeMode, undefined, {
           modelSelection,
@@ -113,7 +115,7 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
           parentThreadId: thread.id,
           parentRunId: run.id,
           parentNodeId: rootNodeId,
-          task: argumentsText ? `/${skill.name}\n${argumentsText}` : `/${skill.name}`,
+          task: argumentsText ? `${invocation}\n${argumentsText}` : invocation,
           title: skill.displayName ?? skill.name,
           modelSelection,
           runtimeMode,

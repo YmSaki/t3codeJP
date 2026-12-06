@@ -14,7 +14,9 @@ export function formatProviderSkillDisplayName(
 
 export function supportsProviderSkillDelegation(provider: ServerProvider): boolean {
   return (
-    (provider.driver === "claudeAgent" || provider.driver === "antigravity") &&
+    (provider.driver === "claudeAgent" ||
+      provider.driver === "antigravity" ||
+      provider.driver === "codex") &&
     provider.enabled &&
     provider.installed &&
     isProviderAvailable(provider) &&

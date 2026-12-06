@@ -44,9 +44,13 @@ const input = {
   text,
 } as const;
 
-it.effect.each(["claudeAgent", "antigravity"] as const)(
+it.effect.each([
+  ["claudeAgent", "/"],
+  ["antigravity", "/"],
+  ["codex", "$"],
+] as const)(
   "starts an explicit %s skill in a child using the workspace catalog and inherited permissions",
-  (driver) =>
+  ([driver, sigil]) =>
     Effect.gen(function* () {
       const dispatch = vi.fn<
         ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
@@ -107,7 +111,7 @@ it.effect.each(["claudeAgent", "antigravity"] as const)(
           parentThreadId: input.thread.id,
           parentRunId: input.run.id,
           parentNodeId: input.run.rootNodeId,
-          task: "/custom-review\nInspect the current diff",
+          task: `${sigil}custom-review\nInspect the current diff`,
           modelSelection: { instanceId, model: "fixture-model" },
           runtimeMode: "approval-required",
           interactionMode: "plan",
