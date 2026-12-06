@@ -37,6 +37,35 @@ const makeServiceLayer = (options?: ArtifactService.ArtifactServiceOptions) =>
 
 const testLayer = it.layer(makeServiceLayer());
 
+it.effect("keeps generated artifact and action IDs unique after service reconstruction", () =>
+  Effect.gen(function* () {
+    const service = yield* ArtifactService.ArtifactService;
+    const input = { threadId, kind: "markdown" as const, title: "Plan", content: "# Plan" };
+    const original = yield* service.create(input);
+    const action = { actionName: "review", payload: {} };
+    const originalAction = yield* service.submitUserAction({
+      artifactId: original.artifact.id,
+      action,
+    });
+    const restarted = yield* ArtifactService.ArtifactService.pipe(
+      Effect.provide(ArtifactService.makeLayer()),
+    );
+    const created = yield* restarted.create(input).pipe(Effect.result);
+    const submitted = yield* restarted
+      .submitUserAction({
+        artifactId: original.artifact.id,
+        action,
+      })
+      .pipe(Effect.result);
+    expect(created._tag).toBe("Success");
+    expect(submitted._tag).toBe("Success");
+    if (created._tag === "Success")
+      expect(created.success.artifact.id).not.toBe(original.artifact.id);
+    if (submitted._tag === "Success")
+      expect(submitted.success.record.id).not.toBe(originalAction.record.id);
+  }).pipe(Effect.provide(makeServiceLayer())),
+);
+
 it.effect("reports startedTurn only from the turn starter's real result", () =>
   Effect.gen(function* () {
     const outcomes: Array<
@@ -50,10 +79,12 @@ it.effect("reports startedTurn only from the turn starter's real result", () =>
           cause: "thread not found",
         }),
       ),
+      Effect.succeed({ started: true }),
     ];
     const prompts: Array<string> = [];
-    const results = yield* Effect.gen(function* () {
+    const { results, selections } = yield* Effect.gen(function* () {
       const service = yield* ArtifactService.ArtifactService;
+      const store = yield* ArtifactStore.ArtifactStore;
       const id = ArtifactId.make("art-turn");
       yield* service.create({ id, threadId, kind: "markdown", title: "Plan", content: "# Plan" });
       const submit = (promptText?: string) =>
@@ -69,7 +100,27 @@ it.effect("reports startedTurn only from the turn starter's real result", () =>
       const started = yield* submit("Go");
       const notStarted = yield* submit("Go");
       const failed = yield* submit("Go");
-      return [withoutPrompt, started, notStarted, failed].map((result) => result.startedTurn);
+
+      yield* service.revise({ artifactId: id, content: "# Plan\nSaved by another client" });
+      const reviseSelection = (version: unknown) =>
+        service
+          .submitUserAction({
+            artifactId: id,
+            action: {
+              actionName: "revise_markdown_selection",
+              payload: { startLine: 1, endLine: 1, version },
+              promptText: "Tighten the heading",
+            },
+          })
+          .pipe(Effect.result);
+      const stale = yield* reviseSelection(1);
+      const malformed = yield* reviseSelection("2");
+      const recordedBeforeCurrent = (yield* store.listActions(id)).length;
+      const current = yield* reviseSelection(2);
+      return {
+        results: [withoutPrompt, started, notStarted, failed].map((result) => result.startedTurn),
+        selections: { stale, malformed, recordedBeforeCurrent, current },
+      };
     }).pipe(
       Effect.provide(
         makeServiceLayer({
@@ -81,8 +132,22 @@ it.effect("reports startedTurn only from the turn starter's real result", () =>
       ),
     );
     expect(results).toEqual([false, true, false, false]);
-    expect(prompts).toHaveLength(3);
+    expect(prompts).toHaveLength(4);
     expect(prompts[0]).toContain("User request: Go");
+
+    // A selection quoted from version 1 must not run against the competing version 2.
+    const { stale, malformed, recordedBeforeCurrent, current } = selections;
+    expect(stale._tag === "Failure" && stale.failure).toMatchObject({
+      _tag: "ArtifactStateConflictError",
+      expectedVersion: 1,
+      actualVersion: 2,
+    });
+    expect(malformed._tag === "Failure" && malformed.failure).toBeInstanceOf(
+      ArtifactInvalidStateError,
+    );
+    expect(recordedBeforeCurrent).toBe(4);
+    expect(current._tag === "Success" && current.success.startedTurn).toBe(true);
+    expect(prompts[3]).toContain('"version":2');
   }),
 );
 
