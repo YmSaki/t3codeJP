@@ -18,11 +18,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import {
-  codexExecLaunchArgs,
-  codexMcpListLaunchArgs,
-  resolveCodexLaunchArgs,
-} from "../provider/codexLaunchArgs.ts";
+import { codexExecLaunchArgs, codexMcpListLaunchArgs } from "../provider/codexLaunchArgs.ts";
 import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -280,7 +276,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         requestedModel;
       // The selection's options were chosen for the requested model and may not fit a fallback.
       const fellBack = matchedModel === undefined && model !== requestedModel;
-      const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
+      const launchArgs = effectiveConfig.launchArgs;
       const reasoningEffort =
         (fellBack
           ? undefined
@@ -290,7 +286,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
-        ...codexAppServerEnvironment(effectiveEnvironment),
+        ...(yield* codexAppServerEnvironment(effectiveEnvironment, resolved !== undefined)),
         ...(effectiveConfig.homePath
           ? {
               CODEX_HOME: expandHomePath(
@@ -343,10 +339,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
           "-",
         ],
-        { env: effectiveEnvironment },
+        { env, extendEnv: false },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
+        extendEnv: false,
         cwd,
         shell: spawnCommand.shell,
         stdin: {

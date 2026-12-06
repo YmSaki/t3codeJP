@@ -216,6 +216,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
 
   const spawnCommand = yield* resolveSpawnCommand(options.command, [...options.args], {
     env: options.env,
+    extendEnv: false,
   }).pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
   const child = yield* spawner
     .spawn(

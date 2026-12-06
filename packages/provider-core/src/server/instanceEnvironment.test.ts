@@ -88,6 +88,7 @@ describe("mergeProviderInstanceEnvironment", () => {
 
   it.effect("replaces every inherited spelling of a name on Windows, and only there", () =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const merge = (platform: NodeJS.Platform) =>
         mergeProviderInstanceEnvironment(
           [{ name: "Https_Proxy", value: "http://gateway", sensitive: false }],
@@ -102,14 +103,43 @@ describe("mergeProviderInstanceEnvironment", () => {
           Effect.provideService(HostProcess.Platform, "win32"),
           Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
         ),
-      ).toEqual({ CODEX_HOME: "/home/ada/corp" });
-      // Upper case sorts first, so it also wins where a spawn merges the parent environment back.
+      ).toEqual({ CODEX_HOME: path.join("/home/ada", "corp") });
       expect(yield* merge("win32")).toEqual({ HTTPS_PROXY: "http://gateway", PATH: "/bin" });
       expect(yield* merge("linux")).toEqual({
         HTTPS_PROXY: "http://mine",
         Https_Proxy: "http://gateway",
         PATH: "/bin",
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reserves T3 environment names in the parent and instance settings", () =>
+    Effect.gen(function* () {
+      const baseEnv = {
+        T3CODE_AUTH_TOKEN: "secret",
+        t3code_home: "/home/.t3",
+        VITE_TEST_SETTING: "from-parent",
+        Electron_Run_As_Node: "from-parent",
+        T3_ACP_MCP_NODE: "from-parent",
+        PATH: "/bin",
+      };
+
+      expect(yield* mergeProviderInstanceEnvironment(undefined, baseEnv)).toEqual({
+        PATH: "/bin",
+      });
+      expect(
+        yield* mergeProviderInstanceEnvironment(
+          [
+            { name: "CUSTOM_VALUE", value: "1", sensitive: false },
+            { name: "t3code_thread_id", value: "from-instance", sensitive: false },
+            { name: "Vite_Test_Setting", value: "from-instance", sensitive: false },
+            { name: "electron_run_as_node", value: "from-instance", sensitive: false },
+            { name: "t3_acp_mcp_node", value: "from-instance", sensitive: false },
+          ],
+          baseEnv,
+        ),
+      ).toEqual({ PATH: "/bin", CUSTOM_VALUE: "1" });
+      expect(baseEnv.T3CODE_AUTH_TOKEN).toBe("secret");
     }),
   );
 });
