@@ -26,6 +26,7 @@ import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   ComposerEffortColumn,
+  ComposerQuickReasoningControl,
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
@@ -225,6 +226,7 @@ export function ComposerControlsBar(props: {
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      quickSettings={traitsInput ? <ComposerQuickReasoningControl input={traitsInput} /> : null}
       footer={
         <ComposerPickerFooter
           traits={traitsInput}

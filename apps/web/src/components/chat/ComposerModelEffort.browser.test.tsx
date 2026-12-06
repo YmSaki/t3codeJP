@@ -10,7 +10,12 @@ import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerQuickReasoningControl,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
+import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -40,7 +45,7 @@ const models: ReadonlyArray<ServerProviderModel> = [
           currentValue: "medium",
           options: [
             { id: "low", label: "Low" },
-            { id: "medium", label: "Medium" },
+            { id: "medium", label: "Medium", isDefault: true },
             { id: "high", label: "High" },
           ],
         },
@@ -99,7 +104,7 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
 
   // Up and Down walk from the levels through the option rows without opening their menus.
   await userEvent.tab();
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await expect.element(screen.getByRole("radio", { name: /Medium/ })).toHaveFocus();
   await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
   const speed = screen.getByRole("button", { name: "Speed: Standard" });
   await expect.element(speed).toHaveFocus();
@@ -121,4 +126,48 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+});
+
+function QuickPicker() {
+  const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+  const traits = traitsInput(options, (next) => setOptions(next ?? []));
+  return (
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={ProviderInstanceId.make("devin")}
+      model="fusion"
+      lockedProvider={null}
+      instanceEntries={[]}
+      modelOptionsByInstance={new Map([[ProviderInstanceId.make("devin"), models]])}
+      triggerAriaLabel="Composer model"
+      onInstanceModelChange={() => {}}
+      effortColumn={<ComposerEffortColumn traits={traits} />}
+      quickSettings={<ComposerQuickReasoningControl input={traits} />}
+    />
+  );
+}
+
+it("changes reasoning from the quick panel before handing focus to model search", async () => {
+  await using screen = await render(<QuickPicker />);
+  await screen.getByRole("button", { name: "Composer model" }).click();
+  const slider = page.getByRole("slider", { name: "Reasoning effort" });
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+  await expect.element(search).not.toBeInTheDocument();
+  await userEvent.tab();
+  await expect.element(slider).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  const reset = page.getByRole("button", { name: "Reset to default" });
+  await expect.element(reset).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+  await expect.element(reset).toBeDisabled();
+
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await expect.element(search).toHaveFocus();
+  await expect
+    .element(page.getByRole("radio", { name: /Medium/ }))
+    .toHaveAttribute("aria-checked", "true");
 });
