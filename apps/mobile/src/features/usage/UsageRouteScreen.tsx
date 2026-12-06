@@ -552,7 +552,7 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
       <Text className="text-4xl font-t3-bold tabular-nums text-foreground">
         {metric === "cost"
           ? `${formatUsd(merged.costUsd, locale)}*`
-          : formatTokens(merged.totalTokens)}
+          : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text className="text-sm text-foreground-muted">
         {metric === "cost"
@@ -621,7 +621,7 @@ function ProviderSection(props: {
               >
                 {metric === "cost"
                   ? formatUsd(provider.costUsd, locale)
-                  : formatTokens(provider.totalTokens)}
+                  : formatTokens(provider.totalTokens, locale)}
               </Text>
             </View>
             {props.compact ? null : (
@@ -638,7 +638,7 @@ function ProviderSection(props: {
                 ? gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
                     n: Math.round(provider.totalTokens),
                     share: formatPercent(share, undefined, locale),
-                    tokens: formatTokens(provider.totalTokens),
+                    tokens: formatTokens(provider.totalTokens, locale),
                   })
                 : gt("{share} of tokens · {cost}", {
                     share: formatPercent(share, undefined, locale),
@@ -673,11 +673,11 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Processed tokens")}
-          value={formatTokens(merged.totalTokens)}
+          value={formatTokens(merged.totalTokens, locale)}
           detail={
             props.isPast24Hours
-              ? gt("{tokens} per active hour", { tokens: formatTokens(periodAverage) })
-              : gt("{tokens} per active day", { tokens: formatTokens(periodAverage) })
+              ? gt("{tokens} per active hour", { tokens: formatTokens(periodAverage, locale) })
+              : gt("{tokens} per active day", { tokens: formatTokens(periodAverage, locale) })
           }
         />
         <MetricCell
@@ -701,7 +701,7 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Cached input")}
-          value={formatTokens(merged.cachedInputTokens)}
+          value={formatTokens(merged.cachedInputTokens, locale)}
           detail={gt("{share} of observed input", {
             share: formatPercent(cachedShare, undefined, locale),
           })}
@@ -709,17 +709,22 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Uncached input")}
-          value={formatTokens(merged.uncachedInputTokens)}
+          value={formatTokens(merged.uncachedInputTokens, locale)}
           detail={gt(
             "{n, plural, one {{tokens} token written to cache} other {{tokens} tokens written to cache}}",
-            { n: merged.cacheCreationTokens, tokens: formatTokens(merged.cacheCreationTokens) },
+            {
+              n: merged.cacheCreationTokens,
+              tokens: formatTokens(merged.cacheCreationTokens, locale),
+            },
           )}
         />
         <MetricCell
           columns={props.columns}
           label={gt("Output", { $context: "output tokens" })}
-          value={formatTokens(merged.outputTokens)}
-          detail={gt("incl. {tokens} reasoning", { tokens: formatTokens(merged.reasoningTokens) })}
+          value={formatTokens(merged.outputTokens, locale)}
+          detail={gt("incl. {tokens} reasoning", {
+            tokens: formatTokens(merged.reasoningTokens, locale),
+          })}
         />
         <MetricCell
           columns={props.columns}
@@ -913,18 +918,18 @@ function ModelsSection(props: {
                   : isModelCostUnknown(model)
                     ? gt("no known rates · {tokens} {n, plural, one {token} other {tokens}}", {
                         n: Math.round(model.totalTokens),
-                        tokens: formatTokens(model.totalTokens),
+                        tokens: formatTokens(model.totalTokens, locale),
                       })
                     : gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
                         n: Math.round(model.totalTokens),
                         share: formatPercent(model.costShare, undefined, locale),
-                        tokens: formatTokens(model.totalTokens),
+                        tokens: formatTokens(model.totalTokens, locale),
                       })}
               </Text>
             </View>
             <Text className="text-base tabular-nums text-foreground">
               {metric === "tokens"
-                ? formatTokens(model.totalTokens)
+                ? formatTokens(model.totalTokens, locale)
                 : isModelCostUnknown(model)
                   ? gt("Unpriced", { $context: "model with no known price" })
                   : formatUsd(model.costUsd, locale)}
