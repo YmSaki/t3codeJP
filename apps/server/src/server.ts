@@ -614,7 +614,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(T3ProjectFileLoader.layer),
 );
 
-const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore));
+const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore), Layer.provide(layerServerSettings));
 
 const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(layerPersistence),
@@ -1572,7 +1572,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
-          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore))),
+          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore), Layer.provide(layerServerSettings))),
         ),
       ),
       Layer.provide(layerActivation),

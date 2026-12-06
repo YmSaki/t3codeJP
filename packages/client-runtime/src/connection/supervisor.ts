@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -38,6 +39,7 @@ import {
   connectionRouteKind,
   connectionRoutes,
   type ConnectionRouteKind,
+  entryWithLabel,
   entryWithRoutes,
   insertRoute,
   type ReportedEndpoint,
@@ -377,6 +379,41 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.ignoreCause({ log: true }),
     );
   });
+
+  // Renames arrive as config snapshots on the live session, so they show without a reconnect.
+  const followServerLabel = (
+    follow: NonNullable<EnvironmentSupervisorOptions["followLabel"]>,
+    lease: ConnectedLease,
+  ) =>
+    lease.session.subscribeServerConfig().pipe(
+      Stream.filter((event) => event.type === "snapshot"),
+      Stream.map((event) => event.config.environment.label),
+      Stream.changes,
+      Stream.runForEach((label) =>
+        follow(label).pipe(
+          // A failed save retries and never ends the stream, so later renames still apply.
+          Effect.retry({ schedule: Schedule.exponential("1 second"), times: 3 }),
+          Effect.flatMap((updated) =>
+            Option.isNone(updated)
+              ? Effect.void
+              : isLiveLease(lease).pipe(
+                  Effect.flatMap((live) =>
+                    // Only the name changed; a route learned meanwhile stays in the latest entry.
+                    live
+                      ? Ref.update(currentEntry, (latest) => entryWithLabel(latest, label))
+                      : Effect.void,
+                  ),
+                ),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not save the environment's new name.", {
+              ...safeErrorLogAttributes(error),
+            }),
+          ),
+        ),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
 
   const routeIndex = (lease: ConnectedLease) =>
     currentRoutes.pipe(
@@ -1082,6 +1119,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* SubscriptionRef.set(session, Option.some(connectedLease.session));
     if (options?.learnRoutes !== undefined) {
       yield* learnRoutesFrom(options.learnRoutes, connectedLease).pipe(Effect.forkScoped);
+    }
+    if (options?.followLabel !== undefined) {
+      yield* followServerLabel(options.followLabel, connectedLease).pipe(Effect.forkScoped);
     }
     yield* setState({
       desired: true,

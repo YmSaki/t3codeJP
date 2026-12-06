@@ -24,6 +24,7 @@ import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
@@ -198,6 +199,7 @@ export const make = Effect.gen(function* () {
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
   const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
   const machine = yield* detectServerEnvironmentMachineKind();
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
@@ -284,6 +286,7 @@ export const make = Effect.gen(function* () {
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
       previewTunnelSetting: true,
       environmentIcon: true,
+      environmentName: true,
       projectCloneTracking: true,
       projectOrganization: true,
       ignoredFileListing: true,
@@ -331,9 +334,9 @@ export const make = Effect.gen(function* () {
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     // Publishing opt-in and relay links change at runtime; read the capability per request.
-    getDescriptor: Effect.all({agentActivityPublishing: readAgentActivityPublishingActive(secrets, configuredRelayOrigin), alwaysOn: readAlwaysOn(secrets)}).pipe(
-      Effect.map(({agentActivityPublishing, alwaysOn}) => ({
-        ...descriptor,
+    getDescriptor: Effect.all({name: serverSettings.getSettings.pipe(Effect.map(settings => settings.environmentName.trim()), Effect.orElseSucceed(() => "")),agentActivityPublishing: readAgentActivityPublishingActive(secrets, configuredRelayOrigin), alwaysOn: readAlwaysOn(secrets)}).pipe(
+      Effect.map(({name, agentActivityPublishing, alwaysOn}) => ({
+        ...descriptor, label: name || descriptor.label,
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
         capabilities: { ...descriptor.capabilities, agentActivityPublishing },
       })),

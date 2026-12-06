@@ -27,6 +27,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -36,6 +37,7 @@ const layerSecretStore = ServerSecretStore.layer.pipe(Layer.provide(SqlitePersis
 const layerServerEnvironment = (baseDir: string) =>
   ServerEnvironment.layer.pipe(
     Layer.provide(layerSecretStore),
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
 
