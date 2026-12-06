@@ -245,6 +245,7 @@ import {
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
+  selectSidebarOngoingThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadSnooze,
@@ -325,6 +326,7 @@ import {
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
 import { SidebarDraftBlock, useSidebarDrafts } from "./sidebar/SidebarDraftBlock";
+import { SidebarOngoingBlock } from "./sidebar/SidebarOngoingBlock";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -527,6 +529,7 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
+  const [ongoingExpanded, setOngoingExpanded] = useState(true);
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -760,6 +763,8 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    ongoingExpanded,
+    toggleOngoing: () => setOngoingExpanded((value) => !value),
     projectFolders,
     resetProjectConversations,
     showMoreProjectConversations: (projectKey: string) => {
@@ -812,7 +817,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   } = input;
   const preciseNow = new Date().toISOString();
   const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
-  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
+  // Observed in every layout: the ongoing block holds a thread through the same exit grace.
+  const inboxObservation = inboxReturns.observe(threads);
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
@@ -897,6 +903,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         firstValidTimestampMs(right.snoozedUntil ?? null),
     ),
     settledThreads: sortSettledThreads(settled),
+    ongoingThreads: selectSidebarOngoingThreads(
+      [...pinned, ...active, ...working],
+      inboxObservation.isWorking,
+    ),
     visibleThreads: visible,
     snoozeNow: preciseNow,
   };
@@ -1844,6 +1854,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    ongoingThreads,
+    ongoingExpanded,
+    toggleOngoing,
     projectFolders,
     resetProjectConversations,
     showMoreProjectConversations,
@@ -2592,6 +2605,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       .join("\n") ?? "",
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
+    [...ongoingThreads.needsUser, ...(ongoingExpanded ? ongoingThreads.working : [])]
+      .map(threadShellKey)
+      .join("\n"),
   ].join("\0");
   const listMotionAnimate =
     dragState === null && sidebarListItems.length + visibleDraftSessionCount > 0;
@@ -4197,6 +4213,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? null
                           : (dragState?.activeSection ?? null);
                       const items: ReactNode[] = [
+                        <SidebarOngoingBlock
+                          key="ongoing-threads"
+                          needsUser={ongoingThreads.needsUser}
+                          working={ongoingThreads.working}
+                          expanded={ongoingExpanded}
+                          onToggle={toggleOngoing}
+                          routeThreadKey={routeRowThreadKey}
+                          currentEnvironmentId={primaryEnvironmentId}
+                          projectDisplayNameByKey={projectDisplayNameByKey}
+                          environmentLabelById={environmentLabelById}
+                          onOpenThread={navigateToThread}
+                        />,
                         <SidebarDraftBlock
                           key="draft-sessions"
                           draftIds={draftIds}

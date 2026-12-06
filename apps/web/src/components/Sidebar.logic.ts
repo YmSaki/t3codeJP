@@ -52,6 +52,10 @@ import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import {
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
@@ -1079,6 +1083,27 @@ export function resolveSidebarFolderDot(
 }
 
 /**
+ * The shortcut block above the thread list. `needsUser` holds threads waiting on an approval
+ * or an answer; `working` holds what `isWorking` accepts, which includes threads that only
+ * wait on background work. Each is ordered by the user's latest message.
+ */
+export function selectSidebarOngoingThreads<
+  T extends SidebarThreadStatusInput & Parameters<typeof sortWorkingThreadsBySend>[0][number],
+>(threads: readonly T[], isWorking: (thread: T) => boolean): { needsUser: T[]; working: T[] } {
+  const needsUser: T[] = [];
+  const working: T[] = [];
+  for (const thread of threads) {
+    const status = resolveSidebarThreadStatus(thread);
+    if (status === "approval" || status === "input") needsUser.push(thread);
+    else if (isWorking(thread)) working.push(thread);
+  }
+  return {
+    needsUser: sortWorkingThreadsBySend(needsUser),
+    working: sortWorkingThreadsBySend(working),
+  };
+}
+
+/**
  * Keys the old per-project sidebar saved folder open state under, most
  * specific first, for `resolveProjectExpanded`. Boring folders read and write
  * the same keys, so a legacy user's closed folders stay closed after regrouping.
@@ -1180,10 +1205,7 @@ export function firstValidTimestampMs(
 }
 
 export { sortActiveThreadsByOrderKey as sortThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
-export {
-  sortInboxThreadsByReturn,
-  sortWorkingThreadsBySend,
-} from "@t3tools/client-runtime/state/thread-inbox";
+export { sortInboxThreadsByReturn, sortWorkingThreadsBySend };
 
 export { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
