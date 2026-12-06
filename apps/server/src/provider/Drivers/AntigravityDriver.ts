@@ -631,6 +631,15 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      hasSkill: (name, cwd) =>
+        cwd === null
+          ? Effect.succeed(false)
+          : discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe(
+              Effect.map((skills) => skills.some((skill) => skill.enabled && skill.name === name)),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.orElseSucceed(() => false),
+            ),
       onSessionStarted: (started, cwd) =>
         provider.onSessionStarted(started, cwd).pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
       onSessionEvent: (event, cwd) => {
