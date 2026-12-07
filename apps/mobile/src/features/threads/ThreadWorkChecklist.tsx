@@ -21,6 +21,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 const checklistLayout = LinearTransition.duration(180).reduceMotion(ReduceMotion.System);
 const checklistEnter = FadeIn.duration(140).reduceMotion(ReduceMotion.System);
 const checklistExit = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
+const CHECKLIST_MAX_HEIGHT = 208;
 
 function ChecklistRunningIcon({ size }: { size: number }) {
   const reducedMotion = useReducedMotion();
@@ -124,9 +125,11 @@ export function WorkChecklistSteps({
 export function ThreadWorkChecklist({
   steps,
   live,
+  maxListHeight = CHECKLIST_MAX_HEIGHT,
 }: {
   steps: ReadonlyArray<OrchestrationV2PlanStep>;
   live: boolean;
+  maxListHeight?: number;
 }) {
   const messages = useMessages();
   const [selection, setSelection] = useState<{ live: boolean; expanded: boolean } | null>(null);
@@ -176,7 +179,8 @@ export function ThreadWorkChecklist({
       {expanded && (
         <Animated.View entering={checklistEnter} exiting={checklistExit}>
           <ScrollView
-            className="mt-1 max-h-52 rounded-lg border border-border bg-card"
+            className="mt-1 rounded-lg border border-border bg-card"
+            style={{ maxHeight: Math.min(maxListHeight, CHECKLIST_MAX_HEIGHT) }}
             contentContainerClassName="p-1.5"
             keyboardShouldPersistTaps="handled"
             nestedScrollEnabled

@@ -124,7 +124,6 @@ import {
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { TimelineWorkChecklist } from "./TimelineWorkChecklist";
-import type { PlanId } from "@t3tools/contracts";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -259,7 +258,6 @@ interface MessagesTimelineProps {
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   latestRun: TimelineLatestRun | null;
-  activeChecklistId?: PlanId | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
@@ -384,7 +382,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeFindMatch = null,
   findNavigationId = 0,
   latestRun,
-  activeChecklistId = null,
   announcedRun = null,
   detailBehindShell = false,
   runningRunId = null,
@@ -1192,7 +1189,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isPreparingWorktree,
     providerStartingLabel,
     latestRunId: latestRun?.runId ?? null,
-    activeChecklistId,
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   };
@@ -1681,7 +1677,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
       {checklist ? (
-        <ChecklistTimelineRow item={checklist} />
+        <TimelineWorkChecklist steps={checklist.steps} live={false} />
       ) : isWorkLogRow ? (
         <WorkLogBlock
           continues={row.continuesWorkLog}
@@ -1725,15 +1721,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     </div>
   );
 });
-
-function ChecklistTimelineRow({
-  item,
-}: {
-  item: Extract<OrchestrationV2TurnItem, { type: "todo_list" }>;
-}) {
-  const { activeChecklistId } = use(TimelineRowActivityCtx);
-  return <TimelineWorkChecklist steps={item.steps} live={item.planId === activeChecklistId} />;
-}
 
 function WorktreeSetupTimelineRow({
   row,

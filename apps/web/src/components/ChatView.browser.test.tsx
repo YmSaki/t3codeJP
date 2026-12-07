@@ -3,7 +3,9 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   EnvironmentId,
   IssueTrackerKind,
+  NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  PlanId,
   RunId,
   T3_PROJECT_FILE_NAME,
   ThreadId,
@@ -12,6 +14,8 @@ import {
   type IssueRef,
   type ThreadIssueLink,
   type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2PlanStep,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -53,6 +57,7 @@ import {
   installFakeEnvironment,
   launchFakeThread,
   rejectPendingCommand,
+  runningRun,
   threadWithHistory,
   threadWithQuestion,
   type FakeDriver,
@@ -811,6 +816,111 @@ it.each(["new", "existing"] as const)(
     launch.release();
   },
 );
+
+it("keeps the active checklist by the composer while long output scrolls past it", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+
+  const thread = threadWithHistory("long-checklist", 1);
+  const run = runningRun(thread.id, "long-checklist-run-0", 1, "long-checklist-user-0");
+  const planId = PlanId.make("long-checklist");
+  const steps = Array.from({ length: 16 }, (_, index): OrchestrationV2PlanStep => ({
+    id: `step-${index + 1}`,
+    text: `Verify step ${index + 1}`,
+    status: index === 0 ? "running" : "pending",
+  }));
+  const {
+    messageId: _messageId,
+    text: _text,
+    streaming: _streaming,
+    ...checklistRow
+  } = assistantItem(thread.id, run.id, "checklist-row", 1, "");
+  const item = { ...checklistRow, type: "todo_list", planId, steps } as const;
+  const plan = {
+    id: planId,
+    threadId: thread.id,
+    runId: run.id,
+    nodeId: NodeId.make("checklist-node"),
+    kind: "todo_list",
+    status: "active",
+    steps,
+  } satisfies OrchestrationV2PlanArtifact;
+  using _environment = installFakeEnvironment([
+    {
+      ...thread,
+      runs: [run],
+      items: [
+        thread.items[0]!,
+        item,
+        assistantItem(
+          thread.id,
+          run.id,
+          "long-checklist-output",
+          2,
+          "The agent is still producing output.\n\n".repeat(40),
+          true,
+        ),
+      ],
+    },
+  ]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("long-checklist: question 0")).toBeInTheDocument();
+  await act(() => emitThreadEvent(thread.id, { type: "plan.updated", payload: plan }));
+
+  const checklist = page.getByRole("button", { name: /Work checklist/ });
+  await expect.element(checklist).toHaveAttribute("aria-expanded", "true");
+  expect(checklist.element().closest("[data-chat-composer-stack]")).not.toBeNull();
+  const timeline = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  expect(timeline.querySelector("[data-work-checklist]")).toBeNull();
+  await vi.waitFor(() => {
+    expect(timeline.scrollHeight).toBeGreaterThan(timeline.clientHeight);
+  });
+  timeline.scrollTop = timeline.scrollHeight;
+  await expect.element(checklist).toBeVisible();
+  const list = checklist.element().closest("[data-work-checklist]")!.querySelector("ol")!;
+  list.scrollTop = list.scrollHeight;
+  expect(list.scrollTop).toBeGreaterThan(0);
+
+  const completed = steps.map((step) => ({ ...step, status: "completed" as const }));
+  await act(async () => {
+    await emitThreadEvent(thread.id, {
+      type: "plan.updated",
+      payload: { ...plan, steps: completed },
+    });
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: { ...item, steps: completed },
+    });
+  });
+  await expect.element(page.getByText("16/16 completed", { exact: true })).toBeVisible();
+  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: thread.runs[0]! }));
+  await vi.waitFor(() => {
+    expect(document.querySelector("[data-chat-composer-stack] [data-work-checklist]")).toBeNull();
+  });
+  timeline.scrollTop = 0;
+  await expect.element(checklist).toHaveAttribute("aria-expanded", "false");
+  expect(checklist.element().closest(".messages-timeline-scroll")).toBe(timeline);
+  await checklist.click();
+  const historyChecklist = page.elementLocator(
+    checklist.element().closest("[data-work-checklist]")!,
+  );
+  await expect
+    .element(historyChecklist.getByRole("listitem").first())
+    .toHaveTextContent("Completed Verify step 1");
+});
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
   const thread = { ...threadWithHistory("older-settled", 1), olderSettled: true as const };

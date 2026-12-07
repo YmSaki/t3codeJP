@@ -9,7 +9,6 @@ import type {
 import {
   type EnvironmentId,
   type MessageId,
-  type PlanId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
   type ScopedThreadRef,
@@ -119,7 +118,6 @@ export interface TimelineRowActivityState {
   isPreparingWorktree: boolean;
   providerStartingLabel: string | null;
   latestRunId: RunId | null;
-  activeChecklistId?: PlanId | null;
   backgroundWorktreeSetup: WorktreeSetupSnapshot | null;
   liveAnswerPreview: string | null;
 }

@@ -86,6 +86,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -213,6 +214,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { ThreadWorkChecklist } from "./ThreadWorkChecklist";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -992,6 +994,21 @@ function ThreadDetailBody(
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null || props.creationState?.kind === "failed";
+  const composerChecklist = composerSlotHidden ? null : (props.activeChecklist ?? null);
+  const composerChecklistId = composerChecklist?.id ?? null;
+  const feed = useMemo(
+    () =>
+      composerChecklistId === null
+        ? selectedThreadFeed
+        : selectedThreadFeed.filter((entry) => {
+            const item =
+              entry.type === "activity-group" && entry.activities.length === 1
+                ? entry.activities[0]?.projectedItem.item
+                : undefined;
+            return item?.type !== "todo_list" || item.planId !== composerChecklistId;
+          }),
+    [composerChecklistId, selectedThreadFeed],
+  );
   const pendingMessageEditBlocked =
     queuedRunEditBlockedReason(
       { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
@@ -1097,13 +1114,15 @@ function ThreadDetailBody(
     maxHeight: pendingUserInputMaxHeight.value + questionBottomInset,
     flexGrow: 0,
   }));
+  const composerChecklistHeight = useSharedValue(0);
   // Questions overlay the composer on iOS; an approval sits above it, so it gives up its height.
   const approvalHeightStyle = useAnimatedStyle(() => ({
     maxHeight: derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      composerOverlapHeight,
+      composerOverlapHeight:
+        composerOverlapHeight + (composerChecklistId === null ? 0 : composerChecklistHeight.value),
     }),
     flexGrow: 0,
   }));
@@ -1541,8 +1560,10 @@ function ThreadDetailBody(
                   threadId={props.selectedThread.id}
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
-                  feed={props.selectedThreadFeed}
-                  activeChecklist={props.activeChecklist ?? null}
+                  feed={feed}
+                  activeChecklist={
+                    composerChecklistId === null ? (props.activeChecklist ?? null) : null
+                  }
                   pendingHandoff={props.pendingHandoff}
                   statusLines={statusLines}
                   worktreeSetup={props.worktreeSetup}
@@ -1875,6 +1896,22 @@ function ThreadDetailBody(
                 </View>
 
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
+                  {composerChecklist && (
+                    <View
+                      className="w-full self-center px-3"
+                      style={{ maxWidth: contentMaxWidth }}
+                      onLayout={(event) =>
+                        composerChecklistHeight.set(event.nativeEvent.layout.height)
+                      }
+                    >
+                      <ThreadWorkChecklist
+                        key={composerChecklist.id}
+                        steps={composerChecklist.steps}
+                        maxListHeight={Math.max(44, draftViewportHeight / 3)}
+                        live
+                      />
+                    </View>
+                  )}
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"
