@@ -32,6 +32,7 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
+  | "/settings/computer-use"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
   | "/settings/worktrees"
@@ -110,6 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
+  "/settings/computer-use": msg("Computer Use"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -160,6 +162,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
+      "/settings/computer-use",
       "/settings/scheduled-tasks",
     ],
   },
@@ -1158,6 +1161,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("simulator support xcode android studio sdk avd runtime")],
   },
   {
+    id: "computer-use-enabled",
+    title: msg("Computer Use"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("desktop automation operate apps windows click type cua driver agents")],
+  },
+  {
+    id: "computer-use-foreground",
+    title: msg("When an action needs the front"),
+    to: "/settings/computer-use",
+    targetId: "computer-use-enabled",
+    searchTerms: [msg("foreground background focus front window stop")],
+  },
+  {
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
@@ -1534,6 +1550,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
+  "/settings/computer-use": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",

@@ -13171,5 +13171,16 @@
   "8adb9396563b5bf4": "Aktivera HTTPS i Tailscale",
   "4cd23223fba652a3": "På en annan dator i samma Tailscale-nätverk öppnar du engångslänken eller klistrar in den i Lägg till miljö för att visa och styra trådar.",
   "880ae6fdaeccb857": "Försök konfigurera igen",
-  "a873207f8485c1f7": "Starta om och försök igen"
+  "a873207f8485c1f7": "Starta om och försök igen",
+  "a1c0d449f2bdc74d": "Endast i bakgrunden",
+  "b0c42537ba766497": "I förgrunden vid behov",
+  "d83ff0be09f28b5d": "Computer Use körs i skrivbordsapparna för Windows och macOS.",
+  "e8c758d3aa31284c": "Computer Use",
+  "1533307303e2f384": "Låter agenter i den här appen läsa och styra andra appar på den här datorn. Åtgärderna körs i bakgrunden, så appen du använder behåller fokus.",
+  "8e6c50f025f9ba05": "Första gången en agent behöver det ber macOS dig att tillåta Hjälpmedel och Skärminspelning för T3CodeJP.",
+  "5843a5379c77f41c": "Aktivera Computer Use",
+  "9a63bece922c3440": "Vissa appar tar bara emot inmatning i förgrunden. Med ”I förgrunden vid behov” markerar T3CodeJP fönstret och väntar tills du har slutat skriva i 5 sekunder innan det tas fram för en åtgärd. Du kan stoppa när som helst.",
+  "ca70f861c1ee8bbd": "När en åtgärd behöver förgrunden",
+  "b1543aab133fdf55": "skrivbord automatisering styra appar fönster klicka skriva cua driver agenter",
+  "121f0b04dd73a7de": "förgrund bakgrund fokus fönster stoppa"
 }

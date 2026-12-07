@@ -13164,5 +13164,16 @@
   "8adb9396563b5bf4": "Ativar HTTPS no Tailscale",
   "4cd23223fba652a3": "Em outro PC na mesma rede Tailscale, abra este link de uso único ou cole-o em Adicionar ambiente para ver e operar as conversas.",
   "880ae6fdaeccb857": "Tentar configurar novamente",
-  "a873207f8485c1f7": "Reiniciar e tentar novamente"
+  "a873207f8485c1f7": "Reiniciar e tentar novamente",
+  "a1c0d449f2bdc74d": "Somente em segundo plano",
+  "b0c42537ba766497": "Em primeiro plano quando necessário",
+  "d83ff0be09f28b5d": "O Computer Use funciona nos aplicativos de desktop para Windows e macOS.",
+  "e8c758d3aa31284c": "Computer Use",
+  "1533307303e2f384": "Permite que os agentes deste aplicativo leiam e operem outros aplicativos neste computador. As ações são executadas em segundo plano, então o aplicativo que você está usando mantém o foco.",
+  "8e6c50f025f9ba05": "Na primeira vez que um agente precisar, o macOS pedirá que você permita Acessibilidade e Gravação de Tela para o T3CodeJP.",
+  "5843a5379c77f41c": "Ativar o Computer Use",
+  "9a63bece922c3440": "Alguns aplicativos só aceitam entrada em primeiro plano. Com \"Em primeiro plano quando necessário\", o T3CodeJP destaca a janela e espera você parar de digitar por 5 segundos antes de trazê-la para a frente para uma ação. Você pode interromper a qualquer momento.",
+  "ca70f861c1ee8bbd": "Quando uma ação precisa do primeiro plano",
+  "b1543aab133fdf55": "desktop automação operar aplicativos janelas clicar digitar cua driver agentes",
+  "121f0b04dd73a7de": "primeiro plano segundo plano foco frente janela parar"
 }

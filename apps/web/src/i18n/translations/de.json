@@ -13164,5 +13164,16 @@
   "8adb9396563b5bf4": "HTTPS in Tailscale aktivieren",
   "4cd23223fba652a3": "Öffne diesen einmalig nutzbaren Link auf einem anderen PC im selben Tailscale-Netzwerk oder füge ihn unter „Umgebung hinzufügen“ ein, um Threads anzusehen und zu steuern.",
   "880ae6fdaeccb857": "Einrichtung erneut versuchen",
-  "a873207f8485c1f7": "Neu starten und erneut versuchen"
+  "a873207f8485c1f7": "Neu starten und erneut versuchen",
+  "a1c0d449f2bdc74d": "Nur im Hintergrund",
+  "b0c42537ba766497": "Bei Bedarf im Vordergrund",
+  "d83ff0be09f28b5d": "Computer Use läuft in den Desktop-Apps für Windows und macOS.",
+  "e8c758d3aa31284c": "Computer Use",
+  "1533307303e2f384": "Erlaubt Agenten in dieser App, andere Apps auf diesem Computer zu lesen und zu bedienen. Aktionen laufen im Hintergrund, sodass die App, die Sie gerade verwenden, den Fokus behält.",
+  "8e6c50f025f9ba05": "macOS fragt beim ersten Bedarf eines Agenten, ob T3CodeJP Bedienungshilfen und Bildschirmaufnahme verwenden darf.",
+  "5843a5379c77f41c": "Computer Use aktivieren",
+  "9a63bece922c3440": "Manche Apps nehmen Eingaben nur im Vordergrund an. Mit „Bei Bedarf im Vordergrund“ umrandet T3CodeJP das Fenster und wartet, bis Sie 5 Sekunden lang nichts eingeben, bevor es für eine Aktion nach vorne geholt wird. Sie können jederzeit stoppen.",
+  "ca70f861c1ee8bbd": "Wenn eine Aktion den Vordergrund braucht",
+  "b1543aab133fdf55": "Desktop Automatisierung bedienen Apps Fenster klicken tippen cua driver Agenten",
+  "121f0b04dd73a7de": "Vordergrund Hintergrund Fokus vorne Fenster stoppen"
 }
