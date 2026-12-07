@@ -14,8 +14,9 @@ next turn.
 
 - **Windows** needs no setup. To control an app that runs as administrator, T3CodeJP itself must
   run as administrator.
-- **macOS** needs Accessibility and Screen Recording for T3CodeJP. When an agent first needs them,
-  T3CodeJP opens the steps; allow both in System Settings, then ask the agent to try again.
+- **macOS** needs Accessibility and Screen Recording for T3CodeJP. When you turn Computer Use on,
+  or an agent needs one that is missing, macOS asks for it, one at a time. Allow each, quit and
+  reopen T3CodeJP if macOS asks, then ask the agent to try again.
 
 Turning it off stops the driver immediately.
 

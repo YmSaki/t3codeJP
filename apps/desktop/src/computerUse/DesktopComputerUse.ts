@@ -24,7 +24,6 @@ import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import type { MacPermission } from "../permissions/MacPermission.ts";
-import * as MacPermissions from "../permissions/MacPermissions.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import {
   deliveringToolNames,
@@ -92,7 +91,6 @@ const withNote = (result: DriverCallResult, note: string): ComputerUseToolResult
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
-  const macPermissions = yield* MacPermissions.MacPermissions;
   const outbox = yield* PubSub.unbounded<DesktopComputerEventType>();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
 
@@ -130,9 +128,15 @@ const make = Effect.gen(function* () {
             ? []
             : ["screen-recording" as const]),
         ];
-  const showPermissionHelp = (missing: ReadonlyArray<MacPermission>) => {
+  // macOS shows its own dialog for each request. One at a time, so the two do not stack.
+  const requestMacPermission = (missing: ReadonlyArray<MacPermission>) => {
     const [first] = missing;
-    if (first !== undefined) runFork(macPermissions.showHelper(first, null));
+    if (first === "accessibility") Electron.systemPreferences.isTrustedAccessibilityClient(true);
+    if (first === "screen-recording") {
+      void Electron.desktopCapturer
+        .getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } })
+        .catch(() => undefined);
+    }
   };
 
   const stopDriver = () => {
@@ -212,9 +216,9 @@ const make = Effect.gen(function* () {
     if (!enabled) return textResult(OFF);
     const missing = missingMacPermissions();
     if (missing.length > 0) {
-      showPermissionHelp(missing);
+      requestMacPermission(missing);
       return textResult(
-        `macOS has not allowed T3CodeJP to control this Mac (${missing.join(", ")}). T3CodeJP opened the steps for the user; ask them to allow it in System Settings, then try again.`,
+        `macOS has not allowed T3CodeJP to control this Mac (${missing.join(", ")}). macOS asked the user for permission; ask them to allow it, then try again.`,
       );
     }
     let client: CuaDriverClient;
@@ -270,7 +274,7 @@ const make = Effect.gen(function* () {
       if (settings.computerUseEnabled === enabled) return;
       enabled = settings.computerUseEnabled;
       if (!enabled) void stopDriver();
-      else showPermissionHelp(missingMacPermissions());
+      else requestMacPermission(missingMacPermissions());
       emit({ type: "state", enabled });
     });
 
