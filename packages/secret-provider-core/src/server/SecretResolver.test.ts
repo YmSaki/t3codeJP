@@ -8,10 +8,14 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { defineSecretProviderDriver } from "./driver.ts";
 import * as SecretResolver from "./SecretResolver.ts";
@@ -60,10 +64,12 @@ function fakeDriver(
 const resolverLayer = (
   driver: ReturnType<typeof fakeDriver>["driver"],
   secretProviders: () => ServerSettings["secretProviders"] = () => ({ [personal]: fake("a") }),
+  extra: Pick<Parameters<typeof SecretResolver.make>[0], "ttl" | "referenced"> = {},
 ) =>
   SecretResolver.layer({
     drivers: [driver],
     secretProviders: Effect.sync(secretProviders),
+    ...extra,
   }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("SecretResolver", () => {
@@ -133,6 +139,107 @@ describe("SecretResolver", () => {
       assert.strictEqual(reads.length, 2);
     }).pipe(Effect.provide(resolverLayer(driver)));
   });
+
+  it.effect("forgets references that settings no longer use and keeps the rest", () =>
+    Effect.gen(function* () {
+      const { driver, reads } = fakeDriver(() => "sk-live");
+      const changes = yield* Queue.unbounded<ReadonlyArray<SecretReference>>();
+      // The resolver pulls the next change only after it has applied the previous one.
+      const pulls = yield* Queue.unbounded<void>();
+      const referenced = Stream.fromEffectRepeat(
+        Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+      );
+      yield* Effect.gen(function* () {
+        const resolver = yield* SecretResolver.SecretResolver;
+        const kept = ref("fake://kept");
+        const dropped = ref("fake://dropped");
+
+        yield* resolver.read([kept, dropped]);
+        yield* Queue.take(pulls);
+        yield* Queue.offer(changes, [kept]);
+        yield* Queue.take(pulls);
+
+        yield* resolver.read([kept]);
+        assert.strictEqual(reads.length, 1);
+        yield* resolver.read([dropped]);
+        assert.deepStrictEqual(reads[1]?.references, ["fake://dropped"]);
+      }).pipe(Effect.provide(resolverLayer(driver, undefined, { referenced })));
+    }),
+  );
+
+  it.effect("holds a read indefinitely without a TTL", () => {
+    const { driver, reads } = fakeDriver(() => "sk-live");
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const token = ref("fake://openai");
+
+      yield* resolver.read([token]);
+      yield* TestClock.adjust(Duration.days(365));
+      assert.deepStrictEqual(yield* resolver.read([token]), ["sk-live"]);
+      assert.strictEqual(reads.length, 1);
+    }).pipe(Effect.provide(resolverLayer(driver)));
+  });
+
+  it.effect("reads again once a configured TTL has passed", () => {
+    const { driver, reads } = fakeDriver(() => "sk-live");
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const token = ref("fake://openai");
+
+      yield* resolver.read([token]);
+      yield* TestClock.adjust(Duration.seconds(59));
+      yield* resolver.read([token]);
+      assert.strictEqual(reads.length, 1);
+
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* resolver.read([token]);
+      assert.strictEqual(reads.length, 2);
+    }).pipe(Effect.provide(resolverLayer(driver, undefined, { ttl: Duration.minutes(1) })));
+  });
+
+  it.effect("does not answer an expired value when the provider can no longer read it", () => {
+    let locked = false;
+    const { driver } = fakeDriver(() => (locked ? undefined : "sk-live"));
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const token = ref("fake://openai");
+
+      yield* resolver.read([token]);
+      locked = true;
+      yield* TestClock.adjust(Duration.minutes(2));
+      assert.deepStrictEqual(yield* resolver.read([token], { fresh: true }), [undefined]);
+      assert.deepStrictEqual(yield* resolver.read([token]), [undefined]);
+    }).pipe(Effect.provide(resolverLayer(driver, undefined, { ttl: Duration.minutes(1) })));
+  });
+
+  it.effect("starts a TTL when the provider answers, not when the read began", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const unlock = yield* Deferred.make<void>();
+      let waits = true;
+      const { driver, reads } = fakeDriver(
+        () => "sk-live",
+        () =>
+          waits
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(unlock)))
+            : Effect.void,
+      );
+      yield* Effect.gen(function* () {
+        const resolver = yield* SecretResolver.SecretResolver;
+        const token = ref("fake://openai");
+
+        const slow = yield* Effect.forkChild(resolver.read([token]));
+        yield* Deferred.await(started);
+        yield* TestClock.adjust(Duration.minutes(5));
+        waits = false;
+        yield* Deferred.succeed(unlock, undefined);
+        yield* Fiber.join(slow);
+
+        yield* resolver.read([token]);
+        assert.strictEqual(reads.length, 1);
+      }).pipe(Effect.provide(resolverLayer(driver, undefined, { ttl: Duration.minutes(1) })));
+    }),
+  );
 
   it.effect("reads each distinct reference of a provider in one call, in input order", () => {
     const { driver, reads } = fakeDriver((_, reference) => reference.toUpperCase());

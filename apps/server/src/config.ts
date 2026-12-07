@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -108,6 +109,8 @@ export class ServerConfig extends Context.Service<
     readonly resourceMonitorPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;
+    /** How long a read secret is held; without one it is held until refreshed. */
+    readonly secretCacheTtl?: Duration.Duration | undefined;
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
   }
