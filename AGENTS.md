@@ -195,6 +195,7 @@ For mobile verification, a missing or outdated native client is an install step,
 
 ## Pull requests
 
+- **Never open a PR against upstream (`pingdotgg/t3code`).** In this fork, do NOT call the `pull_request_create` MCP tool (it can target the upstream parent repository by default). Always create PRs explicitly against the fork with `gh pr create --repo YmSaki/t3codeJP` (and link the created PR URL afterward with `link_pull_request`). When delegating PR creation to subagents or child tasks, include this prohibition verbatim.
 - In this fork, use a dedicated branch and a draft PR while implementation or verification is in progress. Mark the PR ready only when the work is complete and awaiting review.
 - A task completed in a single commit may start with a ready PR.
 - Merge into `main` once a review of the current HEAD reaches the Accept verdict in [Merge review](#merge-review). Passing checks alone are not a review.
