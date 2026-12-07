@@ -10,6 +10,8 @@ import {
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { TimelineWorkChecklist } from "./TimelineWorkChecklist";
+import type { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -24,6 +26,8 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
+  activeChecklist,
+  footer,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
@@ -34,6 +38,7 @@ export function ThreadTimeline({
   activeThreadKey: string | null;
   syncing: boolean;
   detailLoading: boolean;
+  activeChecklist?: ReturnType<typeof activeTurnChecklist>;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
   const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
@@ -47,6 +52,14 @@ export function ThreadTimeline({
     nextEntries: entries,
     rememberedForActive: peekRememberedThreadTimeline<typeof entries>(activeThreadKey),
   });
+  const missingChecklist =
+    activeChecklist &&
+    !displayedEntries.some((entry) => {
+      const item = entry.kind === "work" ? entry.entry.structuredPayload : undefined;
+      return item?.type === "todo_list" && item.planId === activeChecklist.id;
+    })
+      ? activeChecklist
+      : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
@@ -55,6 +68,21 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
   return (
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    <MessagesTimeline
+      {...timelineProps}
+      syncing={syncing}
+      timelineEntries={displayedEntries}
+      activeChecklistId={activeChecklist?.id ?? null}
+      footer={
+        missingChecklist ? (
+          <>
+            <TimelineWorkChecklist key={missingChecklist.id} steps={missingChecklist.steps} live />
+            {footer}
+          </>
+        ) : (
+          footer
+        )
+      }
+    />
   );
 }

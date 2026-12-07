@@ -499,6 +499,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "thread_created" ||
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
+    (item.type === "todo_list" && item.steps.length > 0) ||
     item.type === "secret_request" ||
     item.type === "link_request"
   );

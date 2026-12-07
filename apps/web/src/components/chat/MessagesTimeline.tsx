@@ -123,6 +123,8 @@ import {
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { TimelineWorkChecklist } from "./TimelineWorkChecklist";
+import type { PlanId } from "@t3tools/contracts";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -257,6 +259,7 @@ interface MessagesTimelineProps {
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   latestRun: TimelineLatestRun | null;
+  activeChecklistId?: PlanId | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
@@ -381,6 +384,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeFindMatch = null,
   findNavigationId = 0,
   latestRun,
+  activeChecklistId = null,
   announcedRun = null,
   detailBehindShell = false,
   runningRunId = null,
@@ -1188,6 +1192,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isPreparingWorktree,
     providerStartingLabel,
     latestRunId: latestRun?.runId ?? null,
+    activeChecklistId,
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   };
@@ -1626,6 +1631,11 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const item =
+    row.kind === "work" && row.groupedEntries.length === 1
+      ? row.groupedEntries[0]?.structuredPayload
+      : undefined;
+  const checklist = item?.type === "todo_list" && item.steps.length > 0 ? item : null;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1670,7 +1680,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
-      {isWorkLogRow ? (
+      {checklist ? (
+        <ChecklistTimelineRow item={checklist} />
+      ) : isWorkLogRow ? (
         <WorkLogBlock
           continues={row.continuesWorkLog}
           layout={
@@ -1713,6 +1725,15 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     </div>
   );
 });
+
+function ChecklistTimelineRow({
+  item,
+}: {
+  item: Extract<OrchestrationV2TurnItem, { type: "todo_list" }>;
+}) {
+  const { activeChecklistId } = use(TimelineRowActivityCtx);
+  return <TimelineWorkChecklist steps={item.steps} live={item.planId === activeChecklistId} />;
+}
 
 function WorktreeSetupTimelineRow({
   row,
