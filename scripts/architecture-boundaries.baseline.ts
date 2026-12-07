@@ -2,7 +2,7 @@
 // "Technical debt baseline policy"). Never add an entry for new code; delete entries once fixed.
 // Entries without `tracking` still need a tracking item.
 
-type Tracking = ReadonlyArray<`#${number}`>;
+type Tracking = readonly [`#${number}`, ...`#${number}`[]];
 
 // Adopted design rather than debt: the exact public imports a cross-domain rule would otherwise
 // flag, as "package -> specifier". Other subpaths and relative paths of the pair stay forbidden.
