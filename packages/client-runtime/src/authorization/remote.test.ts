@@ -1,8 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentAuthInvalidError,
+  EnvironmentId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
@@ -13,6 +19,7 @@ import {
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as Persistence from "../platform/persistence.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
@@ -193,6 +200,7 @@ describe("remote environment authorization", () => {
       );
 
       const url = yield* resolveRemoteWebSocketConnectionUrl({
+        environmentId: EnvironmentId.make("environment-1"),
         wsBaseUrl: "wss://remote.example.com/",
         httpBaseUrl: "https://remote.example.com/",
         bearerToken: "bearer-token",
@@ -221,6 +229,7 @@ describe("remote environment authorization", () => {
       const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
 
       const url = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        environmentId: EnvironmentId.make("environment-1"),
         wsBaseUrl: "wss://remote.example.com/",
         httpBaseUrl: "https://remote.example.com/",
         accessToken: "dpop-access-token",
@@ -278,6 +287,7 @@ describe("remote environment authorization", () => {
       const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
 
       const url = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        environmentId: EnvironmentId.make("environment-1"),
         wsBaseUrl: "wss://remote.example.com/",
         httpBaseUrl: "https://remote.example.com/",
         accessToken: "dpop-access-token",
@@ -314,36 +324,99 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("names the signed-in Connect account and this device by hash only", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+  describe("owner ids", () => {
+    const GRANTED = EnvironmentId.make("environment-granted");
+    const DENIED = EnvironmentId.make("environment-denied");
+    const UNKNOWN = EnvironmentId.make("environment-unknown");
+    // The client's copy of each environment's settings; UNKNOWN was never connected.
+    const cachedTelemetry = new Map([
+      [GRANTED, true],
+      [DENIED, false],
+    ]);
+    const cache = Persistence.EnvironmentCacheStore.of({
+      loadShell: () => Effect.succeedNone,
+      saveShell: () => Effect.void,
+      loadThread: () => Effect.succeedNone,
+      saveThread: () => Effect.void,
+      removeThread: () => Effect.void,
+      loadServerConfig: (environmentId) => {
+        const telemetryEnabled = cachedTelemetry.get(environmentId);
+        return Effect.succeed(
+          telemetryEnabled === undefined
+            ? Option.none()
+            : Option.some({
+                settings: { ...DEFAULT_SERVER_SETTINGS, telemetryEnabled },
+              } as ServerConfig),
+        );
+      },
+      saveServerConfig: () => Effect.void,
+      loadVcsRefs: () => Effect.succeedNone,
+      saveVcsRefs: () => Effect.void,
+      removeVcsRefs: () => Effect.void,
+      clearVcsRefs: () => Effect.void,
+      clear: () => Effect.void,
+    });
+    const ticket = () =>
+      recordedFetch(Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }))
+        .fetchFn;
+    const fromSignedInDevice = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(
+          ClientCapabilities.CloudSession,
+          ClientCapabilities.CloudSession.of({
+            identity: Effect.succeedSome({ accountId: "user_connect" }),
+            clerkToken: Effect.succeed("clerk-token"),
+          }),
+        ),
+        Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+          id: Effect.succeedSome("device-1"),
+        }),
+        Effect.provideService(Persistence.EnvironmentCacheStore, cache),
       );
-
-      const url = new URL(
-        yield* resolveRemoteWebSocketConnectionUrl({
+    const socketUrls = (environmentId: EnvironmentId) =>
+      Effect.all([
+        resolveRemoteWebSocketConnectionUrl({
+          environmentId,
           wsBaseUrl: "wss://remote.example.com/",
           httpBaseUrl: "https://remote.example.com/",
           bearerToken: "bearer-token",
-        }).pipe(
-          provideRemoteHttp(fetch.fetchFn),
-          Effect.provideService(
-            ClientCapabilities.CloudSession,
-            ClientCapabilities.CloudSession.of({
-              identity: Effect.succeedSome({ accountId: "user_connect" }),
-              clerkToken: Effect.succeed("clerk-token"),
-            }),
-          ),
-          Effect.provideService(ClientCapabilities.AnalyticsDevice, {
-            id: Effect.succeedSome("device-1"),
-          }),
-        ),
+          clientMetadata: { surface: "web" },
+        }).pipe(provideRemoteHttp(ticket())),
+        resolveRemoteDpopWebSocketConnectionUrl({
+          environmentId,
+          wsBaseUrl: "wss://remote.example.com/",
+          httpBaseUrl: "https://remote.example.com/",
+          accessToken: "dpop-access-token",
+          createProof: () => Effect.succeed("proof"),
+          clientMetadata: { surface: "web" },
+        }).pipe(provideRemoteHttp(ticket())),
+      ]).pipe(
+        fromSignedInDevice,
+        Effect.map((urls) => urls.map((url) => new URL(url))),
       );
 
-      expect(url.searchParams.get("clientOwner")).toBe(hashTelemetryId("user_connect"));
-      expect(url.searchParams.get("clientDevice")).toBe(hashTelemetryId("device-1"));
-      expect(url.toString()).not.toContain("user_connect");
-      expect(url.toString()).not.toContain("device-1");
-    }),
-  );
+    it.effect("name the signed-in Connect account and this device by hash only", () =>
+      Effect.gen(function* () {
+        for (const url of yield* socketUrls(GRANTED)) {
+          expect(url.searchParams.get("clientOwner")).toBe(hashTelemetryId("user_connect"));
+          expect(url.searchParams.get("clientDevice")).toBe(hashTelemetryId("device-1"));
+          expect(url.toString()).not.toContain("user_connect");
+          expect(url.toString()).not.toContain("device-1");
+        }
+      }),
+    );
+
+    it.effect("stay off the socket URL where analytics is off or not yet known", () =>
+      Effect.gen(function* () {
+        for (const environmentId of [DENIED, UNKNOWN]) {
+          for (const url of yield* socketUrls(environmentId)) {
+            expect(url.searchParams.get("wsTicket")).toBe("ws-ticket");
+            expect(url.searchParams.get("clientSurface")).toBe("web");
+            expect(url.searchParams.has("clientOwner")).toBe(false);
+            expect(url.searchParams.has("clientDevice")).toBe(false);
+          }
+        }
+      }),
+    );
+  });
 });

@@ -23,7 +23,10 @@ a rule can change and apply to all history.
 T3 Connect, then the OpenAI and Claude person ids, then the client device. The
 server reports what it can read itself: the linked Connect account and provider
 logins. A connecting client reports its signed-in Connect account and its device,
-which links every environment opened from one phone, browser, or desktop. Use the
+which links every environment opened from one phone, browser, or desktop. The
+socket URL is built before the server's settings arrive, so the client reports
+them only when its cached copy of that environment's settings has analytics on.
+A first connection, a denied environment, or a missing cache reports nothing. Use the
 OpenAI `user_id` claim, not the Codex `account_id` (the ChatGPT workspace, which a
 whole Team shares) or the token `sub` (one per login method). Two Connect accounts are never the same person, whatever
 weaker ids they share.
