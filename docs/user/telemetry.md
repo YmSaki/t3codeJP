@@ -46,11 +46,14 @@ On macOS and Linux, export `T3CODE_TELEMETRY_ENABLED` in your shell profile (for
 and restart the desktop app. On Windows, set it as a user environment variable and restart the app.
 
 In a browser, including one opened by the `t3` CLI, relay tracing requires a build with tracing
-configured and a saved opt-in. If the browser has a primary environment, only that environment's
-**Share anonymous usage telemetry** setting counts. Tracing stays off while that setting is loading
-or if it is off. If there is no primary environment, any connected environment with the setting
-enabled can opt the browser in. The browser uses the saved setting independently of the server's
-environment variables and managed policy.
+configured and applies each environment's **Share anonymous usage telemetry** setting to that
+environment's own connections. Turning it on for one environment never traces another
+environment's connections. An environment's connections stay untraced while its setting is
+loading, while it is off, or when that environment's managed policy turns telemetry off. Relay work
+that belongs to your T3 Connect account rather than one environment, such as listing linked
+environments, is traced only while every connected environment allows it. The browser does not
+see the server's `T3CODE_TELEMETRY_ENABLED` value, so set the toggle off to opt that environment
+out.
 
 ## Mobile app diagnostics
 

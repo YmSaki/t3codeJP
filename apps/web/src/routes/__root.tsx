@@ -43,7 +43,12 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
-import { setBrowserTelemetryOptIn } from "../lib/runtime";
+import { setBrowserRelayTraceConsent } from "../lib/runtime";
+import {
+  NO_RELAY_TRACE_CONSENT,
+  resolveBrowserRelayTraceConsent,
+  sameRelayTraceConsent,
+} from "../observability/relayTraceConsent";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
@@ -59,12 +64,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { environmentPresentations } from "../state/presentation";
-import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import {
-  primaryServerConfigAtom,
-  primaryServerWelcomeAtom,
-  serverEnvironment,
-} from "../state/server";
+import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
@@ -167,30 +167,19 @@ function WebPushServiceWorkerRegistration() {
   return null;
 }
 
-const browserTelemetryOptInAtom = Atom.make((get) => {
-  const primaryId = get(primaryEnvironmentIdAtom);
-  if (primaryId !== null) {
-    return get(serverEnvironment.settingsValueAtom(primaryId))?.telemetryEnabled === true;
-  }
-  const presentations = get(environmentPresentations.presentationsAtom);
-  for (const [environmentId, presentation] of presentations.entries()) {
-    if (presentation.connection.phase !== "connected") continue;
-    if (get(serverEnvironment.settingsValueAtom(environmentId))?.telemetryEnabled === true) {
-      return true;
-    }
-  }
-  return false;
-});
+const browserRelayTraceConsentAtom = Atom.make((get) =>
+  resolveBrowserRelayTraceConsent(get(environmentPresentations.presentationsAtom)),
+).pipe(Atom.withEquality(sameRelayTraceConsent));
 
 function BrowserTelemetryConsentSync() {
-  const telemetryEnabled = useAtomValue(browserTelemetryOptInAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs persisted server telemetry consent to the module-level browser relay tracer gate
+  const consent = useAtomValue(browserRelayTraceConsentAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs each environment's telemetry consent to the module-level browser relay tracer gate
   useEffect(() => {
-    setBrowserTelemetryOptIn(telemetryEnabled);
+    setBrowserRelayTraceConsent(consent);
     return () => {
-      setBrowserTelemetryOptIn(false);
+      setBrowserRelayTraceConsent(NO_RELAY_TRACE_CONSENT);
     };
-  }, [telemetryEnabled]);
+  }, [consent]);
   return null;
 }
 

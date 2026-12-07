@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+import {
+  withEnvironmentRelayClientTracing,
+  withRelayClientTracing,
+} from "@t3tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
 // Load the runtime's module graph once at collection, outside the per-test timeout;
@@ -42,18 +45,31 @@ describe("web runtime relay telemetry policy", () => {
     {
       surface: "ordinary browser defaults to off",
       desktopBridge: undefined,
-      browserOptIn: false,
       exports: false,
     },
     {
-      surface: "ordinary browser exports when opted in",
+      surface: "ordinary browser exports account-level work when opted in",
       desktopBridge: undefined,
-      browserOptIn: true,
+      browserConsent: { environments: new Set<string>(), accountLevel: true },
       exports: true,
+    },
+    {
+      surface: "ordinary browser exports a consenting environment's relay work",
+      desktopBridge: undefined,
+      browserConsent: { environments: new Set(["consenting"]), accountLevel: false },
+      environmentId: "consenting",
+      exports: true,
+    },
+    {
+      surface: "ordinary browser keeps a refusing environment's relay work local",
+      desktopBridge: undefined,
+      browserConsent: { environments: new Set(["consenting"]), accountLevel: true },
+      environmentId: "refusing",
+      exports: false,
     },
   ])(
     "applies $surface before the first relay span",
-    async ({ desktopBridge, browserOptIn, exports }) => {
+    async ({ desktopBridge, browserConsent, environmentId, exports }) => {
       vi.resetModules();
       vi.stubEnv("T3CODE_TELEMETRY_ENABLED", "false");
       vi.stubEnv("T3CODE_OTEL_SDK_DISABLED", "true");
@@ -65,9 +81,9 @@ describe("web runtime relay telemetry policy", () => {
       const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
       vi.stubGlobal("fetch", fetchFn);
       // Re-import after setting runtime policy: static initialization creates the exporter layer.
-      const { runtime: freshRuntime, setBrowserTelemetryOptIn } = await import("./runtime");
-      if (browserOptIn !== undefined) {
-        setBrowserTelemetryOptIn(browserOptIn);
+      const { runtime: freshRuntime, setBrowserRelayTraceConsent } = await import("./runtime");
+      if (browserConsent !== undefined) {
+        setBrowserRelayTraceConsent(browserConsent);
       }
       const { setDelegate } = await import("../observability/clientTracer");
       const userSpans: Array<string> = [];
@@ -77,7 +93,9 @@ describe("web runtime relay telemetry policy", () => {
           await freshRuntime.runPromise(
             Effect.succeed("relay operation completed").pipe(
               Effect.withSpan("relay.first-operation"),
-              withRelayClientTracing,
+              environmentId === undefined
+                ? withRelayClientTracing
+                : withEnvironmentRelayClientTracing(environmentId),
             ),
           ),
         ).toBe("relay operation completed");

@@ -16,15 +16,20 @@ import {
   resolveRelayTracingConfig,
 } from "../cloud/publicConfig";
 import * as ClientTracer from "../observability/clientTracer";
+import {
+  allowsRelayTrace,
+  type BrowserRelayTraceConsent,
+  NO_RELAY_TRACE_CONSENT,
+} from "../observability/relayTraceConsent";
 
 function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
 }
 
-let browserTelemetryOptIn = false;
+let browserRelayTraceConsent = NO_RELAY_TRACE_CONSENT;
 
-export function setBrowserTelemetryOptIn(enabled: boolean): void {
-  browserTelemetryOptIn = enabled;
+export function setBrowserRelayTraceConsent(consent: BrowserRelayTraceConsent): void {
+  browserRelayTraceConsent = consent;
 }
 
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
@@ -38,10 +43,10 @@ const layerRelayTracing = RelayTracing.layer(
     client: typeof window !== "undefined" && window.desktopBridge ? "desktop" : "web",
   },
   {
-    isEnabled: () =>
+    isEnabled: (environmentId) =>
       typeof window !== "undefined" && window.desktopBridge
         ? relayTelemetryEnabled() === true
-        : browserTelemetryOptIn,
+        : allowsRelayTrace(browserRelayTraceConsent, environmentId),
   },
 ).pipe(Layer.provide(layerHttpClient));
 

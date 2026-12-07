@@ -24,6 +24,7 @@ export interface RelayClientTracingResource {
   readonly attributes?: Readonly<Record<string, string>> | undefined;
 }
 
+/** The exporter itself, ungated: {@link withRelayClientTracing} applies {@link RelayTraceConsent}. */
 export class RelayClientTracer extends Context.Reference(
   "@t3tools/shared/relayTracing/RelayClientTracer",
   {
@@ -31,11 +32,29 @@ export class RelayClientTracer extends Context.Reference(
   },
 ) {}
 
+/** Whether relay spans for an environment, or for account-level work (`undefined`), may export. */
+export class RelayTraceConsent extends Context.Reference(
+  "@t3tools/shared/relayTracing/RelayTraceConsent",
+  {
+    defaultValue: (): ((environmentId: string | undefined) => boolean) => () => true,
+  },
+) {}
+
+class RelayTraceEnvironment extends Context.Reference(
+  "@t3tools/shared/relayTracing/RelayTraceEnvironment",
+  {
+    defaultValue: (): string | undefined => undefined,
+  },
+) {}
+
 class LocalTracer extends Context.Reference("@t3tools/shared/relayTracing/LocalTracer", {
   defaultValue: () => Option.none<Tracer.Tracer>(),
 }) {}
 
-/** Export only T3 Connect spans; wrap local work with {@link withLocalTracing}. */
+/**
+ * Export only T3 Connect spans; wrap local work with {@link withLocalTracing}. Spans follow the
+ * consent of the environment an enclosing {@link withEnvironmentRelayClientTracing} names.
+ */
 export const withRelayClientTracing = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
@@ -44,10 +63,13 @@ export const withRelayClientTracing = <A, E, R>(
       Option.match({
         onNone: () => effect,
         onSome: (tracer) =>
-          Tracer.Tracer.pipe(
-            Effect.flatMap((local) =>
+          Effect.all([Tracer.Tracer, RelayTraceConsent, RelayTraceEnvironment]).pipe(
+            Effect.flatMap(([local, consent, environmentId]) =>
               effect.pipe(
-                Effect.provideService(Tracer.Tracer, tracer),
+                Effect.provideService(
+                  Tracer.Tracer,
+                  gatedTracer(tracer, () => consent(environmentId)),
+                ),
                 Effect.provideService(LocalTracer, Option.some(local)),
               ),
             ),
@@ -55,6 +77,14 @@ export const withRelayClientTracing = <A, E, R>(
       }),
     ),
   );
+
+/** Relay work on behalf of one environment, exported only while that environment consents. */
+export const withEnvironmentRelayClientTracing =
+  (environmentId: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    withRelayClientTracing(effect).pipe(
+      Effect.provideService(RelayTraceEnvironment, environmentId),
+    );
 
 /** Keep local work in the local trace without exporting machine details through relay spans. */
 export const withLocalTracing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
@@ -138,7 +168,7 @@ function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.
 export function layer(
   config: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
-  options?: { readonly isEnabled?: () => boolean },
+  options?: { readonly isEnabled?: (environmentId: string | undefined) => boolean },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
   if (config === null) {
     return Layer.succeed(RelayClientTracer, Option.none());
@@ -164,14 +194,11 @@ export function layer(
     },
   }).pipe(Layer.provide(OtlpSerialization.layerJson));
 
-  return Layer.effect(
+  const layerExporter = Layer.effect(
     RelayClientTracer,
-    Tracer.Tracer.pipe(
-      Effect.map(nonInterferingTracer),
-      Effect.map((tracer) =>
-        options?.isEnabled ? gatedTracer(tracer, options.isEnabled) : tracer,
-      ),
-      Effect.asSome,
-    ),
+    Tracer.Tracer.pipe(Effect.map(nonInterferingTracer), Effect.asSome),
   ).pipe(Layer.provide(layerTracer));
+  return options?.isEnabled
+    ? Layer.merge(layerExporter, Layer.succeed(RelayTraceConsent, options.isEnabled))
+    : layerExporter;
 }
