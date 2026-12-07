@@ -495,8 +495,10 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       const runPayload = safeParseJsonObject(row.run_payload_json);
       const runStatus = normalizeRunStatus(row.status, row.completed_at);
       const runStartedAt = asNonEmptyString(runPayload.startedAt);
-      // A queued run has done no work yet; it is recorded once it starts.
-      if (runStatus === "running" && runStartedAt === undefined) return [];
+      // Cancellation (including thread deletion) does not turn queue wait into execution.
+      if ((runStatus === "running" || runStatus === "cancelled") && runStartedAt === undefined) {
+        return [];
+      }
       const threadPayload = safeParseJsonObject(row.thread_payload_json);
       const payloadStats =
         typeof runPayload.stats === "object" && runPayload.stats !== null
@@ -523,7 +525,8 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       // Time spent queued is not work, so a run counts from when it started executing.
       const startedAt = runStartedAt ?? row.requested_at;
       // Deleting a thread ends a run the projection never completed.
-      const deletedAt = runStatus === "running" ? row.thread_deleted_at : null;
+      const deletedAt =
+        runStatus === "running" || runStatus === "cancelled" ? row.thread_deleted_at : null;
       const status = deletedAt !== null ? "cancelled" : runStatus;
       const endedAt =
         row.completed_at ??

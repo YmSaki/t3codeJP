@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -35,17 +35,16 @@ const PeerWorklogResult = Schema.Struct({ entries: Schema.Array(AgentWorklogEntr
  */
 export const runWorklogEventSubscription = Effect.fn("WorklogRuntimeWiring.runEventSubscription")(
   function* (options?: BackfillOrchestrationV2Options) {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
     const worklog = yield* WorklogService;
     const warn = (message: string, detail: Record<string, unknown>) =>
       Effect.catchCause((cause) => Effect.logWarning(message, { ...detail, cause }));
     const reconcile = worklog
       .reconcileRunningEntries(options)
       .pipe(warn("Could not reconcile running worklog entries", {}));
+    // Replay from before reconciliation so runs that start and finish during startup are kept.
+    const eventSink = yield* EventSink.EventSinkV2;
+    const afterSequence = yield* eventSink.latestSequence();
     yield* reconcile;
-    // The stream begins at the sequence current when it subscribes, after the reconcile above, so
-    // a run completed in between shows only in the projection; the first event proves it began.
-    let caughtUp = false;
     // run.updated repeats while a run executes; its start needs recording only once.
     const recordedStarts = new Set<string>();
     const recordEvent = (event: OrchestrationV2DomainEvent) => {
@@ -76,11 +75,8 @@ export const runWorklogEventSubscription = Effect.fn("WorklogRuntimeWiring.runEv
         warn("Could not record a run in the worklog", { runId: run.id }),
       );
     };
-    yield* Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-      const catchUp = caughtUp ? Effect.void : reconcile;
-      caughtUp = true;
-      return Effect.andThen(catchUp, recordEvent(event));
-    }).pipe(
+    yield* eventSink.stream({ afterSequence }).pipe(
+      Stream.runForEach((stored) => recordEvent(stored.event)),
       Effect.catchCause((cause) => Effect.logWarning("worklog run event stream failed", { cause })),
     );
   },

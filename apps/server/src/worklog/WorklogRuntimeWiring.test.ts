@@ -23,7 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
@@ -33,6 +33,29 @@ import { WorklogService, layer as worklogServiceLayer } from "./WorklogService.t
 import { layer as worklogStoreLayer, WorklogStore } from "./WorklogStore.ts";
 
 const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+
+function eventSinkLayer(input: {
+  readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent>;
+  readonly replayGap?: boolean;
+}) {
+  return Layer.mock(EventSink.EventSinkV2)({
+    latestSequence: () => Effect.succeed(42),
+    stream: (cursor) => {
+      return input.streamDomainEvents.pipe(
+        Stream.concat(
+          // These completions precede subscription; only replay from the saved cursor sees them.
+          input.replayGap && cursor?.afterSequence === 42
+            ? Stream.make(
+                runUpdated("run-gap", "2026-11-22T09:20:00.000Z"),
+                runUpdated("run-late", "2026-11-22T09:20:00.000Z"),
+              )
+            : Stream.empty,
+        ),
+        Stream.map((event) => ({ sequence: NonNegativeInt.make(43), commandId: null, event })),
+      );
+    },
+  });
+}
 
 function runUpdated(
   runId: string,
@@ -125,7 +148,7 @@ describe("WorklogRuntimeWiring", () => {
                       });
                 }),
             }),
-            Layer.mock(Orchestrator.OrchestratorV2)({
+            eventSinkLayer({
               streamDomainEvents: Stream.make(
                 runUpdated("run-retry", null),
                 runUpdated("run-retry", null),
@@ -169,7 +192,7 @@ describe("WorklogRuntimeWiring", () => {
       // Startup must discover an executing run even without a stored Worklog row.
       yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
         Effect.provide(
-          Layer.mock(Orchestrator.OrchestratorV2)({
+          eventSinkLayer({
             streamDomainEvents: Stream.fromIterable([
               runUpdated("run-busy", null, "run.created", false),
               runUpdated("run-done", "2026-11-22T08:20:00.000Z"),
@@ -189,7 +212,7 @@ describe("WorklogRuntimeWiring", () => {
       // Once it starts executing it is recorded as running, timed from its actual start.
       yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
         Effect.provide(
-          Layer.mock(Orchestrator.OrchestratorV2)({
+          eventSinkLayer({
             streamDomainEvents: Stream.make(runUpdated("run-busy", null)),
           }),
         ),
@@ -241,7 +264,113 @@ describe("WorklogRuntimeWiring", () => {
     ),
   );
 
-  it.effect("ends running entries whose completion was missed when it starts", () =>
+  it.effect("deleting a thread records only started runs and excludes cancelled queued runs", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* Migration110Worklog;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+        ) VALUES ('thread-delete', 'proj-1', 'Delete with queue', 'codex', 'agent', 'interactive',
+          NULL, '2026-11-22T09:00:00.000Z', '2026-11-22T09:05:00.000Z', NULL, NULL, '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status,
+          requested_at, completed_at, payload_json
+        ) VALUES
+          ('run-started', 'thread-delete', 1, 'codex', NULL, 'running',
+           '2026-11-22T09:00:00.000Z', NULL, '{"startedAt":"2026-11-22T09:05:00.000Z"}'),
+          ('run-queued', 'thread-delete', 2, 'codex', NULL, 'queued',
+           '2026-11-22T09:01:00.000Z', NULL, '{"startedAt":null}')
+      `;
+      yield* WorklogRuntimeWiring.runWorklogEventSubscription().pipe(
+        Effect.provide(
+          eventSinkLayer({
+            streamDomainEvents: Stream.unwrap(
+              Effect.gen(function* () {
+                yield* sql`
+                  UPDATE orchestration_v2_projection_threads
+                  SET deleted_at = '2026-11-22T09:10:00.000Z', updated_at = '2026-11-22T09:10:00.000Z'
+                  WHERE thread_id = 'thread-delete'
+                `;
+                yield* sql`
+                  UPDATE orchestration_v2_projection_runs SET status = 'cancelled'
+                  WHERE thread_id = 'thread-delete'
+                `;
+                return Stream.make({
+                  id: EventId.make("deleted"),
+                  type: "thread.deleted" as const,
+                  threadId: ThreadId.make("thread-delete"),
+                  occurredAt: DateTime.makeUnsafe("2026-11-22T09:10:00.000Z"),
+                  payload: {
+                    id: ThreadId.make("thread-delete"),
+                    projectId: ProjectId.make("proj-1"),
+                    title: TrimmedNonEmptyString.make("Delete with queue"),
+                    createdBy: "user" as const,
+                    creationSource: "web" as const,
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                    modelSelection: {
+                      instanceId: ProviderInstanceId.make("codex"),
+                      model: "gpt-5-codex",
+                    },
+                    runtimeMode: "full-access" as const,
+                    interactionMode: "default" as const,
+                    branch: null,
+                    worktreePath: null,
+                    activeProviderThreadId: null,
+                    lineage: {
+                      rootThreadId: ThreadId.make("thread-delete"),
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                    },
+                    forkedFrom: null,
+                    createdAt: DateTime.makeUnsafe("2026-11-22T09:00:00.000Z"),
+                    updatedAt: DateTime.makeUnsafe("2026-11-22T09:10:00.000Z"),
+                    archivedAt: null,
+                    settledOverride: null,
+                    settledAt: null,
+                    lastVisitedAt: null,
+                    deletedAt: DateTime.makeUnsafe("2026-11-22T09:10:00.000Z"),
+                  },
+                });
+              }).pipe(Effect.orDie),
+            ),
+          }),
+        ),
+      );
+      const store = yield* WorklogStore;
+      assert.deepStrictEqual(
+        (yield* store.queryEntries()).map((entry) => ({
+          runId: entry.runId,
+          status: entry.status,
+          startedAt: entry.startedAt,
+          endedAt: entry.endedAt,
+          durationMs: entry.durationMs,
+        })),
+        [
+          {
+            runId: RunId.make("run-started"),
+            status: "cancelled",
+            startedAt: "2026-11-22T09:05:00.000Z",
+            endedAt: "2026-11-22T09:10:00.000Z",
+            durationMs: 5 * 60_000,
+          },
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        worklogServiceLayer.pipe(
+          Layer.provideMerge(worklogStoreLayer),
+          Layer.provideMerge(sqliteLayer),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("replays runs completed between startup reconciliation and subscription", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
@@ -282,7 +411,8 @@ describe("WorklogRuntimeWiring", () => {
 
       yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
         Effect.provide(
-          Layer.mock(Orchestrator.OrchestratorV2)({
+          eventSinkLayer({
+            replayGap: true,
             // run-late completes after the startup reconcile but before the stream subscribes.
             streamDomainEvents: Stream.unwrap(
               Effect.gen(function* () {
@@ -290,8 +420,8 @@ describe("WorklogRuntimeWiring", () => {
                   INSERT INTO orchestration_v2_projection_runs (
                     run_id, thread_id, ordinal, provider, provider_thread_id, status,
                     requested_at, completed_at, payload_json
-                  ) VALUES ('run-gap', 'thread-finished', 3, 'codex', NULL, 'running',
-                    '2026-11-22T09:00:00.000Z', NULL, '{"startedAt":"2026-11-22T09:00:00.000Z"}')
+                  ) VALUES ('run-gap', 'thread-finished', 3, 'codex', NULL, 'completed',
+                    '2026-11-22T09:00:00.000Z', '2026-11-22T09:20:00.000Z', '{"startedAt":"2026-11-22T09:00:00.000Z"}')
                 `;
                 yield* sql`
                 UPDATE orchestration_v2_projection_runs
@@ -305,6 +435,10 @@ describe("WorklogRuntimeWiring", () => {
         ),
       );
 
+      assert.strictEqual(
+        (yield* store.queryEntries()).find((entry) => entry.runId === "run-gap")?.status,
+        "completed",
+      );
       assert.deepStrictEqual(
         (yield* store.queryEntries())
           .map((entry) => `${entry.runId}|${entry.status}|${entry.endedAt}`)
@@ -312,7 +446,7 @@ describe("WorklogRuntimeWiring", () => {
         [
           "run-deleted|cancelled|2026-11-22T09:10:00.000Z",
           "run-finished|completed|2026-11-22T09:30:00.000Z",
-          "run-gap|running|2026-11-22T09:30:00.000Z",
+          "run-gap|completed|2026-11-22T09:20:00.000Z",
           "run-late|completed|2026-11-22T09:20:00.000Z",
           "run-purged|cancelled|2026-11-22T09:00:00.000Z",
         ],
