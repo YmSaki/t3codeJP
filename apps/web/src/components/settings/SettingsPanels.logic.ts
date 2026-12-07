@@ -152,9 +152,12 @@ export function telemetryOverrideNotes(
         : status.source === "policy"
           ? config?.managedPolicy &&
             resolve(
-              msg("{organization} turned off anonymous usage data.", {
-                organization: config.managedPolicy.organization,
-              }),
+              msg(
+                "{organization} turned off anonymous usage data. Contact your organization administrator to change this policy.",
+                {
+                  organization: config.managedPolicy.organization,
+                },
+              ),
             )
           : status.source === "unconfigured"
             ? resolve(

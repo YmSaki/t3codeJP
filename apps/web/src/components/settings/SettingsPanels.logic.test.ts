@@ -56,7 +56,9 @@ describe("telemetryOverrideNotes", () => {
     {
       name: "policy",
       targets: [target(true, { source: "policy" })],
-      notes: ["Example Corp turned off anonymous usage data."],
+      notes: [
+        "Example Corp turned off anonymous usage data. Contact your organization administrator to change this policy.",
+      ],
     },
     {
       name: "unconfigured",
@@ -73,7 +75,9 @@ describe("telemetryOverrideNotes", () => {
     {
       name: "one of several environments",
       targets: [target(true, { source: "settings" }), target(true, { source: "policy" }, "VPS")],
-      notes: ["VPS: Example Corp turned off anonymous usage data."],
+      notes: [
+        "VPS: Example Corp turned off anonymous usage data. Contact your organization administrator to change this policy.",
+      ],
     },
   ])("$name", ({ targets, notes }) => {
     expect(telemetryOverrideNotes(targets).map((note) => note.text)).toEqual(notes);

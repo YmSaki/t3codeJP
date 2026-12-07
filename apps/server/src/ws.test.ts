@@ -1087,6 +1087,7 @@ it.effect.each([
   "direct-cached",
   "direct-failed",
   "direct-interrupted",
+  "shell-race",
 ] as const)(
   "%s endpoint discovery preserves initial config and updates through discovery and ACK",
   (discovery) =>
@@ -1116,9 +1117,31 @@ it.effect.each([
       const directStarted = yield* Deferred.make<void>();
       const finishDirect = yield* Deferred.make<void>();
       const directStopped = yield* Deferred.make<void>();
+      const shellChanges = yield* PubSub.unbounded<void>();
+      const shellSubscribed = yield* Deferred.make<void>();
+      let shellApplied = false;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        DesktopTelemetryReceiver.layerTest({
+          shellEnvironmentChanges: Stream.unwrap(
+            PubSub.subscribe(shellChanges).pipe(
+              Effect.tap(() => Deferred.succeed(shellSubscribed, undefined)),
+              Effect.map(Stream.fromSubscription),
+            ),
+          ),
+        }),
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          status: Effect.gen(function* () {
+            if (discovery !== "shell-race")
+              return { source: "environment" as const, enabled: false };
+            if (shellApplied) return { source: "environment" as const, enabled: true };
+            // Apply the shell environment after reading pending, before the stream is consumed.
+            shellApplied = true;
+            yield* PubSub.publish(shellChanges, undefined);
+            return { source: "pending" as const };
+          }),
+        }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () =>
             Deferred.succeed(discoveryStarted, undefined).pipe(
@@ -1235,7 +1258,9 @@ it.effect.each([
       yield* Deferred.await(discoveryStarted);
       assert.isTrue(yield* Deferred.isDone(remoteDiscoveryStarted));
 
-      const duringDiscovery = yield* settings.updateSettings({ defaultAutoPull: true });
+      const duringDiscovery = yield* discovery === "shell-race"
+        ? settings.getSettings
+        : settings.updateSettings({ defaultAutoPull: true });
       yield* Deferred.succeed(finishDiscovery, undefined);
       const snapshot = yield* Queue.take(responses);
       assert.equal(snapshot.type, "snapshot");
@@ -1250,14 +1275,22 @@ it.effect.each([
       );
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
       assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
-      assert.deepEqual(snapshot.config.telemetry, { source: "environment", enabled: false });
-      const duringAck = yield* keybindings.upsertKeybindingRule({
-        key: "mod+alt+y",
-        command: "terminal.toggle",
-      });
+      assert.deepEqual(
+        snapshot.config.telemetry,
+        discovery === "shell-race"
+          ? { source: "pending" }
+          : { source: "environment", enabled: false },
+      );
+      const duringAck = yield* discovery === "shell-race"
+        ? keybindings.getSnapshot
+        : keybindings.upsertKeybindingRule({
+            key: "mod+alt+y",
+            command: "terminal.toggle",
+          });
       yield* acknowledge;
       yield* Deferred.await(keybindingsSubscribed);
       yield* Deferred.await(settingsSubscribed);
+      yield* Deferred.await(shellSubscribed);
 
       // Later updates expose a dropped buffered event as a value mismatch, not a timeout.
       const latestSettings = yield* settings.updateSettings({ enableProviderUpdateChecks: false });
@@ -1265,12 +1298,26 @@ it.effect.each([
         key: "mod+alt+z",
         command: "terminal.split",
       });
-      const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
+      if (discovery === "shell-race") {
+        // The settings event is a sentinel: losing the shell notification fails by value,
+        // without waiting for a notification that can no longer arrive.
+        const updated = yield* Queue.take(responses);
+        assert.equal(updated.type, "snapshot");
+        if (updated.type !== "snapshot") return yield* Effect.die("Missing telemetry update");
+        assert.deepEqual(updated.config.telemetry, { source: "environment", enabled: true });
+        yield* acknowledge;
+      }
+      const expectedSettings = (
+        discovery === "shell-race" ? [latestSettings] : [duringDiscovery, latestSettings]
+      ).map((value) =>
         ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
       );
-      const expectedKeybindings = [duringAck.keybindings, latestKeybindings.keybindings];
+      const expectedKeybindings =
+        discovery === "shell-race"
+          ? [latestKeybindings.keybindings]
+          : [duringAck.keybindings, latestKeybindings.keybindings];
       // The two sources can interleave, but each must retain its own publication order.
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < (discovery === "shell-race" ? 2 : 4); i++) {
         const event = yield* Queue.take(responses);
         if (event.type === "settingsUpdated") {
           assert.deepEqual(event.payload.settings, expectedSettings.shift());

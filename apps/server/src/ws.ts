@@ -3589,6 +3589,15 @@ export const layerWsRpc = (
               // Buffer changes through discovery and the initial snapshot's send.
               const keybindingsChanges = yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              // Subscribe before the snapshot read; shell notifications do not replay current state.
+              const telemetryBuffer = yield* Queue.unbounded<ServerTelemetryStatus>();
+              yield* Effect.forkScoped(
+                desktopTelemetry.shellEnvironmentChanges.pipe(
+                  Stream.mapEffect(() => analytics.status),
+                  Stream.runForEach((status) => Queue.offer(telemetryBuffer, status)),
+                ),
+                { startImmediately: true },
+              );
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -3712,9 +3721,7 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
-                desktopTelemetry.shellEnvironmentChanges.pipe(
-                  Stream.mapEffect(() => analytics.status),
-                ),
+                Stream.fromQueue(telemetryBuffer),
               );
               return Stream.concat(
                 rpcInitialItems([
