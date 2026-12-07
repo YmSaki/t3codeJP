@@ -6,6 +6,8 @@ you have permission to edit them. To opt in, turn on **Share anonymous usage tel
 **Settings > General > Telemetry**. The server uses this setting unless `T3CODE_TELEMETRY_ENABLED`
 overrides it. Set the variable to `true` to opt in or `false` to opt out before starting the server.
 A managed policy that disables telemetry takes precedence over both.
+When one of these, or the missing configuration below, means an environment sends differently from
+the saved preference, the telemetry setting says so for that environment.
 
 Before starting the server, set both `T3CODE_POSTHOG_KEY` and `T3CODE_POSTHOG_HOST`.
 If either is unset or contains only whitespace, the server sends no product usage events,

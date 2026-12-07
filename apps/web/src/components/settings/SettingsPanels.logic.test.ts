@@ -12,7 +12,73 @@ import {
   getChangedBrowserSettingLabels,
   hasChangedBackgroundActivitySettings,
   syncAutoSettleDaysField,
+  type TelemetryTarget,
+  telemetryOverrideNotes,
 } from "./SettingsPanels.logic";
+
+describe("telemetryOverrideNotes", () => {
+  const target = (
+    savedEnabled: boolean,
+    telemetry: NonNullable<TelemetryTarget["config"]>["telemetry"],
+    label = "Laptop",
+  ): TelemetryTarget => ({
+    environmentId: label,
+    label,
+    savedEnabled,
+    config: {
+      ...(telemetry === undefined ? {} : { telemetry }),
+      managedPolicy: { organization: "Example Corp", lockedSettings: [] },
+    },
+  });
+
+  it.each([
+    { name: "no override", targets: [target(true, { source: "settings" })], notes: [] },
+    { name: "older server", targets: [target(true, undefined)], notes: [] },
+    {
+      name: "forced on",
+      targets: [target(false, { source: "environment", enabled: true })],
+      notes: [
+        "T3CODE_TELEMETRY_ENABLED where the server starts turns usage data on. Change it there and restart the server.",
+      ],
+    },
+    {
+      name: "forced off",
+      targets: [target(true, { source: "environment", enabled: false })],
+      notes: [
+        "T3CODE_TELEMETRY_ENABLED where the server starts turns usage data off. Change it there and restart the server.",
+      ],
+    },
+    {
+      name: "forced off matching the saved preference",
+      targets: [target(false, { source: "environment", enabled: false })],
+      notes: [],
+    },
+    {
+      name: "policy",
+      targets: [target(true, { source: "policy" })],
+      notes: ["Example Corp turned off anonymous usage data."],
+    },
+    {
+      name: "unconfigured",
+      targets: [target(true, { source: "unconfigured" })],
+      notes: [
+        "Usage data stays off until T3CODE_POSTHOG_KEY and T3CODE_POSTHOG_HOST are set where the server starts.",
+      ],
+    },
+    {
+      name: "waiting for the desktop shell",
+      targets: [target(true, { source: "pending" })],
+      notes: ["Usage data stays off until the desktop app reads your shell environment."],
+    },
+    {
+      name: "one of several environments",
+      targets: [target(true, { source: "settings" }), target(true, { source: "policy" }, "VPS")],
+      notes: ["VPS: Example Corp turned off anonymous usage data."],
+    },
+  ])("$name", ({ targets, notes }) => {
+    expect(telemetryOverrideNotes(targets).map((note) => note.text)).toEqual(notes);
+  });
+});
 
 describe("background activity settings restore", () => {
   it("detects legacy interval values even when the structured setting is at its default", () => {
