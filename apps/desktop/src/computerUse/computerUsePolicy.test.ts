@@ -2,10 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   deliveringToolNames,
-  isBackgroundUnavailable,
   listTools,
+  needsForeground,
   prepareCall,
   toToolResult,
+  type DriverCallResult,
 } from "./computerUsePolicy.ts";
 
 const tools = [
@@ -86,25 +87,37 @@ describe("prepareCall", () => {
   });
 });
 
-it("recognizes only the driver's background_unavailable refusal", () => {
-  expect(
-    isBackgroundUnavailable({
-      isError: true,
-      structuredContent: { code: "background_unavailable" },
-    }),
-  ).toBe(true);
-  expect(
-    isBackgroundUnavailable({
-      isError: true,
-      structuredContent: { code: "window_target_not_found" },
-    }),
-  ).toBe(false);
-  expect(
-    isBackgroundUnavailable({
-      isError: false,
-      structuredContent: { code: "background_unavailable" },
-    }),
-  ).toBe(false);
+it("asks for the foreground only when the background action did not land", () => {
+  const cases: ReadonlyArray<[DriverCallResult, boolean]> = [
+    [{ isError: true, structuredContent: { code: "background_unavailable" } }, true],
+    [{ isError: true, structuredContent: { code: "window_target_not_found" } }, false],
+    [{ isError: false, structuredContent: { code: "background_unavailable" } }, false],
+    [
+      {
+        isError: false,
+        structuredContent: {
+          effect: "unverifiable",
+          escalation: { target: "foreground", reason: "delivery_failed" },
+        },
+      },
+      true,
+    ],
+    [
+      {
+        isError: false,
+        structuredContent: { escalation: { target: "foreground", reason: "effect_unconfirmed" } },
+      },
+      false,
+    ],
+    [
+      {
+        isError: false,
+        structuredContent: { escalation: { target: "pixel", reason: "route_unavailable" } },
+      },
+      false,
+    ],
+  ];
+  for (const [result, expected] of cases) expect(needsForeground(result)).toBe(expected);
 });
 
 describe("listTools", () => {

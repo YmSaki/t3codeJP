@@ -142,14 +142,23 @@ export const withDelivery = (
   mode: DeliveryMode,
 ): Record<string, unknown> => ({ ...args, delivery_mode: mode });
 
-/** The driver's refusal for input the target app drops unless it is in front. */
-export const isBackgroundUnavailable = (result: DriverCallResult): boolean => {
+/** Reasons the driver gives when a background action did not land, rather than landed unconfirmed. */
+const NOT_DELIVERED = new Set(["route_unavailable", "delivery_failed"]);
+
+/**
+ * Input the target app drops unless it is in front. Windows refuses with `background_unavailable`;
+ * macOS reports success with an `escalation` to the foreground.
+ */
+export const needsForeground = (result: DriverCallResult): boolean => {
   const structured = result.structuredContent;
+  if (!isRecord(structured)) return false;
+  if (result.isError === true) return structured.code === "background_unavailable";
+  const escalation = structured.escalation;
   return (
-    result.isError === true &&
-    typeof structured === "object" &&
-    structured !== null &&
-    (structured as { code?: unknown }).code === "background_unavailable"
+    isRecord(escalation) &&
+    escalation.target === "foreground" &&
+    typeof escalation.reason === "string" &&
+    NOT_DELIVERED.has(escalation.reason)
   );
 };
 

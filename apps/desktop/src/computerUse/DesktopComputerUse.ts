@@ -27,8 +27,8 @@ import type { MacPermission } from "../permissions/MacPermission.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import {
   deliveringToolNames,
-  isBackgroundUnavailable,
   listTools,
+  needsForeground,
   prepareCall,
   textResult,
   toToolResult,
@@ -239,7 +239,7 @@ const make = Effect.gen(function* () {
     );
     if (!prepared.ok) return prepared.result;
     const first = await client.call(command.tool, prepared.arguments);
-    if (!prepared.delivers || !isBackgroundUnavailable(first) || signal.aborted) {
+    if (!prepared.delivers || !needsForeground(first) || signal.aborted) {
       return toToolResult(first);
     }
     return callInForeground(client, command.tool, prepared.arguments, first, signal);
