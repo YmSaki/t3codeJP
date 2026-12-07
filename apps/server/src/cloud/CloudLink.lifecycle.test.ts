@@ -11,6 +11,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { HttpClient, HttpClientResponse, HttpServer, type HttpClientRequest } from "effect/http";
 import { RELAY_LINK_PROOF_TYP, signRelayJwt, verifyRelayJwt } from "@t3tools/shared/relayJwt";
 import * as NetAddress from "effect/net/NetAddress";
@@ -41,6 +42,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  CLOUD_MINT_PUBLIC_KEY,
   decodeRuntimeConfig,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -152,6 +154,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     readonly address?: HttpServer.HttpServer["Service"]["address"];
     readonly respondEffect?: Effect.Effect<Response>;
     readonly realTokenManager?: boolean;
+    readonly httpClient?: HttpClient.HttpClient;
     readonly getExisting?: CliTokenManager.CloudCliTokenManager["Service"]["getExisting"];
     readonly latestReachability?: ConnectReachability.ConnectReachability["Service"]["latest"];
     readonly connector?: ManagedEndpointRuntime.ConnectorFacts;
@@ -258,18 +261,19 @@ describe("releaseManagedTunnelOnShutdown", () => {
         ),
         Effect.provideService(
           HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.sync(() => {
-              harness.requests.push(request);
-            }).pipe(
-              Effect.andThen(harness.onRequest?.(request) ?? Effect.void),
-              Effect.andThen(
-                harness.respondEffect ??
-                  Effect.sync(() => (harness.respond ?? (() => Response.json({ ok: true })))()),
+          harness.httpClient ??
+            HttpClient.make((request) =>
+              Effect.sync(() => {
+                harness.requests.push(request);
+              }).pipe(
+                Effect.andThen(harness.onRequest?.(request) ?? Effect.void),
+                Effect.andThen(
+                  harness.respondEffect ??
+                    Effect.sync(() => (harness.respond ?? (() => Response.json({ ok: true })))()),
+                ),
+                Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
               ),
-              Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
             ),
-          ),
         ),
 
         Effect.provide([
@@ -402,6 +406,122 @@ describe("releaseManagedTunnelOnShutdown", () => {
       }),
     );
   });
+
+  it.effect.each(["success", "challenge-rejected", "link-rejected"] as const)(
+    "reconciles a bound CLI link through Fetch without redirects: %s",
+    (outcome) => {
+      const relayOrigin = "https://relay.example.test";
+      const tokenRecord = JSON.stringify({
+        ...cliCredential.token,
+        version: 2,
+        binding: {
+          issuer: "https://clerk.example.test",
+          clientId: "oauth_client_test",
+          relayOrigin,
+        },
+      });
+      const { store, values } = makeMemorySecretStore([
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+        ["cloud-cli-oauth-token", tokenRecord],
+      ]);
+      const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+      const applyConfigCalls: Array<unknown> = [];
+      const cloudMintPublicKey =
+        "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----";
+      const fetch: typeof globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        calls.push({ url, init });
+        if (
+          outcome === "challenge-rejected" ||
+          (outcome === "link-rejected" && url.endsWith("/environment-links"))
+        ) {
+          throw new TypeError("synthetic redirect/send rejection");
+        }
+        return Response.json(
+          url.endsWith("/environment-link-challenges")
+            ? { challenge: "challenge-1", expiresAt: "2099-01-01T00:00:00.000Z" }
+            : {
+                ok: true,
+                cloudUserId: "user-123",
+                environmentId: "env_123",
+                endpoint: {
+                  httpBaseUrl: "http://127.0.0.1:3773",
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  providerKind: "manual",
+                },
+                endpointRuntime: null,
+                relayIssuer: relayOrigin,
+                environmentCredential: "fresh-credential",
+                cloudMintPublicKey,
+              },
+        );
+      };
+
+      return Effect.gen(function* () {
+        const httpClient = yield* HttpClient.HttpClient;
+        return yield* Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          if (outcome === "success") {
+            expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+              "publish_only",
+            );
+            expect(yield* link.linkState()).toMatchObject({
+              linked: true,
+              cloudUserId: "user-123",
+            });
+            expect(new TextDecoder().decode(values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET))).toBe(
+              "fresh-credential",
+            );
+          } else {
+            const error = yield* Effect.flip(
+              link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773"),
+            );
+            expect(error).toMatchObject({ _tag: "RelayRequestError", rejection: "unavailable" });
+            expect(yield* link.linkState()).toMatchObject({ linked: false });
+            expect(applyConfigCalls).toEqual([]);
+            for (const key of [
+              RELAY_URL_SECRET,
+              RELAY_ISSUER_SECRET,
+              CLOUD_LINKED_USER_ID,
+              RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+              CLOUD_MINT_PUBLIC_KEY,
+              CLOUD_ENDPOINT_RUNTIME_CONFIG,
+              CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+            ]) {
+              expect(values.has(key)).toBe(false);
+            }
+          }
+          expect(calls.map(({ url }) => url)).toEqual([
+            `${relayOrigin}/v1/client/environment-link-challenges`,
+            ...(outcome === "challenge-rejected"
+              ? []
+              : [`${relayOrigin}/v1/client/environment-links`]),
+          ]);
+          for (const { init } of calls) {
+            expect(init?.redirect).toBe("error");
+            expect(new Headers(init?.headers).get("authorization")).toBe(
+              `Bearer ${cliCredential.token.accessToken}`,
+            );
+          }
+          expect(new TextDecoder().decode(values.get("cloud-cli-oauth-token"))).toBe(tokenRecord);
+          expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe(
+            "publish_only",
+          );
+        }).pipe(
+          provideReleaseHarness({
+            store,
+            applyConfigCalls,
+            requests: [],
+            realTokenManager: true,
+            httpClient,
+          }),
+        );
+      }).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+      );
+    },
+  );
 
   it.effect("stops the connector, releases the relay tunnel, and drops the dead token", () => {
     const { store, values } = makeMemorySecretStore(managedLinkSecrets);
