@@ -66,16 +66,21 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const archive = cliArchivePlatformKey(platform, arch);
-  const { capabilities } = yield* (yield* ServerEnvironment.ServerEnvironment).getDescriptor;
+  const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   // The track version this host would update to, so it must list what this host installs from.
-  const target: ReleaseUpdateTarget | undefined =
-    releaseUpdateInstaller(capabilities) === "desktop"
-      ? { installer: "desktop", platform, arch }
-      : archive === undefined
-        ? undefined
-        : { installer: "cli", archive };
+  const updateTarget = serverEnvironment.getDescriptor.pipe(
+    Effect.map(({ capabilities }): ReleaseUpdateTarget | undefined =>
+      releaseUpdateInstaller(capabilities) === "desktop"
+        ? { installer: "desktop", platform, arch }
+        : archive === undefined
+          ? undefined
+          : { installer: "cli", archive },
+    ),
+  );
   const permits = yield* Semaphore.make(2);
-  const latestDesktopVersion = Effect.fn("NpmRelease.latestDesktopVersion")(function* () {
+  const latestDesktopVersion = Effect.fn("NpmRelease.latestDesktopVersion")(function* (
+    target: ReleaseUpdateTarget | undefined,
+  ) {
     const unavailable = new ServerNpmReleaseError({
       reason: "Could not find a published desktop Stable release.",
     });
@@ -99,9 +104,10 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   });
   const lookup = Effect.fn("NpmRelease.lookup")(function* (spec: string) {
     const channel = spec === "latest" ? "stable" : spec === "nightly" ? "nightly" : undefined;
+    const target = yield* updateTarget;
     const version =
       spec === "latest"
-        ? yield* latestDesktopVersion()
+        ? yield* latestDesktopVersion(target)
         : channel === undefined
           ? spec
           : yield* findNewestCliReleaseVersion(channel, target).pipe(
