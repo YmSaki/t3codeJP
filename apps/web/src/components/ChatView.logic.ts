@@ -1143,12 +1143,12 @@ export function makeThreadErrorSetter(input: {
   readonly setLocalDraftErrorsByDraftId: (
     update: SetStateAction<Record<string, LocalThreadErrorEntry>>,
   ) => void;
-  readonly now: () => number;
+  readonly nowMs: number;
 }) {
   return (targetThreadId: ThreadId | null, error: string | null) => {
     if (!targetThreadId) return;
     const nextError = sanitizeThreadErrorMessage(error);
-    const nextEntry: LocalThreadErrorEntry = { message: nextError, at: input.now() };
+    const nextEntry: LocalThreadErrorEntry = { message: nextError, at: input.nowMs };
     const { routeThreadRef, serverThreadRef } = input;
     if (
       serverThreadRef &&

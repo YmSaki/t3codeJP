@@ -11,6 +11,8 @@ import {
 } from "../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
+  makeThreadErrorSetter,
+  type LocalThreadErrorEntry,
   boundAttachmentIds,
   buildExpiredTerminalContextToastCopy,
   mergeDirectPreviewAnnotation,
@@ -1760,5 +1762,41 @@ describe("resolveThreadErrorBanner", () => {
     },
   ])("$name", ({ input, expected }) => {
     expect(resolveThreadErrorBanner(input)).toEqual(expected);
+  });
+});
+
+describe("makeThreadErrorSetter", () => {
+  it("records each error occurrence time for server and draft errors and retains duplicate entries", () => {
+    let serverErrors: Record<string, LocalThreadErrorEntry> = {};
+    let draftErrors: Record<string, LocalThreadErrorEntry> = {};
+    const routeThreadRef = { environmentId, threadId };
+    const input = {
+      routeThreadRef,
+      routeThreadKey: "server-thread",
+      draftId: DraftId.make("draft-1"),
+      serverThreadRef: routeThreadRef,
+      setLocalServerErrorsByThreadKey: (
+        update: import("react").SetStateAction<typeof serverErrors>,
+      ) => {
+        serverErrors = typeof update === "function" ? update(serverErrors) : update;
+      },
+      setLocalDraftErrorsByDraftId: (
+        update: import("react").SetStateAction<typeof draftErrors>,
+      ) => {
+        draftErrors = typeof update === "function" ? update(draftErrors) : update;
+      },
+    };
+    makeThreadErrorSetter({ ...input, nowMs: 100 })(threadId, "first failure");
+    expect(serverErrors["server-thread"]).toEqual({ message: "first failure", at: 100 });
+    makeThreadErrorSetter({ ...input, nowMs: 500 })(threadId, "later failure");
+    expect(serverErrors["server-thread"]).toEqual({ message: "later failure", at: 500 });
+    const existing = serverErrors;
+    makeThreadErrorSetter({ ...input, nowMs: 600 })(threadId, "later failure");
+    expect(serverErrors).toBe(existing);
+    makeThreadErrorSetter({ ...input, serverThreadRef: null, nowMs: 900 })(
+      threadId,
+      "draft failure",
+    );
+    expect(draftErrors["draft-1"]).toEqual({ message: "draft failure", at: 900 });
   });
 });

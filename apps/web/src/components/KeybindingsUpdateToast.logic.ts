@@ -7,18 +7,17 @@ export type KeybindingsUpdateToastDecision =
   | { readonly _tag: "InvalidConfiguration"; readonly message: string };
 
 export interface KeybindingsUpdateToastController {
-  readonly handle: (event: ServerConfigStreamEvent | null) => KeybindingsUpdateToastDecision | null;
+  readonly handle: (
+    event: ServerConfigStreamEvent | null,
+    nowMs: number,
+  ) => KeybindingsUpdateToastDecision | null;
 }
 
-export function createKeybindingsUpdateToastController({
-  now,
-}: {
-  readonly now: () => number;
-}): KeybindingsUpdateToastController {
+export function createKeybindingsUpdateToastController(): KeybindingsUpdateToastController {
   let lastToast: { readonly key: string; readonly at: number } | null = null;
 
   return {
-    handle: (event) => {
+    handle: (event, nowMs) => {
       if (event?.type !== "keybindingsUpdated") {
         return null;
       }
@@ -31,16 +30,15 @@ export function createKeybindingsUpdateToastController({
       // A save and the server's file watcher each publish the same snapshot,
       // so an identical toast inside the cooldown is the same change twice.
       const key = issue ? `invalid:${issue.message}` : "success";
-      const currentTime = now();
       if (
         lastToast !== null &&
         lastToast.key === key &&
-        currentTime - lastToast.at < KEYBINDINGS_TOAST_COOLDOWN_MS
+        nowMs - lastToast.at < KEYBINDINGS_TOAST_COOLDOWN_MS
       ) {
         return null;
       }
 
-      lastToast = { key, at: currentTime };
+      lastToast = { key, at: nowMs };
       return decision;
     },
   };
