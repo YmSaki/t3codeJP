@@ -32,11 +32,11 @@ import {
   prepareCall,
   textResult,
   toToolResult,
-  withDelivery,
   type DriverCallResult,
 } from "./computerUsePolicy.ts";
 import { startCuaDriver, type CuaDriverClient } from "./CuaDriverClient.ts";
-import { runInForeground, type ScreenRect } from "./ForegroundGate.ts";
+import { callInForeground } from "./foregroundCall.ts";
+import { runInForeground } from "./ForegroundGate.ts";
 
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopComputerCommand));
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopComputerEvent));
@@ -52,36 +52,6 @@ export class DesktopComputerUse extends Context.Service<
     readonly handleCommandLine: (line: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/computerUse/DesktopComputerUse") {}
-
-interface WindowRecord {
-  readonly window_id?: unknown;
-  readonly bounds?: Partial<ScreenRect>;
-  readonly z_index?: unknown;
-  readonly is_on_screen?: unknown;
-}
-
-const isRect = (bounds: Partial<ScreenRect> | undefined): bounds is ScreenRect =>
-  bounds !== undefined &&
-  [bounds.x, bounds.y, bounds.width, bounds.height].every((value) => typeof value === "number") &&
-  (bounds.width ?? 0) > 0 &&
-  (bounds.height ?? 0) > 0;
-
-/** The window a call acts on, so the notice can frame it. */
-const targetBounds = async (
-  driver: CuaDriverClient,
-  args: Readonly<Record<string, unknown>>,
-): Promise<ScreenRect | undefined> => {
-  if (typeof args.pid !== "number") return undefined;
-  const listed = await driver.call("list_windows", { pid: args.pid });
-  const windows = (listed.structuredContent as { windows?: WindowRecord[] } | undefined)?.windows;
-  if (!Array.isArray(windows)) return undefined;
-  const match =
-    windows.find((window) => window.window_id === args.window_id) ??
-    windows
-      .filter((window) => window.is_on_screen === true)
-      .toSorted((a, b) => Number(b.z_index ?? -1) - Number(a.z_index ?? -1))[0];
-  return isRect(match?.bounds) ? match.bounds : undefined;
-};
 
 const withNote = (result: DriverCallResult, note: string): ComputerUseToolResult => {
   const converted = toToolResult(result);
@@ -100,6 +70,9 @@ const make = Effect.gen(function* () {
   const running = new Map<string, AbortController>();
   // One notice at a time: two agents must not front windows over each other.
   let foregroundQueue: Promise<unknown> = Promise.resolve();
+  // Queued or showing notices, aborted when the user withdraws foreground actions.
+  const foregroundRuns = new Set<AbortController>();
+  const foregroundAllowed = () => enabled && foreground === "when-needed";
 
   const emit = (event: DesktopComputerEventType) => runFork(PubSub.publish(outbox, event));
 
@@ -169,44 +142,44 @@ const make = Effect.gen(function* () {
     return started;
   };
 
-  const callInForeground = async (
+  const fronting = async (
     client: CuaDriverClient,
     tool: string,
     args: Record<string, unknown>,
     first: DriverCallResult,
     signal: AbortSignal,
   ): Promise<ComputerUseToolResult> => {
-    if (foreground !== "when-needed") {
+    if (!foregroundAllowed()) {
       return withNote(
         first,
         "The user allows Computer Use in the background only, so this action was not run. Try another way to reach the same result, or ask the user to do this step.",
       );
     }
-    const target = await targetBounds(client, args);
-    if (target === undefined) {
-      return withNote(
-        first,
-        "This action needs the window in front, but its window could not be found. Pass the target's pid and window_id.",
-      );
-    }
+    const run = new AbortController();
+    const forward = () => run.abort();
+    signal.addEventListener("abort", forward, { once: true });
+    if (signal.aborted) run.abort();
+    foregroundRuns.add(run);
     const step = foregroundQueue.then(() =>
-      runInForeground({
-        target,
-        platform: environment.platform,
-        signal,
-        action: () => client.call(tool, withDelivery(args, "foreground")),
+      callInForeground({
+        tool,
+        args,
+        signal: run.signal,
+        allowed: foregroundAllowed,
+        listWindows: (pid) => client.call("list_windows", { pid }),
+        call: (name, callArgs, callSignal) => client.call(name, callArgs, callSignal),
+        runInForeground: (gate) => runInForeground({ ...gate, platform: environment.platform }),
+        // Ending the driver ends any input it is still sending; the next call starts a fresh one.
+        onInterrupted: () => void client.close(),
       }),
     );
     foregroundQueue = step.catch(() => undefined);
-    const outcome = await step;
-    if (outcome.kind === "done") return toToolResult(outcome.value);
-    return textResult(
-      outcome.reason === "stopped"
-        ? "The user stopped this action before it ran. Do not retry it unless the user asks."
-        : outcome.reason === "timed-out"
-          ? "The user kept working, so this action did not run within its time limit. Try again later or ask the user."
-          : "The notice for this action could not be shown, so it did not run.",
-    );
+    try {
+      return await step;
+    } finally {
+      foregroundRuns.delete(run);
+      signal.removeEventListener("abort", forward);
+    }
   };
 
   const execute = async (
@@ -242,7 +215,7 @@ const make = Effect.gen(function* () {
     if (!prepared.delivers || !needsForeground(first) || signal.aborted) {
       return toToolResult(first);
     }
-    return callInForeground(client, command.tool, prepared.arguments, first, signal);
+    return fronting(client, command.tool, prepared.arguments, first, signal);
   };
 
   const handleCommandLine = (line: string) =>
@@ -271,6 +244,9 @@ const make = Effect.gen(function* () {
   const configure = (settings: ClientSettings) =>
     Effect.sync(() => {
       foreground = settings.computerUseForeground;
+      if (foreground !== "when-needed" || !settings.computerUseEnabled) {
+        for (const run of foregroundRuns) run.abort();
+      }
       if (settings.computerUseEnabled === enabled) return;
       enabled = settings.computerUseEnabled;
       if (!enabled) void stopDriver();

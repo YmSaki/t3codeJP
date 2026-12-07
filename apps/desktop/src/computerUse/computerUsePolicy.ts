@@ -48,7 +48,7 @@ const COMPUTER_USE_TOOLS: ReadonlySet<string> = new Set([
 
 const STEP_FIELDS = new Set(["tool", "args", "wait_for", "expect", "timeout_ms"]);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Arguments only T3 Code sets: delivery is the foreground gate's call, and the driver writes no files for an agent. */

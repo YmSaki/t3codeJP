@@ -10,7 +10,12 @@ const CLOSE_GRACE_MS = 3_000;
 export interface CuaDriverClient {
   readonly instructions: string;
   readonly tools: ReadonlyArray<DriverTool>;
-  readonly call: (name: string, args: Record<string, unknown>) => Promise<DriverCallResult>;
+  /** Aborting tells the driver to cancel and rejects at once, without waiting for its answer. */
+  readonly call: (
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<DriverCallResult>;
   /** Resolves when the driver exits, for any reason. */
   readonly exited: Promise<void>;
   readonly close: () => Promise<void>;
@@ -74,19 +79,40 @@ export const startCuaDriver = async (options: StartCuaDriverOptions): Promise<Cu
     pending.clear();
   });
 
-  const request = (method: string, params: unknown): Promise<unknown> =>
+  const send = (message: unknown) => {
+    if (child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`);
+  };
+
+  const request = (method: string, params: unknown, signal?: AbortSignal): Promise<unknown> =>
     new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new Error("Cancelled."));
+        return;
+      }
       if (child.exitCode !== null || !child.stdin.writable) {
         reject(new Error("Cua Driver is not running."));
         return;
       }
       const id = nextId++;
-      pending.set(id, (response) =>
-        response.error
-          ? reject(new Error(response.error.message ?? "Cua Driver request failed."))
-          : resolve(response.result),
-      );
-      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      const cancel = () => {
+        if (!pending.delete(id)) return;
+        send({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: id, reason: "Stopped by the user." },
+        });
+        reject(new Error("Cancelled."));
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      pending.set(id, (response) => {
+        signal?.removeEventListener("abort", cancel);
+        if (response.error) {
+          reject(new Error(response.error.message ?? "Cua Driver request failed."));
+        } else {
+          resolve(response.result);
+        }
+      });
+      send({ jsonrpc: "2.0", id, method, params });
     });
 
   const close = async () => {
@@ -106,9 +132,7 @@ export const startCuaDriver = async (options: StartCuaDriverOptions): Promise<Cu
           capabilities: {},
           clientInfo: { name: "T3CodeJP", version: "1" },
         })) as { instructions?: string };
-        child.stdin.write(
-          `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-        );
+        send({ jsonrpc: "2.0", method: "notifications/initialized" });
         const listed = (await request("tools/list", {})) as { tools?: DriverTool[] };
         return { instructions: initialized.instructions ?? "", tools: listed.tools ?? [] };
       })(),
@@ -119,8 +143,8 @@ export const startCuaDriver = async (options: StartCuaDriverOptions): Promise<Cu
     ]);
     return {
       ...started,
-      call: (name, args) =>
-        request("tools/call", { name, arguments: args }) as Promise<DriverCallResult>,
+      call: (name, args, signal) =>
+        request("tools/call", { name, arguments: args }, signal) as Promise<DriverCallResult>,
       exited,
       close,
     };

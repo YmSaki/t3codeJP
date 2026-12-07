@@ -21,9 +21,14 @@ export interface ScreenRect {
   readonly height: number;
 }
 
+type EndReason = "stopped" | "timed-out" | "cancelled";
+
 export type ForegroundOutcome<A> =
   | { readonly kind: "done"; readonly value: A }
-  | { readonly kind: "declined"; readonly reason: "not-shown" | "stopped" | "timed-out" };
+  /** Nothing reached the target. */
+  | { readonly kind: "declined"; readonly reason: EndReason | "not-shown" | "target-changed" }
+  /** Ended while the driver was delivering, so part of the action may have happened. */
+  | { readonly kind: "interrupted"; readonly reason: EndReason };
 
 export interface IdleWaitOptions {
   readonly idleMs: () => number;
@@ -115,23 +120,28 @@ const showOverlay = async (
 
 /**
  * Runs `action` with the target in front, after a notice on the target window and an idle wait.
- * A notice that fails to show, a stop, an abort or the time limit leaves the target in the background.
+ * A notice that fails to show, a stop, an abort, the time limit or a failed `confirm` leaves the
+ * target in the background. Ending while `action` runs aborts its signal and returns at once.
  */
 export const runInForeground = async <A>(input: {
   readonly target: ScreenRect;
   readonly platform: NodeJS.Platform;
   readonly signal: AbortSignal;
-  readonly action: () => Promise<A>;
+  /** Checked right before delivery: the target is still the window the notice frames. */
+  readonly confirm: () => Promise<boolean>;
+  readonly action: (signal: AbortSignal) => Promise<A>;
 }): Promise<ForegroundOutcome<A>> => {
+  if (input.signal.aborted) return { kind: "declined", reason: "cancelled" };
   const stop = new AbortController();
-  const abort = () => stop.abort();
-  input.signal.addEventListener("abort", abort, { once: true });
-  let timedOut = false;
-  const limit = setTimeout(() => {
-    timedOut = true;
+  let reason: EndReason = "cancelled";
+  const end = (why: EndReason) => {
+    if (stop.signal.aborted) return;
+    reason = why;
     stop.abort();
-  }, FOREGROUND_LIMIT_MS);
-  let stopped = false;
+  };
+  const cancel = () => end("cancelled");
+  input.signal.addEventListener("abort", cancel, { once: true });
+  const limit = setTimeout(() => end("timed-out"), FOREGROUND_LIMIT_MS);
   const target = toDip(input.target, input.platform);
   const panelWidth = Math.min(420, Math.max(260, target.width - 24));
   const frame = new Electron.BrowserWindow(overlayOptions(target, input.platform));
@@ -149,9 +159,7 @@ export const runInForeground = async <A>(input: {
   frame.setIgnoreMouseEvents(true);
   panel.webContents.on("page-title-updated", (event, title) => {
     event.preventDefault();
-    if (title !== STOP_TITLE) return;
-    stopped = true;
-    stop.abort();
+    if (title === STOP_TITLE) end("stopped");
   });
   try {
     const shown = await Promise.all([
@@ -171,7 +179,8 @@ export const runInForeground = async <A>(input: {
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       signal: stop.signal,
     });
-    if (!idle) return { kind: "declined", reason: timedOut && !stopped ? "timed-out" : "stopped" };
+    if (!idle) return { kind: "declined", reason };
+    if (!(await input.confirm())) return { kind: "declined", reason: "target-changed" };
     if (!panel.isDestroyed()) {
       await panel.webContents
         .executeJavaScript(
@@ -179,13 +188,21 @@ export const runInForeground = async <A>(input: {
         )
         .catch(() => undefined);
     }
-    if (stop.signal.aborted) {
-      return { kind: "declined", reason: timedOut && !stopped ? "timed-out" : "stopped" };
+    if (stop.signal.aborted) return { kind: "declined", reason };
+    // Listening before the action starts lets an abort win the race over the action's own rejection.
+    const ended = new Promise<undefined>((resolve) =>
+      stop.signal.addEventListener("abort", () => resolve(undefined), { once: true }),
+    );
+    const action = input.action(stop.signal);
+    const settled = await Promise.race([action.then((value) => ({ value })), ended]);
+    if (settled === undefined) {
+      action.catch(() => undefined);
+      return { kind: "interrupted", reason };
     }
-    return { kind: "done", value: await input.action() };
+    return { kind: "done", value: settled.value };
   } finally {
     clearTimeout(limit);
-    input.signal.removeEventListener("abort", abort);
+    input.signal.removeEventListener("abort", cancel);
     if (!frame.isDestroyed()) frame.destroy();
     if (!panel.isDestroyed()) panel.destroy();
   }
