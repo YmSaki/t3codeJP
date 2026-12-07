@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Permite que los agentes de T3 Code usen este navegador."
+  },
+  "statusUnpaired": {
+    "message": "Sin conexión. En T3 Code, abre Ajustes → Navegador → Google Chrome y pega aquí el código de conexión."
+  },
+  "statusConnecting": {
+    "message": "Conectando con $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Conectado a $first$. Los agentes pueden usar este navegador.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "No se puede acceder a $first$. Reintentando en $second$ s.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ ya no acepta este navegador. Pega un nuevo código de conexión.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "Esta extensión y $first$ no coinciden. Actualiza T3 Code y la extensión.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "Otro navegador se conectó a $first$. Vuelve a conectar para usar este.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Código de conexión"
+  },
+  "connect": {
+    "message": "Conectar"
+  },
+  "reconnect": {
+    "message": "Reconectar"
+  },
+  "forget": {
+    "message": "Desconectar"
+  },
+  "errorInvalidCode": {
+    "message": "Eso no es un código de conexión de T3 Code."
+  },
+  "errorRejected": {
+    "message": "Se rechazó el código. Puede haber caducado o ya se usó; crea uno nuevo."
+  },
+  "errorUnreachable": {
+    "message": "No se pudo acceder al servidor de T3 Code."
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Permet aux agents T3 Code d'utiliser ce navigateur."
+  },
+  "statusUnpaired": {
+    "message": "Non connecté. Dans T3 Code, ouvrez Réglages → Navigateur → Google Chrome et collez ici le code de connexion."
+  },
+  "statusConnecting": {
+    "message": "Connexion à $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Connecté à $first$. Les agents peuvent utiliser ce navigateur.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "$first$ est injoignable. Nouvel essai dans $second$ s.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ n'accepte plus ce navigateur. Collez un nouveau code de connexion.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "Cette extension et $first$ ne correspondent pas. Mettez à jour T3 Code et l'extension.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "Un autre navigateur s'est connecté à $first$. Reconnectez-vous pour utiliser celui-ci.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Code de connexion"
+  },
+  "connect": {
+    "message": "Connecter"
+  },
+  "reconnect": {
+    "message": "Reconnecter"
+  },
+  "forget": {
+    "message": "Déconnecter"
+  },
+  "errorInvalidCode": {
+    "message": "Ce n'est pas un code de connexion T3 Code."
+  },
+  "errorRejected": {
+    "message": "Le code a été refusé. Il a peut-être expiré ou déjà servi ; créez-en un nouveau."
+  },
+  "errorUnreachable": {
+    "message": "Impossible de joindre le serveur T3 Code."
+  }
+}

@@ -1127,6 +1127,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
+    id: "chrome-extension",
+    title: msg("Google Chrome"),
+    to: "/settings/browser",
+    searchTerms: [
+      msg("chrome edge brave extension signed in logged in user browser agents connect"),
+    ],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",

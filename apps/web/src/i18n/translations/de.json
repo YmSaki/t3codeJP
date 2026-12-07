@@ -13164,5 +13164,16 @@
   "8adb9396563b5bf4": "HTTPS in Tailscale aktivieren",
   "4cd23223fba652a3": "Öffne diesen einmalig nutzbaren Link auf einem anderen PC im selben Tailscale-Netzwerk oder füge ihn unter „Umgebung hinzufügen“ ein, um Threads anzusehen und zu steuern.",
   "880ae6fdaeccb857": "Einrichtung erneut versuchen",
-  "a873207f8485c1f7": "Neu starten und erneut versuchen"
+  "a873207f8485c1f7": "Neu starten und erneut versuchen",
+  "6d04ad09b47d7da1": "Verbindung wird geprüft…",
+  "e9f0e78989667e30": "{browser} {version} ist mit der Erweiterung {extension} verbunden. Agenten können darin Hintergrund-Tabs öffnen.",
+  "96f6e4e6b53b63d0": "Update erforderlich",
+  "ddfff91e1be8ea56": "Die Erweiterung {extension} passt nicht zu diesem Server. Aktualisiere T3 Code und die Erweiterung und verbinde dich dann erneut.",
+  "344fe09c0b33ef99": "Lass Agenten dein angemeldetes Chrome, Edge oder Brave verwenden. Installiere die T3 Code-Erweiterung und füge dort einen Verbindungscode ein.",
+  "167f7a9c29efd4e5": "Google Chrome",
+  "2a9cce4865bdf5db": "Verbindungscode konnte nicht erstellt werden",
+  "c90ef87163a01d7b": "Verbindungscode",
+  "ffc58c7db9a5e429": "Verbindungscode erstellen",
+  "aee1cf630541b530": "Dein Browser",
+  "f5b23af2e07a674c": "chrome edge brave erweiterung angemeldet eingeloggt benutzer browser agenten verbinden"
 }

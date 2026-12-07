@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Lässt T3-Code-Agenten diesen Browser verwenden."
+  },
+  "statusUnpaired": {
+    "message": "Nicht verbunden. Öffne in T3 Code Einstellungen → Browser → Google Chrome und füge den Verbindungscode hier ein."
+  },
+  "statusConnecting": {
+    "message": "Verbinde mit $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Mit $first$ verbunden. Agenten können diesen Browser verwenden.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "$first$ ist nicht erreichbar. Neuer Versuch in $second$ s.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ akzeptiert diesen Browser nicht mehr. Füge einen neuen Verbindungscode ein.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "Diese Erweiterung und $first$ passen nicht zusammen. Aktualisiere T3 Code und die Erweiterung.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "Ein anderer Browser hat sich mit $first$ verbunden. Verbinde neu, um stattdessen diesen zu verwenden.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Verbindungscode"
+  },
+  "connect": {
+    "message": "Verbinden"
+  },
+  "reconnect": {
+    "message": "Neu verbinden"
+  },
+  "forget": {
+    "message": "Trennen"
+  },
+  "errorInvalidCode": {
+    "message": "Das ist kein T3-Code-Verbindungscode."
+  },
+  "errorRejected": {
+    "message": "Der Code wurde abgelehnt. Er ist eventuell abgelaufen oder schon benutzt; erstelle einen neuen."
+  },
+  "errorUnreachable": {
+    "message": "Der T3-Code-Server ist nicht erreichbar."
+  }
+}

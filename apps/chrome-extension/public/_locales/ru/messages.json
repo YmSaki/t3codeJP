@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Позволяет агентам T3 Code пользоваться этим браузером."
+  },
+  "statusUnpaired": {
+    "message": "Нет подключения. В T3 Code откройте Настройки → Браузер → Google Chrome и вставьте сюда код подключения."
+  },
+  "statusConnecting": {
+    "message": "Подключение к $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Подключено к $first$. Агенты могут пользоваться этим браузером.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "$first$ недоступен. Повтор через $second$ с.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ больше не принимает этот браузер. Вставьте новый код подключения.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "Расширение и $first$ не совпадают по версии. Обновите T3 Code и расширение.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "К $first$ подключился другой браузер. Переподключитесь, чтобы использовать этот.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Код подключения"
+  },
+  "connect": {
+    "message": "Подключить"
+  },
+  "reconnect": {
+    "message": "Переподключить"
+  },
+  "forget": {
+    "message": "Отключить"
+  },
+  "errorInvalidCode": {
+    "message": "Это не код подключения T3 Code."
+  },
+  "errorRejected": {
+    "message": "Код отклонён. Возможно, он истёк или уже использован; создайте новый."
+  },
+  "errorUnreachable": {
+    "message": "Не удалось связаться с сервером T3 Code."
+  }
+}

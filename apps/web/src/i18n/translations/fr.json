@@ -13164,5 +13164,16 @@
   "8adb9396563b5bf4": "Activer HTTPS dans Tailscale",
   "4cd23223fba652a3": "Sur un autre PC du même réseau Tailscale, ouvrez ce lien à usage unique ou collez-le dans Ajouter un environnement pour consulter et gérer les fils.",
   "880ae6fdaeccb857": "Réessayer la configuration",
-  "a873207f8485c1f7": "Redémarrer et réessayer"
+  "a873207f8485c1f7": "Redémarrer et réessayer",
+  "6d04ad09b47d7da1": "Vérification de la connexion…",
+  "e9f0e78989667e30": "{browser} {version} est connecté avec l’extension {extension}. Les agents peuvent y ouvrir des onglets en arrière-plan.",
+  "96f6e4e6b53b63d0": "Mise à jour requise",
+  "ddfff91e1be8ea56": "L’extension {extension} ne correspond pas à ce serveur. Mettez à jour T3 Code et l’extension, puis reconnectez-vous.",
+  "344fe09c0b33ef99": "Laissez les agents utiliser votre Chrome, Edge ou Brave connecté. Installez l’extension T3 Code, puis collez-y un code de connexion.",
+  "167f7a9c29efd4e5": "Google Chrome",
+  "2a9cce4865bdf5db": "Impossible de créer un code de connexion",
+  "c90ef87163a01d7b": "Code de connexion",
+  "ffc58c7db9a5e429": "Créer un code de connexion",
+  "aee1cf630541b530": "Votre navigateur",
+  "f5b23af2e07a674c": "chrome edge brave extension connecté session utilisateur navigateur agents connecter"
 }

@@ -5,6 +5,7 @@ import {
   BrowserProfile,
   BrowserProfileId,
   BUILT_IN_BROWSER_PROFILES,
+  CHROME_BROWSER_PROFILE_ID,
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   FILL_PREVIEW_VIEWPORT,
@@ -88,6 +89,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import * as ChromeExtensionChannel from "./ChromeExtensionChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -582,6 +584,17 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const chromeChannel = yield* ChromeExtensionChannel.ChromeExtensionChannel;
+  // Profile listing and resolution are synchronous, so they read the last reported state.
+  let chromeConnected = false;
+  yield* chromeChannel.status.pipe(
+    Stream.runForEach((status) =>
+      Effect.sync(() => {
+        chromeConnected = status.state === "connected";
+      }),
+    ),
+    Effect.forkScoped,
+  );
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -1065,6 +1078,32 @@ const make = Effect.gen(function* () {
         )
       : Promise.resolve(false);
 
+  // The user's Chrome draws its own tab, so the page is external like a desktop one.
+  const connectChrome = async () => {
+    const chromeTabId = await runPromise(chromeChannel.openTab("about:blank"));
+    const scope = await runPromise(Scope.make());
+    const close = async () => {
+      await runPromise(Scope.close(scope, Exit.void));
+      await runPromise(chromeChannel.closeTab(chromeTabId));
+    };
+    try {
+      const endpoint = await runPromise(
+        chromeChannel.endpoint(chromeTabId).pipe(Scope.provide(scope)),
+      );
+      const connected = await contexts.connectDesktopPage(endpoint);
+      return {
+        page: connected.page,
+        close: async () => {
+          await connected.browser.close().catch(constVoid);
+          await close();
+        },
+      };
+    } catch (cause) {
+      await close().catch(constVoid);
+      throw cause;
+    }
+  };
+
   const connectDesktop = async (snapshot: PreviewSessionSnapshot) => {
     const scope = await runPromise(Scope.make());
     try {
@@ -1108,15 +1147,17 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
-    const desktop =
-      adopted === undefined && (await desktopRenders(snapshot))
+    const chrome = adopted === undefined && snapshot.profileId === CHROME_BROWSER_PROFILE_ID;
+    const desktop = chrome
+      ? await connectChrome()
+      : adopted === undefined && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
     // Attaching over CDP emulates a light scheme; a tab on System follows the desktop's.
     if (desktop) await desktop.page.emulateMedia({ colorScheme: null });
     // Otherwise a desktop that attaches late, or has no channel to draw it, shows its own page.
-    if (!desktop) {
+    if (!desktop || chrome) {
       await runPromise(
         manager
           .markHeadless({ threadId: ThreadId.make(snapshot.threadId), tabId: snapshot.tabId })
@@ -2031,14 +2072,23 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // Only agents read this name, from preview_status; it says what the profile drives.
+  const chromeProfile = {
+    id: CHROME_BROWSER_PROFILE_ID,
+    name: "The user's own signed-in Chrome (opens background tabs)",
+  };
+
   const profileStatus = () => {
     const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
     return {
-      profiles: profiles.map((profile) => ({
-        id: profile.id,
-        name: profile.name,
-        ...(profile.kind === "incognito" ? { incognito: true } : {}),
-      })),
+      profiles: [
+        ...profiles.map((profile) => ({
+          id: profile.id,
+          name: profile.name,
+          ...(profile.kind === "incognito" ? { incognito: true } : {}),
+        })),
+        ...(chromeConnected ? [chromeProfile] : []),
+      ],
       ...(reportedProfiles ? { defaultProfileId: reportedProfiles.defaultProfileId } : {}),
     };
   };
@@ -2047,6 +2097,13 @@ const make = Effect.gen(function* () {
     if (requested === undefined) return reportedProfiles?.defaultProfileId;
     const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
     const wanted = requested.toLowerCase();
+    if (wanted === CHROME_BROWSER_PROFILE_ID || wanted === chromeProfile.name.toLowerCase()) {
+      if (chromeConnected) return CHROME_BROWSER_PROFILE_ID;
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationUnknownProfileError",
+        message: ChromeExtensionChannel.notConnectedMessage,
+      });
+    }
     const match =
       findBrowserProfile(profiles, requested) ??
       profiles.find((profile) => profile.name.toLowerCase() === wanted);

@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Lets T3 Code agents use this browser."
+  },
+  "statusUnpaired": {
+    "message": "Not connected. In T3 Code, open Settings → Browser → Google Chrome and paste the connection code here."
+  },
+  "statusConnecting": {
+    "message": "Connecting to $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Connected to $first$. Agents can use this browser.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "Can't reach $first$. Retrying in $second$ s.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ no longer accepts this browser. Paste a new connection code.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "This extension and $first$ don't match. Update T3 Code and the extension.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "Another browser connected to $first$. Reconnect to use this one instead.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Connection code"
+  },
+  "connect": {
+    "message": "Connect"
+  },
+  "reconnect": {
+    "message": "Reconnect"
+  },
+  "forget": {
+    "message": "Disconnect"
+  },
+  "errorInvalidCode": {
+    "message": "That isn't a T3 Code connection code."
+  },
+  "errorRejected": {
+    "message": "The code was rejected. It may have expired or already been used; make a new one."
+  },
+  "errorUnreachable": {
+    "message": "Couldn't reach the T3 Code server."
+  }
+}

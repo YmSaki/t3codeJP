@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "T3 Code のエージェントがこのブラウザを使えるようにします。"
+  },
+  "statusUnpaired": {
+    "message": "未接続です。T3 Code の 設定 → ブラウザ → Google Chrome で接続コードを発行し、ここに貼り付けてください。"
+  },
+  "statusConnecting": {
+    "message": "$first$ に接続しています…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "$first$ に接続しました。エージェントがこのブラウザを使えます。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "$first$ に接続できません。$second$ 秒後に再試行します。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ がこのブラウザを受け付けなくなりました。新しい接続コードを貼り付けてください。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "拡張機能と $first$ のバージョンが合いません。T3 Code と拡張機能を更新してください。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "別のブラウザが $first$ に接続しました。このブラウザを使うには再接続してください。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "接続コード"
+  },
+  "connect": {
+    "message": "接続"
+  },
+  "reconnect": {
+    "message": "再接続"
+  },
+  "forget": {
+    "message": "切断"
+  },
+  "errorInvalidCode": {
+    "message": "T3 Code の接続コードではありません。"
+  },
+  "errorRejected": {
+    "message": "コードが拒否されました。期限切れか使用済みの可能性があります。新しいコードを発行してください。"
+  },
+  "errorUnreachable": {
+    "message": "T3 Code のサーバーに接続できませんでした。"
+  }
+}

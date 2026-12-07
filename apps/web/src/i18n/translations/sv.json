@@ -13171,5 +13171,16 @@
   "8adb9396563b5bf4": "Aktivera HTTPS i Tailscale",
   "4cd23223fba652a3": "På en annan dator i samma Tailscale-nätverk öppnar du engångslänken eller klistrar in den i Lägg till miljö för att visa och styra trådar.",
   "880ae6fdaeccb857": "Försök konfigurera igen",
-  "a873207f8485c1f7": "Starta om och försök igen"
+  "a873207f8485c1f7": "Starta om och försök igen",
+  "6d04ad09b47d7da1": "Kontrollerar anslutningen…",
+  "e9f0e78989667e30": "{browser} {version} är anslutet med tillägget {extension}. Agenter kan öppna bakgrundsflikar i det.",
+  "96f6e4e6b53b63d0": "Uppdatering krävs",
+  "ddfff91e1be8ea56": "Tillägget {extension} matchar inte den här servern. Uppdatera T3 Code och tillägget och anslut sedan igen.",
+  "344fe09c0b33ef99": "Låt agenter använda ditt inloggade Chrome, Edge eller Brave. Installera T3 Code-tillägget och klistra in en anslutningskod i det.",
+  "167f7a9c29efd4e5": "Google Chrome",
+  "2a9cce4865bdf5db": "Det gick inte att skapa en anslutningskod",
+  "c90ef87163a01d7b": "Anslutningskod",
+  "ffc58c7db9a5e429": "Skapa anslutningskod",
+  "aee1cf630541b530": "Din webbläsare",
+  "f5b23af2e07a674c": "chrome edge brave tillägg inloggad användare webbläsare agenter anslut"
 }

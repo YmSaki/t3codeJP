@@ -72,6 +72,7 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as ChromeExtensionChannel from "./preview/ChromeExtensionChannel.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
@@ -968,6 +969,7 @@ it.live.each([
     Effect.gen(function* () {
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({
           profileReporter: Effect.succeed(() => Effect.void),
         }),
@@ -1300,6 +1302,7 @@ it.effect.each([
         Layer.mergeAll(
           Layer.fresh(layerConfigSources),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
           Layer.mock(ServerBrowser.ServerBrowser)({}),
         ),
       ),
@@ -1424,6 +1427,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),
     ),
@@ -1778,6 +1782,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),
     ),
@@ -1949,6 +1954,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),
     ),
@@ -2022,6 +2028,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),
     ),
@@ -2109,6 +2116,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       Layer.mergeAll(
         Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),
     ),
@@ -2668,6 +2676,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mergeAll(
         EventSink.layer.pipe(Layer.provideMerge(acpStores)),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ChromeExtensionChannel.ChromeExtensionChannel)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),
     ),

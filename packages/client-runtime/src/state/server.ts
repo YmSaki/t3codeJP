@@ -1545,6 +1545,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:auth-logout",
       tag: WS_METHODS.providerAuthLogout,
     }),
+    chromeExtensionStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:chrome-extension:status",
+      tag: WS_METHODS.subscribeChromeExtensionStatus,
+      idleTtlMs: 0,
+    }),
     providerInstallState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:install-state",
       tag: WS_METHODS.providerInstallSubscribe,
