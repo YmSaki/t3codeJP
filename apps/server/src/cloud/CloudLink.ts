@@ -1247,12 +1247,12 @@ const make = Effect.gen(function* () {
     if (Option.isNone(installedRelayUrl)) {
       return false;
     }
-    const credential = yield* cliTokenManager.getExisting;
-    if (
-      Option.isNone(credential) ||
-      normalizeSecureRelayUrl(bytesToString(installedRelayUrl.value)) !==
-        credential.value.relayOrigin
-    ) {
+    const relayOrigin = normalizeSecureRelayUrl(bytesToString(installedRelayUrl.value));
+    if (relayOrigin === null) {
+      return false;
+    }
+    const credential = yield* cliTokenManager.getExistingForRelay(relayOrigin);
+    if (Option.isNone(credential)) {
       return false;
     }
     const environmentId = yield* environment.getEnvironmentId;

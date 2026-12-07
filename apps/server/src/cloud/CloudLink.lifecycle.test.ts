@@ -31,6 +31,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   RelayEnvironmentLinkProofPayload,
   RelayManagedEndpointRecoveryRegistrationRequest,
@@ -150,6 +151,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     readonly respond?: () => Response;
     readonly address?: HttpServer.HttpServer["Service"]["address"];
     readonly respondEffect?: Effect.Effect<Response>;
+    readonly realTokenManager?: boolean;
     readonly getExisting?: CliTokenManager.CloudCliTokenManager["Service"]["getExisting"];
     readonly latestReachability?: ConnectReachability.ConnectReachability["Service"]["latest"];
     readonly connector?: ManagedEndpointRuntime.ConnectorFacts;
@@ -235,15 +237,24 @@ describe("releaseManagedTunnelOnShutdown", () => {
           EnvironmentAuth.EnvironmentAuth,
           EnvironmentAuth.EnvironmentAuth.of({} as EnvironmentAuth.EnvironmentAuth["Service"]),
         ),
-        Effect.provideService(
-          CliTokenManager.CloudCliTokenManager,
-          CliTokenManager.CloudCliTokenManager.of({
-            get: unusedSecretStoreOperation(),
-            getExisting: harness.getExisting ?? Effect.succeedSome(cliCredential),
-            hasCredential: unusedSecretStoreOperation(),
-            store: () => unusedSecretStoreOperation(),
-            clear: unusedSecretStoreOperation(),
-          }),
+        Effect.provide(
+          harness.realTokenManager
+            ? CliTokenManager.layer.pipe(
+                Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, harness.store)),
+                Layer.provide(Layer.mock(ExternalLauncher.ExternalLauncher)({})),
+              )
+            : Layer.succeed(
+                CliTokenManager.CloudCliTokenManager,
+                CliTokenManager.CloudCliTokenManager.of({
+                  get: unusedSecretStoreOperation(),
+                  getExisting: harness.getExisting ?? Effect.succeedSome(cliCredential),
+                  getExistingForRelay: () =>
+                    harness.getExisting ?? Effect.succeedSome(cliCredential),
+                  hasCredential: unusedSecretStoreOperation(),
+                  loginHeadless: () => unusedSecretStoreOperation(),
+                  clear: unusedSecretStoreOperation(),
+                }),
+              ),
         ),
         Effect.provideService(
           HttpClient.HttpClient,
@@ -266,7 +277,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
           ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+            ConfigProvider.fromEnv({
+              env: {
+                T3CODE_RELAY_URL: "https://relay.example.test",
+                T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+                T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+              },
+            }),
           ),
         ]),
         Effect.scoped,
@@ -388,6 +405,20 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
   it.effect("stops the connector, releases the relay tunnel, and drops the dead token", () => {
     const { store, values } = makeMemorySecretStore(managedLinkSecrets);
+    values.set(
+      "cloud-cli-oauth-token",
+      new TextEncoder().encode(
+        JSON.stringify({
+          ...cliCredential.token,
+          version: 2,
+          binding: {
+            issuer: "https://clerk.example.test",
+            clientId: "oauth_client_test",
+            relayOrigin: cliCredential.relayOrigin,
+          },
+        }),
+      ),
+    );
     const applyConfigCalls: Array<unknown> = [];
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
 
@@ -406,12 +437,27 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(request.headers.authorization).toBe("Bearer cli-access-token");
       expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
       expect(values.has(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)).toBe(false);
-    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
+    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests, realTokenManager: true }));
   });
 
-  it.effect("releases a tunnel only through the configured relay", () => {
+  it.effect("skips refresh and preserves an expired token for a mismatched shutdown link", () => {
     const { store, values } = makeMemorySecretStore(managedLinkSecrets);
     values.set(RELAY_URL_SECRET, new TextEncoder().encode("https://old-relay.example.test"));
+    const original = new TextEncoder().encode(
+      JSON.stringify({
+        version: 2,
+        binding: {
+          issuer: "https://clerk.example.test",
+          clientId: "oauth_client_test",
+          relayOrigin: "https://relay.example.test",
+        },
+        accessToken: "synthetic-expired",
+        refreshToken: "synthetic-refresh",
+        expiresAtEpochMs: 0,
+      }),
+    );
+    values.set("cloud-cli-oauth-token", original);
+
     const applyConfigCalls: Array<unknown> = [];
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
 
@@ -420,7 +466,22 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
       expect(applyConfigCalls).toEqual([]);
       expect(requests).toEqual([]);
-    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
+      expect(values.get("cloud-cli-oauth-token")).toEqual(original);
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls,
+        requests,
+        realTokenManager: true,
+        respond: () =>
+          Response.json({
+            access_token: "rotated",
+            refresh_token: "rotated-refresh",
+            expires_in: 3600,
+            token_type: "bearer",
+          }),
+      }),
+    );
   });
 
   it.effect("leaves the tunnel of a web/mobile-installed link untouched", () => {
@@ -800,7 +861,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const result = yield* relink.pipe(
         Effect.provide(
           ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+            ConfigProvider.fromEnv({
+              env: {
+                T3CODE_RELAY_URL: "https://relay.example.test",
+                T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+                T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+              },
+            }),
           ),
         ),
         Effect.flip,

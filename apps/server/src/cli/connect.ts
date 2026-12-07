@@ -22,7 +22,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
-import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -63,8 +62,6 @@ const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDefault(false),
 );
 
-const isCloudCliTokenManagerError = Schema.is(CliTokenManager.CloudCliTokenManagerError);
-
 export const headlessFlag = Flag.Boolean("headless").pipe(
   Flag.withDescription(
     "Sign in with a URL and code on any device. Automatic without a terminal or over SSH.",
@@ -99,7 +96,7 @@ function formatDeviceAuthorizationPrompt(
   ].join("\n");
 }
 
-const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
+export const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
@@ -127,17 +124,8 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   if (Option.isSome(existing)) {
     return existing.value.token.identity ?? null;
   }
-  const { token, identity } = yield* CliTokenManager.deviceAuthorizationLogin(
-    showDeviceAuthorizationPrompt,
-  ).pipe(
-    Effect.mapError((cause) =>
-      isCloudCliTokenManagerError(cause)
-        ? cause
-        : new CliTokenManager.CloudCliAuthorizationError({ cause }),
-    ),
-  );
-  yield* tokens.store(token);
-  return identity;
+  const token = yield* tokens.loginHeadless(showDeviceAuthorizationPrompt);
+  return token.identity ?? null;
 });
 
 function bytesToString(value: Uint8Array): string {

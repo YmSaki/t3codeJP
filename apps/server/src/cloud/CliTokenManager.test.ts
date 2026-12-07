@@ -17,6 +17,14 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
+import { cloudCliOAuthConfig } from "./publicConfig.ts";
+
+const deviceAuthorizationLogin = (
+  showPrompt: (prompt: CliTokenManager.DeviceAuthorizationPrompt) => Effect.Effect<void>,
+) =>
+  cloudCliOAuthConfig.pipe(
+    Effect.flatMap((oauth) => CliTokenManager.deviceAuthorizationLogin(oauth, showPrompt)),
+  );
 
 const TEST_ENV = {
   T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
@@ -410,20 +418,34 @@ it.effect(
     );
     return Effect.gen(function* () {
       const manager = yield* CliTokenManager.CloudCliTokenManager;
-      yield* manager.store({
-        accessToken: "new-access",
-        refreshToken: "new-refresh",
-        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-      });
+      const login = yield* manager.loginHeadless(() => Effect.void).pipe(Effect.forkChild);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(login);
       const stored = secrets.state.stored;
       assert.isDefined(stored);
       assert.deepEqual(decodeStoredBinding(stored), { version: 2, binding: CURRENT_AUTHORITY });
       const rolledBack = yield* decodePreBindingStoredToken(new TextDecoder().decode(stored));
-      assert.equal(rolledBack.accessToken, "new-access");
+      assert.equal(rolledBack.accessToken, "access-token-1");
       const credential = Option.getOrThrow(yield* manager.getExisting);
-      assert.equal(credential.token.accessToken, "new-access");
+      assert.equal(credential.token.accessToken, "access-token-1");
       assert.equal(credential.relayOrigin, CURRENT_AUTHORITY.relayOrigin);
-    }).pipe(provideRefreshManager(recordingHttpClient([]), secrets.layer));
+    }).pipe(
+      provideRefreshManager(
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              request.url.endsWith("/device_authorization")
+                ? Response.json(JSON.parse(DEVICE_AUTHORIZATION_BODY))
+                : new Response(tokenGranted.body, {
+                    headers: { "content-type": "application/json" },
+                  }),
+            ),
+          ),
+        ),
+        secrets.layer,
+      ),
+    );
   },
 );
 
@@ -438,7 +460,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         };
         const prompts: Array<CliTokenManager.DeviceAuthorizationPrompt> = [];
 
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin((prompt) =>
+        const fiber = yield* deviceAuthorizationLogin((prompt) =>
           Effect.sync(() => {
             prompts.push(prompt);
           }),
@@ -483,7 +505,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       Effect.gen(function* () {
         const server: DeviceFlowServer = { requests: [], tokenReplies: ["stall", tokenGranted] };
 
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+        const fiber = yield* deviceAuthorizationLogin(() => Effect.void).pipe(
           Effect.provide(layerDeviceFlow(server)),
           provideTestEnv,
           Effect.forkChild,
@@ -504,7 +526,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           tokenReplies: [oauthError("access_denied")],
         };
 
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+        const fiber = yield* deviceAuthorizationLogin(() => Effect.void).pipe(
           Effect.provide(layerDeviceFlow(server)),
           provideTestEnv,
           Effect.flip,

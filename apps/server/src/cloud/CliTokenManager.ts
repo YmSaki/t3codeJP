@@ -32,7 +32,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cloudCliAuthorityConfig,
-  cloudCliOAuthConfig,
   hostedAppUrlConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
@@ -311,6 +310,7 @@ export const CloudCliTokenManagerError = Schema.Union([
   CloudCliAuthorizationDeniedError,
 ]);
 export type CloudCliTokenManagerError = typeof CloudCliTokenManagerError.Type;
+const isCloudCliTokenManagerError = Schema.is(CloudCliTokenManagerError);
 
 export class CloudCliTokenManager extends Context.Service<
   CloudCliTokenManager,
@@ -324,9 +324,13 @@ export class CloudCliTokenManager extends Context.Service<
       Option.Option<AuthorizedCliCredential>,
       CloudCliTokenManagerError
     >;
+    readonly getExistingForRelay: (
+      expectedRelayOrigin: string,
+    ) => Effect.Effect<Option.Option<AuthorizedCliCredential>, CloudCliTokenManagerError>;
     readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
-    /** Binds the token to the current Connect authority; callers cannot choose the binding. */
-    readonly store: (token: CliOAuthToken) => Effect.Effect<void, CloudCliTokenManagerError>;
+    readonly loginHeadless: (
+      showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void>,
+    ) => Effect.Effect<CliOAuthToken, CloudCliTokenManagerError>;
     readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
   }
 >()("t3/cloud/CliTokenManager/CloudCliTokenManager") {}
@@ -481,8 +485,10 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
 });
 
 export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_authorization_login")(
-  function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
-    const metadata = yield* cloudCliOAuthConfig;
+  function* <E, R>(
+    metadata: CloudCliOAuthConfig,
+    showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>,
+  ) {
     const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
     const authorization = yield* HttpClientRequest.post(metadata.deviceAuthorizationEndpoint).pipe(
       HttpClientRequest.bodyUrlParams({
@@ -624,10 +630,15 @@ export const make = Effect.gen(function* () {
     return { _tag: "Authorized", token } as const;
   });
 
-  const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* () {
+  const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* (
+    expectedRelayOrigin?: string,
+  ) {
     const stored = yield* read();
     if (Option.isNone(stored)) return Option.none<AuthorizedCliCredential>();
     const { oauth, authority } = yield* cloudCliAuthorityConfig;
+    if (expectedRelayOrigin !== undefined && expectedRelayOrigin !== authority.relayOrigin) {
+      return Option.none<AuthorizedCliCredential>();
+    }
     const mismatch = connectAuthorityMismatch(
       isBoundCliToken(stored.value) ? stored.value.binding : undefined,
       authority,
@@ -648,22 +659,26 @@ export const make = Effect.gen(function* () {
     return Option.some<AuthorizedCliCredential>({ token, relayOrigin: authority.relayOrigin });
   });
 
-  const getExisting = semaphore.withPermits(1)(
-    getExistingNoLock().pipe(
-      Effect.mapError((cause) =>
-        isCloudCliCredentialRefreshError(cause) || isCloudCliCredentialBindingError(cause)
-          ? cause
-          : new CloudCliCredentialRefreshError({
-              cause,
-              ...(HttpClientError.isHttpClientError(cause) &&
-              cause.reason._tag === "StatusCodeError"
-                ? { status: cause.reason.response.status }
-                : {}),
-            }),
+  const getExistingForRelay = Effect.fn("cloud.cli_token.get_existing_for_relay")(
+    (expectedRelayOrigin?: string) =>
+      semaphore.withPermits(1)(
+        getExistingNoLock(expectedRelayOrigin).pipe(
+          Effect.mapError((cause) =>
+            isCloudCliCredentialRefreshError(cause) || isCloudCliCredentialBindingError(cause)
+              ? cause
+              : new CloudCliCredentialRefreshError({
+                  cause,
+                  ...(HttpClientError.isHttpClientError(cause) &&
+                  cause.reason._tag === "StatusCodeError"
+                    ? { status: cause.reason.response.status }
+                    : {}),
+                }),
+          ),
+          Effect.provide(services),
+        ),
       ),
-      Effect.provide(services),
-    ),
   );
+  const getExisting = getExistingForRelay();
   const hasCredential = semaphore.withPermits(1)(
     read().pipe(
       Effect.map(Option.isSome),
@@ -693,17 +708,31 @@ export const make = Effect.gen(function* () {
       Effect.provide(services),
     ),
   );
-  const store = Effect.fn("cloud.cli_token.store")(function* (token: CliOAuthToken) {
-    yield* semaphore.withPermits(1)(
-      cloudCliAuthorityConfig.pipe(
-        Effect.flatMap(({ authority }) => persist(token, authority)),
-        Effect.asVoid,
-        Effect.mapError((cause) => new CloudCliAuthorizationError({ cause })),
+  const loginHeadless = Effect.fn("cloud.cli_token.login_headless")(function* (
+    showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void>,
+  ) {
+    return yield* semaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const { oauth, authority } = yield* cloudCliAuthorityConfig;
+        const { token } = yield* deviceAuthorizationLogin(oauth, showPrompt);
+        return yield* persist(token, authority);
+      }).pipe(
+        Effect.mapError((cause) =>
+          isCloudCliTokenManagerError(cause) ? cause : new CloudCliAuthorizationError({ cause }),
+        ),
+        Effect.provide(services),
       ),
     );
   });
 
-  return CloudCliTokenManager.of({ get, getExisting, hasCredential, store, clear });
+  return CloudCliTokenManager.of({
+    get,
+    getExisting,
+    getExistingForRelay,
+    hasCredential,
+    loginHeadless,
+    clear,
+  });
 });
 
 export const layer = Layer.effect(CloudCliTokenManager, make);

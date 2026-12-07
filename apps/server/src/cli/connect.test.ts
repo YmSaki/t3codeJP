@@ -10,6 +10,8 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -34,7 +36,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink, unlinkRelayEnvironment } from "./connect.ts";
+import { authorizeCli, acquireRelayClientForLink, unlinkRelayEnvironment } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 
 const managedExecutable = {
@@ -368,4 +370,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
   },
+);
+
+it.effect("headless login persists the authority resolved before device authorization", () =>
+  Effect.gen(function* () {
+    const env = {
+      T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+      T3CODE_RELAY_URL: "https://relay.example.test",
+    };
+    let stored: Uint8Array | undefined;
+    const requests: string[] = [];
+    const dependencies = Layer.mergeAll(
+      Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: () => Effect.sync(() => Option.fromNullishOr(stored)),
+        set: (_name, value) =>
+          Effect.sync(() => {
+            stored = new Uint8Array(value);
+          }),
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(request.url);
+            const params = new URLSearchParams(
+              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+            );
+            assert.equal(params.get("client_id"), "oauth_client_test");
+            if (request.url.endsWith("/device_authorization")) {
+              env.T3CODE_RELAY_URL = "https://other-relay.example.test";
+              env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID = "other-client";
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  device_code: "synthetic-device",
+                  user_code: "TEST-CODE",
+                  verification_uri: "https://clerk.example.test/device",
+                  expires_in: 600,
+                  interval: 1,
+                }),
+              );
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                access_token: "synthetic-access",
+                refresh_token: "synthetic-refresh",
+                expires_in: 3600,
+                token_type: "bearer",
+              }),
+            );
+          }),
+        ),
+      ),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+      NodeServices.layer,
+      NodeCrypto.layer,
+    );
+    const program = authorizeCli({ headless: true }).pipe(
+      Effect.provide(CliTokenManager.layer.pipe(Layer.provideMerge(dependencies))),
+    );
+    const fiber = yield* program.pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(fiber);
+    assert.deepEqual(requests, [
+      "https://clerk.example.test/oauth/device_authorization",
+      "https://clerk.example.test/oauth/token",
+    ]);
+    assert.isDefined(stored);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(stored)).binding, {
+      issuer: "https://clerk.example.test",
+      clientId: "oauth_client_test",
+      relayOrigin: "https://relay.example.test",
+    });
+  }),
 );
