@@ -53,3 +53,4 @@ node_modules/
 
 /packages/ssh/.ssh-launcher-test-*/
 worktree/
+/apps/desktop/.cua-driver/

@@ -30,6 +30,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),
   desktopBrowserFd: Schema.optionalKey(PositiveInt),
   desktopBrowserControlFd: Schema.optionalKey(PositiveInt),
+  // Computer Use requests go to the desktop app, which runs the bundled Cua Driver.
+  desktopComputerFd: Schema.optionalKey(PositiveInt),
+  desktopComputerControlFd: Schema.optionalKey(PositiveInt),
   resourceMonitorPath: Schema.optionalKey(TrimmedNonEmptyString),
 });
 

@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  deliveringToolNames,
+  isBackgroundUnavailable,
+  listTools,
+  prepareCall,
+  toToolResult,
+} from "./computerUsePolicy.ts";
+
+const tools = [
+  {
+    name: "click",
+    description: "Click an element. More detail follows.",
+    inputSchema: {
+      type: "object",
+      properties: { pid: {}, delivery_mode: {}, foreground_fallback: {} },
+    },
+  },
+  {
+    name: "get_window_state",
+    description: "Read a window.",
+    inputSchema: { type: "object", properties: { pid: {}, screenshot_out_file: {} } },
+  },
+  { name: "set_config", description: "Change driver config.", inputSchema: { type: "object" } },
+];
+const delivering = deliveringToolNames(tools);
+
+describe("prepareCall", () => {
+  it("refuses tools outside the allowlist", () => {
+    for (const tool of ["set_config", "run_steps", "bring_to_front", "clipboard_read"]) {
+      expect(prepareCall(tool, {}, delivering).ok).toBe(false);
+    }
+  });
+
+  it("pins delivery to the background whatever the agent asked", () => {
+    const prepared = prepareCall(
+      "click",
+      { pid: 1, delivery_mode: "foreground", foreground_fallback: true },
+      delivering,
+    );
+    expect(prepared).toEqual({
+      ok: true,
+      delivers: true,
+      arguments: { pid: 1, delivery_mode: "background" },
+    });
+  });
+
+  it("drops file outputs and adds no delivery to tools without one", () => {
+    expect(
+      prepareCall("get_window_state", { pid: 1, screenshot_out_file: "C:/x.png" }, delivering),
+    ).toEqual({ ok: true, delivers: false, arguments: { pid: 1 } });
+  });
+});
+
+it("recognizes only the driver's background_unavailable refusal", () => {
+  expect(
+    isBackgroundUnavailable({
+      isError: true,
+      structuredContent: { code: "background_unavailable" },
+    }),
+  ).toBe(true);
+  expect(
+    isBackgroundUnavailable({
+      isError: true,
+      structuredContent: { code: "window_target_not_found" },
+    }),
+  ).toBe(false);
+  expect(
+    isBackgroundUnavailable({
+      isError: false,
+      structuredContent: { code: "background_unavailable" },
+    }),
+  ).toBe(false);
+});
+
+describe("listTools", () => {
+  it("names allowed tools without their schemas", () => {
+    const [content] = listTools(tools, undefined, "Use it well.").content;
+    expect(content).toEqual({
+      type: "text",
+      text: expect.stringContaining("- click: Click an element."),
+    });
+    expect(JSON.stringify(content)).not.toContain("set_config");
+    expect(JSON.stringify(content)).not.toContain("delivery_mode");
+  });
+
+  it("returns schemas without arguments T3 Code owns", () => {
+    const [content] = listTools(tools, ["click", "set_config"], "").content;
+    const parsed = JSON.parse(content?.type === "text" ? content.text : "");
+    expect(parsed.tools.map((tool: { name: string }) => tool.name)).toEqual(["click"]);
+    expect(Object.keys(parsed.tools[0].inputSchema.properties)).toEqual(["pid"]);
+    expect(parsed.unavailable).toEqual(["set_config"]);
+  });
+});
+
+it("keeps text and image content and drops other kinds", () => {
+  expect(
+    toToolResult({
+      content: [
+        { type: "text", text: "ok" },
+        { type: "image", data: "AA==", mimeType: "image/png" },
+        { type: "resource", uri: "x" },
+      ],
+      structuredContent: { windows: [] },
+    }),
+  ).toEqual({
+    isError: false,
+    content: [
+      { type: "text", text: "ok" },
+      { type: "image", data: "AA==", mimeType: "image/png" },
+    ],
+    structuredContent: { windows: [] },
+  });
+});

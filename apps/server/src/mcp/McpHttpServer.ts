@@ -18,6 +18,7 @@ import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
+  type ComputerUseToolResult,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -32,6 +33,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as DesktopComputerChannel from "../computerUse/DesktopComputerChannel.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -87,6 +89,12 @@ import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
+import {
+  ComputerCallInput,
+  ComputerCallTool,
+  ComputerToolsInput,
+  ComputerToolsTool,
+} from "./toolkits/computer/tools.ts";
 import {
   DeviceScreenshotTool,
   DeviceScreenshotToolkit,
@@ -293,6 +301,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const computer = yield* Effect.serviceOption(DesktopComputerChannel.DesktopComputerChannel);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
@@ -347,7 +356,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(forgeOfThread, limited.thread.threadId);
-    return { ...limited, linkedEnvironments, origin, ...(forge === undefined ? {} : { forge }) };
+    return {
+      ...limited,
+      linkedEnvironments,
+      origin,
+      ...(forge === undefined ? {} : { forge }),
+      ...(Option.isSome(computer) && computer.value.enabled() ? { computerUse: true } : {}),
+    };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
@@ -951,6 +966,93 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
   );
 });
 
+const decodeComputerToolsInput = Schema.decodeUnknownEffect(ComputerToolsInput);
+const decodeComputerCallInput = Schema.decodeUnknownEffect(ComputerCallInput);
+
+const computerToolResult = (result: ComputerUseToolResult) =>
+  new McpSchema.CallToolResult({
+    isError: result.isError,
+    ...(result.structuredContent === undefined
+      ? {}
+      : { structuredContent: result.structuredContent }),
+    content: result.content.map((item) =>
+      item.type === "text"
+        ? { type: "text" as const, text: item.text }
+        : {
+            type: "image" as const,
+            data: new Uint8Array(Buffer.from(item.data, "base64")),
+            mimeType: item.mimeType,
+          },
+    ),
+  });
+
+/** Relays to the desktop app, which runs the driver and owns every policy about what reaches the screen. */
+const registerComputerTools = Effect.fn("McpHttpServer.registerComputerTools")(function* () {
+  const server = yield* McpServer.McpServer;
+  const channel = yield* Effect.serviceOption(DesktopComputerChannel.DesktopComputerChannel);
+  if (Option.isNone(channel)) return;
+  const computer = channel.value;
+  yield* computer.changes.pipe(
+    Stream.runForEach(() =>
+      server.notifications["notifications/tools/list_changed"]({}).pipe(Effect.ignore),
+    ),
+    Effect.forkScoped,
+  );
+  const register = (
+    tool: Tool.Any,
+    handle: (payload: unknown, threadId: string) => Effect.Effect<ComputerUseToolResult>,
+  ) =>
+    server.addTool({
+      tool: new McpSchema.Tool({
+        name: tool.name,
+        description: Tool.getDescription(tool),
+        inputSchema: advertisedJsonSchema(tool),
+        annotations: {
+          ...Context.getOption(tool.annotations, Tool.Title).pipe(
+            Option.map((title) => ({ title })),
+            Option.getOrUndefined,
+          ),
+          readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+          destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+          idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+          openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+        },
+      }),
+      annotations: tool.annotations,
+      handle: (payload) =>
+        Effect.withFiber((fiber) => {
+          const scope = Context.getUnsafe(fiber.context, McpInvocationContext.McpInvocationContext);
+          // A thread on this machine is the only caller whose agent shares the user's desktop.
+          if (scope.thread === undefined) {
+            return Effect.succeed(
+              computerToolResult(
+                DesktopComputerChannel.errorResult(
+                  "Computer Use is only available to agents running in this T3 Code app.",
+                ),
+              ),
+            );
+          }
+          return handle(payload, scope.thread.threadId).pipe(Effect.map(computerToolResult));
+        }),
+    });
+  const invalid = (error: Schema.SchemaError) =>
+    Effect.succeed(DesktopComputerChannel.errorResult(`Invalid arguments: ${error.message}`));
+  yield* register(ComputerToolsTool, (payload) =>
+    decodeComputerToolsInput(payload).pipe(
+      Effect.flatMap(({ names }) => computer.listTools(names)),
+      Effect.catch(invalid),
+    ),
+  );
+  yield* register(ComputerCallTool, (payload, threadId) =>
+    decodeComputerCallInput(payload).pipe(
+      Effect.flatMap((input) =>
+        computer.call({ threadId, tool: input.tool, arguments: input.arguments ?? {} }),
+      ),
+      Effect.catch(invalid),
+    ),
+  );
+});
+
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
 
@@ -1360,6 +1462,10 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
+const layerComputerTools = Layer.effectDiscard(
+  withToolAnalytics(withToolSpans(registerComputerTools())),
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -1415,6 +1521,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerComputerTools,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerMetaProjectToolkit,
