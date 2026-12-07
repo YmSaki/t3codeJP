@@ -28,7 +28,7 @@ const delivering = deliveringToolNames(tools);
 
 describe("prepareCall", () => {
   it("refuses tools outside the allowlist", () => {
-    for (const tool of ["set_config", "run_steps", "bring_to_front", "clipboard_read"]) {
+    for (const tool of ["set_config", "run_script", "bring_to_front", "clipboard_read"]) {
       expect(prepareCall(tool, {}, delivering).ok).toBe(false);
     }
   });
@@ -44,6 +44,39 @@ describe("prepareCall", () => {
       delivers: true,
       arguments: { pid: 1, delivery_mode: "background" },
     });
+  });
+
+  it("keeps a run_steps batch in the background and checks every step's tool", () => {
+    const prepared = prepareCall(
+      "run_steps",
+      {
+        foreground_fallback: true,
+        delivery_mode: "foreground",
+        steps: [
+          { tool: "click", args: { pid: 1, delivery_mode: "foreground" } },
+          { hotkey: { keys: ["ctrl", "b"], delivery_mode: "foreground" } },
+          { wait_for: { text: "Done" } },
+        ],
+        observe: { screenshot_out_file: "C:/x.png" },
+      },
+      delivering,
+    );
+    expect(prepared).toEqual({
+      ok: true,
+      delivers: false,
+      arguments: {
+        delivery_mode: "background",
+        steps: [
+          { tool: "click", args: { pid: 1 } },
+          { hotkey: { keys: ["ctrl", "b"] } },
+          { wait_for: { text: "Done" } },
+        ],
+        observe: {},
+      },
+    });
+    for (const step of [{ tool: "run_script" }, { clipboard_read: {} }, { run_steps: {} }]) {
+      expect(prepareCall("run_steps", { steps: [step] }, delivering).ok).toBe(false);
+    }
   });
 
   it("drops file outputs and adds no delivery to tools without one", () => {
@@ -112,4 +145,15 @@ it("keeps text and image content and drops other kinds", () => {
     ],
     structuredContent: { windows: [] },
   });
+});
+
+it("bounds oversized results so agents do not spill them to files", () => {
+  const huge = "x".repeat(50_000);
+  const result = toToolResult({
+    content: [{ type: "text", text: huge }],
+    structuredContent: { apps: [huge] },
+  });
+  expect(result.structuredContent).toBeUndefined();
+  const [content] = result.content;
+  expect(content?.type === "text" && content.text.length).toBeLessThan(21_000);
 });

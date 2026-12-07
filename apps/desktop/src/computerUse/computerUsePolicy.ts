@@ -3,7 +3,7 @@ import type { ComputerUseContent, ComputerUseToolResult } from "@t3tools/contrac
 /**
  * Driver tools an agent may call. Left out: tools that front a window or move the real pointer
  * outside the foreground gate, read the clipboard, change driver config, record, update, or
- * install, and `run_steps`/`run_script`, whose nested calls would slip past these checks.
+ * install, and `run_script`, whose code would slip past these checks. `run_steps` is checked step by step.
  */
 const COMPUTER_USE_TOOLS: ReadonlySet<string> = new Set([
   "list_apps",
@@ -43,7 +43,13 @@ const COMPUTER_USE_TOOLS: ReadonlySet<string> = new Set([
   "get_session",
   "list_sessions",
   "end_session",
+  "run_steps",
 ]);
+
+const STEP_FIELDS = new Set(["tool", "args", "wait_for", "expect", "timeout_ms"]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Arguments only T3 Code sets: delivery is the foreground gate's call, and the driver writes no files for an agent. */
 const RESERVED_ARGUMENTS = ["delivery_mode", "foreground_fallback", "screenshot_out_file"];
@@ -74,6 +80,31 @@ export type PreparedCall =
   | { readonly ok: true; readonly arguments: Record<string, unknown>; readonly delivers: boolean }
   | { readonly ok: false; readonly result: ComputerUseToolResult };
 
+const withoutReservedArguments = (args: Readonly<Record<string, unknown>>) => {
+  const kept: Record<string, unknown> = { ...args };
+  for (const key of RESERVED_ARGUMENTS) delete kept[key];
+  return kept;
+};
+
+/** A step names its tool as `tool`, or as its one key outside the step fields. */
+const prepareStep = (step: unknown): Record<string, unknown> | string => {
+  if (!isRecord(step)) return "Each run_steps step must be an object.";
+  const kept = withoutReservedArguments(step);
+  const named: string[] = [];
+  if (typeof kept.tool === "string") {
+    named.push(kept.tool);
+  } else {
+    for (const [key, value] of Object.entries(kept)) {
+      if (STEP_FIELDS.has(key)) continue;
+      named.push(key);
+      if (isRecord(value)) kept[key] = withoutReservedArguments(value);
+    }
+  }
+  if (isRecord(kept.args)) kept.args = withoutReservedArguments(kept.args);
+  const refused = named.find((tool) => tool === "run_steps" || !COMPUTER_USE_TOOLS.has(tool));
+  return refused === undefined ? kept : `Computer Use does not run \`${refused}\` in run_steps.`;
+};
+
 export const prepareCall = (
   tool: string,
   args: Readonly<Record<string, unknown>>,
@@ -87,8 +118,19 @@ export const prepareCall = (
       ),
     };
   }
-  const prepared: Record<string, unknown> = { ...args };
-  for (const key of RESERVED_ARGUMENTS) delete prepared[key];
+  const prepared = withoutReservedArguments(args);
+  if (tool === "run_steps") {
+    const steps = Array.isArray(prepared.steps) ? prepared.steps.map(prepareStep) : [];
+    const refused = steps.find((step) => typeof step === "string");
+    if (typeof refused === "string") return { ok: false, result: textResult(refused) };
+    if (isRecord(prepared.observe)) prepared.observe = withoutReservedArguments(prepared.observe);
+    // Background only: replaying a batch in front would repeat the steps that already ran.
+    return {
+      ok: true,
+      arguments: { ...prepared, steps, delivery_mode: "background" },
+      delivers: false,
+    };
+  }
   const delivers = deliveringTools.has(tool);
   // Explicit, because the driver never escalates a call that names background itself.
   if (delivers) prepared.delivery_mode = "background";
@@ -189,13 +231,26 @@ const toContent = (item: unknown): ComputerUseContent | undefined => {
   return undefined;
 };
 
-export const toToolResult = (result: DriverCallResult): ComputerUseToolResult => ({
-  isError: result.isError === true,
-  content: (result.content ?? []).flatMap((item) => {
-    const content = toContent(item);
-    return content ? [content] : [];
-  }),
-  ...(result.structuredContent === undefined
-    ? {}
-    : { structuredContent: result.structuredContent }),
-});
+/** Agents spill larger results to files they may not be allowed to read. */
+const MAX_RESULT_TEXT_CHARS = 20_000;
+
+const boundedText = (text: string) =>
+  text.length <= MAX_RESULT_TEXT_CHARS
+    ? text
+    : `${text.slice(0, MAX_RESULT_TEXT_CHARS)}\n[Cut at ${MAX_RESULT_TEXT_CHARS} characters. Narrow the call, for example with a filter or query.]`;
+
+export const toToolResult = (result: DriverCallResult): ComputerUseToolResult => {
+  const structured = result.structuredContent;
+  // The text content carries the same result, so oversized structured content is dropped, not cut.
+  const keepStructured =
+    structured !== undefined && JSON.stringify(structured).length <= MAX_RESULT_TEXT_CHARS;
+  return {
+    isError: result.isError === true,
+    content: (result.content ?? []).flatMap((item) => {
+      const content = toContent(item);
+      if (!content) return [];
+      return [content.type === "text" ? { ...content, text: boundedText(content.text) } : content];
+    }),
+    ...(keepStructured ? { structuredContent: structured } : {}),
+  };
+};

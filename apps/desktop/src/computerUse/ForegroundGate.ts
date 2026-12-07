@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- The notice runs in Electron callbacks outside any Effect fiber.
+// @effect-diagnostics globalTimers:off globalDate:off -- The notice runs in Electron callbacks outside any Effect fiber.
 // Shows the user which window an agent is about to bring to the front, and lets them stop it.
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -10,7 +10,8 @@ export const IDLE_BEFORE_FOREGROUND_MS = 5_000;
 /** The notice, the wait for idle and the action together end by then. */
 const FOREGROUND_LIMIT_MS = 60_000;
 const IDLE_POLL_MS = 250;
-const SHOW_TIMEOUT_MS = 3_000;
+// A cold overlay renderer can take a few seconds to load in a busy app.
+const SHOW_TIMEOUT_MS = 10_000;
 const STOP_TITLE = "t3-computer-use-stop";
 
 export interface ScreenRect {
@@ -153,16 +154,20 @@ export const runInForeground = async <A>(input: {
     stop.abort();
   });
   try {
-    const shown =
-      (await showOverlay(frame, frameHtml, input.platform)) &&
-      (await showOverlay(
+    const shown = await Promise.all([
+      showOverlay(frame, frameHtml, input.platform),
+      showOverlay(
         panel,
         panelHtml(m(msg("An agent will operate this window")), m(msg("Stop"))),
         input.platform,
-      ));
-    if (!shown) return { kind: "declined", reason: "not-shown" };
+      ),
+    ]);
+    if (!shown.every(Boolean)) return { kind: "declined", reason: "not-shown" };
+    const shownAt = Date.now();
     const idle = await waitForIdle({
-      idleMs: () => Electron.powerMonitor.getSystemIdleTime() * 1000,
+      // Idle time counts only while the notice is up, so the user always gets the full wait to see it.
+      idleMs: () =>
+        Math.min(Electron.powerMonitor.getSystemIdleTime() * 1000, Date.now() - shownAt),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       signal: stop.signal,
     });
