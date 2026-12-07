@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationDispatchCommandError,
   RunId,
   T3_PROJECT_FILE_NAME,
   ThreadId,
@@ -428,6 +429,9 @@ it.each([
   "role-first",
   "upload-remount",
   "upload-remount-failed",
+  "restored-thread",
+  "restored-standard",
+  "restored-copy-failed",
 ] as const)(
   "Start PM Session opens a named draft and sends as %s under the same thread",
   async (sendRole) => {
@@ -474,6 +478,8 @@ it.each([
         return ready.pipe(
           Effect.flatMap(() => {
             if (input.role === "standard" && sendRole === "standard-failed")
+              return Effect.fail(new LaunchRefused());
+            if (sendRole === "restored-copy-failed" && roleWrites.length > 1)
               return Effect.fail(new LaunchRefused());
             const record = {
               role: input.role,
@@ -527,11 +533,21 @@ it.each([
       getProjectFileQueryAtom(ENVIRONMENT_ID, "/workspace/render", T3_PROJECT_FILE_NAME),
     );
     const launches: Array<{ readonly threadId: ThreadId; readonly projectId: string }> = [];
+    const rolesAtLaunch: Array<string | undefined> = [];
     using _launch = answerRpc(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
       (input: OrchestrationV2ThreadLaunchInput & { readonly threadId: ThreadId }) => {
         launches.push(input);
+        rolesAtLaunch.push(records.get(input.threadId)?.role);
         if (sendRole === "upload-remount-failed") return Effect.fail(new LaunchRefused());
+        if (sendRole.startsWith("restored") && launches.length === 1) {
+          return Effect.fail(
+            new OrchestrationDispatchCommandError({
+              message: "The thread was deleted while it started.",
+              bootstrapThreadDisposition: "deleted",
+            }),
+          );
+        }
         return launchFakeThread(input);
       },
     );
@@ -567,6 +583,50 @@ it.each([
     await expect.element(page.getByText("Starts in render on Render scenarios")).toBeVisible();
     const pmThreadId = roleWrites[0]?.threadId;
     expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
+
+    if (
+      sendRole === "restored-thread" ||
+      sendRole === "restored-standard" ||
+      sendRole === "restored-copy-failed"
+    ) {
+      const editor = page.getByTestId("composer-editor");
+      await userEvent.click(editor);
+      await userEvent.keyboard("plan the release{Enter}");
+      // The failed send comes back under a fresh thread id, still announced as a PM session.
+      await expect.element(editor).toHaveTextContent("plan the release");
+      await expect.element(page.getByText("PM session for Platform")).toBeVisible();
+      const expectedRole = sendRole === "restored-standard" ? "standard" : "pm";
+      if (sendRole === "restored-standard") {
+        await userEvent.click(
+          page.getByRole("button", { name: "Start a standard thread instead" }),
+        );
+        roleChange.resolve();
+        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+      }
+      await userEvent.click(editor);
+      await userEvent.keyboard("{Enter}");
+      if (sendRole === "restored-copy-failed") {
+        await vi.waitFor(() => expect(roleWrites).toHaveLength(2));
+        // A thread that cannot take the PM record is not started, and the draft stays.
+        await expect.element(editor).toHaveTextContent("plan the release");
+        expect(roleWrites[1]).toMatchObject({ role: "pm" });
+        expect(roleWrites[1]!.threadId).not.toBe(pmThreadId);
+        expect(launches).toHaveLength(1);
+        return;
+      }
+      await vi.waitFor(() => expect(launches).toHaveLength(2));
+      const restoredThreadId = launches[1]!.threadId;
+      expect(restoredThreadId).not.toBe(pmThreadId);
+      // The record as it stands at send reaches the launching thread before it launches.
+      expect(roleWrites.at(-1)).toEqual({ threadId: restoredThreadId, role: expectedRole });
+      expect(roleWrites.filter((write) => write.threadId === restoredThreadId)).toHaveLength(1);
+      expect(rolesAtLaunch).toEqual(["pm", expectedRole]);
+      expect(records.get(restoredThreadId)).toEqual({
+        role: expectedRole,
+        metaProjectId: "meta-platform",
+      });
+      return;
+    }
 
     if (remountDuringUpload) {
       const draftPath = router.history.location.pathname;
@@ -654,6 +714,8 @@ it.each([
     await vi.waitFor(() => expect(launches).toHaveLength(1));
     // The role, the notice and the send must name one thread, or the notice describes another.
     expect(launches[0]).toMatchObject({ threadId: pmThreadId, projectId: PROJECT_ID });
+    // A send that starts the record's own thread copies nothing.
+    if (sendRole === "pm") expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
     await router.navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: ENVIRONMENT_ID, threadId: pmThreadId! },
