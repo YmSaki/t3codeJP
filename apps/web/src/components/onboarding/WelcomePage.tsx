@@ -83,7 +83,7 @@ import {
 } from "../../onboarding/welcomeState";
 import { newProjectId, randomUUID } from "../../lib/utils";
 import { agentSessionImport } from "../../state/agentSessions";
-import { readProjects, useProjects, waitForProject } from "../../state/entities";
+import { readProjects, useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { managedTelemetryOffMessage, useManagedPolicy } from "../../state/managedPolicy";
 import { useProjectScans } from "../../onboarding/useProjectScans";
@@ -102,6 +102,7 @@ import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
+import { telemetryStatusReason } from "../settings/SettingsPanels.logic";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ACPRegistryIcon } from "../Icons";
@@ -345,10 +346,16 @@ export function WelcomePage({
 
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const messages = useMessages();
-  const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
+  const config = useServerConfigs().get(environmentId);
+  // Unconfigured and pending servers send nothing, so they keep the default off-by-default notice.
+  const override =
+    managedTelemetryOffMessage(config?.managedPolicy, messages) ??
+    (config?.telemetry?.source === "environment"
+      ? telemetryStatusReason(config, messages)
+      : undefined);
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
-      {telemetryOff === undefined ? (
+      {override === undefined ? (
         <T>
           T3CodeJP usage telemetry is off by default and can be enabled optionally. For details, see
           the{" "}
@@ -364,7 +371,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
         </T>
       ) : (
         <>
-          {telemetryOff}{" "}
+          {override}{" "}
           <T>
             See the{" "}
             <a
