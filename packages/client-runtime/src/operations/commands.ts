@@ -1075,9 +1075,9 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     // A tracked repository's baseline also sits at ordinal zero; it follows the thread's rewind.
     const repositoryScopeIds = repositoryCheckpointScopeIds(projection.checkpointScopes);
     const checkpoint =
-      projection.checkpoints.find(
-        (candidate) => candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
-      ) ??
+     (input.checkpointId !== undefined
+     ? projection.checkpoints.find((candidate) => candidate.id === input.checkpointId)
+     : undefined) ?? 
       projection.checkpoints.findLast(
         (candidate) =>
           !repositoryScopeIds.has(candidate.scopeId) &&
