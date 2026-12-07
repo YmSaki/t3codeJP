@@ -21,6 +21,8 @@ const forkOriginViolations = [
   "https://relay.example.test:8443",
   "https://localhost",
   "https://relay.example.test///",
+  "https://127.0.0.1",
+  "https://2130706433",
 ];
 
 it.effect("accepts only secure relay URL overrides outside the upstream hosts", () =>
@@ -73,6 +75,7 @@ it.effect(
         ["http://localhost:5733", "http://localhost:5733"],
         ["http://127.0.0.1:5733/", "http://127.0.0.1:5733"],
         ["http://[::1]:5733", "http://[::1]:5733"],
+        ["http://2130706433:5733", "http://127.0.0.1:5733"],
       ] as const) {
         assert.deepEqual(yield* hostedApp(value), Result.succeed(origin), value);
       }
@@ -90,6 +93,12 @@ it.effect(
         "http://localhost:5733/#hash",
         "http://user:password@localhost:5733",
         "http://localhost.example.test",
+        "https://127.0.0.1",
+        "https://[::1]",
+        "http://127.0.0.2:5733",
+        "http://0.0.0.0:5733",
+        "http://192.168.1.10:5733",
+        "http://[::ffff:127.0.0.1]:5733",
       ]) {
         assert.include(
           failureMessage(yield* hostedApp(value)),
