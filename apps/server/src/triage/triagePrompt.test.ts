@@ -8,6 +8,7 @@ import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import {
   buildTriageContext,
   buildTriageLaunchPrompt,
+  T3CODE_REPOSITORY_URL,
   type TriageContextInput,
   TRIAGE_PLAYBOOK,
 } from "./triagePrompt.ts";
@@ -45,6 +46,15 @@ it("launch prompt stays a single argv-safe line naming the prompt file", () => {
   assert.isBelow(launch.length, 1_000);
 });
 
+it("names every owner/t3code* repository, bare or in a URL, as the release repository", () => {
+  const mentions = Array.from(
+    TRIAGE_PLAYBOOK.matchAll(/[\w.-]+\/t3code(?:[\w.-]*\w)?/giu),
+    ([m]) => m,
+  );
+  assert.isNotEmpty(mentions);
+  assert.deepEqual([...new Set(mentions)], [CLI_RELEASE_REPOSITORY]);
+});
+
 it("context file labels the CLI version as the CLI's, not the user's build", () => {
   const context = buildTriageContext({
     ...contextInput,
@@ -55,7 +65,7 @@ it("context file labels the CLI version as the CLI's, not the user's build", () 
   assert.notInclude(context, "Release tag");
   assert.include(context, "- Triage CLI version: 0.0.42 (");
   assert.include(context, "version 0.0.43-nightly.20260923.2173");
-  assert.include(context, "- Repo: https://github.com/YmSaki/t3codeJP\n");
+  assert.include(context, `- Repo: ${T3CODE_REPOSITORY_URL}\n`);
   assert.notInclude(context, "runs inside T3 Code");
 });
 

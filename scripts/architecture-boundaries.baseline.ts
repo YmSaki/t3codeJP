@@ -2,7 +2,7 @@
 // "Technical debt baseline policy"). Never add an entry for new code; delete entries once fixed.
 // Entries without `tracking` still need a tracking item.
 
-type Tracking = ReadonlyArray<`#${number}`>;
+type Tracking = readonly [`#${number}`, ...`#${number}`[]];
 
 // Adopted design rather than debt: the exact public imports a cross-domain rule would otherwise
 // flag, as "package -> specifier". Other subpaths and relative paths of the pair stay forbidden.
@@ -35,81 +35,168 @@ const MARKETING = "Upstream marketing site content; the fork has no site of its 
 const HOSTED = "Upstream hosted web app, relay, or sign-in endpoint (fork isolation).";
 const REPOSITORY = "Points at the upstream repository, its docs, or its releases (fork isolation).";
 const BRAND = "Upstream domain used as product identity text or a default identifier.";
-const FIXTURE = "Mock agent output that only tests read.";
 
 export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   readonly file: string;
   readonly refs: Readonly<Record<string, number>>;
   readonly reason: string;
-  readonly tracking?: Tracking;
+  readonly tracking: Tracking;
 }> = [
-  { file: "apps/marketing/astro.config.mjs", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/public/robots.txt", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/de.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/en.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/es.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/fr.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/ja.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/ko.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/pt-BR.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/ru.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/i18n/zh.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
+  {
+    file: "apps/marketing/astro.config.mjs",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/public/robots.txt",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/de.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/en.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/es.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/fr.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/ja.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/ko.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/pt-BR.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/ru.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/i18n/zh.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
   {
     file: "apps/marketing/src/lib/releases.ts",
     refs: { "pingdotgg/t3code": 1 },
     reason: MARKETING,
+    tracking: ["#137"],
   },
-  { file: "apps/marketing/src/lib/seo.ts", refs: { "t3.codes": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/lib/site.ts", refs: { "pingdotgg/t3code": 1 }, reason: MARKETING },
-  { file: "apps/marketing/src/lib/stats.ts", refs: { "pingdotgg/t3code": 1 }, reason: MARKETING },
+  {
+    file: "apps/marketing/src/lib/seo.ts",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/lib/site.ts",
+    refs: { "pingdotgg/t3code": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/lib/stats.ts",
+    refs: { "pingdotgg/t3code": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
   {
     file: "apps/marketing/src/pages/.well-known/security.txt.ts",
     refs: { "t3.codes": 1 },
     reason: MARKETING,
+    tracking: ["#137"],
   },
-  { file: "apps/marketing/src/pages/404.astro", refs: { "t3.codes": 2 }, reason: MARKETING },
-  { file: "apps/marketing/src/pages/95.astro", refs: { "t3.codes": 1 }, reason: MARKETING },
+  {
+    file: "apps/marketing/src/pages/404.astro",
+    refs: { "t3.codes": 2 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
+  {
+    file: "apps/marketing/src/pages/95.astro",
+    refs: { "t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
   {
     file: "apps/marketing/src/pages/[...locale]/download.astro",
     refs: { "t3.codes": 4 },
     reason: MARKETING,
+    tracking: ["#137"],
   },
   {
     file: "apps/marketing/src/pages/[...locale]/index.astro",
     refs: { "pingdotgg/t3code": 4 },
     reason: MARKETING,
+    tracking: ["#137"],
   },
   {
     file: "apps/marketing/src/pages/llms.txt.ts",
     refs: { "t3.codes": 1, "app.t3.codes": 2 },
     reason: MARKETING,
+    tracking: ["#137"],
   },
   {
     file: "apps/marketing/src/pages/privacy-policy.astro",
     refs: { "app.t3.codes": 3, "t3.codes": 4 },
     reason: MARKETING,
+    tracking: ["#57", "#137"],
   },
   {
     file: "apps/marketing/src/pages/security-policy.astro",
     refs: { "app.t3.codes": 2, "t3.codes": 6 },
     reason: MARKETING,
+    tracking: ["#137"],
   },
   {
     file: "apps/marketing/src/pages/terms-of-service.astro",
     refs: { "app.t3.codes": 3, "t3.codes": 4 },
     reason: MARKETING,
+    tracking: ["#137"],
   },
-  { file: "apps/marketing/vercel.ts", refs: { "app.t3.codes": 1 }, reason: MARKETING },
+  {
+    file: "apps/marketing/vercel.ts",
+    refs: { "app.t3.codes": 1 },
+    reason: MARKETING,
+    tracking: ["#137"],
+  },
   {
     file: "apps/mobile/src/features/settings/lib/legal-document-url.ts",
     refs: { "t3.codes": 1 },
     reason: HOSTED,
-  },
-  { file: "apps/server/package.json", refs: { "pingdotgg/t3code": 1 }, reason: REPOSITORY },
-  {
-    file: "apps/server/scripts/acp-mock-agent.ts",
-    refs: { "t3.codes": 5, "pingdotgg/t3code": 1 },
-    reason: FIXTURE,
+    tracking: ["#57", "#137"],
   },
   {
     file: "apps/server/src/policy/policyTemplates.ts",
@@ -118,31 +205,20 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#49"],
   },
   {
-    file: "apps/server/src/project/ManagedProjectFolders.ts",
+    file: "apps/server/src/push/WebPushStore.ts",
     refs: { "t3.codes": 1 },
     reason: BRAND,
-  },
-  { file: "apps/server/src/push/WebPushStore.ts", refs: { "t3.codes": 1 }, reason: BRAND },
-  { file: "apps/web/src/branding.ts", refs: { "t3.codes": 1 }, reason: HOSTED },
-  {
-    file: "apps/web/src/components/settings/MultipleAccountsNote.tsx",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
+    tracking: ["#137"],
   },
   {
-    file: "apps/web/src/legalLinks.ts",
+    file: "apps/web/src/branding.ts",
     refs: { "t3.codes": 1 },
     reason: HOSTED,
-    tracking: ["#57"],
-  },
-  {
-    file: "infra/relay/src/mobileTelemetry/monitoring.ts",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
+    tracking: ["#137"],
   },
   {
     file: "infra/relay/src/monitoring.ts",
-    refs: { "pingdotgg/t3code": 1, "relay.t3.codes": 1 },
+    refs: { "relay.t3.codes": 1 },
     reason: HOSTED,
     tracking: ["#77"],
   },
@@ -150,14 +226,20 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     file: "infra/task-cache/scripts/install-ci.ts",
     refs: { "pingdotgg/t3code": 1 },
     reason: REPOSITORY,
+    tracking: ["#137"],
   },
   {
-    file: "packages/contracts/src/environmentHttp.ts",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
+    file: "packages/contracts/src/t3ProjectFile.ts",
+    refs: { "t3.codes": 2 },
+    reason: BRAND,
+    tracking: ["#137"],
   },
-  { file: "packages/contracts/src/t3ProjectFile.ts", refs: { "t3.codes": 2 }, reason: BRAND },
-  { file: "packages/shared/src/icalGenerator.core.ts", refs: { "t3.codes": 1 }, reason: BRAND },
+  {
+    file: "packages/shared/src/icalGenerator.core.ts",
+    refs: { "t3.codes": 1 },
+    reason: BRAND,
+    tracking: ["#137"],
+  },
   {
     file: "packages/shared/src/productConfig.ts",
     refs: {
@@ -175,5 +257,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     file: "packages/source-control-github/src/server/githubStackRebase.ts",
     refs: { "t3.codes": 1 },
     reason: BRAND,
+    tracking: ["#137"],
   },
 ];
