@@ -11,6 +11,7 @@ export interface WorklogThreadLinks {
 /**
  * Links carry no run id, and a relink keeps the first `linkedAt`, so a run's own output is the
  * agent's links made inside the run's time window; everything else belongs to the thread.
+ * Issues are where the work started, so they always belong to the thread.
  */
 export function partitionWorklogThreadLinks(
   thread: {
