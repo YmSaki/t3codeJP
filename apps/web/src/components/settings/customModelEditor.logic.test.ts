@@ -3,8 +3,9 @@ import { ProviderDriverKind, type ModelCapabilities } from "@t3tools/contracts";
 
 import {
   DESCRIPTOR_PRESETS_BY_KIND,
-  createEditorKeyGenerator,
   descriptorFromPreset,
+  emptyEditorChoice,
+  emptyEditorDescriptor,
   definitionFromDraft,
   descriptorsFromCapabilities,
   draftFromDefinition,
@@ -12,7 +13,7 @@ import {
   type CustomModelDraft,
 } from "./customModelEditor.logic";
 
-const newKey = createEditorKeyGenerator();
+const newKey = "test";
 
 const draft = (overrides: Partial<CustomModelDraft>): CustomModelDraft => ({
   slug: "my-model",
@@ -63,6 +64,7 @@ describe("customModelEditor.logic", () => {
     });
 
     const reopened = draftFromDefinition(definition, newKey);
+    expect(draftFromDefinition(definition, newKey)).toEqual(reopened);
     expect(reopened.name).toBe("My Model");
     expect(reopened.descriptors.map((descriptor) => descriptor.id)).toEqual([
       "reasoningEffort",
@@ -93,6 +95,16 @@ describe("customModelEditor.logic", () => {
       ProviderDriverKind.make("claudeAgent"),
       newKey,
     );
+    expect(
+      descriptorsFromCapabilities(
+        {
+          optionDescriptors: definitionFromDraft(draft({ descriptors })).capabilities
+            ?.optionDescriptors,
+        },
+        ProviderDriverKind.make("claudeAgent"),
+        newKey,
+      ),
+    ).toEqual(descriptors);
     expect(descriptors[0]!.choices.map((choice) => choice.isDefault)).toEqual([false, true]);
     expect(
       definitionFromDraft(draft({ descriptors })).capabilities?.optionDescriptors?.[0],
@@ -159,6 +171,39 @@ describe("customModelEditor.logic", () => {
       definitionFromDraft(draftFromDefinition(authored, newKey)).capabilities
         ?.optionDescriptors?.[0],
     ).toMatchObject(capabilities.optionDescriptors![0]!);
+  });
+
+  it("keeps allocated keys stable when updates are replayed and saves added and removed rows", () => {
+    const preset = DESCRIPTOR_PRESETS_BY_KIND[ProviderDriverKind.make("codex")]![0]!;
+    const descriptor = descriptorFromPreset(preset, "preset");
+    expect(descriptorFromPreset(preset, "preset")).toEqual(descriptor);
+    const initial = draft({ descriptors: [descriptor] });
+    const added = { ...emptyEditorDescriptor("added"), id: "custom", label: "Custom" };
+    const choice = { ...emptyEditorChoice("choice"), id: "on", label: "On" };
+    const update = (current: CustomModelDraft) => ({
+      ...current,
+      descriptors: [...current.descriptors, { ...added, choices: [choice] }],
+    });
+    expect(update(initial)).toEqual(update(initial));
+    const edited = update(initial);
+    const keys = edited.descriptors.flatMap((row) => [
+      row.key,
+      ...row.choices.map((item) => item.key),
+    ]);
+    expect(new Set(keys).size).toBe(keys.length);
+    const saved = definitionFromDraft({
+      ...edited,
+      descriptors: edited.descriptors.filter((row) => row.key !== descriptor.key),
+    });
+    expect(saved.capabilities?.optionDescriptors).toEqual([
+      {
+        id: "custom",
+        label: "Custom",
+        type: "select",
+        options: [{ id: "on", label: "On" }],
+      },
+    ]);
+    expect(draftFromDefinition(saved, "loaded")).toEqual(draftFromDefinition(saved, "loaded"));
   });
 
   it("rejects duplicate ids, blank ids, and selects without choices", () => {

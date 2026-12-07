@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { type EnvironmentId, type MessageId, type RuntimeRequestId } from "@t3tools/contracts";
 import { useState } from "react";
 import { type ComposerSubmissionIntent } from "../../composer-logic";
@@ -40,6 +41,7 @@ export function useLocalDispatchState(input: {
     submissionIntent?: ComposerSubmissionIntent;
   }) => {
     const preparingWorktree = Boolean(options?.preparingWorktree);
+    const serverNowMs = toServerClock(input.environmentId, Date.now());
     setLocalDispatch((current) => {
       const active = serverAcknowledgedLocalDispatch ? null : current;
       if (active) {
@@ -49,9 +51,8 @@ export function useLocalDispatchState(input: {
           ? active
           : { ...active, preparingWorktree, submissionIntent };
       }
-      return createLocalDispatchSnapshot(input.activeThread, Date.now(), {
+      return createLocalDispatchSnapshot(input.activeThread, serverNowMs, {
         ...options,
-        environmentId: input.environmentId,
         latestUserMessageId: input.latestUserMessageId,
       });
     });

@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
@@ -132,7 +133,8 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
   return (
     <span
       ref={tickTextContent(
-        (nowMs) => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, nowMs),
+        (nowMs) =>
+          formatWorkingTimerNow(createdAt, toServerClock(activeThreadEnvironmentId, nowMs)),
         true,
       )}
       className="tabular-nums"

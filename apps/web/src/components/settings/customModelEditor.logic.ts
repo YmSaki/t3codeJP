@@ -135,53 +135,40 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
   ],
 };
 
-/** Row keys only need to be unique within one editor's draft, so each editor owns a generator. */
-export function createEditorKeyGenerator(): () => string {
-  let nextKey = 0;
-  return () => {
-    nextKey += 1;
-    return `k${nextKey}`;
-  };
-}
-
 export function choiceFromPreset(
   choice: {
     id: string;
     label: string;
     isDefault?: boolean;
   },
-  newKey: () => string,
+  key: string,
 ): EditorChoice {
-  return { key: newKey(), id: choice.id, label: choice.label, isDefault: !!choice.isDefault };
+  return { key, id: choice.id, label: choice.label, isDefault: !!choice.isDefault };
 }
 
-export function descriptorFromPreset(
-  preset: DescriptorPreset,
-  newKey: () => string,
-): EditorDescriptor {
+export function descriptorFromPreset(preset: DescriptorPreset, key: string): EditorDescriptor {
   return {
-    key: newKey(),
+    key,
     type: preset.type,
     id: preset.id,
     label: preset.label,
-    choices: (preset.choices ?? []).map((choice) => choiceFromPreset(choice, newKey)),
+    choices: (preset.choices ?? []).map((choice, index) =>
+      choiceFromPreset(choice, `${key}-${index}`),
+    ),
   };
 }
 
-export function emptyEditorDescriptor(newKey: () => string): EditorDescriptor {
-  return { key: newKey(), type: "select", id: "", label: "", choices: [] };
+export function emptyEditorDescriptor(key: string): EditorDescriptor {
+  return { key, type: "select", id: "", label: "", choices: [] };
 }
 
-export function emptyEditorChoice(newKey: () => string): EditorChoice {
-  return { key: newKey(), id: "", label: "", isDefault: false };
+export function emptyEditorChoice(key: string): EditorChoice {
+  return { key, id: "", label: "", isDefault: false };
 }
 
 /** Custom entries lack runtime profiles for prompt-injected choices, so do not store them as ordinary
  * options. */
-function descriptorToEditor(
-  descriptor: ProviderOptionDescriptor,
-  newKey: () => string,
-): EditorDescriptor {
+function descriptorToEditor(descriptor: ProviderOptionDescriptor, key: string): EditorDescriptor {
   const promptInjected = new Set(
     descriptor.type === "select" ? (descriptor.promptInjectedValues ?? []) : [],
   );
@@ -193,7 +180,7 @@ function descriptorToEditor(
     choices.find((option) => option.id === descriptor.currentValue) ??
     choices.find((option) => option.isDefault);
   return {
-    key: newKey(),
+    key,
     type: descriptor.type,
     id: descriptor.id,
     label: descriptor.label,
@@ -201,8 +188,8 @@ function descriptorToEditor(
     ...(descriptor.type === "boolean" && descriptor.currentValue !== undefined
       ? { currentBooleanValue: descriptor.currentValue }
       : {}),
-    choices: choices.map((option) => ({
-      key: newKey(),
+    choices: choices.map((option, index) => ({
+      key: `${key}-${index}`,
       id: option.id,
       label: option.label,
       ...(option.description !== undefined ? { description: option.description } : {}),
@@ -211,15 +198,12 @@ function descriptorToEditor(
   };
 }
 
-export function draftFromDefinition(
-  entry: CustomModelDefinition,
-  newKey: () => string,
-): CustomModelDraft {
+export function draftFromDefinition(entry: CustomModelDefinition, key: string): CustomModelDraft {
   return {
     slug: entry.slug,
     name: entry.name === entry.slug ? "" : entry.name,
-    descriptors: (entry.capabilities?.optionDescriptors ?? []).map((descriptor) =>
-      descriptorToEditor(descriptor, newKey),
+    descriptors: (entry.capabilities?.optionDescriptors ?? []).map((descriptor, index) =>
+      descriptorToEditor(descriptor, `${key}-${index}`),
     ),
   };
 }
@@ -228,11 +212,11 @@ export function draftFromDefinition(
 export function descriptorsFromCapabilities(
   capabilities: ModelCapabilities | null | undefined,
   driverKind: ProviderDriverKind | null,
-  newKey: () => string,
+  key: string,
 ): EditorDescriptor[] {
   return (capabilities?.optionDescriptors ?? [])
     .filter((descriptor) => driverKind !== "claudeAgent" || descriptor.id !== "contextWindow")
-    .map((descriptor) => descriptorToEditor(descriptor, newKey));
+    .map((descriptor, index) => descriptorToEditor(descriptor, `${key}-${index}`));
 }
 
 export function validateDraft(
