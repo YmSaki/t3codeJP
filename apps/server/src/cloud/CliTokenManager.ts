@@ -31,11 +31,17 @@ import { buildConnectAuthorizeRequestUrl } from "@t3tools/shared/connectAuth";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
+  cloudCliAuthorityConfig,
   cloudCliOAuthConfig,
   hostedAppUrlConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
+import {
+  ConnectAuthority,
+  ConnectAuthorityMismatch,
+  connectAuthorityMismatch,
+} from "./connectAuthority.core.ts";
 
 const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
 const CLOUD_CLI_OAUTH_CALLBACK_TIMEOUT = Duration.minutes(10);
@@ -121,17 +127,31 @@ const waitForLoopbackAuthorization = Effect.fn("cloud.cli_token.wait_for_loopbac
   },
 );
 
-const PersistedToken = Schema.Struct({
+const CliOAuthToken = Schema.Struct({
   accessToken: Schema.String,
   refreshToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
   identity: Schema.optional(Schema.String),
 });
-export type PersistedToken = typeof PersistedToken.Type;
+export type CliOAuthToken = typeof CliOAuthToken.Type;
 
-const PersistedTokenJson = Schema.fromJsonString(PersistedToken);
-const decodePersistedToken = Schema.decodeUnknownEffect(PersistedTokenJson);
-const encodePersistedToken = Schema.encodeEffect(PersistedTokenJson);
+const BoundCliToken = Schema.Struct({
+  ...CliOAuthToken.fields,
+  version: Schema.Literal(2),
+  binding: ConnectAuthority,
+});
+const BoundCliTokenJson = Schema.fromJsonString(BoundCliToken);
+// A record without a version predates binding and is never refreshed or sent.
+const StoredCliTokenJson = Schema.fromJsonString(Schema.Union([BoundCliToken, CliOAuthToken]));
+const decodeStoredCliToken = Schema.decodeUnknownEffect(StoredCliTokenJson);
+const isBoundCliToken = Schema.is(BoundCliToken);
+const encodeBoundCliToken = Schema.encodeEffect(BoundCliTokenJson);
+
+/** A CLI token together with the only relay it may be sent to. */
+export interface AuthorizedCliCredential {
+  readonly token: CliOAuthToken;
+  readonly relayOrigin: string;
+}
 
 const OAuthTokenResponse = Schema.Struct({
   access_token: Schema.String,
@@ -225,6 +245,26 @@ export class CloudCliCredentialRefreshError extends Schema.TaggedError<CloudCliC
 
 export const isCloudCliCredentialRefreshError = Schema.is(CloudCliCredentialRefreshError);
 
+const BINDING_MISMATCH_SUBJECT = {
+  issuer: "sign-in service",
+  client: "OAuth client",
+  relay: "relay",
+} as const;
+
+/** The stored credential was not issued for the current Connect authority; it stays stored. */
+export class CloudCliCredentialBindingError extends Schema.TaggedError<CloudCliCredentialBindingError>()(
+  "CloudCliCredentialBindingError",
+  { reason: ConnectAuthorityMismatch },
+) {
+  override get message(): string {
+    return this.reason === "unbound"
+      ? "The stored T3 Connect CLI sign-in predates connection binding. Run `t3 connect login` to sign in again."
+      : `The stored T3 Connect CLI sign-in was made for a different T3 Connect ${BINDING_MISMATCH_SUBJECT[this.reason]}. Run \`t3 connect login\` to sign in again, or restore the previous configuration.`;
+  }
+}
+
+export const isCloudCliCredentialBindingError = Schema.is(CloudCliCredentialBindingError);
+
 export class CloudCliCredentialReadError extends Schema.TaggedError<CloudCliCredentialReadError>()(
   "CloudCliCredentialReadError",
   { cause: Schema.Defect() },
@@ -264,6 +304,7 @@ export class CloudCliAuthorizationDeniedError extends Schema.TaggedError<CloudCl
 export const CloudCliTokenManagerError = Schema.Union([
   CloudCliCredentialRemovalError,
   CloudCliCredentialRefreshError,
+  CloudCliCredentialBindingError,
   CloudCliCredentialReadError,
   CloudCliAuthorizationError,
   CloudCliAuthorizationTimeoutError,
@@ -275,13 +316,17 @@ export class CloudCliTokenManager extends Context.Service<
   CloudCliTokenManager,
   {
     readonly get: Effect.Effect<
-      | { readonly _tag: "Authorized"; readonly token: PersistedToken }
+      | { readonly _tag: "Authorized"; readonly token: CliOAuthToken }
       | { readonly _tag: "HeadlessRequested" },
       CloudCliTokenManagerError | Terminal.QuitError
     >;
-    readonly getExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
+    readonly getExisting: Effect.Effect<
+      Option.Option<AuthorizedCliCredential>,
+      CloudCliTokenManagerError
+    >;
     readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
-    readonly store: (token: PersistedToken) => Effect.Effect<void, CloudCliTokenManagerError>;
+    /** Binds the token to the current Connect authority; callers cannot choose the binding. */
+    readonly store: (token: CliOAuthToken) => Effect.Effect<void, CloudCliTokenManagerError>;
     readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
   }
 >()("t3/cloud/CliTokenManager/CloudCliTokenManager") {}
@@ -307,7 +352,7 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
       refreshToken: body.refresh_token ?? params.refresh_token ?? "",
       expiresAtEpochMs: now + body.expires_in * 1_000,
       ...(identity === null ? {} : { identity }),
-    } satisfies PersistedToken,
+    } satisfies CliOAuthToken,
     identity,
   };
 });
@@ -481,8 +526,11 @@ export const make = Effect.gen(function* () {
   const terminal = yield* Terminal.Terminal;
   const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
   const semaphore = yield* Semaphore.make(1);
-  const persist = Effect.fn("cloud.cli_token.persist")(function* (token: PersistedToken) {
-    const encoded = yield* encodePersistedToken(token);
+  const persist = Effect.fn("cloud.cli_token.persist")(function* (
+    token: CliOAuthToken,
+    authority: ConnectAuthority,
+  ) {
+    const encoded = yield* encodeBoundCliToken({ ...token, version: 2, binding: authority });
     yield* secrets.set(CLOUD_CLI_OAUTH_TOKEN_SECRET, stringToBytes(encoded));
     return token;
   });
@@ -493,12 +541,14 @@ export const make = Effect.gen(function* () {
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
     const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
-    if (Option.isNone(encoded)) return Option.none<PersistedToken>();
-    return Option.some(yield* decodePersistedToken(bytesToString(encoded.value)));
+    if (Option.isNone(encoded)) return Option.none();
+    return Option.some(yield* decodeStoredCliToken(bytesToString(encoded.value)));
   });
 
-  const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
-    const metadata = yield* cloudCliOAuthConfig;
+  const refresh = Effect.fn("cloud.cli_token.refresh")(function* (
+    token: CliOAuthToken,
+    metadata: CloudCliOAuthConfig,
+  ) {
     const { token: refreshed } = yield* exchangeToken(metadata, {
       grant_type: "refresh_token",
       refresh_token: token.refreshToken,
@@ -509,8 +559,7 @@ export const make = Effect.gen(function* () {
       : refreshed;
   });
 
-  const login = Effect.fn("cloud.cli_token.login")(function* () {
-    const metadata = yield* cloudCliOAuthConfig;
+  const login = Effect.fn("cloud.cli_token.login")(function* (metadata: CloudCliOAuthConfig) {
     const hostedAppUrl = yield* hostedAppUrlConfig;
     const { verifier, challenge, state } = yield* makePkceRequest;
     const callback = yield* Deferred.make<string>();
@@ -576,23 +625,33 @@ export const make = Effect.gen(function* () {
   });
 
   const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* () {
-    const token = yield* read();
-    if (Option.isNone(token)) return token;
-    const now = yield* Clock.currentTimeMillis;
-    if (token.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS > now) {
-      return token;
-    }
-    return Option.some(
-      // The endpoint can rotate the refresh token before shutdown interrupts us.
-      // Keep the lock through persistence; the exchange still times out internally.
-      yield* refresh(token.value).pipe(Effect.flatMap(persist), Effect.uninterruptible),
+    const stored = yield* read();
+    if (Option.isNone(stored)) return Option.none<AuthorizedCliCredential>();
+    const { oauth, authority } = yield* cloudCliAuthorityConfig;
+    const mismatch = connectAuthorityMismatch(
+      isBoundCliToken(stored.value) ? stored.value.binding : undefined,
+      authority,
     );
+    if (mismatch !== null) {
+      return yield* new CloudCliCredentialBindingError({ reason: mismatch });
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const token =
+      stored.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS > now
+        ? stored.value
+        : // The endpoint can rotate the refresh token before shutdown interrupts us.
+          // Keep the lock through persistence; the exchange still times out internally.
+          yield* refresh(stored.value, oauth).pipe(
+            Effect.flatMap((refreshed) => persist(refreshed, authority)),
+            Effect.uninterruptible,
+          );
+    return Option.some<AuthorizedCliCredential>({ token, relayOrigin: authority.relayOrigin });
   });
 
   const getExisting = semaphore.withPermits(1)(
     getExistingNoLock().pipe(
       Effect.mapError((cause) =>
-        isCloudCliCredentialRefreshError(cause)
+        isCloudCliCredentialRefreshError(cause) || isCloudCliCredentialBindingError(cause)
           ? cause
           : new CloudCliCredentialRefreshError({
               cause,
@@ -613,15 +672,19 @@ export const make = Effect.gen(function* () {
   );
   const get = semaphore.withPermits(1)(
     Effect.gen(function* () {
-      const token = yield* getExistingNoLock().pipe(
-        Effect.orElseSucceed(() => Option.none<PersistedToken>()),
+      const existing = yield* getExistingNoLock().pipe(
+        Effect.orElseSucceed(() => Option.none<AuthorizedCliCredential>()),
       );
-      if (Option.isSome(token)) {
-        return { _tag: "Authorized", token: token.value } as const;
+      if (Option.isSome(existing)) {
+        return { _tag: "Authorized", token: existing.value.token } as const;
       }
-      const authorization = yield* Effect.scoped(login());
+      const { oauth, authority } = yield* cloudCliAuthorityConfig;
+      const authorization = yield* Effect.scoped(login(oauth));
       return authorization._tag === "Authorized"
-        ? ({ _tag: "Authorized", token: yield* persist(authorization.token) } as const)
+        ? ({
+            _tag: "Authorized",
+            token: yield* persist(authorization.token, authority),
+          } as const)
         : authorization;
     }).pipe(
       Effect.mapError((cause) =>
@@ -630,9 +693,10 @@ export const make = Effect.gen(function* () {
       Effect.provide(services),
     ),
   );
-  const store = Effect.fn("cloud.cli_token.store")(function* (token: PersistedToken) {
+  const store = Effect.fn("cloud.cli_token.store")(function* (token: CliOAuthToken) {
     yield* semaphore.withPermits(1)(
-      persist(token).pipe(
+      cloudCliAuthorityConfig.pipe(
+        Effect.flatMap(({ authority }) => persist(token, authority)),
         Effect.asVoid,
         Effect.mapError((cause) => new CloudCliAuthorizationError({ cause })),
       ),

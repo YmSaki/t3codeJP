@@ -15,9 +15,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { EnvironmentId } from "@t3tools/contracts";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { makeCli } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
@@ -27,7 +34,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink } from "./connect.ts";
+import { acquireRelayClientForLink, unlinkRelayEnvironment } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 
 const managedExecutable = {
@@ -64,6 +71,90 @@ it.effect("does not install the relay client when the user declines the managed 
     assert.isTrue(Option.isNone(result));
     assert.equal(installCalls, 0);
   }),
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "t3 connect unlink relay revocation",
+  (it) => {
+    const runUnlink = (boundRelayOrigin: string) =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const stored = new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "cli-access",
+            refreshToken: "cli-refresh",
+            expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+            version: 2,
+            binding: {
+              issuer: "https://clerk.example.test",
+              clientId: "oauth_client_test",
+              relayOrigin: boundRelayOrigin,
+            },
+          }),
+        );
+        const result = yield* unlinkRelayEnvironment().pipe(
+          Effect.provide(
+            CliTokenManager.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(ServerSecretStore.ServerSecretStore)({
+                    get: () => Effect.succeedSome(stored),
+                  }),
+                  Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+                ),
+              ),
+            ),
+          ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sync(() => {
+                requests.push(`${request.method} ${request.url} ${request.headers.authorization}`);
+                return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+              }),
+            ),
+          ),
+          Effect.provideService(
+            ServerEnvironment.ServerEnvironmentIdentity,
+            ServerEnvironment.ServerEnvironmentIdentity.of({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("env_123")),
+            }),
+          ),
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: {
+                  T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+                  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+                  T3CODE_RELAY_URL: "https://relay.example.test",
+                },
+              }),
+            ),
+          ),
+        );
+        return { result, requests };
+      });
+
+    it.effect("revokes through the relay the credential is bound to", () =>
+      Effect.gen(function* () {
+        const { result, requests } = yield* runUnlink("https://relay.example.test");
+
+        assert.deepEqual(result, { status: "revoked" });
+        assert.deepEqual(requests, [
+          "DELETE https://relay.example.test/v1/client/environment-links/env_123 Bearer cli-access",
+        ]);
+      }),
+    );
+
+    it.effect("sends nothing when the credential is bound to another relay", () =>
+      Effect.gen(function* () {
+        const { result, requests } = yield* runUnlink("https://relay.other.test");
+
+        assert.deepEqual(result, { status: "not-authenticated" });
+        assert.deepEqual(requests, []);
+      }),
+    );
+  },
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(

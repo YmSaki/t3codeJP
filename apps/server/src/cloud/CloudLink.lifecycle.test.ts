@@ -110,10 +110,13 @@ describe("consumeCloudReplayGuards", () => {
 });
 
 describe("releaseManagedTunnelOnShutdown", () => {
-  const cliToken: CliTokenManager.PersistedToken = {
-    accessToken: "cli-access-token",
-    refreshToken: "cli-refresh-token",
-    expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+  const cliCredential: CliTokenManager.AuthorizedCliCredential = {
+    token: {
+      accessToken: "cli-access-token",
+      refreshToken: "cli-refresh-token",
+      expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+    },
+    relayOrigin: "https://relay.example.test",
   };
 
   function makeMemorySecretStore(initial: Iterable<readonly [string, string]> = []) {
@@ -236,7 +239,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           CliTokenManager.CloudCliTokenManager,
           CliTokenManager.CloudCliTokenManager.of({
             get: unusedSecretStoreOperation(),
-            getExisting: harness.getExisting ?? Effect.succeedSome(cliToken),
+            getExisting: harness.getExisting ?? Effect.succeedSome(cliCredential),
             hasCredential: unusedSecretStoreOperation(),
             store: () => unusedSecretStoreOperation(),
             clear: unusedSecretStoreOperation(),
@@ -354,6 +357,33 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(requests).toEqual([]);
       expect(applyConfigCalls).toEqual([]);
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
+  });
+
+  it.effect("does not link or retry with a CLI credential bound to another authority", () => {
+    const { store } = makeMemorySecretStore(managedLinkSecrets);
+    const applyConfigCalls: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const error = yield* Effect.flip(
+        link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773"),
+      );
+
+      expect(error).toBeInstanceOf(CliTokenManager.CloudCliCredentialBindingError);
+      expect(CloudLink.shouldRetryCloudLink(error)).toBe(false);
+      expect(requests).toEqual([]);
+      expect(applyConfigCalls).toEqual([]);
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls,
+        requests,
+        getExisting: Effect.fail(
+          new CliTokenManager.CloudCliCredentialBindingError({ reason: "relay" }),
+        ),
+      }),
+    );
   });
 
   it.effect("stops the connector, releases the relay tunnel, and drops the dead token", () => {
