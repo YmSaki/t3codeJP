@@ -57,6 +57,7 @@ import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
+import { codexNativeMcpServers } from "./CodexNativeMcp.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
@@ -338,7 +339,11 @@ export const CodexDriver: ProviderDriver<
               cwd,
               workspaceCwd,
               environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, pathService),
+              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+            ),
           ]).pipe(
             Effect.map(([machineSnapshot, inventory]) => ({ ...machineSnapshot, ...inventory })),
             Effect.mapError(
@@ -404,6 +409,34 @@ export const CodexDriver: ProviderDriver<
           ),
         );
 
+    // The app-server merges config.toml and profiles the way Codex threads see them.
+    const nativeMcpServers: NonNullable<ProviderInstance["nativeMcpServers"]> = Effect.gen(
+      function* () {
+        const { client } = yield* withCodexAppServerClient({
+          binaryPath: effectiveConfig.binaryPath,
+          homePath: effectiveConfig.homePath,
+          launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+          cwd: process.cwd(),
+          environment: processEnv,
+        });
+        const response = yield* client.request("config/read", { includeLayers: false });
+        return codexNativeMcpServers(response.config.mcp_servers, processEnv);
+      },
+    ).pipe(
+      Effect.scoped,
+      Effect.timeout("20 seconds"),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Codex could not read its MCP servers.",
+            cause,
+          }),
+      ),
+    );
+
     // `codex login` and `codex logout` rewrite auth.json outside T3.
     if (effectiveConfig.enabled) {
       yield* fileSystem.watch(accountKey).pipe(
@@ -425,6 +458,7 @@ export const CodexDriver: ProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
+      nativeMcpServers,
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

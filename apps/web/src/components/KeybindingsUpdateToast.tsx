@@ -9,9 +9,9 @@ import { createKeybindingsUpdateToastController } from "./KeybindingsUpdateToast
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
 export function startKeybindingsUpdateToasts(): () => void {
-  const controller = createKeybindingsUpdateToastController({});
+  const controller = createKeybindingsUpdateToastController();
   return subscribeAtomChanges(primaryServerConfigEventAtom, (event) => {
-    const decision = controller.handle(event);
+    const decision = controller.handle(event, Date.now());
     if (!decision) return;
 
     if (decision._tag === "Success") return;
