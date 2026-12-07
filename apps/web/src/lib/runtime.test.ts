@@ -6,6 +6,7 @@ import {
 import { EnvironmentId } from "@t3tools/contracts";
 import { resolveBrowserRelayTraceConsent } from "../observability/relayTraceConsent";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Tracer from "effect/Tracer";
 // Load the runtime's module graph once at collection, outside the per-test timeout;
 // each case re-evaluates it from that cache after vi.resetModules().
@@ -52,6 +53,16 @@ describe("web runtime relay telemetry policy", () => {
       reconnect: { policyDenied },
       browserConsent: undefined,
     })),
+    ...(["in-flight", "queued"] as const).flatMap((timing) =>
+      (["off", "policy-denied", "disconnected"] as const).map((reason) => ({
+        surface: `browser revocation ${reason} with A ${timing} and B on`,
+        desktopBridge: undefined,
+        environmentId: "B",
+        exports: true,
+        revocation: { timing, reason },
+        browserConsent: undefined,
+      })),
+    ),
     {
       surface: "ordinary browser defaults to off",
       desktopBridge: undefined,
@@ -150,6 +161,51 @@ describe("web runtime relay telemetry policy", () => {
             );
           }
         }
+        if ("revocation" in scenario && scenario.revocation) {
+          const { timing, reason } = scenario.revocation;
+          const connected = (enabled: boolean, allowed = true) => ({
+            connection: { phase: "connected" },
+            serverConfig: {
+              settings: { telemetryEnabled: enabled },
+              managedPolicy: {
+                organization: "Example",
+                lockedSettings: [],
+                limits: { telemetry: allowed },
+              },
+            },
+          });
+          let liveConsent = resolveBrowserRelayTraceConsent(
+            new Map([
+              [EnvironmentId.make("A"), connected(true)],
+              [EnvironmentId.make("B"), connected(true)],
+            ]),
+          );
+          setBrowserRelayTraceConsent(() => liveConsent);
+          const span = await freshRuntime.runPromise(
+            Effect.makeSpan("relay.A.revoked").pipe(withEnvironmentRelayClientTracing("A")),
+          );
+          if (timing === "queued") span.end(span.status.startTime + 1n, Exit.void);
+          // No flush yet: A's finished span remains in the real exporter's batch.
+          expect(fetchFn).not.toHaveBeenCalled();
+          liveConsent = resolveBrowserRelayTraceConsent(
+            new Map([
+              [
+                EnvironmentId.make("A"),
+                reason === "disconnected"
+                  ? {
+                      connection: { phase: "reconnecting" },
+                      serverConfig: connected(true).serverConfig,
+                    }
+                  : connected(reason !== "off", reason !== "policy-denied"),
+              ],
+              [EnvironmentId.make("B"), connected(true)],
+            ]),
+          );
+          if (timing === "in-flight") span.end(span.status.startTime + 1n, Exit.void);
+          await freshRuntime.runPromise(
+            Effect.void.pipe(Effect.withSpan("relay.unscoped.revoked"), withRelayClientTracing),
+          );
+        }
         expect(
           await freshRuntime.runPromise(
             Effect.succeed("relay operation completed").pipe(
@@ -182,6 +238,11 @@ describe("web runtime relay telemetry policy", () => {
         expect(String(fetchFn.mock.calls[0]?.[0])).toBe("https://telemetry.example.test/v1/traces");
         const payload = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
         expect(payload).toContain('"name":"relay.first-operation"');
+        expect(payload).not.toContain("t3code.relay.internal.environment");
+        if ("revocation" in scenario) {
+          expect(payload).not.toContain('"name":"relay.A.revoked"');
+          expect(payload).not.toContain('"name":"relay.unscoped.revoked"');
+        }
         if ("reconnect" in scenario) {
           expect(payload).not.toContain('"name":"relay.A.');
           expect(payload).not.toContain('"name":"relay.unscoped.');
