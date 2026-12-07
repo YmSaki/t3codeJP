@@ -130,6 +130,8 @@ for command and file approvals.
 
 ## Sign in to an MCP server
 
+To use Codex's MCP servers with every provider, import them in [MCP servers](./mcp-servers.md).
+
 When an MCP server you added to Codex needs you to sign in, the thread shows a notice with
 **Sign in**; on mobile, tap the notice. Approve access on the page it opens. Your browser then goes
 to a page that may not load, especially when Codex runs on another machine: copy that page's

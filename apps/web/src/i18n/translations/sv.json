@@ -13171,5 +13171,59 @@
   "8adb9396563b5bf4": "Aktivera HTTPS i Tailscale",
   "4cd23223fba652a3": "På en annan dator i samma Tailscale-nätverk öppnar du engångslänken eller klistrar in den i Lägg till miljö för att visa och styra trådar.",
   "880ae6fdaeccb857": "Försök konfigurera igen",
-  "a873207f8485c1f7": "Starta om och försök igen"
+  "a873207f8485c1f7": "Starta om och försök igen",
+  "f5e58dc38f9a7b83": "Använd högst 24 bokstäver, siffror, - eller _, och börja med en bokstav. Dess verktyg visas under det här namnet.",
+  "2bb5d9c2d7c664d6": "En annan server använder redan det här namnet.",
+  "991e801362842b57": "Ange kommandot som startar servern.",
+  "1f21e4f9e078d8da": "Ange en http://- eller https://-adress.",
+  "79ab6c44ed06f4f2": "Skriv en header per rad, som Namn: värde.",
+  "38d52c3fbf4022eb": "Lägg till en MCP-server",
+  "470bcdcc9f7a3dee": "Anslutning",
+  "2f130a0cfd0a6c69": "Lägg till server",
+  "0ff5f152087ad9a5": "T3 Code ansluter till servern i den här miljön och erbjuder dess verktyg till alla leverantörer.",
+  "5772a96c29d1b1e0": "Argument",
+  "dd482e161b4271a9": "Ett argument per rad.",
+  "4b47996e2a4d35d1": "Arbetskatalog",
+  "dcb184fde7f1380d": "Valfritt. En sökväg i den här miljön.",
+  "6447d18e36447191": "Headers",
+  "d8e58305bb3310aa": [
+    "En per rad, som Namn: värde. Skriv ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " för att använda en variabel nedan."
+  ],
+  "f4459bb722a5adbe": "Servrarna kunde inte importeras.",
+  "dbf6516e42a09e6c": "Inga MCP-servrar ännu.",
+  "989632df96c15e78": "Lägg till en server, eller importera de som Claude eller Codex redan använder så att alla leverantörer får dem.",
+  "fc6d89585ad4fef3": "Ersätter {name} från {provider}",
+  "f54067c4081c96ed": "Använd {name}",
+  "6512406562207526": "Det gick inte att importera från {provider}: {error}",
+  "bc0e9916ff1e5082": "Inget nytt att importera från {provider}.",
+  "9e26dcb1f5f6c794": "Importerade {count, plural, one {# server} other {# servrar}} från {provider}. {provider} startar dem inte längre i T3 Code.",
+  "099ceb18acdfcac5": "Anslut en miljö för att hantera MCP-servrarna som dess leverantörer delar.",
+  "27b44316eab62b46": "Lägg till server",
+  "0b5f65322ef0c133": [
+    "Dessa stannar hos ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ":"
+  ],
+  "f6176ea02963bfe1": "Leverantörerna ser inte längre dess verktyg.",
+  "5e315bafb2a3bbd6": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " använder sin egen kopia igen. Importera igen för att få tillbaka den."
+  ],
+  "a32fc6c5a36b6a95": "Ta bort server",
+  "724baefb1716842b": "MCP-servrar",
+  "32634e6301e20a44": "model context protocol verktyg importera claude codex delade servrar"
 }
