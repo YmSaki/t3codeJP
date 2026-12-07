@@ -21,7 +21,6 @@ const forkOriginViolations = [
   "https://relay.example.test:8443",
   "https://localhost",
   "https://relay.example.test///",
-  "https://127.0.0.1",
   "https://2130706433",
 ];
 

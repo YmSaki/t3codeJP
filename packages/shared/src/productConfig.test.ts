@@ -229,5 +229,8 @@ describe("fork trust-boundary primitives", () => {
       expect(parseForkOwnedOrigin("NAME", input)).toBe(origin);
     }
     expect(parseForkClerkHostname("KEY", forkKey)).toBe("accounts.fork.example.test");
+    expect(parseForkClerkHostname("KEY", `pk_test_${btoa("Clerk.Fork.example.test$")}`)).toBe(
+      "clerk.fork.example.test",
+    );
   });
 });
