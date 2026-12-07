@@ -12,16 +12,16 @@ If either is unset or contains only whitespace, the server sends no product usag
 even with the Settings toggle on or `T3CODE_TELEMETRY_ENABLED=true`.
 
 When enabled and configured, the server sends product usage events to the endpoint set by
-`T3CODE_POSTHOG_HOST`, associated with a hashed account or installation identifier. To count how
-many installations one person uses, the server also sends hashed identifiers for your T3 Connect,
-OpenAI, and Claude accounts when you are signed in, plus a random identifier for each device that
-connects. Events include the provider, model, reasoning effort, permission mode, turn and request
+`T3CODE_POSTHOG_HOST`, associated with a hashed random identifier for the installation. To count how
+many installations one person uses, the server also sends a hashed identifier for your T3 Connect
+account when you are signed in to one, plus a random identifier for each device that connects. The
+server creates the installation identifier and records these identifiers only while telemetry is on. Events include the provider, model, reasoning effort, permission mode, turn and request
 results, duration, release channel, and token counts when available. Child-agent token counts are
 reported separately from the main agent's. Model names are sent only when they appear in a provider's
 public model list.
 
 Product events do not include prompts, responses, file contents, authentication tokens, conversation IDs,
-raw provider events, or child-agent output.
+raw provider events, child-agent output, or identifiers from your provider accounts.
 
 ## Relay connection diagnostics
 

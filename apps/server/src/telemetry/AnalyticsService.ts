@@ -97,12 +97,13 @@ export class AnalyticsService extends Context.Service<
     /**
      * Records `install.owner_observed` for each owner of this install that the
      * server read itself or a connecting client reported. Each owner is sent once
-     * per server process, so reconnects and repeated reads are free.
+     * per server process, so reconnects and repeated reads are free. `owners` runs
+     * only while telemetry is on, so nothing is read or remembered while it is off.
      */
-    readonly recordOwners: (
-      owners: ReadonlyArray<TelemetryOwner>,
+    readonly recordOwners: <R>(
+      owners: Effect.Effect<ReadonlyArray<TelemetryOwner>, never, R>,
       observedBy: "server" | "client",
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<void, never, R>;
   }
 >()("t3/telemetry/AnalyticsService") {}
 
@@ -189,7 +190,13 @@ export const make = Effect.gen(function* () {
   });
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const { distinctId, installId } = yield* getTelemetryIdentity;
+  // Resolved on first use while telemetry is on, so an opted-out install never creates its id.
+  const telemetryIdentity = yield* Effect.cached(
+    Effect.provideContext(
+      getTelemetryIdentity,
+      yield* Effect.context<Effect.Services<typeof getTelemetryIdentity>>(),
+    ),
+  );
   const crypto = yield* SecureRandom.SecureRandom;
   const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
   const deliveryRef = yield* Ref.make<DeliveryState>({
@@ -243,7 +250,9 @@ export const make = Effect.gen(function* () {
   const sendBatch = Effect.fn("AnalyticsService.sendBatch")(function* (
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
-    if (!(yield* telemetryEnabled) || !distinctId) return;
+    if (!(yield* telemetryEnabled)) return;
+    const { distinctId, installId } = yield* telemetryIdentity;
+    if (!distinctId) return;
 
     const payload = {
       api_key: posthogKey,
@@ -355,7 +364,7 @@ export const make = Effect.gen(function* () {
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
     function* (event, properties) {
-      if (!(yield* telemetryEnabled) || !distinctId) return;
+      if (!(yield* telemetryEnabled) || !(yield* telemetryIdentity).distinctId) return;
 
       // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
       const uuid = yield* Effect.exit(crypto.uuidV7());
@@ -373,26 +382,24 @@ export const make = Effect.gen(function* () {
 
   const recordOwners: AnalyticsService["Service"]["recordOwners"] = Effect.fn(
     "AnalyticsService.recordOwners",
-  )((owners, observedBy) =>
-    Effect.forEach(
-      owners,
-      ({ source, ownerId }) =>
-        Ref.modify(recordedOwnersRef, (recorded) => {
-          const key = `${source}:${ownerId}`;
-          const seen = recorded[observedBy];
-          return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
-            ? [false, recorded]
-            : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
-        }).pipe(
-          Effect.flatMap((isNew) =>
-            isNew
-              ? record("install.owner_observed", { ownerSource: source, ownerId, observedBy })
-              : Effect.void,
-          ),
-        ),
-      { discard: true },
-    ),
-  );
+  )(function* <R>(
+    owners: Effect.Effect<ReadonlyArray<TelemetryOwner>, never, R>,
+    observedBy: "server" | "client",
+  ) {
+    if (!(yield* telemetryEnabled)) return;
+    for (const { source, ownerId } of yield* owners) {
+      const isNew = yield* Ref.modify(recordedOwnersRef, (recorded) => {
+        const key = `${source}:${ownerId}`;
+        const seen = recorded[observedBy];
+        return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
+          ? [false, recorded]
+          : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
+      });
+      if (isNew) {
+        yield* record("install.owner_observed", { ownerSource: source, ownerId, observedBy });
+      }
+    }
+  });
 
   yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
     disableYield: true,
