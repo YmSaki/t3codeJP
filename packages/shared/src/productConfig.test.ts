@@ -225,7 +225,7 @@ describe("fork trust-boundary primitives", () => {
       ["https://relay.corp.internal", "https://relay.corp.internal"],
       ["https://xn--r8jz45g.example", "https://xn--r8jz45g.example"],
       ["https://例え.example", "https://xn--r8jz45g.example"],
-    ]) {
+    ] as const) {
       expect(parseForkOwnedOrigin("NAME", input)).toBe(origin);
     }
     expect(parseForkClerkHostname("KEY", forkKey)).toBe("accounts.fork.example.test");
