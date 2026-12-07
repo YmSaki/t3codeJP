@@ -455,8 +455,7 @@ export function resolveAdvertisedEndpointPairingUrl(
 
 export function resolveCurrentOriginPairingUrl(
   credential: string,
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads window; pass the browser value as an input
-  currentHref: string = window.location.href,
+  currentHref: string,
 ): string | null {
   const url = new URL("/pair", currentHref);
   // The packaged desktop window loads from t3code://app, which no other device can open.
