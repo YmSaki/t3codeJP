@@ -54,13 +54,18 @@ environment variables and managed policy.
 
 ## Mobile app diagnostics
 
-Mobile crash and startup reporting is on by default when the app has a T3 Connect relay configured.
+Mobile crash and startup reporting is off by default, even when the app has a T3 Connect relay
+configured. To send reports, turn on **Send crash reports** in **Settings > About T3 Code >
+Diagnostics**. Nothing is sent while the setting loads. When you turn it on, the app discards the
+reports it recorded while it was off; this is best effort, since an interrupted or retrying send
+can skip that step.
+
 Crash and error reports include the error message, stack trace, app version, device model, and OS
 version. The app also reports startup timings, and every report carries a random ID for the install.
 Reports go through the T3 Connect relay to Axiom. They do not include your threads, prompts, or
 connection details, but an error message can quote a value the app was handling.
 
-To stop sending them, turn off **Send crash reports** in **Settings > About T3 Code > Diagnostics**.
+To stop sending them, turn **Send crash reports** off again.
 
 Mobile relay connection tracing stays off even in builds with tracing configured. The current app
 has no user-facing opt-in. **Send crash reports** applies only to crash, error, and startup reports.
