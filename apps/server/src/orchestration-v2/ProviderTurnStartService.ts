@@ -68,7 +68,7 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { delegateSelectedSkills } from "./ProviderSkillDelegation.ts";
+import { delegateSelectedSkills, inlineMentionedSharedSkills } from "./ProviderSkillDelegation.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -1026,7 +1026,12 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const messageText = withMessageSenderNote(providerMessage, delegated.success);
+      const sharedSkillText = yield* inlineMentionedSharedSkills({
+        thread: projection.thread,
+        instanceId: run.providerInstanceId,
+        text: delegated.success,
+      }).pipe(Effect.provideContext(skillDelegationContext));
+      const messageText = withMessageSenderNote(providerMessage, sharedSkillText);
       // Native goal commands go verbatim; handoff history waits a turn.
       const goalDriver =
         session.driver === "codex" ||

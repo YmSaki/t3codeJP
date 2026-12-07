@@ -44,9 +44,13 @@ const input = {
   text,
 } as const;
 
-it.effect.each(["claudeAgent", "antigravity"] as const)(
-  "starts an explicit %s skill in a child using the workspace catalog and inherited permissions",
-  (driver) =>
+it.effect.each([
+  { driver: "claudeAgent", scope: undefined, invocation: "/custom-review" },
+  // A shared skill reaches the child as a mention its own turn expands.
+  { driver: "antigravity", scope: "t3", invocation: "$custom-review" },
+] as const)(
+  "starts an explicit $driver skill in a child using the workspace catalog and inherited permissions",
+  ({ driver, scope, invocation }) =>
     Effect.gen(function* () {
       const dispatch = vi.fn<
         ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
@@ -78,6 +82,7 @@ it.effect.each(["claudeAgent", "antigravity"] as const)(
                 path: "/test/project/skill/SKILL.md",
                 enabled: true,
                 userInvocationOnly: true,
+                ...(scope === undefined ? {} : { scope }),
               },
             ],
           },
@@ -107,7 +112,7 @@ it.effect.each(["claudeAgent", "antigravity"] as const)(
           parentThreadId: input.thread.id,
           parentRunId: input.run.id,
           parentNodeId: input.run.rootNodeId,
-          task: "/custom-review\nInspect the current diff",
+          task: `${invocation}\nInspect the current diff`,
           modelSelection: { instanceId, model: "fixture-model" },
           runtimeMode: "approval-required",
           interactionMode: "plan",

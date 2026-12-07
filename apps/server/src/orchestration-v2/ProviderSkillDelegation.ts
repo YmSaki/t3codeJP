@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { inlineSharedSkills, SHARED_SKILL_SCOPE } from "../skills/SharedSkills.ts";
 import { dispatchDelegatedTask } from "./ThreadMessageIntake.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -113,7 +114,8 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
           parentThreadId: thread.id,
           parentRunId: run.id,
           parentNodeId: rootNodeId,
-          task: argumentsText ? `/${skill.name}\n${argumentsText}` : `/${skill.name}`,
+          // The child's own turn expands a shared skill; its provider has no `/name` for it.
+          task: `${skill.scope === SHARED_SKILL_SCOPE ? "$" : "/"}${skill.name}${argumentsText ? `\n${argumentsText}` : ""}`,
           title: skill.displayName ?? skill.name,
           modelSelection,
           runtimeMode,
@@ -132,3 +134,28 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
     return `${text}\n\n[T3 Code has started the selected skills in child threads. Wait for their completion messages before continuing the requested work.]`;
   },
 );
+
+/** Carries the instructions of each shared skill `text` mentions, from this provider's list. */
+export const inlineMentionedSharedSkills = Effect.fn(
+  "ProviderSkillDelegation.inlineMentionedSharedSkills",
+)(function* (input: {
+  readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+  readonly instanceId: ProviderInstanceId;
+  readonly text: string;
+}) {
+  if (!/\p{Sc}/u.test(input.text)) return input.text;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const projects = yield* ProjectService.ProjectService;
+  const provider = (yield* registry.getProviders).find(
+    (candidate) => candidate.instanceId === input.instanceId,
+  );
+  if (provider === undefined) return input.text;
+  const cwd =
+    input.thread.worktreePath ??
+    Option.getOrUndefined(yield* projects.getById(input.thread.projectId, { includeDeleted: true }))
+      ?.workspaceRoot;
+  const skills =
+    provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd)?.skills ??
+    provider.skills;
+  return yield* inlineSharedSkills(input.text, skills);
+});

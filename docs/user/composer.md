@@ -318,6 +318,12 @@ provider selected, you can choose a Claude Code or Antigravity skill from the
 same project's `@` menu. Sending the message runs that skill in a child thread
 using its own provider and returns the result to the parent conversation.
 
+To use a skill with every provider, put it in the `skills` folder of the T3 Code
+home on the machine running the environment, as `~/.t3codejp/skills/<name>/SKILL.md`
+by default. Shared skills appear under every provider with a **Shared** badge,
+and T3 Code sends the skill's instructions along with your message. When a
+provider has its own skill with the same name, its own skill is used instead.
+
 The slash menu also includes skills unless you turn off **Settings → Chat →
 Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
 
