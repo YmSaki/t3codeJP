@@ -120,6 +120,8 @@ row in the thread; open it to see every step.
 
 ## Sign in to an MCP server
 
+To use Claude's MCP servers with every provider, import them in [MCP servers](./mcp-servers.md).
+
 When an MCP server you added to Claude needs you to sign in, the thread shows a notice with
 **Sign in**, once per session; on mobile, tap the notice. Approve access on the page it opens. Your
 browser then goes to a page that may not load, especially when Claude runs on another machine:

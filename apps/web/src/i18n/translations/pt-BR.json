@@ -13164,5 +13164,59 @@
   "8adb9396563b5bf4": "Ativar HTTPS no Tailscale",
   "4cd23223fba652a3": "Em outro PC na mesma rede Tailscale, abra este link de uso único ou cole-o em Adicionar ambiente para ver e operar as conversas.",
   "880ae6fdaeccb857": "Tentar configurar novamente",
-  "a873207f8485c1f7": "Reiniciar e tentar novamente"
+  "a873207f8485c1f7": "Reiniciar e tentar novamente",
+  "f5e58dc38f9a7b83": "Use até 24 letras, dígitos, - ou _, começando com uma letra. As ferramentas dele aparecem com este nome.",
+  "2bb5d9c2d7c664d6": "Outro servidor já usa este nome.",
+  "991e801362842b57": "Digite o comando que inicia o servidor.",
+  "1f21e4f9e078d8da": "Digite um endereço http:// ou https://.",
+  "79ab6c44ed06f4f2": "Escreva um cabeçalho por linha, no formato Nome: valor.",
+  "38d52c3fbf4022eb": "Adicionar um servidor MCP",
+  "470bcdcc9f7a3dee": "Conexão",
+  "2f130a0cfd0a6c69": "Adicionar servidor",
+  "0ff5f152087ad9a5": "O T3 Code se conecta ao servidor neste ambiente e oferece as ferramentas dele a todos os provedores.",
+  "5772a96c29d1b1e0": "Argumentos",
+  "dd482e161b4271a9": "Um argumento por linha.",
+  "4b47996e2a4d35d1": "Diretório de trabalho",
+  "dcb184fde7f1380d": "Opcional. Um caminho neste ambiente.",
+  "6447d18e36447191": "Cabeçalhos",
+  "d8e58305bb3310aa": [
+    "Um por linha, no formato Nome: valor. Escreva ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " para usar uma variável abaixo."
+  ],
+  "f4459bb722a5adbe": "Não foi possível importar os servidores.",
+  "dbf6516e42a09e6c": "Ainda não há servidores MCP.",
+  "989632df96c15e78": "Adicione um servidor ou importe os que o Claude ou o Codex já usam para que todos os provedores os recebam.",
+  "fc6d89585ad4fef3": "Substitui {name} de {provider}",
+  "f54067c4081c96ed": "Usar {name}",
+  "6512406562207526": "Não foi possível importar de {provider}: {error}",
+  "bc0e9916ff1e5082": "Nada novo para importar de {provider}.",
+  "9e26dcb1f5f6c794": "{count, plural, one {# servidor importado} other {# servidores importados}} de {provider}. O {provider} não os inicia mais no T3 Code.",
+  "099ceb18acdfcac5": "Conecte um ambiente para gerenciar os servidores MCP compartilhados pelos provedores dele.",
+  "27b44316eab62b46": "Adicionar servidor",
+  "0b5f65322ef0c133": [
+    "Estes continuam com ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ":"
+  ],
+  "f6176ea02963bfe1": "Os provedores deixam de ver as ferramentas dele.",
+  "5e315bafb2a3bbd6": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " volta a usar a própria cópia. Importe de novo para trazê-lo de volta."
+  ],
+  "a32fc6c5a36b6a95": "Remover servidor",
+  "724baefb1716842b": "Servidores MCP",
+  "32634e6301e20a44": "model context protocol ferramentas importar claude codex servidores compartilhados"
 }

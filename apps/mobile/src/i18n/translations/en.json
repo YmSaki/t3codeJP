@@ -5561,5 +5561,15 @@
   "ebf33274ee2bbd52": "Plugins",
   "7a709deb4103b08b": "Reasoning effort",
   "7e7e33152d5176f9": "Advanced settings",
-  "02dafe1ec9a9f053": "Advanced settings"
+  "02dafe1ec9a9f053": "Advanced settings",
+  "724baefb1716842b": "MCP servers",
+  "bc0e9916ff1e5082": "Nothing new to import from {provider}.",
+  "9e26dcb1f5f6c794": "Imported {count, plural, one {# server} other {# servers}} from {provider}. {provider} no longer starts them in T3 Code.",
+  "f4459bb722a5adbe": "The servers could not be imported.",
+  "616c31cfecab308e": "Add, edit or remove servers in Settings on web or desktop.",
+  "a7033115b4b0327d": "This session can view the MCP servers on {environment} but can't change them.",
+  "7b6bc1065abc3ed1": "{name} stays with the provider: {reason}",
+  "fc6d89585ad4fef3": "Replaces {name} from {provider}",
+  "4b0d4f007cfadbec": "Import from {provider}",
+  "4e5743dd505a036a": "No MCP servers yet."
 }

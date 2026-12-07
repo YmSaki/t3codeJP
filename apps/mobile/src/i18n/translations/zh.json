@@ -5544,5 +5544,15 @@
   "ebf33274ee2bbd52": "插件",
   "7a709deb4103b08b": "推理强度",
   "7e7e33152d5176f9": "高级设置",
-  "02dafe1ec9a9f053": "高级设置"
+  "02dafe1ec9a9f053": "高级设置",
+  "724baefb1716842b": "MCP 服务器",
+  "bc0e9916ff1e5082": "{provider} 中没有可导入的新内容。",
+  "9e26dcb1f5f6c794": "已从 {provider} 导入 {count, plural, other {# 个服务器}}。{provider} 在 T3 Code 中不再启动它们。",
+  "f4459bb722a5adbe": "无法导入服务器。",
+  "616c31cfecab308e": "可在网页版或桌面版的设置中添加、编辑或移除服务器。",
+  "a7033115b4b0327d": "此会话可以查看 {environment} 上的 MCP 服务器，但不能更改。",
+  "7b6bc1065abc3ed1": "{name} 保留在提供方：{reason}",
+  "fc6d89585ad4fef3": "替代 {provider} 的 {name}",
+  "4b0d4f007cfadbec": "从 {provider} 导入",
+  "4e5743dd505a036a": "还没有 MCP 服务器。"
 }

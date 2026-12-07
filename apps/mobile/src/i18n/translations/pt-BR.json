@@ -5553,5 +5553,15 @@
   "ebf33274ee2bbd52": "Plugins",
   "7a709deb4103b08b": "Esforço de raciocínio",
   "7e7e33152d5176f9": "Configurações avançadas",
-  "02dafe1ec9a9f053": "Configurações avançadas"
+  "02dafe1ec9a9f053": "Configurações avançadas",
+  "724baefb1716842b": "Servidores MCP",
+  "bc0e9916ff1e5082": "Nada novo para importar de {provider}.",
+  "9e26dcb1f5f6c794": "{count, plural, one {# servidor importado} other {# servidores importados}} de {provider}. O {provider} não os inicia mais no T3 Code.",
+  "f4459bb722a5adbe": "Não foi possível importar os servidores.",
+  "616c31cfecab308e": "Adicione, edite ou remova servidores nas Configurações na web ou no desktop.",
+  "a7033115b4b0327d": "Esta sessão pode ver os servidores MCP de {environment}, mas não alterá-los.",
+  "7b6bc1065abc3ed1": "{name} continua com o provedor: {reason}",
+  "fc6d89585ad4fef3": "Substitui {name} de {provider}",
+  "4b0d4f007cfadbec": "Importar de {provider}",
+  "4e5743dd505a036a": "Ainda não há servidores MCP."
 }

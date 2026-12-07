@@ -5559,5 +5559,15 @@
   "ebf33274ee2bbd52": "Plugins",
   "7a709deb4103b08b": "Denkaufwand",
   "7e7e33152d5176f9": "Erweiterte Einstellungen",
-  "02dafe1ec9a9f053": "Erweiterte Einstellungen"
+  "02dafe1ec9a9f053": "Erweiterte Einstellungen",
+  "724baefb1716842b": "MCP-Server",
+  "bc0e9916ff1e5082": "Nichts Neues aus {provider} zu importieren.",
+  "9e26dcb1f5f6c794": "{count, plural, one {# Server} other {# Server}} aus {provider} importiert. {provider} startet sie in T3 Code nicht mehr.",
+  "f4459bb722a5adbe": "Die Server konnten nicht importiert werden.",
+  "616c31cfecab308e": "Server hinzufügen, bearbeiten oder entfernen kannst du in den Einstellungen im Web oder auf dem Desktop.",
+  "a7033115b4b0327d": "Diese Sitzung kann die MCP-Server auf {environment} sehen, aber nicht ändern.",
+  "7b6bc1065abc3ed1": "{name} bleibt beim Provider: {reason}",
+  "fc6d89585ad4fef3": "Ersetzt {name} aus {provider}",
+  "4b0d4f007cfadbec": "Aus {provider} importieren",
+  "4e5743dd505a036a": "Noch keine MCP-Server."
 }

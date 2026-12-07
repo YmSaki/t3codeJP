@@ -1758,6 +1758,15 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:update-provider",
       tag: WS_METHODS.serverUpdateProvider,
     }),
+    importMcpServers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:import-mcp-servers",
+      tag: WS_METHODS.providerImportMcpServers,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.providerInstanceId]),
+      },
+    }),
     updateServer,
     stageServerUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:stage-update",

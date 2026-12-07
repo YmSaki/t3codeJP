@@ -5538,5 +5538,15 @@
   "ebf33274ee2bbd52": "플러그인",
   "7a709deb4103b08b": "추론 수준",
   "7e7e33152d5176f9": "고급 설정",
-  "02dafe1ec9a9f053": "고급 설정"
+  "02dafe1ec9a9f053": "고급 설정",
+  "724baefb1716842b": "MCP 서버",
+  "bc0e9916ff1e5082": "{provider}에서 새로 가져올 항목이 없습니다.",
+  "9e26dcb1f5f6c794": "{provider}에서 {count, plural, other {서버 #개}}를 가져왔습니다. 이제 T3 Code에서는 {provider}가 이 서버를 시작하지 않습니다.",
+  "f4459bb722a5adbe": "서버를 가져올 수 없습니다.",
+  "616c31cfecab308e": "서버 추가, 편집, 제거는 웹이나 데스크톱의 설정에서 할 수 있습니다.",
+  "a7033115b4b0327d": "이 세션은 {environment}의 MCP 서버를 볼 수 있지만 변경할 수는 없습니다.",
+  "7b6bc1065abc3ed1": "{name}은(는) 공급자에 남습니다: {reason}",
+  "fc6d89585ad4fef3": "{provider}의 {name} 대체",
+  "4b0d4f007cfadbec": "{provider}에서 가져오기",
+  "4e5743dd505a036a": "아직 MCP 서버가 없습니다."
 }

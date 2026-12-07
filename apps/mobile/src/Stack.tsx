@@ -132,6 +132,7 @@ import {
   SettingsRepoMonitorRuleRouteScreen,
   SettingsRepoMonitorsRouteScreen,
 } from "./features/settings/SettingsRepoMonitorsRouteScreen";
+import { SettingsMcpServersRouteScreen } from "./features/settings/SettingsMcpServersRouteScreen";
 import { WorklogRouteScreen } from "./features/worklog/WorklogRouteScreen";
 import { WorklogBlockSheet } from "./features/worklog/WorklogBlockSheet";
 import { PmBoardSheet } from "./features/threads/PmBoardSheet";
@@ -207,6 +208,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsScheduledTaskBranch: msg("Base branch"),
   SettingsScheduledTaskThread: msg("Destination"),
   SettingsRepoMonitors: msg("Repo monitors"),
+  SettingsMcpServers: msg("MCP servers"),
   SettingsRepoMonitorRule: msg("Repo monitor"),
   SettingsWorklog: msg("Worklog"),
   SettingsClientStorage: msg("Client Storage"),
@@ -421,6 +423,11 @@ const SETTINGS_SCREENS = {
   SettingsScheduledTaskModel: createNativeStackScreen({
     screen: ScheduledTaskModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsMcpServers: createNativeStackScreen({
+    screen: SettingsMcpServersRouteScreen,
+    linking: "settings/mcp-servers",
+    options: settingsPage(),
   }),
   SettingsRepoMonitors: createNativeStackScreen({
     screen: SettingsRepoMonitorsRouteScreen,

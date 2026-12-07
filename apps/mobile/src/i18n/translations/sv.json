@@ -5559,5 +5559,15 @@
   "ebf33274ee2bbd52": "Insticksprogram",
   "7a709deb4103b08b": "Resonemangsnivå",
   "7e7e33152d5176f9": "Avancerade inställningar",
-  "02dafe1ec9a9f053": "Avancerade inställningar"
+  "02dafe1ec9a9f053": "Avancerade inställningar",
+  "724baefb1716842b": "MCP-servrar",
+  "bc0e9916ff1e5082": "Inget nytt att importera från {provider}.",
+  "9e26dcb1f5f6c794": "Importerade {count, plural, one {# server} other {# servrar}} från {provider}. {provider} startar dem inte längre i T3 Code.",
+  "f4459bb722a5adbe": "Servrarna kunde inte importeras.",
+  "616c31cfecab308e": "Lägg till, redigera eller ta bort servrar i Inställningar på webben eller datorn.",
+  "a7033115b4b0327d": "Den här sessionen kan se MCP-servrarna på {environment} men inte ändra dem.",
+  "7b6bc1065abc3ed1": "{name} stannar hos leverantören: {reason}",
+  "fc6d89585ad4fef3": "Ersätter {name} från {provider}",
+  "4b0d4f007cfadbec": "Importera från {provider}",
+  "4e5743dd505a036a": "Inga MCP-servrar ännu."
 }
