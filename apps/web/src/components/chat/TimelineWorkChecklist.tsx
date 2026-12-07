@@ -15,9 +15,30 @@ import {
 } from "lucide-react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 
-const stepIcons = { completed: CircleCheckIcon, running: CircleDotIcon, pending: CircleIcon };
+function ChecklistStepIcon({
+  status,
+  live,
+}: {
+  status: OrchestrationV2PlanStep["status"];
+  live: boolean;
+}) {
+  return (
+    <span aria-hidden className="relative mt-0.5 size-3.5 shrink-0">
+      {status === "pending" && <CircleIcon className="size-full" />}
+      {status === "running" &&
+        (live ? <Spinner size="sm" /> : <CircleDotIcon className="size-full" />)}
+      <CircleCheckIcon
+        className={cn(
+          "absolute inset-0 size-full text-success-foreground motion-safe:transition-[opacity,scale] motion-safe:duration-200 motion-safe:ease-out",
+          status === "completed" ? "scale-100 opacity-100" : "scale-75 opacity-0",
+        )}
+      />
+    </span>
+  );
+}
 
 export function TimelineWorkChecklist({
   steps,
@@ -49,7 +70,9 @@ export function TimelineWorkChecklist({
         </span>
         {live && current && (
           <span className="min-w-0 truncate text-muted-foreground group-data-panel-open/checklist:hidden">
-            <CircleDotIcon aria-hidden className="me-1 inline size-3 align-[-0.1em]" />
+            <span aria-hidden className="me-1 inline-block align-[-0.1em]">
+              <Spinner size="xs" />
+            </span>
             <span className="sr-only">{messages(checklistStepStatusMessages.running)} </span>
             {current.text}
           </span>
@@ -67,24 +90,21 @@ export function TimelineWorkChecklist({
           role="list"
           className="mt-1 max-h-[min(16rem,40dvh)] space-y-0.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-card/60 p-1.5"
         >
-          {steps.map((step) => {
-            const Icon = stepIcons[step.status];
-            return (
-              <li
-                key={step.id}
-                data-status={step.status}
-                className="flex items-start gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground data-[status=running]:bg-accent/65 data-[status=running]:font-medium data-[status=running]:text-foreground motion-safe:transition-colors motion-safe:duration-150"
-              >
-                <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 wrap-anywhere">
-                  <span className="sr-only">
-                    {messages(checklistStepStatusMessages[step.status])}{" "}
-                  </span>
-                  {step.text}
+          {steps.map((step) => (
+            <li
+              key={step.id}
+              data-status={step.status}
+              className="flex items-start gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground data-[status=running]:bg-accent/65 data-[status=running]:font-medium data-[status=running]:text-foreground motion-safe:transition-colors motion-safe:duration-150"
+            >
+              <ChecklistStepIcon status={step.status} live={live} />
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                <span className="sr-only">
+                  {messages(checklistStepStatusMessages[step.status])}{" "}
                 </span>
-              </li>
-            );
-          })}
+                {step.text}
+              </span>
+            </li>
+          ))}
         </ol>
       </CollapsiblePanel>
     </Collapsible>
