@@ -63,6 +63,24 @@ describe("web runtime relay telemetry policy", () => {
         browserConsent: undefined,
       })),
     ),
+    ...(["in-flight", "queued"] as const).flatMap((timing) =>
+      (["off", "policy-denied", "disconnected", "session-replaced"] as const).map((reason) => ({
+        surface: `browser ${timing} revoked grant stays revoked after ${reason} then re-enable`,
+        desktopBridge: undefined,
+        environmentId: "B",
+        exports: true,
+        revocation: { timing, reason, restore: true },
+        browserConsent: undefined,
+      })),
+    ),
+    {
+      surface: "browser fully revoked batch sends no HTTP request",
+      desktopBridge: undefined,
+      environmentId: "A",
+      exports: false,
+      revocation: { timing: "queued", reason: "off" },
+      browserConsent: undefined,
+    },
     {
       surface: "ordinary browser defaults to off",
       desktopBridge: undefined,
@@ -131,7 +149,7 @@ describe("web runtime relay telemetry policy", () => {
             },
           ];
           let liveConsent = resolveBrowserRelayTraceConsent(new Map());
-          setBrowserRelayTraceConsent(() => liveConsent);
+          setBrowserRelayTraceConsent(liveConsent);
           for (const [index, a] of stages.entries()) {
             liveConsent = resolveBrowserRelayTraceConsent(
               new Map([
@@ -142,6 +160,7 @@ describe("web runtime relay telemetry policy", () => {
                 ],
               ]),
             );
+            setBrowserRelayTraceConsent(liveConsent);
             // The initial ON stage establishes prior consent without exporting work.
             if (index === 0) continue;
             await freshRuntime.runPromise(
@@ -163,7 +182,8 @@ describe("web runtime relay telemetry policy", () => {
         }
         if ("revocation" in scenario && scenario.revocation) {
           const { timing, reason } = scenario.revocation;
-          const connected = (enabled: boolean, allowed = true) => ({
+          const connected = (enabled: boolean, allowed = true, sessionGeneration = 1) => ({
+            sessionGeneration,
             connection: { phase: "connected" },
             serverConfig: {
               settings: { telemetryEnabled: enabled },
@@ -180,7 +200,15 @@ describe("web runtime relay telemetry policy", () => {
               [EnvironmentId.make("B"), connected(true)],
             ]),
           );
-          setBrowserRelayTraceConsent(() => liveConsent);
+          setBrowserRelayTraceConsent(liveConsent);
+          if (exports) {
+            await freshRuntime.runPromise(
+              Effect.void.pipe(
+                Effect.withSpan("relay.B.queued"),
+                withEnvironmentRelayClientTracing("B"),
+              ),
+            );
+          }
           const span = await freshRuntime.runPromise(
             Effect.makeSpan("relay.A.revoked").pipe(withEnvironmentRelayClientTracing("A")),
           );
@@ -196,12 +224,40 @@ describe("web runtime relay telemetry policy", () => {
                       connection: { phase: "reconnecting" },
                       serverConfig: connected(true).serverConfig,
                     }
-                  : connected(reason !== "off", reason !== "policy-denied"),
+                  : connected(
+                      reason !== "off",
+                      reason !== "policy-denied",
+                      reason === "session-replaced" ? 2 : 1,
+                    ),
               ],
               [EnvironmentId.make("B"), connected(true)],
             ]),
           );
+          setBrowserRelayTraceConsent(liveConsent);
           if (timing === "in-flight") span.end(span.status.startTime + 1n, Exit.void);
+          if ("restore" in scenario.revocation) {
+            setBrowserRelayTraceConsent(
+              resolveBrowserRelayTraceConsent(
+                new Map([
+                  [
+                    EnvironmentId.make("A"),
+                    connected(
+                      true,
+                      true,
+                      reason === "disconnected" || reason === "session-replaced" ? 2 : 1,
+                    ),
+                  ],
+                  [EnvironmentId.make("B"), connected(true)],
+                ]),
+              ),
+            );
+            await freshRuntime.runPromise(
+              Effect.void.pipe(
+                Effect.withSpan("relay.A.new-grant"),
+                withEnvironmentRelayClientTracing("A"),
+              ),
+            );
+          }
           await freshRuntime.runPromise(
             Effect.void.pipe(Effect.withSpan("relay.unscoped.revoked"), withRelayClientTracing),
           );
@@ -239,9 +295,14 @@ describe("web runtime relay telemetry policy", () => {
         const payload = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
         expect(payload).toContain('"name":"relay.first-operation"');
         expect(payload).not.toContain("t3code.relay.internal.environment");
+        expect(payload).not.toContain("t3code.relay.internal.consent-grant");
         if ("revocation" in scenario) {
+          expect(payload).toContain('"name":"relay.B.queued"');
           expect(payload).not.toContain('"name":"relay.A.revoked"');
           expect(payload).not.toContain('"name":"relay.unscoped.revoked"');
+          if (scenario.revocation && "restore" in scenario.revocation) {
+            expect(payload).toContain('"name":"relay.A.new-grant"');
+          }
         }
         if ("reconnect" in scenario) {
           expect(payload).not.toContain('"name":"relay.A.');

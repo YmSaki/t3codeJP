@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import type { HttpBody } from "effect/http/HttpBody";
 import { OtlpSerialization, OtlpTracer } from "effect/observability";
 
@@ -37,7 +37,7 @@ export class RelayClientTracer extends Context.Reference(
 export class RelayTraceConsent extends Context.Reference(
   "@t3tools/shared/relayTracing/RelayTraceConsent",
   {
-    defaultValue: (): ((environmentId: string | undefined) => boolean) => () => true,
+    defaultValue: (): ((environmentId: string | undefined) => boolean | string) => () => true,
   },
 ) {}
 
@@ -159,18 +159,21 @@ export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
 }
 
 const ENVIRONMENT_ATTRIBUTE = "t3code.relay.internal.environment";
+const GRANT_ATTRIBUTE = "t3code.relay.internal.consent-grant";
 
 /** Spans started while `isEnabled` says no stay local instead of being exported. */
 function gatedTracer(
   delegate: Tracer.Tracer,
-  isEnabled: () => boolean,
+  getConsent: () => boolean | string,
   environmentId: string | undefined,
 ): Tracer.Tracer {
   return Tracer.make({
     span(options) {
-      if (!isEnabled()) return Tracer.nativeTracer.span(options);
+      const consent = getConsent();
+      if (consent === false) return Tracer.nativeTracer.span(options);
       const span = delegate.span(options);
       if (environmentId !== undefined) span.attribute(ENVIRONMENT_ATTRIBUTE, environmentId);
+      if (typeof consent === "string") span.attribute(GRANT_ATTRIBUTE, consent);
       return span;
     },
     ...(delegate.context ? { context: delegate.context } : {}),
@@ -180,13 +183,17 @@ function gatedTracer(
 export function layer(
   config: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
-  options?: { readonly isEnabled?: (environmentId: string | undefined) => boolean },
+  options?: {
+    readonly isEnabled?: (environmentId: string | undefined) => boolean;
+    /** A stable token for a continuous consent period; revoked tokens must never be reused. */
+    readonly getConsent?: (environmentId: string | undefined) => boolean | string;
+  },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
   if (config === null) {
     return Layer.succeed(RelayClientTracer, Option.none());
   }
 
-  const isEnabled = options?.isEnabled ?? (() => true);
+  const getConsent = options?.getConsent ?? options?.isEnabled ?? (() => true);
   const layerTransport = Layer.effectContext(
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
@@ -209,17 +216,37 @@ export function layer(
                       const environment = span.attributes.find(
                         (attribute) => attribute.key === ENVIRONMENT_ATTRIBUTE,
                       );
-                      return isEnabled(environment?.value.stringValue ?? undefined);
+                      const consent = getConsent(environment?.value.stringValue ?? undefined);
+                      const grant = span.attributes.find(
+                        (attribute) => attribute.key === GRANT_ATTRIBUTE,
+                      );
+                      return (
+                        consent !== false &&
+                        (typeof consent === "string"
+                          ? grant?.value.stringValue === consent
+                          : grant === undefined)
+                      );
                     })
                     .map((span) => ({
                       ...span,
                       attributes: span.attributes.filter(
-                        (attribute) => attribute.key !== ENVIRONMENT_ATTRIBUTE,
+                        (attribute) =>
+                          attribute.key !== ENVIRONMENT_ATTRIBUTE &&
+                          attribute.key !== GRANT_ATTRIBUTE,
                       ),
                     })),
                 })),
               })),
             };
+            if (
+              !filtered.resourceSpans.some((resource) =>
+                resource.scopeSpans.some((scope) => scope.spans.length > 0),
+              )
+            ) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+              );
+            }
             return client.execute(
               HttpClientRequest.setBody(request, serialization.traces(filtered)),
             );
@@ -263,7 +290,7 @@ export function layer(
     RelayClientTracer,
     Tracer.Tracer.pipe(Effect.map(nonInterferingTracer), Effect.asSome),
   ).pipe(Layer.provide(layerTracer));
-  return options?.isEnabled
-    ? Layer.merge(layerExporter, Layer.succeed(RelayTraceConsent, options.isEnabled))
+  return options?.isEnabled || options?.getConsent
+    ? Layer.merge(layerExporter, Layer.succeed(RelayTraceConsent, getConsent))
     : layerExporter;
 }

@@ -17,7 +17,6 @@ import {
 } from "../cloud/publicConfig";
 import * as ClientTracer from "../observability/clientTracer";
 import {
-  allowsRelayTrace,
   type BrowserRelayTraceConsent,
   NO_RELAY_TRACE_CONSENT,
 } from "../observability/relayTraceConsent";
@@ -26,12 +25,23 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
 }
 
-let browserRelayTraceConsent: BrowserRelayTraceConsent | (() => BrowserRelayTraceConsent) =
-  NO_RELAY_TRACE_CONSENT;
+let browserRelayTraceConsent: BrowserRelayTraceConsent = NO_RELAY_TRACE_CONSENT;
+const browserConsentGrants = new Map<string, string>();
+let nextBrowserConsentGrant = 0;
 
-export function setBrowserRelayTraceConsent(
-  consent: BrowserRelayTraceConsent | (() => BrowserRelayTraceConsent),
-): void {
+export function setBrowserRelayTraceConsent(consent: BrowserRelayTraceConsent): void {
+  for (const id of browserConsentGrants.keys()) {
+    if (
+      !consent.environments.has(id) ||
+      consent.sessions?.get(id) !== browserRelayTraceConsent.sessions?.get(id)
+    ) {
+      browserConsentGrants.delete(id);
+    }
+  }
+  for (const id of consent.environments) {
+    if (!browserConsentGrants.has(id))
+      browserConsentGrants.set(id, String(++nextBrowserConsentGrant));
+  }
   browserRelayTraceConsent = consent;
 }
 
@@ -46,15 +56,12 @@ const layerRelayTracing = RelayTracing.layer(
     client: typeof window !== "undefined" && window.desktopBridge ? "desktop" : "web",
   },
   {
-    isEnabled: (environmentId) =>
+    getConsent: (environmentId) =>
       typeof window !== "undefined" && window.desktopBridge
         ? relayTelemetryEnabled() === true
-        : allowsRelayTrace(
-            typeof browserRelayTraceConsent === "function"
-              ? browserRelayTraceConsent()
-              : browserRelayTraceConsent,
-            environmentId,
-          ),
+        : environmentId === undefined
+          ? false
+          : (browserConsentGrants.get(environmentId) ?? false),
   },
 ).pipe(Layer.provide(layerHttpClient));
 

@@ -65,6 +65,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { environmentPresentations } from "../state/presentation";
+import { environmentCatalog } from "../connection/catalog";
 import {
   serverEnvironment,
   primaryServerConfigAtom,
@@ -179,6 +180,7 @@ const browserRelayTraceConsentAtom = Atom.make((get) =>
         id,
         {
           connection: presentation.connection,
+          sessionGeneration: get(environmentCatalog.sessionGenerationAtom(id)),
           serverConfig: get(serverEnvironment.liveConfigValueAtom(id)),
         },
       ]),
@@ -187,11 +189,15 @@ const browserRelayTraceConsentAtom = Atom.make((get) =>
 ).pipe(Atom.withEquality(sameRelayTraceConsent));
 
 function BrowserTelemetryConsentSync() {
-  useAtomValue(browserRelayTraceConsentAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a live consent reader; each span reads the registry rather than a previous React render
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronously revoke grants on every consent transition, including between spans or exports
   useEffect(() => {
-    setBrowserRelayTraceConsent(() => appAtomRegistry.get(browserRelayTraceConsentAtom));
+    const unsubscribe = appAtomRegistry.subscribe(
+      browserRelayTraceConsentAtom,
+      setBrowserRelayTraceConsent,
+      { immediate: true },
+    );
     return () => {
+      unsubscribe();
       setBrowserRelayTraceConsent(NO_RELAY_TRACE_CONSENT);
     };
   }, []);
