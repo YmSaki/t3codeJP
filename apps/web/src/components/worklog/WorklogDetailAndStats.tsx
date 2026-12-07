@@ -7,7 +7,10 @@ import {
   type ThreadPullRequestLink,
   threadIssueKeyOf,
 } from "@t3tools/contracts";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  threadPullRequestKeyOf,
+  threadPullRequestsOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { partitionWorklogThreadLinks } from "@t3tools/client-runtime/worklog-thread-links";
 import { formatWorklogDurationLabel } from "@t3tools/shared/icalGenerator.core";
 import {
@@ -56,6 +59,8 @@ import { Separator } from "~/components/ui/separator";
 import { useQuietThreadShell } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useLinkedIssueDetail } from "~/state/issues";
+import { orchestrationEnvironment } from "~/state/orchestration";
+import { useEnvironmentQuery } from "~/state/query";
 import {
   buildIcalSubscriptionUrl,
   type EnvironmentWorklogStatus,
@@ -283,7 +288,24 @@ function WorklogThreadLinks(props: {
   readonly window: { readonly startMs: number; readonly endMs: number };
 }) {
   const gt = useGT();
-  const links = partitionWorklogThreadLinks(useQuietThreadShell(props.threadRef), props.window);
+  const liveShell = useQuietThreadShell(props.threadRef);
+  // The live shell list leaves out older settled threads, which most worklog history is.
+  const family = useEnvironmentQuery(
+    liveShell === null
+      ? orchestrationEnvironment.threadFamily({
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId },
+        })
+      : null,
+  ).data;
+  const storedShell = family?.threads.find((thread) => thread.id === props.threadRef.threadId);
+  const links = partitionWorklogThreadLinks(
+    liveShell ??
+      (storedShell
+        ? { pullRequests: threadPullRequestsOf(storedShell), issues: storedShell.issues }
+        : null),
+    props.window,
+  );
   const pullRequestRow = (link: ThreadPullRequestLink) => (
     <WorklogLinkRow
       key={threadPullRequestKeyOf(link)}
