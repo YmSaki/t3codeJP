@@ -107,6 +107,7 @@ import {
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
   syncAutoSettleDaysField,
+  telemetryOverrideNotes,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -842,6 +843,21 @@ export function GeneralSettingsPanel() {
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
+  const scope = useSettingsScope();
+  // Project scopes list one target per checkout; telemetry is decided per environment.
+  const telemetryTargets = new Map(scope.targets.map((target) => [target.environmentId, target]));
+  const telemetryNotes = telemetryOverrideNotes(
+    [...telemetryTargets.values()].map((target) => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      savedEnabled: target.settings.telemetryEnabled,
+      config:
+        scope.connectedEnvironments.find(
+          (environment) => environment.environmentId === target.environmentId,
+        )?.serverConfig ?? undefined,
+    })),
+    m,
+  );
 
   return (
     <SettingsPageContainer>
@@ -1273,6 +1289,15 @@ export function GeneralSettingsPanel() {
                 Privacy policy
               </a>
             </T>
+          }
+          status={
+            telemetryNotes.length > 0
+              ? telemetryNotes.map((note) => (
+                  <p key={note.environmentId} className="text-warning-foreground">
+                    {note.text}
+                  </p>
+                ))
+              : null
           }
           resetAction={
             settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (

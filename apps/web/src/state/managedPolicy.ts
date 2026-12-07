@@ -40,9 +40,12 @@ export function managedTelemetryOffMessage(
 ): string | undefined {
   return policy?.limits?.telemetry === false
     ? resolve(
-        msg("{organization} turned off usage telemetry.", {
-          organization: policy.organization,
-        }),
+        msg(
+          "{organization} turned off usage telemetry. Contact your organization administrator to change this policy.",
+          {
+            organization: policy.organization,
+          },
+        ),
       )
     : undefined;
 }
