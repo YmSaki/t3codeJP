@@ -19,6 +19,15 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { driver as githubDriver } from "@t3tools/source-control-github/server/driver";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
@@ -1174,6 +1183,128 @@ describe("source control tools", () => {
       expect(yield* rerun(false, false)).toEqual([]);
       expect(yield* rerun(undefined, true)).toEqual([]);
     }),
+  );
+
+  it.effect.each([
+    { origin: "YmSaki/t3codeJP", target: "pingdotgg/t3code", blocked: true, envRepository: "" },
+    { origin: "YmSaki/t3code", target: "pingdotgg/t3code", blocked: true, envRepository: "" },
+    { origin: "YmSaki/t3codeJP", target: "YmSaki/t3codeJP", blocked: false, envRepository: "" },
+    { origin: "contributor/t3code", target: "pingdotgg/t3code", blocked: false, envRepository: "" },
+    {
+      origin: "YMSAKI/T3CODEJP",
+      target: "pingdotgg/t3code",
+      blocked: true,
+      envRepository: "pingdotgg/t3code",
+    },
+  ])(
+    "guards fork PR creation through thread linking: $origin -> $target",
+    ({ origin, target, blocked, envRepository }) => {
+      const requests: string[] = [];
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          requests.push(`${request.method} ${request.url}`);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response("{}", {
+              status: 201,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }),
+      );
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        SourceControlRateLimit.layer,
+        Layer.succeed(HttpClient.HttpClient, http),
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              Effect.succeed(
+                TestSourceControlHost.processOutput(
+                  input.command !== "git"
+                    ? ""
+                    : input.args[0] === "remote"
+                      ? `origin git@github.com:${origin}.git (fetch)\nupstream git@github.com:pingdotgg/t3code.git (fetch)`
+                      : `remote.origin.gh-resolved ${target}`,
+                ),
+              ),
+          },
+        }),
+      );
+      return Effect.gen(function* () {
+        const provider = (yield* githubDriver.make).sourceControl;
+        const fs = yield* FileSystem.FileSystem;
+        const bodyFile = yield* fs.makeTempFileScoped();
+        yield* fs.writeFileString(bodyFile, "Adds tools.");
+        const url = `https://github.com/${target}/pull/43`;
+        const harness = yield* makeHarness({
+          git: {
+            createPullRequest: (input) =>
+              provider
+                .createChangeRequest({
+                  cwd: input.cwd,
+                  title: input.title ?? "Add tools",
+                  bodyFile,
+                  baseRefName: "main",
+                  headSelector: "tools",
+                  ...(input.draft === undefined ? {} : { draft: input.draft }),
+                })
+                .pipe(
+                  Effect.as({
+                    status: "created" as const,
+                    url,
+                    number: 43,
+                    baseBranch: "main",
+                    headBranch: "tools",
+                    title: "Add tools",
+                  }),
+                ),
+          },
+        });
+        const result = yield* harness
+          .call("pull_request_create", {
+            title: "Add tools",
+            body: "Adds tools.",
+            draft: true,
+          })
+          .pipe(Effect.result);
+        // Check the real HTTP boundary even when creation failed before linking.
+        if (origin.startsWith("YmSaki/"))
+          expect(requests).not.toContain(
+            "POST https://api.github.com/repos/pingdotgg/t3code/pulls",
+          );
+        if (blocked) {
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { detail: expect.stringContaining("must not target upstream") },
+          });
+          expect(requests).toEqual([]);
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+        } else {
+          expect(result).toMatchObject({ _tag: "Success" });
+          expect(requests).toEqual([
+            `POST https://api.github.com/repos/${target.toLowerCase()}/pulls`,
+          ]);
+          expect(yield* Ref.get(harness.commands)).toMatchObject([
+            {
+              type: "thread.pull-request.link",
+              repository: target.toLowerCase(),
+              number: 43,
+              source: "created",
+            },
+          ]);
+        }
+      }).pipe(
+        Effect.provide(dependencies),
+        Effect.provideService(HostProcess.Environment, {
+          GH_TOKEN: "test-token",
+          GH_REPO: envRepository,
+        }),
+        Effect.provideService(HostProcess.WorkingDirectory, "/workspace/project"),
+      );
+    },
   );
 
   it.effect("opens a PR from the thread's worktree and links it even if dismissed", () =>

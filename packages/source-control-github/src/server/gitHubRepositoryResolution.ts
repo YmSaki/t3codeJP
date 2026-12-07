@@ -1,4 +1,9 @@
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import { UPSTREAM_GITHUB_REPOSITORY } from "@t3tools/shared/productConfig";
+import {
+  PRODUCT_GITHUB_REPOSITORY,
+  PRODUCT_GITHUB_REPOSITORY_ALIASES,
+} from "@t3tools/shared/productIdentity";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
@@ -8,6 +13,30 @@ export interface GitHubRepositoryLocator {
   readonly host: string;
   readonly owner: string;
   readonly name: string;
+}
+
+/** Protect this product's checkout without changing other projects' fork workflows. */
+export function allowsGitHubPullRequestCreation(
+  remotes: string,
+  target: GitHubRepositoryLocator,
+): boolean {
+  if (
+    target.host !== "github.com" ||
+    `${target.owner}/${target.name}`.toLowerCase() !== UPSTREAM_GITHUB_REPOSITORY
+  )
+    return true;
+  return !parseFetchRemotes(remotes).some((remote) => {
+    if (remote.name !== "origin" || gitHubApiHostForRemote(remote.url) !== "github.com")
+      return false;
+    const repository = normalizeGitRemoteUrl(remote.url)
+      .split("/")
+      .slice(1)
+      .join("/")
+      .toLowerCase();
+    return [PRODUCT_GITHUB_REPOSITORY, ...PRODUCT_GITHUB_REPOSITORY_ALIASES].some(
+      (name) => name.toLowerCase() === repository,
+    );
+  });
 }
 
 export function parseFetchRemotes(
