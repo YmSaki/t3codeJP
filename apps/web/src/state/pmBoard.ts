@@ -16,7 +16,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { Atom } from "effect/reactivity";
 
-import type { DraftId } from "../composerDraftStore";
+import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolvePmDraftSession } from "../pmBoard.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -28,13 +28,17 @@ export const pmBoardEnvironment = createPmBoardEnvironmentAtoms(connectionAtomRu
 // Where a draft's PM record was written: by Start PM Session, or under the thread the draft
 // showed as a PM session when a send began. The draft can move machine, or take a fresh thread
 // id after a failed send, before its first send; the record stays where it was written.
-const pinnedPmDraftRecordAtom = Atom.family((_draftId: DraftId) =>
-  Atom.make<ScopedThreadRef | null>(null).pipe(Atom.keepAlive),
-);
-const noPinnedPmDraftRecordAtom = Atom.make<ScopedThreadRef | null>(null);
-
 export function pinPmDraftRecord(draftId: DraftId, record: ScopedThreadRef) {
-  appAtomRegistry.set(pinnedPmDraftRecordAtom(draftId), record);
+  useComposerDraftStore.setState((state) => {
+    const draft = state.draftThreadsByThreadKey[draftId];
+    if (!draft) return state;
+    return {
+      draftThreadsByThreadKey: {
+        ...state.draftThreadsByThreadKey,
+        [draftId]: { ...draft, pmSource: record },
+      },
+    };
+  });
 }
 
 /**
@@ -47,8 +51,10 @@ export function usePmDraftSession(input: {
   /** Null when the view is not an unsent draft. */
   readonly draftThreadId: ThreadId | null;
 }) {
-  const pinnedRecord = useAtomValue(
-    input.draftId === null ? noPinnedPmDraftRecordAtom : pinnedPmDraftRecordAtom(input.draftId),
+  const pinnedRecord = useComposerDraftStore((state) =>
+    input.draftId === null
+      ? null
+      : (state.draftThreadsByThreadKey[input.draftId]?.pmSource ?? null),
   );
   const record =
     input.draftThreadId === null

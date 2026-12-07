@@ -98,6 +98,7 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
+import { metaProjectEnvironment } from "../../state/metaProjects";
 import { resolvePmRecordCopySource } from "../../pmBoard.logic";
 import {
   pinPmDraftRecord,
@@ -402,6 +403,9 @@ export function useComposerSend(input: ComposerSendInput) {
   const pmActions = usePmBoardActions();
   const readPmBoard = useAtomCommand(pmBoardEnvironment.readBoard, {
     label: "pm:read-board",
+    reportFailure: false,
+  });
+  const readMetaProjects = useAtomCommand(metaProjectEnvironment.readList, {
     reportFailure: false,
   });
   // A role change in flight on the draft's PM record holds the send until the server settles it.
@@ -1400,6 +1404,24 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const read = await pmRecordRead;
       if (read._tag === "Failure") return read;
+      if (source.environmentId !== environmentId && read.value.role === "pm") {
+        const target = await readMetaProjects({ environmentId, input: {} });
+        if (target._tag === "Failure") return target;
+        const workspace = target.value.metaProjects.find(
+          (item) => item.id === read.value.metaProjectId,
+        );
+        if (!workspace || workspace.members.length === 0) {
+          return settlePromise(() => {
+            throw new Error(
+              m(
+                msg(
+                  "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept.",
+                ),
+              ),
+            );
+          });
+        }
+      }
       return pmActions.setRole({
         environmentId,
         threadId: targetThreadId,
