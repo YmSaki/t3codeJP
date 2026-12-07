@@ -19,6 +19,8 @@ export interface CuaDriverClient {
   /** Resolves when the driver exits, for any reason. */
   readonly exited: Promise<void>;
   readonly close: () => Promise<void>;
+  /** Ends the driver at once, with any input it is still sending. */
+  readonly kill: () => void;
 }
 
 export interface StartCuaDriverOptions {
@@ -147,6 +149,7 @@ export const startCuaDriver = async (options: StartCuaDriverOptions): Promise<Cu
         request("tools/call", { name, arguments: args }, signal) as Promise<DriverCallResult>,
       exited,
       close,
+      kill: () => void child.kill(),
     };
   } catch (error) {
     await close();

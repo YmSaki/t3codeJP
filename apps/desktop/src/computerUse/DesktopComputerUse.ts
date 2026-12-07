@@ -148,6 +148,7 @@ const make = Effect.gen(function* () {
     args: Record<string, unknown>,
     first: DriverCallResult,
     signal: AbortSignal,
+    killDriver: () => void,
   ): Promise<ComputerUseToolResult> => {
     if (!foregroundAllowed()) {
       return withNote(
@@ -169,8 +170,7 @@ const make = Effect.gen(function* () {
         listWindows: (pid) => client.call("list_windows", { pid }),
         call: (name, callArgs, callSignal) => client.call(name, callArgs, callSignal),
         runInForeground: (gate) => runInForeground({ ...gate, platform: environment.platform }),
-        // Ending the driver ends any input it is still sending; the next call starts a fresh one.
-        onInterrupted: () => void client.close(),
+        onInterrupted: killDriver,
       }),
     );
     foregroundQueue = step.catch(() => undefined);
@@ -194,9 +194,10 @@ const make = Effect.gen(function* () {
         `macOS has not allowed T3CodeJP to control this Mac (${missing.join(", ")}). macOS asked the user for permission; ask them to allow it, then try again.`,
       );
     }
+    const started = ensureDriver();
     let client: CuaDriverClient;
     try {
-      client = await ensureDriver();
+      client = await started;
     } catch (error) {
       return textResult(
         `Cua Driver could not start: ${error instanceof Error ? error.message : String(error)}`,
@@ -215,7 +216,12 @@ const make = Effect.gen(function* () {
     if (!prepared.delivers || !needsForeground(first) || signal.aborted) {
       return toToolResult(first);
     }
-    return fronting(client, command.tool, prepared.arguments, first, signal);
+    // Killed, not closed: a graceful close lets the driver keep typing, and the next call starts a fresh one.
+    const killDriver = () => {
+      if (driver === started) driver = undefined;
+      client.kill();
+    };
+    return fronting(client, command.tool, prepared.arguments, first, signal, killDriver);
   };
 
   const handleCommandLine = (line: string) =>
