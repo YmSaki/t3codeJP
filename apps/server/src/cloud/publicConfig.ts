@@ -7,6 +7,7 @@ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
@@ -27,30 +28,29 @@ function invalidValue(message: string) {
   return new Config.ConfigError(new Schema.SchemaError(new SchemaIssue.InvalidValue({ message })));
 }
 
-function validateForkOrigin(name: string, value: string) {
-  try {
-    return Effect.succeed(parseForkOwnedOrigin(name, value));
-  } catch (cause) {
-    return Effect.fail(invalidValue(cause instanceof Error ? cause.message : String(cause)));
-  }
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
-function isForkRelayUrl(value: string): boolean {
-  try {
-    parseForkOwnedOrigin("T3CODE_RELAY_URL", value);
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * The one rule for a public value: a blank runtime value counts as unset, so the built-in value
+ * applies; with neither, the service is disabled (null). Any value in effect must pass `parse`,
+ * and a failure is an error, never a fallback to the built-in value.
+ */
+function resolvePublicValue(
+  runtimeValue: string | undefined,
+  fallback: string,
+  parse: (value: string) => string,
+): string | null {
+  const value = runtimeValue?.trim() || fallback;
+  return value ? parse(value) : null;
 }
 
-function isForkClerkPublishableKey(key: string): boolean {
-  try {
-    parseForkClerkHostname("T3CODE_CLERK_PUBLISHABLE_KEY", key);
-    return true;
-  } catch {
-    return false;
-  }
+const parseRelayUrl = (value: string) => parseForkOwnedOrigin("T3CODE_RELAY_URL", value);
+
+function parseClerkPublishableKey(value: string): string {
+  parseForkClerkHostname("T3CODE_CLERK_PUBLISHABLE_KEY", value);
+  return value;
 }
 
 function readBuildTimeValue(value: string | undefined): string {
@@ -116,31 +116,44 @@ export function resolveRelayClientTracingConfig(
     : null;
 }
 
+/** Null when neither a runtime nor a built-in value is set; fails when the value in effect is invalid. */
+function makePublicValueConfig(
+  name: string,
+  fallback: string,
+  parse: (value: string) => string = (value) => value,
+) {
+  return Config.option(Config.String(name)).pipe(
+    Config.mapEffect((runtimeValue) =>
+      Effect.try({
+        try: () => resolvePublicValue(Option.getOrUndefined(runtimeValue), fallback, parse),
+        catch: (cause) => invalidValue(errorMessage(cause)),
+      }),
+    ),
+  );
+}
+
+function requirePublicValue(name: string, config: Config.Config<string | null>) {
+  return config.pipe(
+    Config.mapEffect((value) =>
+      value === null
+        ? Effect.fail(
+            new Config.ConfigError(
+              new ConfigProvider.SourceError({ message: `${name} is not set.` }),
+            ),
+          )
+        : Effect.succeed(value),
+    ),
+  );
+}
+
 export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
-  const runtimeConfig = Config.NonEmptyString("T3CODE_RELAY_URL");
-  return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
-    Config.mapEffect((value) => validateForkOrigin("T3CODE_RELAY_URL", value.trim())),
+  return requirePublicValue(
+    "T3CODE_RELAY_URL",
+    makePublicValueConfig("T3CODE_RELAY_URL", fallback, parseRelayUrl),
   );
 }
 
 export const relayUrlConfig = makeRelayUrlConfig();
-
-export const hostedAppUrlConfig = makePublicValueConfig(
-  "T3CODE_HOSTED_APP_URL",
-  hostedAppGenerateOrigin ?? "",
-).pipe(Config.mapEffect(validateHostedAppUrl));
-
-export const defaultAgentApprovalAppUrl: string | null =
-  hostedWeb.kind === "disabled"
-    ? null
-    : typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" && __T3CODE_BUILD_CHANNEL__ === "nightly"
-      ? hostedWeb.nightly
-      : hostedWeb.router;
-
-export const agentApprovalAppUrlConfig = makePublicValueConfig(
-  "T3CODE_HOSTED_APP_URL",
-  defaultAgentApprovalAppUrl ?? "",
-).pipe(Config.mapEffect(validateHostedAppUrl));
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -148,23 +161,39 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
  * Build-time hosted Web origins are already fork-owned. A runtime override must be too, except
  * that local development may point it at a loopback HTTP dev server (any port, bare origin).
  */
-function validateHostedAppUrl(value: string) {
+function parseHostedAppUrl(value: string): string {
   const url = URL.parse(value);
   if (
     url?.protocol === "http:" &&
     LOOPBACK_HOSTS.has(url.hostname) &&
     url.href === `${url.origin}/`
   ) {
-    return Effect.succeed(url.origin);
+    return url.origin;
   }
-  return validateForkOrigin("T3CODE_HOSTED_APP_URL", value);
+  return parseForkOwnedOrigin("T3CODE_HOSTED_APP_URL", value);
 }
 
-function makePublicValueConfig(name: string, fallback: string) {
-  const runtimeConfig = Config.NonEmptyString(name);
-  return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
-    Config.map((value) => value.trim()),
-  );
+export const optionalHostedAppUrlConfig = makePublicValueConfig(
+  "T3CODE_HOSTED_APP_URL",
+  hostedAppGenerateOrigin ?? "",
+  parseHostedAppUrl,
+);
+
+export const hostedAppUrlConfig = requirePublicValue(
+  "T3CODE_HOSTED_APP_URL",
+  optionalHostedAppUrlConfig,
+);
+
+const defaultAgentApprovalAppUrl =
+  hostedWeb.kind === "disabled"
+    ? ""
+    : typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" && __T3CODE_BUILD_CHANNEL__ === "nightly"
+      ? hostedWeb.nightly
+      : hostedWeb.router;
+
+/** Null when hosted Web is disabled; an invalid override fails rather than using the built-in app. */
+export function makeAgentApprovalAppUrlConfig(fallback = defaultAgentApprovalAppUrl) {
+  return makePublicValueConfig("T3CODE_HOSTED_APP_URL", fallback, parseHostedAppUrl);
 }
 
 export interface CloudCliOAuthConfig {
@@ -184,21 +213,22 @@ export function makeCloudCliOAuthConfig({
   readonly clerkCliOAuthClientIdFallback?: string;
 } = {}) {
   return Config.all({
-    clerkPublishableKey: makePublicValueConfig(
+    clerkPublishableKey: requirePublicValue(
       "T3CODE_CLERK_PUBLISHABLE_KEY",
-      clerkPublishableKeyFallback,
+      makePublicValueConfig(
+        "T3CODE_CLERK_PUBLISHABLE_KEY",
+        clerkPublishableKeyFallback,
+        parseClerkPublishableKey,
+      ),
     ),
-    clientId: makePublicValueConfig(
+    clientId: requirePublicValue(
       "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
-      clerkCliOAuthClientIdFallback,
+      makePublicValueConfig("T3CODE_CLERK_CLI_OAUTH_CLIENT_ID", clerkCliOAuthClientIdFallback),
     ),
   }).pipe(
     Config.mapEffect(({ clerkPublishableKey, clientId }) =>
       Effect.try({
-        try: () => {
-          parseForkClerkHostname("T3CODE_CLERK_PUBLISHABLE_KEY", clerkPublishableKey);
-          return clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey);
-        },
+        try: () => clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey),
         catch: (cause) =>
           new Config.ConfigError(
             new ConfigProvider.SourceError({
@@ -228,11 +258,40 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
-// Mirrors the configs above: a runtime value replaces the built-in one and must pass the same checks.
-export const hasCloudPublicConfig = Boolean(
-  isForkRelayUrl(process.env.T3CODE_RELAY_URL?.trim() || buildTimeRelayUrl) &&
-  isForkClerkPublishableKey(
-    process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey,
-  ) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+type CloudPublicConfigStatus =
+  | { readonly _tag: "configured" }
+  | { readonly _tag: "disabled" }
+  | { readonly _tag: "invalid"; readonly message: string };
+
+/** Resolves Connect availability with the same rule as the configs above. */
+export function resolveCloudPublicConfigStatus(
+  env: Readonly<Record<string, string | undefined>>,
+  fallback = {
+    relayUrl: buildTimeRelayUrl,
+    clerkPublishableKey: buildTimeClerkPublishableKey,
+    clerkCliOAuthClientId: buildTimeClerkCliOAuthClientId,
+  },
+): CloudPublicConfigStatus {
+  try {
+    const values = [
+      resolvePublicValue(env.T3CODE_RELAY_URL, fallback.relayUrl, parseRelayUrl),
+      resolvePublicValue(
+        env.T3CODE_CLERK_PUBLISHABLE_KEY,
+        fallback.clerkPublishableKey,
+        parseClerkPublishableKey,
+      ),
+      resolvePublicValue(
+        env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID,
+        fallback.clerkCliOAuthClientId,
+        (value) => value,
+      ),
+    ];
+    return { _tag: values.includes(null) ? "disabled" : "configured" };
+  } catch (cause) {
+    return { _tag: "invalid", message: errorMessage(cause) };
+  }
+}
+
+export const cloudPublicConfigStatus = resolveCloudPublicConfigStatus(process.env);
+
+export const hasCloudPublicConfig = cloudPublicConfigStatus._tag === "configured";

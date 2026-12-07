@@ -33,7 +33,7 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
+import { optionalHostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
@@ -539,10 +539,18 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     const state = yield* randomToken(32);
     const nonce = yield* randomToken(32);
     const verifier = yield* randomToken(64);
-    const runtimeHostedApp = yield* Effect.option(hostedAppUrlConfig);
-    const hostedOrigins = Option.isSome(runtimeHostedApp)
-      ? [...hostedAppAuthOrigins, runtimeHostedApp.value]
-      : hostedAppAuthOrigins;
+    const runtimeHostedApp = yield* optionalHostedAppUrlConfig.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Codex sign-in won't return to the invalid T3CODE_HOSTED_APP_URL", {
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    const hostedOrigins =
+      runtimeHostedApp === null
+        ? hostedAppAuthOrigins
+        : [...hostedAppAuthOrigins, runtimeHostedApp];
     const returnUrl =
       codexAuthReturnUrl(context.returnUrl, hostedOrigins) ??
       codexAuthReturnUrl(options.defaultReturnUrl, hostedOrigins);

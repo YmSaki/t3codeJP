@@ -5,8 +5,10 @@ import * as Result from "effect/Result";
 
 import {
   hostedAppUrlConfig,
+  makeAgentApprovalAppUrlConfig,
   makeCloudCliOAuthConfig,
   makeRelayUrlConfig,
+  resolveCloudPublicConfigStatus,
   resolveRelayClientTracingConfig,
 } from "./publicConfig.ts";
 
@@ -34,6 +36,19 @@ it.effect("accepts only secure relay URL overrides outside the upstream hosts", 
       yield* relay("https://relay.fork.example.test/"),
       Result.succeed("https://relay.fork.example.test"),
     );
+    // A blank override is unset, so the embedded value applies; without one, nothing is set.
+    for (const value of ["", "   "]) {
+      assert.deepEqual(yield* relay(value), Result.succeed("https://embedded.example.test"));
+      assert.include(
+        failureMessage(
+          yield* makeRelayUrlConfig("").pipe(
+            provideEnv({ T3CODE_RELAY_URL: value }),
+            Effect.result,
+          ),
+        ),
+        "T3CODE_RELAY_URL is not set",
+      );
+    }
     for (const value of [
       "http://runtime.example.test",
       "http://localhost:8787",
@@ -61,6 +76,57 @@ it.each(forkOriginViolations)("disables cloud public config for relay URL %s", a
     vi.resetModules();
   }
 });
+
+it("tells an invalid Connect override apart from an unset one", () => {
+  const embedded = {
+    relayUrl: "https://relay.embedded.example.test",
+    clerkPublishableKey: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+    clerkCliOAuthClientId: "oauth_client_embedded",
+  };
+  const none = { relayUrl: "", clerkPublishableKey: "", clerkCliOAuthClientId: "" };
+  const status = (env: Record<string, string>, fallback: typeof embedded = embedded): string => {
+    const result = resolveCloudPublicConfigStatus(env, fallback);
+    return result._tag === "invalid" ? `invalid: ${result.message}` : result._tag;
+  };
+
+  assert.equal(status({}), "configured");
+  assert.equal(
+    status({ T3CODE_RELAY_URL: " ", T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "" }),
+    "configured",
+  );
+  assert.equal(status({}, none), "disabled");
+  assert.equal(status({ T3CODE_RELAY_URL: "https://relay.fork.example.test" }, none), "disabled");
+  assert.include(
+    status({ T3CODE_RELAY_URL: "https://relay.t3.codes" }),
+    "invalid: T3CODE_RELAY_URL",
+  );
+  assert.include(
+    status({ T3CODE_CLERK_PUBLISHABLE_KEY: "invalid" }, none),
+    "invalid: T3CODE_CLERK_PUBLISHABLE_KEY",
+  );
+});
+
+it.effect("never swaps an invalid hosted approval override for the built-in app", () =>
+  Effect.gen(function* () {
+    const approval = (env: Record<string, string>, fallback = "https://app.embedded.test") =>
+      makeAgentApprovalAppUrlConfig(fallback).pipe(provideEnv(env), Effect.result);
+
+    assert.deepEqual(yield* approval({}), Result.succeed("https://app.embedded.test"));
+    assert.deepEqual(
+      yield* approval({ T3CODE_HOSTED_APP_URL: "  " }),
+      Result.succeed("https://app.embedded.test"),
+    );
+    assert.deepEqual(
+      yield* approval({ T3CODE_HOSTED_APP_URL: "https://app.fork.example.test" }),
+      Result.succeed("https://app.fork.example.test"),
+    );
+    assert.deepEqual(yield* approval({}, ""), Result.succeed(null));
+    assert.include(
+      failureMessage(yield* approval({ T3CODE_HOSTED_APP_URL: "https://app.t3.codes" })),
+      "T3CODE_HOSTED_APP_URL must be",
+    );
+  }),
+);
 
 it.effect(
   "accepts fork-owned hosted app URL overrides and loopback HTTP for local development",
