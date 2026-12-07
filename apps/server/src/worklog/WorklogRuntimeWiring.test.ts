@@ -12,6 +12,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   WorklogEntryId,
+  WorklogError,
   type AgentWorklogEntry,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
@@ -94,6 +95,50 @@ function peerEntry(id: string, startedAt: string, endedAt: string): AgentWorklog
 }
 
 describe("WorklogRuntimeWiring", () => {
+  it.effect("retries a running record after its first write fails", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      yield* WorklogRuntimeWiring.runWorklogEventSubscription().pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(WorklogService)({
+              reconcileRunningEntries: () => Effect.void,
+              recordRuns: () =>
+                Effect.suspend(() => {
+                  attempts++;
+                  return attempts === 1
+                    ? Effect.fail(
+                        new WorklogError({
+                          reason: "queryFailed",
+                          message: "Transient write failure",
+                        }),
+                      )
+                    : Effect.succeed({
+                        backfilledCount: 1,
+                        entries: [
+                          peerEntry(
+                            "retry",
+                            "2026-11-22T08:00:00.000Z",
+                            "2026-11-22T08:00:00.000Z",
+                          ),
+                        ],
+                      });
+                }),
+            }),
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.make(
+                runUpdated("run-retry", null),
+                runUpdated("run-retry", null),
+                runUpdated("run-retry", null),
+              ),
+            }),
+          ),
+        ),
+      );
+      assert.strictEqual(attempts, 2);
+    }),
+  );
+
   it.effect("records runs when created and when completed, matching backfill's entry", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -121,7 +166,7 @@ describe("WorklogRuntimeWiring", () => {
            '2026-11-22T08:22:00.000Z', NULL, '{}')
       `;
 
-      // A queued run is not working yet, so only the completed one is recorded.
+      // Startup must discover an executing run even without a stored Worklog row.
       yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
         Effect.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
@@ -138,7 +183,7 @@ describe("WorklogRuntimeWiring", () => {
       const live = yield* store.queryEntries();
       assert.deepStrictEqual(
         live.map((entry) => `${entry.runId}|${entry.environmentId}|${entry.durationMs}`),
-        [`run-done|env-local|${20 * 60_000}`],
+        [`run-done|env-local|${20 * 60_000}`, "run-busy|env-local|300000"],
       );
 
       // Once it starts executing it is recorded as running, timed from its actual start.
@@ -226,7 +271,7 @@ describe("WorklogRuntimeWiring", () => {
       `;
       const store = yield* WorklogStore;
       yield* store.upsertEntries(
-        ["deleted", "finished", "purged", "late"].map((id) => ({
+        ["deleted", "finished", "purged"].map((id) => ({
           ...peerEntry(id, "2026-11-22T09:00:00.000Z", "2026-11-22T09:00:00.000Z"),
           id: `wl-run-run-${id}`,
           source: "t3_run" as const,
@@ -240,14 +285,21 @@ describe("WorklogRuntimeWiring", () => {
           Layer.mock(Orchestrator.OrchestratorV2)({
             // run-late completes after the startup reconcile but before the stream subscribes.
             streamDomainEvents: Stream.unwrap(
-              sql`
+              Effect.gen(function* () {
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_runs (
+                    run_id, thread_id, ordinal, provider, provider_thread_id, status,
+                    requested_at, completed_at, payload_json
+                  ) VALUES ('run-gap', 'thread-finished', 3, 'codex', NULL, 'running',
+                    '2026-11-22T09:00:00.000Z', NULL, '{"startedAt":"2026-11-22T09:00:00.000Z"}')
+                `;
+                yield* sql`
                 UPDATE orchestration_v2_projection_runs
                 SET status = 'completed', completed_at = '2026-11-22T09:20:00.000Z'
                 WHERE run_id = 'run-late'
-              `.pipe(
-                Effect.orDie,
-                Effect.as(Stream.make(runUpdated("run-other", null, "run.created", false))),
-              ),
+                `;
+                return Stream.make(runUpdated("run-other", null, "run.created", false));
+              }).pipe(Effect.orDie),
             ),
           }),
         ),
@@ -260,6 +312,7 @@ describe("WorklogRuntimeWiring", () => {
         [
           "run-deleted|cancelled|2026-11-22T09:10:00.000Z",
           "run-finished|completed|2026-11-22T09:30:00.000Z",
+          "run-gap|running|2026-11-22T09:30:00.000Z",
           "run-late|completed|2026-11-22T09:20:00.000Z",
           "run-purged|cancelled|2026-11-22T09:00:00.000Z",
         ],

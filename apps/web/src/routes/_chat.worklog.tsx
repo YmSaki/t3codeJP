@@ -179,13 +179,16 @@ function WorklogCalendarPage() {
     filter,
     nowMs,
   });
+  const includesNow =
+    Date.parse(windowRange.sinceIso) <= nowMs && nowMs < Date.parse(windowRange.untilIso);
   const hasRunningEntry = worklog.merged.entries.some((entry) => entry.status === "running");
+  const shouldRefresh = includesNow || hasRunningEntry;
   const refreshWorklog = worklog.refresh;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Running entries change on the server without a push; refetch each minute so a finished run stops reading as running.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs can start or finish on the server without a push; refresh the current period even when its initial snapshot is empty.
   useEffect(
-    () => (hasRunningEntry ? minuteTick.subscribe(refreshWorklog) : undefined),
-    [hasRunningEntry, refreshWorklog],
+    () => (shouldRefresh ? minuteTick.subscribe(refreshWorklog) : undefined),
+    [shouldRefresh, refreshWorklog],
   );
 
   const blocksById = new Map<string, MergedWorklogCoreBlock>();

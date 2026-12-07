@@ -143,8 +143,8 @@ export class WorklogService extends Context.Service<
       options?: BackfillOrchestrationV2Options,
     ) => Effect.Effect<BackfillOrchestrationV2Result, WorklogError>;
     /**
-     * Re-reads stored running entries from their runs, so a completion this server missed (it was
-     * down, or the thread was deleted) still ends them. A run with no record left is cancelled.
+     * Discovers unrecorded active runs and re-reads stored running entries, so missed starts and
+     * completions are recovered. A stored entry with no run left is cancelled.
      */
     readonly reconcileRunningEntries: (
       options?: BackfillOrchestrationV2Options & { readonly threadId?: ThreadId | undefined },
@@ -623,7 +623,17 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       statuses: ["running"],
       ...(options?.threadId !== undefined ? { threadIds: [options.threadId] } : {}),
     });
-    const runIds = running.flatMap((entry) => (entry.runId === null ? [] : [entry.runId]));
+    const activeRuns = yield* sql<{ readonly run_id: string }>`
+      SELECT run_id FROM orchestration_v2_projection_runs
+      WHERE completed_at IS NULL
+        AND ${options?.threadId === undefined ? sql`1 = 1` : sql`thread_id = ${options.threadId}`}
+    `.pipe(Effect.mapError(queryFailed("Could not query active runs for worklog reconciliation.")));
+    const runIds = [
+      ...new Set([
+        ...running.flatMap((entry) => (entry.runId === null ? [] : [entry.runId])),
+        ...activeRuns.map((run) => RunId.make(run.run_id)),
+      ]),
+    ];
     const synced = yield* syncRuns(resolveEnvId(options?.environmentId), runIds);
     const syncedRunIds = new Set(synced.entries.map((entry) => entry.runId));
     yield* store.upsertEntries(

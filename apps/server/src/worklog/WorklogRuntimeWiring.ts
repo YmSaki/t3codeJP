@@ -60,12 +60,21 @@ export const runWorklogEventSubscription = Effect.fn("WorklogRuntimeWiring.runEv
         recordedStarts.delete(run.id);
       } else if (run.startedAt === null || recordedStarts.has(run.id)) {
         return Effect.void;
-      } else {
-        recordedStarts.add(run.id);
       }
-      return worklog
-        .recordRuns([run.id], options)
-        .pipe(Effect.asVoid, warn("Could not record a run in the worklog", { runId: run.id }));
+      return worklog.recordRuns([run.id], options).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (
+              run.completedAt === null &&
+              result.entries.some((entry) => entry.runId === run.id)
+            ) {
+              recordedStarts.add(run.id);
+            }
+          }),
+        ),
+        Effect.asVoid,
+        warn("Could not record a run in the worklog", { runId: run.id }),
+      );
     };
     yield* Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
       const catchUp = caughtUp ? Effect.void : reconcile;
