@@ -844,7 +844,7 @@ it.each([false, true])(
       .element(
         screen.getByText(
           managed
-            ? "Example Org は匿名の使用状況データを無効にしています。"
+            ? "Example Org は利用統計を無効にしています。"
             : "T3CodeJP の利用統計は既定でオフになっており、任意で有効にできます。詳細は",
           { exact: false },
         ),

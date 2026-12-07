@@ -30,7 +30,7 @@ The server also accepts `T3CODE_RELAY_URL`, `T3CODE_HOSTED_APP_URL`, and `T3CODE
 
 ## Product identity
 
-- Shared product identity (product name, slug, desktop app ID, default home directory, and URL schemes) is owned by [productIdentity.ts](../../packages/shared/src/productIdentity.ts).
+- Shared product identity (product name, slug, desktop app ID, default home directory, URL schemes, and privacy policy URL) is owned by [productIdentity.ts](../../packages/shared/src/productIdentity.ts).
 - Generated platform manifests and build outputs (Electron, Expo, installers) are derived artifacts, never a second source of truth. Verify parity with the source definition in build or unit tests.
 - Never infer product identity, update targets, or isolation boundaries from UI display labels or Git repository names.
 

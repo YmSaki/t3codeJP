@@ -85,11 +85,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     reason: MARKETING,
   },
   {
-    file: "apps/marketing/src/pages/privacy-policy.astro",
-    refs: { "app.t3.codes": 3, "t3.codes": 4 },
-    reason: MARKETING,
-  },
-  {
     file: "apps/marketing/src/pages/security-policy.astro",
     refs: { "app.t3.codes": 2, "t3.codes": 6 },
     reason: MARKETING,
@@ -100,11 +95,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     reason: MARKETING,
   },
   { file: "apps/marketing/vercel.ts", refs: { "app.t3.codes": 1 }, reason: MARKETING },
-  {
-    file: "apps/mobile/src/features/settings/lib/legal-document-url.ts",
-    refs: { "t3.codes": 1 },
-    reason: HOSTED,
-  },
   {
     file: "apps/server/scripts/acp-mock-agent.ts",
     refs: { "t3.codes": 5, "pingdotgg/t3code": 1 },
