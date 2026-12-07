@@ -4,7 +4,11 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 
-export function formatWorkingTimerNow(startIso: string, environmentId: EnvironmentId): string {
+export function formatWorkingTimerNow(
+  startIso: string,
+  environmentId: EnvironmentId,
+  nowMs: number,
+): string {
   const startedAtMs = Date.parse(startIso);
   if (!Number.isFinite(startedAtMs)) {
     return m(msg("{seconds}s", { seconds: 0 }));
@@ -12,8 +16,7 @@ export function formatWorkingTimerNow(startIso: string, environmentId: Environme
 
   const elapsedSeconds = Math.max(
     0,
-    // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads the wall clock; take now as an input
-    Math.floor((toServerClock(environmentId, Date.now()) - startedAtMs) / 1000),
+    Math.floor((toServerClock(environmentId, nowMs) - startedAtMs) / 1000),
   );
   if (elapsedSeconds < 60) {
     return m(msg("{seconds}s", { seconds: elapsedSeconds }));

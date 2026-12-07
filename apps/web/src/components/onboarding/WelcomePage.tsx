@@ -1527,6 +1527,8 @@ function useProjectImport({
         key: onboardingProjectKey(scan.environmentId, candidate.path),
       })),
     ),
+    // oxlint-disable-next-line react/purity -- The 30-day recent window samples the clock when the scans change; it needs no live clock.
+    Date.now(),
   );
   // Projects already in T3 Code stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.

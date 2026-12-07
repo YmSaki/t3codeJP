@@ -10,11 +10,11 @@ export interface KeybindingsUpdateToastController {
   readonly handle: (event: ServerConfigStreamEvent | null) => KeybindingsUpdateToastDecision | null;
 }
 
-export function createKeybindingsUpdateToastController(input: {
-  readonly now?: () => number;
+export function createKeybindingsUpdateToastController({
+  now,
+}: {
+  readonly now: () => number;
 }): KeybindingsUpdateToastController {
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads the wall clock; take now as an input
-  const now = input.now ?? Date.now;
   let lastToast: { readonly key: string; readonly at: number } | null = null;
 
   return {

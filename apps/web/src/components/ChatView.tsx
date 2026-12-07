@@ -1443,6 +1443,7 @@ export default function ChatView(props: ChatViewProps) {
         : null,
     setLocalServerErrorsByThreadKey,
     setLocalDraftErrorsByDraftId,
+    now: Date.now,
   });
   const {
     pendingApprovals,

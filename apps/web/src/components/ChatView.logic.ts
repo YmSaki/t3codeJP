@@ -13,7 +13,6 @@ import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@t3tools/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
@@ -25,7 +24,6 @@ import {
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type ChatFileAttachment,
-  type CommandId,
   type EnvironmentId,
   isProviderDriverKind,
   ProjectId,
@@ -57,7 +55,6 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
   appendCodexArtifactTemplateUsePrompt,
@@ -80,8 +77,6 @@ import {
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
 import { threadHasStarted } from "../lib/chatThreadActions";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentThreadDetails } from "../state/threads";
 import {
   filterTerminalContextsWithText,
   formatTerminalContextLabel,
@@ -352,65 +347,16 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
   entries: T;
 };
 
-const MAX_REMEMBERED_THREAD_TIMELINES = 16;
-
-// oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: module-level cache; move the state to its owner
-let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
-// oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: module-level cache; move the state to its owner
-let rememberedThreadTimelineOrder: string[] = [];
-
-function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
-  if (held.threadKey === null) {
-    return;
-  }
-  rememberedThreadTimelines.set(held.threadKey, held);
-  rememberedThreadTimelineOrder = [
-    ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
-    held.threadKey,
-  ];
-  while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelineOrder.shift();
-    if (evicted !== undefined) {
-      rememberedThreadTimelines.delete(evicted);
-    }
-  }
-}
-
-export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
-  held: HeldThreadTimeline<T>,
-): void {
-  if (held.threadKey === null || held.entries.length === 0) {
-    return;
-  }
-  rememberThreadTimelineEntries(held);
-}
-
-export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
-  threadKey: string | null,
-): T | null {
-  if (threadKey === null) {
-    return null;
-  }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
-}
-
-export function resetHeldThreadTimeline(): void {
-  rememberedThreadTimelines = new Map();
-  rememberedThreadTimelineOrder = [];
-}
-
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {
   loading: boolean;
-  activeThreadKey: string | null;
   nextEntries: T;
-  rememberedForActive?: T | null;
+  rememberedForActive: T | null;
 }): T {
   if (input.nextEntries.length > 0) {
     return input.nextEntries;
   }
 
-  const rememberedForActive =
-    input.rememberedForActive ?? peekRememberedThreadTimeline<T>(input.activeThreadKey);
+  const { rememberedForActive } = input;
   if (input.loading && rememberedForActive !== null && rememberedForActive.length > 0) {
     return rememberedForActive;
   }
@@ -649,45 +595,6 @@ export async function resolveFileAttachmentUrl(input: {
   const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
   if (url === null) throw new Error(m(msg("The environment returned an invalid attachment URL.")));
   return url;
-}
-
-export async function prepareRevertedMessageAttachments(input: {
-  message: ChatMessage;
-  environmentId: EnvironmentId;
-  httpBaseUrl: string;
-  createAssetUrl: Parameters<typeof resolveFileAttachmentUrl>[0]["createAssetUrl"];
-}): Promise<File[]> {
-  return Promise.all(
-    (input.message.attachments ?? []).map(async (attachment) => {
-      if (attachment.type !== "image" && attachment.type !== "file") {
-        throw new Error(m(msg("This message has an attachment that cannot be restored.")));
-      }
-      const result = await input.createAssetUrl({
-        environmentId: input.environmentId,
-        input: {
-          resource: {
-            _tag: "attachment",
-            attachmentId: attachment.id,
-            fileName: attachment.name,
-            mimeType: attachment.mimeType,
-          },
-        },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
-      if (url === null)
-        throw new Error(m(msg("The environment returned an invalid attachment URL.")));
-      // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: network I/O; move the request to the shell
-      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-      if (!response.ok)
-        throw new Error(m(msg("Could not restore attachment: {name}", { name: attachment.name })));
-      const file = new File([await response.blob()], attachment.name, {
-        type: attachment.mimeType,
-      });
-      if (attachment.type === "image") await readComposerImageBytes(file);
-      return file;
-    }),
-  );
 }
 
 export function timelineHasEphemeralPreviewUrls(
@@ -936,89 +843,6 @@ export function getStartedThreadModelChangeBlockReason(
   };
 }
 
-export async function waitForRevertedMessage(
-  threadRef: ScopedThreadRef,
-  turnCount: number,
-  requestId: CommandId,
-  revert: () => Promise<void>,
-  timeoutMs = 120_000,
-): Promise<ReadonlyArray<string>> {
-  const threadAtom = environmentThreadDetails.stateAtom(threadRef);
-  const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
-  const initial = readProjection();
-  const providerThreadId = initial?.thread.activeProviderThreadId;
-  const initialProviderThread = initial?.providerThreads.find(
-    (providerThread) => providerThread.id === providerThreadId,
-  );
-  const initialProviderThreadIds = new Set(initial?.providerThreads.map((thread) => thread.id));
-  // Paging can omit the source run. Rollback commits the entire settled suffix atomically.
-  const witness = initial?.runs.reduce<(typeof initial.runs)[number] | undefined>((latest, run) => {
-    if (
-      run.ordinal <= turnCount ||
-      (run.status !== "completed" &&
-        run.status !== "interrupted" &&
-        run.status !== "failed" &&
-        run.status !== "cancelled")
-    )
-      return latest;
-    return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
-  }, undefined);
-  if (witness === undefined) {
-    throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
-  }
-  return new Promise<ReadonlyArray<string>>((resolve, reject) => {
-    let settled = false;
-    let accepted = false;
-    let unsubscribe = () => {};
-    let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
-    const finish = (error?: unknown) => {
-      if (settled) return;
-      settled = true;
-      if (timeout !== undefined) globalThis.clearTimeout(timeout);
-      unsubscribe();
-      if (error !== undefined) return reject(error);
-      const unrestored = readProjection()?.thread.rollbackUnrestored;
-      resolve(unrestored?.requestId === requestId ? unrestored.repositories : []);
-    };
-    const inspect = () => {
-      const thread = readProjection();
-      if (!thread) return;
-      const failure = thread.thread.rollbackFailure;
-      if (failure?.requestId === requestId) {
-        finish(new Error(failure.message));
-        return;
-      }
-      if (
-        accepted &&
-        thread.providerThreads.some(
-          (providerThread) =>
-            (providerThread.id === providerThreadId ||
-              // Claude resets to a fresh root session when rewinding to thread start.
-              (turnCount === 0 &&
-                providerThread.ownerNodeId === null &&
-                providerThread.appThreadId === initial?.thread.id &&
-                providerThread.providerInstanceId === initialProviderThread?.providerInstanceId &&
-                !initialProviderThreadIds.has(providerThread.id))) &&
-            providerThread.lastRunOrdinal === (turnCount === 0 ? null : turnCount),
-        ) &&
-        thread.runs.some((run) => run.id === witness.id && run.status === "rolled_back")
-      )
-        finish();
-    };
-    unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
-    // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: schedules a timer; move scheduling to the shell
-    timeout = globalThis.setTimeout(() => {
-      finish(new Error(m(msg("Timed out waiting for the thread to rewind."))));
-    }, timeoutMs);
-    Promise.resolve()
-      .then(revert)
-      .then(() => {
-        accepted = true;
-        inspect();
-      }, finish);
-  });
-}
-
 export interface LocalDispatchSnapshot {
   startedAt: string;
   preparingWorktree: boolean;
@@ -1034,6 +858,7 @@ export interface LocalDispatchSnapshot {
 
 export function createLocalDispatchSnapshot(
   activeThread: Thread | undefined,
+  nowMs: number,
   options?: {
     environmentId?: EnvironmentId;
     preparingWorktree?: boolean;
@@ -1046,8 +871,7 @@ export function createLocalDispatchSnapshot(
   const runtime = activeThread?.runtime ?? null;
   return {
     startedAt: new Date(
-      // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads the wall clock; take now as an input
-      environmentId === undefined ? Date.now() : toServerClock(environmentId, Date.now()),
+      environmentId === undefined ? nowMs : toServerClock(environmentId, nowMs),
     ).toISOString(),
     preparingWorktree: Boolean(options?.preparingWorktree),
     submissionIntent: options?.submissionIntent ?? "foreground",
@@ -1324,12 +1148,12 @@ export function makeThreadErrorSetter(input: {
   readonly setLocalDraftErrorsByDraftId: (
     update: SetStateAction<Record<string, LocalThreadErrorEntry>>,
   ) => void;
+  readonly now: () => number;
 }) {
   return (targetThreadId: ThreadId | null, error: string | null) => {
     if (!targetThreadId) return;
     const nextError = sanitizeThreadErrorMessage(error);
-    // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads the wall clock; take now as an input
-    const nextEntry: LocalThreadErrorEntry = { message: nextError, at: Date.now() };
+    const nextEntry: LocalThreadErrorEntry = { message: nextError, at: input.now() };
     const { routeThreadRef, serverThreadRef } = input;
     if (
       serverThreadRef &&

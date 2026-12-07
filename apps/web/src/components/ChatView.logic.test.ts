@@ -1,4 +1,8 @@
-import { rewindToMessage } from "./chat/chatViewSend";
+import {
+  prepareRevertedMessageAttachments,
+  rewindToMessage,
+  waitForRevertedMessage,
+} from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   environmentContextRecord,
@@ -7,7 +11,6 @@ import {
 } from "../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
-  prepareRevertedMessageAttachments,
   boundAttachmentIds,
   buildExpiredTerminalContextToastCopy,
   mergeDirectPreviewAnnotation,
@@ -64,9 +67,6 @@ import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
   resolveWorktreeSetupProgress,
-  peekRememberedThreadTimeline,
-  rememberReadyThreadTimeline,
-  resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
   createLocalDispatchSnapshot,
@@ -75,8 +75,12 @@ import {
   deriveLockedProvider,
   hasCompactableConversation,
   hasServerAcknowledgedLocalDispatch,
-  waitForRevertedMessage,
 } from "./ChatView.logic";
+import {
+  peekRememberedThreadTimeline,
+  rememberReadyThreadTimeline,
+  resetHeldThreadTimeline,
+} from "./chat/rememberedThreadTimelines";
 
 const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");
@@ -189,9 +193,12 @@ describe("buildExpiredTerminalContextToastCopy", () => {
 });
 
 describe("hasServerAcknowledgedLocalDispatch", () => {
+  const DISPATCH_NOW_MS = Date.parse("2026-12-01T00:00:00.000Z");
+
   it("acknowledges a settled newer background turn", () => {
     const localDispatch = createLocalDispatchSnapshot(
       makeThread({ latestRun: completedTurn, runtime: readySession }),
+      DISPATCH_NOW_MS,
       { submissionIntent: "background" },
     );
     const newerTurn = {
@@ -216,7 +223,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   });
 
   it("holds a first send while the thread shell still reports a preparing run", () => {
-    const localDispatch = createLocalDispatchSnapshot(makeThread());
+    const localDispatch = createLocalDispatchSnapshot(makeThread(), DISPATCH_NOW_MS);
     const preparingRun = {
       ...completedTurn,
       status: "preparing" as const,
@@ -245,6 +252,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   ] as const)("acknowledges %s with latest message %s: %s", (status, messageId, acknowledged) => {
     const localDispatch = createLocalDispatchSnapshot(
       makeThread({ latestRun: completedTurn, runtime: readySession }),
+      DISPATCH_NOW_MS,
       { latestUserMessageId: MessageId.make("message-before-send") },
     );
     // The shell hides the silent compaction run, so its runtime reports the queued message's run.
@@ -274,6 +282,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   it("waits for the matching running turn before acknowledging", () => {
     const localDispatch = createLocalDispatchSnapshot(
       makeThread({ latestRun: completedTurn, runtime: readySession }),
+      DISPATCH_NOW_MS,
     );
     const runningTurn = {
       ...completedTurn,
@@ -329,6 +338,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
     };
     const localDispatch = createLocalDispatchSnapshot(
       makeThread({ latestRun: runningRun, runtime: runningRuntime }),
+      DISPATCH_NOW_MS,
       { latestUserMessageId: MessageId.make("message-before-steer") },
     );
 
@@ -539,10 +549,10 @@ describe("resolveThreadSwitchTimeline", () => {
     rememberReadyThreadTimeline({ threadKey: "env-1:thread-b", entries: ["b1", "b2"] });
     expect(peekRememberedThreadTimeline<string[]>("env-1:thread-a")).toEqual(["a1", "a2"]);
     expect(
-      resolveThreadSwitchTimeline({
+      resolveThreadSwitchTimeline<string[]>({
         loading: true,
-        activeThreadKey: "env-1:thread-a",
         nextEntries: [],
+        rememberedForActive: peekRememberedThreadTimeline("env-1:thread-a"),
       }),
     ).toEqual(["a1", "a2"]);
   });
@@ -550,10 +560,10 @@ describe("resolveThreadSwitchTimeline", () => {
   it("does not paint the last-viewed thread for a destination with nothing remembered", () => {
     rememberReadyThreadTimeline(held);
     expect(
-      resolveThreadSwitchTimeline({
+      resolveThreadSwitchTimeline<string[]>({
         loading: true,
-        activeThreadKey: "env-2:thread-b",
         nextEntries: [],
+        rememberedForActive: peekRememberedThreadTimeline("env-2:thread-b"),
       }),
     ).toEqual([]);
   });

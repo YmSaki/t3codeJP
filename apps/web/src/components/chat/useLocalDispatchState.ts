@@ -49,7 +49,7 @@ export function useLocalDispatchState(input: {
           ? active
           : { ...active, preparingWorktree, submissionIntent };
       }
-      return createLocalDispatchSnapshot(input.activeThread, {
+      return createLocalDispatchSnapshot(input.activeThread, Date.now(), {
         ...options,
         environmentId: input.environmentId,
         latestUserMessageId: input.latestUserMessageId,

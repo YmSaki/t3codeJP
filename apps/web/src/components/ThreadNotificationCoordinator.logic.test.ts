@@ -36,7 +36,10 @@ function fakeTimers(): Disposable {
 
 function harness() {
   const notify = vi.fn();
-  const gate = createThreadNotificationGate<string>(notify);
+  const gate = createThreadNotificationGate<string>(notify, (run, delayMs) => {
+    const timer = setTimeout(run, delayMs);
+    return () => clearTimeout(timer);
+  });
   let prior: ThreadNotificationObservation | undefined;
   const observe = (next: ThreadNotificationObservation, options = visible) => {
     gate.observe("thread", prior, next, options);

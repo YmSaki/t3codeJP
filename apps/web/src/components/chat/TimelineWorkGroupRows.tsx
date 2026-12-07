@@ -131,7 +131,10 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   return (
     <span
-      ref={tickTextContent(() => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId), true)}
+      ref={tickTextContent(
+        (nowMs) => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, nowMs),
+        true,
+      )}
       className="tabular-nums"
     />
   );

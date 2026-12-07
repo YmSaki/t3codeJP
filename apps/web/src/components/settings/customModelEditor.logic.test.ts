@@ -3,6 +3,7 @@ import { ProviderDriverKind, type ModelCapabilities } from "@t3tools/contracts";
 
 import {
   DESCRIPTOR_PRESETS_BY_KIND,
+  createEditorKeyGenerator,
   descriptorFromPreset,
   definitionFromDraft,
   descriptorsFromCapabilities,
@@ -10,6 +11,8 @@ import {
   validateDraft,
   type CustomModelDraft,
 } from "./customModelEditor.logic";
+
+const newKey = createEditorKeyGenerator();
 
 const draft = (overrides: Partial<CustomModelDraft>): CustomModelDraft => ({
   slug: "my-model",
@@ -59,7 +62,7 @@ describe("customModelEditor.logic", () => {
       },
     });
 
-    const reopened = draftFromDefinition(definition);
+    const reopened = draftFromDefinition(definition, newKey);
     expect(reopened.name).toBe("My Model");
     expect(reopened.descriptors.map((descriptor) => descriptor.id)).toEqual([
       "reasoningEffort",
@@ -88,6 +91,7 @@ describe("customModelEditor.logic", () => {
         ],
       },
       ProviderDriverKind.make("claudeAgent"),
+      newKey,
     );
     expect(descriptors[0]!.choices.map((choice) => choice.isDefault)).toEqual([false, true]);
     expect(
@@ -112,6 +116,7 @@ describe("customModelEditor.logic", () => {
         ],
       },
       ProviderDriverKind.make("claudeAgent"),
+      newKey,
     );
     expect(copied!.choices.map((choice) => choice.id)).toEqual(["high"]);
   });
@@ -130,22 +135,29 @@ describe("customModelEditor.logic", () => {
     };
     const claude = ProviderDriverKind.make("claudeAgent");
     const copied = definitionFromDraft(
-      draft({ descriptors: descriptorsFromCapabilities(capabilities, claude) }),
+      draft({ descriptors: descriptorsFromCapabilities(capabilities, claude, newKey) }),
     );
     expect(copied.capabilities?.optionDescriptors).toEqual([capabilities.optionDescriptors![1]]);
     const presets = definitionFromDraft(
       draft({
-        descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map(descriptorFromPreset),
+        descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map((preset) =>
+          descriptorFromPreset(preset, newKey),
+        ),
       }),
     );
     expect(
       presets.capabilities?.optionDescriptors?.some((option) => option.id === "contextWindow"),
     ).toBe(false);
-    const cursorCopy = descriptorsFromCapabilities(capabilities, ProviderDriverKind.make("cursor"));
+    const cursorCopy = descriptorsFromCapabilities(
+      capabilities,
+      ProviderDriverKind.make("cursor"),
+      newKey,
+    );
     expect(cursorCopy.map((option) => option.id)).toEqual(["contextWindow", "thinking"]);
     const authored = { slug: "custom", name: "Custom", capabilities };
     expect(
-      definitionFromDraft(draftFromDefinition(authored)).capabilities?.optionDescriptors?.[0],
+      definitionFromDraft(draftFromDefinition(authored, newKey)).capabilities
+        ?.optionDescriptors?.[0],
     ).toMatchObject(capabilities.optionDescriptors![0]!);
   });
 

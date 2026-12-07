@@ -101,8 +101,8 @@ import {
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
-  setFileDragActive,
 } from "../Sidebar.logic";
+import { setFileDragActive } from "../Sidebar.drag";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   ThreadPullRequestBadgeControl,

@@ -36,30 +36,33 @@ export function isSnoozedForNotification(
   return effectiveSnoozed(thread, { now: new Date(completedAt).toISOString() });
 }
 
+/** Runs `run` after `delayMs` and returns a function that cancels it. */
+export type ScheduleTimer = (run: () => void, delayMs: number) => () => void;
+
 export function createThreadNotificationGate<Key>(
   notify: (key: Key, kind: ThreadNotificationKind) => void,
+  schedule: ScheduleTimer,
 ) {
   // The newest completion already notified, or deliberately skipped.
   const handled = new Map<Key, number>();
   // Wake completions waiting out the grace, by completion time; no timer while paused.
   const releases = new Map<
     Key,
-    { readonly at: number; readonly timer: ReturnType<typeof setTimeout> | undefined }
+    { readonly at: number; readonly cancelTimer: (() => void) | undefined }
   >();
   const release = (key: Key, at: number) => {
-    // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: schedules a timer; move scheduling to the shell
-    const timer = setTimeout(() => {
+    const cancelTimer = schedule(() => {
       releases.delete(key);
       handled.set(key, at);
       notify(key, "completion");
     }, RELEASED_COMPLETION_GRACE_MS);
-    releases.set(key, { at, timer });
+    releases.set(key, { at, cancelTimer });
   };
   const skip = (key: Key, at: number | null) => {
     if (at !== null && at > (handled.get(key) ?? -Infinity)) handled.set(key, at);
   };
   const cancel = (key: Key) => {
-    clearTimeout(releases.get(key)?.timer);
+    releases.get(key)?.cancelTimer?.();
     releases.delete(key);
   };
   // Attention keys with a request id seen since the thread last stopped needing attention.
@@ -91,7 +94,7 @@ export function createThreadNotificationGate<Key>(
       const pending = releases.get(key);
       const silenced = options.archived || options.quiet || options.snoozed;
       if (pending?.at === next.completedAt && !silenced) {
-        if (pending.timer === undefined) release(key, pending.at);
+        if (pending.cancelTimer === undefined) release(key, pending.at);
         return;
       }
       cancel(key);
@@ -114,9 +117,9 @@ export function createThreadNotificationGate<Key>(
     },
     /** Stops grace timers while the snapshot is stale; the next observation restarts or drops them. */
     pause(): void {
-      for (const [key, { at, timer }] of releases) {
-        clearTimeout(timer);
-        releases.set(key, { at, timer: undefined });
+      for (const [key, { at, cancelTimer }] of releases) {
+        cancelTimer?.();
+        releases.set(key, { at, cancelTimer: undefined });
       }
     },
     /** Forgets threads that left the snapshot. */
