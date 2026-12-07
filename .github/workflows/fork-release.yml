@@ -29,6 +29,10 @@ on:
         description: Validate signing on a Nightly run from main and keep Actions artifacts only
         type: boolean
         default: false
+      force_quality:
+        description: Run release quality checks even when main CI already passed on the target commit
+        type: boolean
+        default: false
 
 # Prereleases take their base version from the published Stable release. Queue
 # every run so a promotion and the next Nightly cannot plan against stale state.
@@ -51,6 +55,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       should_build: ${{ steps.plan.outputs.should_build }}
+      run_quality: ${{ steps.plan.outputs.run_quality }}
       release_channel: ${{ steps.plan.outputs.release_channel }}
       ref: ${{ steps.plan.outputs.ref }}
       version: ${{ steps.plan.outputs.version }}
@@ -96,6 +101,7 @@ jobs:
           DISTRIBUTION: ${{ inputs.distribution }}
           DEFAULT_DISTRIBUTION: ${{ vars.T3CODEJP_RELEASE_DISTRIBUTION }}
           VALIDATE_SIGNING: ${{ inputs.validate_signing }}
+          FORCE_QUALITY: ${{ inputs.force_quality }}
           T3CODEJP_RELEASE_SIGNING_MODE: ${{ vars.T3CODEJP_RELEASE_SIGNING_MODE }}
           T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
           T3CODE_CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
@@ -177,6 +183,7 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
 
       - name: Resolve database migration head
         id: migration
@@ -207,7 +214,7 @@ jobs:
   quality:
     name: Release quality (${{ matrix.suite }} ${{ matrix.shard }})
     needs: preflight
-    if: needs.preflight.outputs.should_build == 'true'
+    if: needs.preflight.outputs.should_build == 'true' && needs.preflight.outputs.run_quality != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
@@ -216,26 +223,25 @@ jobs:
         include:
           - suite: checks
           - suite: packages
-          - suite: web
+          - suite: mobile
             shard: "1/2"
-          - suite: web
+          - suite: mobile
             shard: "2/2"
+          - suite: web_unit
+          - suite: web_browser
+            shard: "1/3"
+          - suite: web_browser
+            shard: "2/3"
+          - suite: web_browser
+            shard: "3/3"
           - suite: server
-            shard: "1/8"
+            shard: "1/4"
           - suite: server
-            shard: "2/8"
+            shard: "2/4"
           - suite: server
-            shard: "3/8"
+            shard: "3/4"
           - suite: server
-            shard: "4/8"
-          - suite: server
-            shard: "5/8"
-          - suite: server
-            shard: "6/8"
-          - suite: server
-            shard: "7/8"
-          - suite: server
-            shard: "8/8"
+            shard: "4/4"
     steps:
       - name: Checkout planned source
         shell: bash
@@ -251,13 +257,82 @@ jobs:
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
       - uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - uses: ./.github/actions/setup-apt-mirrors
+        if: matrix.suite == 'packages'
 
       - name: Install native build libraries and Electron
-        if: matrix.suite == 'checks' || matrix.suite == 'packages'
+        if: matrix.suite == 'packages'
         run: |
-          sudo apt-get update
+          sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
+            /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          apt_source_args=()
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            apt_source_args=(-o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-")
+          fi
+          sudo apt-get update "${apt_source_args[@]}" -o Acquire::Languages=none \
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
           sudo apt-get install -y libsecret-1-dev pkg-config build-essential
-          vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Cache Electron download
+        if: matrix.suite == 'packages'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+
+      - name: Ensure Electron runtime is installed
+        if: matrix.suite == 'packages'
+        run: vp run --filter @t3tools/desktop ensure:electron
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        if: matrix.suite == 'web_unit' || matrix.suite == 'web_browser' || matrix.suite == 'server'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          pkg='./apps/web/node_modules/playwright/package.json'
+          if [[ "$SUITE" == "server" ]]; then
+            pkg='./apps/server/node_modules/playwright-core/package.json'
+          fi
+          echo "version=$(node -p "require('$pkg').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        if: matrix.suite == 'web_unit' || matrix.suite == 'web_browser' || matrix.suite == 'server'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium
+        if: (matrix.suite == 'web_unit' || matrix.suite == 'web_browser' || matrix.suite == 'server') && steps.chromium_cache.outputs.cache-hit != 'true'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          if [[ "$SUITE" == "server" ]]; then
+            node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+          else
+            node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          fi
+
+      - name: Install missing Chromium system dependencies
+        if: matrix.suite == 'web_unit' || matrix.suite == 'web_browser' || matrix.suite == 'server'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            if [[ "$SUITE" == "server" ]]; then
+              node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+            else
+              node apps/web/node_modules/playwright/cli.js install-deps chromium
+            fi
+          fi
 
       - name: Check and typecheck
         if: matrix.suite == 'checks'
@@ -268,29 +343,33 @@ jobs:
 
       - name: Test packages
         if: matrix.suite == 'packages'
-        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
+        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile' test
 
-      - name: Test web
-        if: matrix.suite == 'web'
+      - name: Test mobile
+        if: matrix.suite == 'mobile'
         env:
           SHARD: ${{ matrix.shard }}
-        run: |
-          node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
-          vp run --filter @t3tools/web test --shard "$SHARD"
+        run: vp run --filter @t3tools/mobile test --shard "$SHARD"
 
-      - name: Boot the built web client
-        if: matrix.suite == 'web' && matrix.shard == '1/2'
+      - name: Test web unit and built client boot
+        if: matrix.suite == 'web_unit'
         run: |
+          vp test run --root apps/web --passWithNoTests --project unit
           vp run --filter @t3tools/web build
           node apps/web/scripts/verify-built-boot.ts
+
+      - name: Test web browser
+        if: matrix.suite == 'web_browser'
+        env:
+          SHARD: ${{ matrix.shard }}
+          DEBUG: vitest:browser:pool,vitest:browser:api,vitest:browser:playwright,vitest:browser:gc,pw:browser
+        run: vp test run --root apps/web --passWithNoTests --project browser --shard "$SHARD"
 
       - name: Test server
         if: matrix.suite == 'server'
         env:
           SHARD: ${{ matrix.shard }}
-        run: |
-          node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-          vp run --filter t3 test --shard "$SHARD"
+        run: vp run --filter t3 test --shard "$SHARD" --fileParallelism --maxWorkers=3 --pool=forks
 
   desktop:
     name: Desktop ${{ matrix.label }}
@@ -334,6 +413,7 @@ jobs:
       linux_executable_name: t3codejp
       require_signing: ${{ needs.preflight.outputs.require_signing == 'true' }}
       skip_windows_signing_tools: ${{ needs.preflight.outputs.require_signing != 'true' }}
+      save_pnpm_store: false
       relay_client_tracing: false
       clerk_publishable_key: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
       clerk_jwt_template: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
@@ -357,6 +437,7 @@ jobs:
       rust_target: ${{ matrix.rust_target }}
       ref: ${{ needs.preflight.outputs.ref }}
       version: ${{ needs.preflight.outputs.version }}
+      use_js_bundle: true
 
   collect:
     name: Validate fork release assets
@@ -365,7 +446,7 @@ jobs:
       always() && !cancelled() &&
       needs.preflight.outputs.should_build == 'true' &&
       needs.build_bundle.result == 'success' &&
-      needs.quality.result == 'success' &&
+      ((needs.preflight.outputs.run_quality == 'false' && needs.quality.result == 'skipped') || needs.quality.result == 'success') &&
       (needs.preflight.outputs.distribution == 'cli' || needs.desktop.result == 'success') &&
       (needs.preflight.outputs.has_cli_jobs != 'true' || needs.cli.result == 'success')
     runs-on: ubuntu-24.04
@@ -387,6 +468,7 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
 
       - name: Download desktop artifacts separately
         if: needs.preflight.outputs.distribution != 'cli'

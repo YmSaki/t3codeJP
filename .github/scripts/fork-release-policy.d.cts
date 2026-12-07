@@ -39,3 +39,38 @@ export function assertForkReleaseSigningConfiguration(
   env: Environment,
   options?: { readonly distribution?: string },
 ): void;
+
+export interface ReleaseQualityDecision {
+  readonly runQuality: boolean;
+  readonly reason: string;
+  readonly verifiedRunId: number | null;
+}
+
+export interface MainCiEquivalenceEvaluation {
+  readonly equivalent: boolean;
+  readonly reason: string;
+}
+
+export const MAIN_CI_EQUIVALENCE_CONTRACT: {
+  readonly workflowId: string;
+  readonly event: string;
+  readonly requiredJobs: ReadonlyArray<string>;
+  readonly allowedSkippedJobs: ReadonlyArray<string>;
+};
+
+export function evaluateMainCiRunEquivalence(
+  jobs: ReadonlyArray<{
+    readonly name?: string;
+    readonly status?: string;
+    readonly conclusion?: string;
+  }>,
+  totalCount?: number,
+): MainCiEquivalenceEvaluation;
+
+export function resolveReleaseQualityDecision(options: {
+  readonly github: unknown;
+  readonly context: unknown;
+  readonly channel: string;
+  readonly sha: string;
+  readonly forceQuality?: boolean;
+}): Promise<ReleaseQualityDecision>;

@@ -318,4 +318,228 @@ async function planForkRelease({
   };
 }
 
-module.exports = { assertForkReleaseSigningConfiguration, planForkRelease };
+const MAIN_CI_EQUIVALENCE_CONTRACT = {
+  workflowId: "ci.yml",
+  event: "push",
+  requiredJobs: [
+    "Changes",
+    "Lint",
+    "Build and Typecheck",
+    "Test",
+    "Rust",
+    "Release Smoke",
+    "Check",
+  ],
+  allowedSkippedJobs: ["Mobile Native Static Analysis"],
+};
+
+function hasContiguousShards(names, prefix) {
+  const numbers = [];
+  for (const name of names) {
+    if (!name.startsWith(prefix)) continue;
+    const suffix = name.slice(prefix.length);
+    if (!/^[1-9]\d*$/.test(suffix)) return false;
+    numbers.push(Number(suffix));
+  }
+  if (numbers.length === 0) return false;
+  numbers.sort((a, b) => a - b);
+  return numbers.every((n, index) => n === index + 1);
+}
+
+function evaluateMainCiRunEquivalence(jobs, totalCount) {
+  if (!Array.isArray(jobs) || jobs.length === 0) {
+    return { equivalent: false, reason: "Main CI run returned no jobs." };
+  }
+  if (typeof totalCount === "number" && jobs.length < totalCount) {
+    return {
+      equivalent: false,
+      reason: `Main CI run job list truncated (${jobs.length}/${totalCount}).`,
+    };
+  }
+
+  const allowedSkipped = new Set(MAIN_CI_EQUIVALENCE_CONTRACT.allowedSkippedJobs);
+  const succeeded = new Set();
+  for (const job of jobs) {
+    if (!job || typeof job.name !== "string") {
+      return { equivalent: false, reason: "Main CI run contained a malformed job entry." };
+    }
+    const ok =
+      job.status === "completed" &&
+      (job.conclusion === "success" ||
+        (allowedSkipped.has(job.name) && job.conclusion === "skipped"));
+    if (!ok) {
+      return {
+        equivalent: false,
+        reason: `Main CI job '${job.name}' did not succeed (${job.status}/${job.conclusion}).`,
+      };
+    }
+    if (job.conclusion === "success") succeeded.add(job.name);
+  }
+
+  for (const required of MAIN_CI_EQUIVALENCE_CONTRACT.requiredJobs) {
+    if (!succeeded.has(required)) {
+      return {
+        equivalent: false,
+        reason: `Main CI run is missing required passing job '${required}'.`,
+      };
+    }
+  }
+
+  const succeededNames = [...succeeded];
+  const usesSplitPackages =
+    succeeded.has("Test 2") || succeededNames.some((name) => name.startsWith("Test Mobile "));
+  if (usesSplitPackages) {
+    if (!succeeded.has("Test 2") || !hasContiguousShards(succeededNames, "Test Mobile ")) {
+      return {
+        equivalent: false,
+        reason:
+          "Split main CI packages require passing 'Test 2' and contiguous 'Test Mobile' shards.",
+      };
+    }
+  }
+
+  const usesSplitWeb =
+    succeeded.has("Test Web Unit") ||
+    succeededNames.some((name) => name.startsWith("Test Web Browser "));
+  if (usesSplitWeb) {
+    if (
+      !succeeded.has("Test Web Unit") ||
+      !hasContiguousShards(succeededNames, "Test Web Browser ")
+    ) {
+      return {
+        equivalent: false,
+        reason:
+          "Split main CI web suite requires passing 'Test Web Unit' and contiguous 'Test Web Browser' shards.",
+      };
+    }
+  } else if (!hasContiguousShards(succeededNames, "Test Web ")) {
+    return {
+      equivalent: false,
+      reason: "Main CI run is missing contiguous passing 'Test Web' shard jobs.",
+    };
+  }
+
+  if (!hasContiguousShards(succeededNames, "Test Server ")) {
+    return {
+      equivalent: false,
+      reason: "Main CI run is missing contiguous passing 'Test Server' shard jobs.",
+    };
+  }
+
+  return { equivalent: true, reason: "Main CI run satisfies full release quality equivalence." };
+}
+
+async function resolveReleaseQualityDecision({
+  github,
+  context,
+  channel,
+  sha,
+  forceQuality = false,
+}) {
+  if (forceQuality) {
+    return {
+      runQuality: true,
+      reason: "Release quality checks forced via workflow dispatch.",
+      verifiedRunId: null,
+    };
+  }
+  if (channel === "preview") {
+    return {
+      runQuality: true,
+      reason: "Preview releases always run release quality checks.",
+      verifiedRunId: null,
+    };
+  }
+  const owner = context?.repo?.owner;
+  const repo = context?.repo?.repo;
+  const listWorkflowRuns = github?.rest?.actions?.listWorkflowRuns;
+  const listJobsForWorkflowRun = github?.rest?.actions?.listJobsForWorkflowRun;
+  if (!owner || !repo || !sha || !listWorkflowRuns || !listJobsForWorkflowRun) {
+    return {
+      runQuality: true,
+      reason: "GitHub Actions API unavailable to verify main CI; running release quality checks.",
+      verifiedRunId: null,
+    };
+  }
+
+  const defaultBranch = context?.payload?.repository?.default_branch || "main";
+  const shortSha = sha.slice(0, 12);
+  let lastRejection = `No passing ${MAIN_CI_EQUIVALENCE_CONTRACT.workflowId} run found for ${shortSha}`;
+  try {
+    const runsResponse = await listWorkflowRuns({
+      owner,
+      repo,
+      workflow_id: MAIN_CI_EQUIVALENCE_CONTRACT.workflowId,
+      head_sha: sha,
+      event: MAIN_CI_EQUIVALENCE_CONTRACT.event,
+      status: "completed",
+      per_page: 20,
+    });
+    const runs = Array.isArray(runsResponse?.data?.workflow_runs)
+      ? runsResponse.data.workflow_runs
+      : [];
+    const candidates = runs.filter(
+      (run) =>
+        run &&
+        run.head_sha === sha &&
+        run.event === MAIN_CI_EQUIVALENCE_CONTRACT.event &&
+        run.head_branch === defaultBranch &&
+        run.status === "completed" &&
+        run.conclusion === "success",
+    );
+    for (const run of candidates) {
+      const jobs = [];
+      let totalCount;
+      for (let page = 1; page <= 10; page++) {
+        const jobsResponse = await listJobsForWorkflowRun({
+          owner,
+          repo,
+          run_id: run.id,
+          filter: "latest",
+          per_page: 100,
+          page,
+        });
+        const pageJobs = Array.isArray(jobsResponse?.data?.jobs) ? jobsResponse.data.jobs : [];
+        if (typeof jobsResponse?.data?.total_count === "number") {
+          totalCount = jobsResponse.data.total_count;
+        }
+        jobs.push(...pageJobs);
+        if (
+          pageJobs.length === 0 ||
+          (typeof totalCount === "number" && jobs.length >= totalCount)
+        ) {
+          break;
+        }
+      }
+      const evaluation = evaluateMainCiRunEquivalence(jobs, totalCount);
+      if (evaluation.equivalent) {
+        return {
+          runQuality: false,
+          reason: `Verified passing main CI run ${run.id} (${evaluation.reason}) for ${shortSha}; skipping duplicate release quality checks.`,
+          verifiedRunId: run.id,
+        };
+      }
+      lastRejection = evaluation.reason;
+    }
+    return {
+      runQuality: true,
+      reason: `${lastRejection}; running release quality checks.`,
+      verifiedRunId: null,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      runQuality: true,
+      reason: `Failed to verify main CI status (${message}); running release quality checks.`,
+      verifiedRunId: null,
+    };
+  }
+}
+
+module.exports = {
+  MAIN_CI_EQUIVALENCE_CONTRACT,
+  assertForkReleaseSigningConfiguration,
+  evaluateMainCiRunEquivalence,
+  planForkRelease,
+  resolveReleaseQualityDecision,
+};

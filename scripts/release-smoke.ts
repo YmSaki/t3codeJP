@@ -418,6 +418,23 @@ function assertPreInstallPreflights(root: string): void {
       }
     }
   }
+  const failClosedPreflight = runPreflight(
+    NodePath.join(root, "fork-release.yml"),
+    "fork-release-preflight.ts",
+    {
+      ...forkConnect,
+      DISPATCH_CHANNEL: "nightly",
+      PUBLISH_ENABLED: "false",
+    },
+  );
+  if (
+    failClosedPreflight.status !== 0 ||
+    JSON.parse(failClosedPreflight.stdout).run_quality !== true
+  ) {
+    throw new Error(
+      `fork-release-preflight.ts did not fail closed for run_quality: ${failClosedPreflight.stderr || failClosedPreflight.stdout}`,
+    );
+  }
 }
 
 const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-release-smoke-"));
@@ -584,6 +601,20 @@ try {
     "Windows-only merge did not write the merged Windows manifest.",
   );
 
+  const forkReleaseWorkflow = NodeFS.readFileSync(
+    NodePath.resolve(repoRoot, ".github/workflows/fork-release.yml"),
+    "utf8",
+  );
+  assertContains(
+    forkReleaseWorkflow,
+    "needs.preflight.outputs.run_quality != 'false'",
+    "fork-release.yml quality job must fail closed when run_quality is not explicitly false.",
+  );
+  assertContains(
+    forkReleaseWorkflow,
+    "(needs.preflight.outputs.run_quality == 'false' && needs.quality.result == 'skipped') || needs.quality.result == 'success'",
+    "fork-release.yml collect job must allow skipped quality only when run_quality is false.",
+  );
   Effect.runSync(Console.log("Release smoke checks passed."));
 } finally {
   NodeFS.rmSync(tempRoot, { recursive: true, force: true });
