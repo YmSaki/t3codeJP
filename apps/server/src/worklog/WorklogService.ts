@@ -142,6 +142,13 @@ export class WorklogService extends Context.Service<
       runIds: ReadonlyArray<RunId>,
       options?: BackfillOrchestrationV2Options,
     ) => Effect.Effect<BackfillOrchestrationV2Result, WorklogError>;
+    /**
+     * Re-reads stored running entries from their runs, so a completion this server missed (it was
+     * down, or the thread was deleted) still ends them. A run with no record left is cancelled.
+     */
+    readonly reconcileRunningEntries: (
+      options?: BackfillOrchestrationV2Options & { readonly threadId?: ThreadId | undefined },
+    ) => Effect.Effect<void, WorklogError>;
     readonly ingestExternalSessions: (
       sessions: ReadonlyArray<ExternalCliSessionWorklogInput>,
       options?: IngestExternalSessionsOptions,
@@ -417,6 +424,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       readonly thread_title: string;
       readonly default_provider: string;
       readonly thread_updated_at: string;
+      readonly thread_deleted_at: string | null;
       readonly thread_payload_json: string;
     }
 
@@ -435,11 +443,12 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
             t.title AS thread_title,
             t.default_provider,
             t.updated_at AS thread_updated_at,
+            t.deleted_at AS thread_deleted_at,
             t.payload_json AS thread_payload_json
           FROM orchestration_v2_projection_runs r
           INNER JOIN orchestration_v2_projection_threads t
             ON t.thread_id = r.thread_id
-          WHERE t.deleted_at IS NULL
+          WHERE ${runIds === null ? sql`t.deleted_at IS NULL` : sql`1 = 1`}
             AND ${runFilter("r.run_id")}
           ORDER BY r.requested_at ASC, r.ordinal ASC, r.run_id ASC
         `.pipe(Effect.mapError(queryFailed("Could not query orchestration_v2 runs for backfill.")));
@@ -482,8 +491,12 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       }
     }
 
-    const upsertInputs: Array<StoredWorklogEntryInput> = rows.map((row) => {
+    const upsertInputs: Array<StoredWorklogEntryInput> = rows.flatMap((row) => {
       const runPayload = safeParseJsonObject(row.run_payload_json);
+      const runStatus = normalizeRunStatus(row.status, row.completed_at);
+      const runStartedAt = asNonEmptyString(runPayload.startedAt);
+      // A queued run has done no work yet; it is recorded once it starts.
+      if (runStatus === "running" && runStartedAt === undefined) return [];
       const threadPayload = safeParseJsonObject(row.thread_payload_json);
       const payloadStats =
         typeof runPayload.stats === "object" && runPayload.stats !== null
@@ -507,18 +520,22 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       const role = normalizeThreadRole(
         runPayload.threadRole ?? threadPayload.threadRole ?? threadPayload.role,
       );
-      const startedAt = row.requested_at;
+      // Time spent queued is not work, so a run counts from when it started executing.
+      const startedAt = runStartedAt ?? row.requested_at;
+      // Deleting a thread ends a run the projection never completed.
+      const deletedAt = runStatus === "running" ? row.thread_deleted_at : null;
+      const status = deletedAt !== null ? "cancelled" : runStatus;
       const endedAt =
         row.completed_at ??
+        (deletedAt !== null && deletedAt >= startedAt ? deletedAt : null) ??
         asNonEmptyString(runPayload.updatedAt) ??
         (row.thread_updated_at >= startedAt ? row.thread_updated_at : nowIso);
-      const status = normalizeRunStatus(row.status, row.completed_at);
       const turnCount = Math.max(
         1,
         asNonNegativeInt(runPayload.turnCount ?? runPayload.turnsCount, 1),
       );
 
-      return {
+      const entry: StoredWorklogEntryInput = {
         id: `wl-run-${row.run_id}`,
         // Keyed by run alone like `id`: live recording and a backfill naming another env must meet.
         sourceKey: `t3_run:${row.run_id}`,
@@ -577,6 +594,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
         },
         ...(threadUrlStr !== undefined ? { threadUrl: threadUrlStr } : {}),
       };
+      return [entry];
     });
 
     const entries = yield* store.upsertEntries(upsertInputs);
@@ -595,6 +613,24 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
     "WorklogService.recordRuns",
   )(function* (runIds, options) {
     return yield* syncRuns(resolveEnvId(options?.environmentId), runIds);
+  });
+
+  const reconcileRunningEntries: WorklogService["Service"]["reconcileRunningEntries"] = Effect.fn(
+    "WorklogService.reconcileRunningEntries",
+  )(function* (options) {
+    const running = yield* store.queryEntries({
+      sources: ["t3_run"],
+      statuses: ["running"],
+      ...(options?.threadId !== undefined ? { threadIds: [options.threadId] } : {}),
+    });
+    const runIds = running.flatMap((entry) => (entry.runId === null ? [] : [entry.runId]));
+    const synced = yield* syncRuns(resolveEnvId(options?.environmentId), runIds);
+    const syncedRunIds = new Set(synced.entries.map((entry) => entry.runId));
+    yield* store.upsertEntries(
+      running
+        .filter((entry) => entry.runId !== null && !syncedRunIds.has(entry.runId))
+        .map((entry) => ({ ...entry, sourceKey: `t3_run:${entry.runId}`, status: "cancelled" })),
+    );
   });
 
   const ingestExternalSessions: WorklogService["Service"]["ingestExternalSessions"] = Effect.fn(
@@ -964,6 +1000,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
   return WorklogService.of({
     backfillFromOrchestrationV2,
     recordRuns,
+    reconcileRunningEntries,
     ingestExternalSessions,
     queryWorklog,
     getStats,

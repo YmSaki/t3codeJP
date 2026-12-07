@@ -33,12 +33,17 @@ import { layer as worklogStoreLayer, WorklogStore } from "./WorklogStore.ts";
 
 const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
 
-function runUpdated(runId: string, completedAt: string | null): OrchestrationV2DomainEvent {
+function runUpdated(
+  runId: string,
+  completedAt: string | null,
+  type: "run.created" | "run.updated" = "run.updated",
+  started = true,
+): OrchestrationV2DomainEvent {
   const instanceId = ProviderInstanceId.make("codex");
   const requestedAt = DateTime.makeUnsafe("2026-11-22T08:00:00.000Z");
   return {
-    id: EventId.make(`event-${runId}-${completedAt ?? "running"}`),
-    type: "run.updated",
+    id: EventId.make(`event-${runId}-${type}-${completedAt ?? (started ? "running" : "queued")}`),
+    type,
     threadId: ThreadId.make("thread-live"),
     occurredAt: requestedAt,
     payload: {
@@ -51,9 +56,9 @@ function runUpdated(runId: string, completedAt: string | null): OrchestrationV2D
       userMessageId: MessageId.make(`message-${runId}`),
       rootNodeId: null,
       activeAttemptId: null,
-      status: completedAt === null ? "running" : "completed",
+      status: completedAt !== null ? "completed" : started ? "running" : "queued",
       requestedAt,
-      startedAt: requestedAt,
+      startedAt: started ? requestedAt : null,
       completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
       checkpointId: null,
       contextHandoffId: null,
@@ -89,7 +94,7 @@ function peerEntry(id: string, startedAt: string, endedAt: string): AgentWorklog
 }
 
 describe("WorklogRuntimeWiring", () => {
-  it.effect("records runs from live completion events, matching backfill's entry", () =>
+  it.effect("records runs when created and when completed, matching backfill's entry", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
@@ -111,14 +116,17 @@ describe("WorklogRuntimeWiring", () => {
           ('run-done', 'thread-live', 1, 'codex', NULL, 'completed',
            '2026-11-22T08:00:00.000Z', '2026-11-22T08:20:00.000Z', '{}'),
           ('run-busy', 'thread-live', 2, 'codex', NULL, 'running',
-           '2026-11-22T08:21:00.000Z', NULL, '{}')
+           '2026-11-22T08:21:00.000Z', NULL, '{"startedAt":"2026-11-22T08:25:00.000Z"}'),
+          ('run-queued', 'thread-live', 3, 'codex', NULL, 'queued',
+           '2026-11-22T08:22:00.000Z', NULL, '{}')
       `;
 
+      // A queued run is not working yet, so only the completed one is recorded.
       yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
         Effect.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.fromIterable([
-              runUpdated("run-busy", null),
+              runUpdated("run-busy", null, "run.created", false),
               runUpdated("run-done", "2026-11-22T08:20:00.000Z"),
               runUpdated("run-done", "2026-11-22T08:20:00.000Z"),
             ]),
@@ -131,6 +139,24 @@ describe("WorklogRuntimeWiring", () => {
       assert.deepStrictEqual(
         live.map((entry) => `${entry.runId}|${entry.environmentId}|${entry.durationMs}`),
         [`run-done|env-local|${20 * 60_000}`],
+      );
+
+      // Once it starts executing it is recorded as running, timed from its actual start.
+      yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
+        Effect.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.make(runUpdated("run-busy", null)),
+          }),
+        ),
+      );
+      assert.deepStrictEqual(
+        (yield* store.queryEntries())
+          .map((entry) => `${entry.runId}|${entry.status}|${entry.startedAt}`)
+          .toSorted(),
+        [
+          "run-busy|running|2026-11-22T08:25:00.000Z",
+          "run-done|completed|2026-11-22T08:00:00.000Z",
+        ],
       );
 
       const service = yield* WorklogService;
@@ -160,6 +186,84 @@ describe("WorklogRuntimeWiring", () => {
         "run-busy",
         "run-done",
       ]);
+    }).pipe(
+      Effect.provide(
+        worklogServiceLayer.pipe(
+          Layer.provideMerge(worklogStoreLayer),
+          Layer.provideMerge(sqliteLayer),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("ends running entries whose completion was missed when it starts", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* Migration110Worklog;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+        ) VALUES
+          ('thread-deleted', 'proj-1', 'Deleted', 'codex', 'agent', 'interactive',
+           NULL, '2026-11-22T09:00:00.000Z', '2026-11-22T09:10:00.000Z', NULL,
+           '2026-11-22T09:10:00.000Z', '{}'),
+          ('thread-finished', 'proj-1', 'Finished', 'codex', 'agent', 'interactive',
+           NULL, '2026-11-22T09:00:00.000Z', '2026-11-22T09:30:00.000Z', NULL, NULL, '{}')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status,
+          requested_at, completed_at, payload_json
+        ) VALUES
+          ('run-deleted', 'thread-deleted', 1, 'codex', NULL, 'running',
+           '2026-11-22T09:00:00.000Z', NULL, '{"startedAt":"2026-11-22T09:00:00.000Z"}'),
+          ('run-finished', 'thread-finished', 1, 'codex', NULL, 'completed',
+           '2026-11-22T09:00:00.000Z', '2026-11-22T09:30:00.000Z', '{}'),
+          ('run-late', 'thread-finished', 2, 'codex', NULL, 'running',
+           '2026-11-22T09:00:00.000Z', NULL, '{"startedAt":"2026-11-22T09:00:00.000Z"}')
+      `;
+      const store = yield* WorklogStore;
+      yield* store.upsertEntries(
+        ["deleted", "finished", "purged", "late"].map((id) => ({
+          ...peerEntry(id, "2026-11-22T09:00:00.000Z", "2026-11-22T09:00:00.000Z"),
+          id: `wl-run-run-${id}`,
+          source: "t3_run" as const,
+          sourceKey: `t3_run:run-${id}`,
+          status: "running" as const,
+        })),
+      );
+
+      yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
+        Effect.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            // run-late completes after the startup reconcile but before the stream subscribes.
+            streamDomainEvents: Stream.unwrap(
+              sql`
+                UPDATE orchestration_v2_projection_runs
+                SET status = 'completed', completed_at = '2026-11-22T09:20:00.000Z'
+                WHERE run_id = 'run-late'
+              `.pipe(
+                Effect.orDie,
+                Effect.as(Stream.make(runUpdated("run-other", null, "run.created", false))),
+              ),
+            ),
+          }),
+        ),
+      );
+
+      assert.deepStrictEqual(
+        (yield* store.queryEntries())
+          .map((entry) => `${entry.runId}|${entry.status}|${entry.endedAt}`)
+          .toSorted(),
+        [
+          "run-deleted|cancelled|2026-11-22T09:10:00.000Z",
+          "run-finished|completed|2026-11-22T09:30:00.000Z",
+          "run-late|completed|2026-11-22T09:20:00.000Z",
+          "run-purged|cancelled|2026-11-22T09:00:00.000Z",
+        ],
+      );
     }).pipe(
       Effect.provide(
         worklogServiceLayer.pipe(

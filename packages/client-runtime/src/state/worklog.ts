@@ -123,7 +123,13 @@ export function createWorklogEnvironmentAtoms<R, E>(
   };
 }
 
-function agentWorklogEntryToCore(entry: AgentWorklogEntry): WorklogCoreEntry {
+// A running run's stored end is when it was last recorded, so it runs on to now until it ends.
+function agentWorklogEntryToCore(entry: AgentWorklogEntry, nowMs?: number): WorklogCoreEntry {
+  const startedAtMs = Date.parse(entry.startedAt);
+  const liveEndMs =
+    entry.status === "running" && nowMs !== undefined && nowMs > Date.parse(entry.endedAt)
+      ? nowMs
+      : null;
   return {
     id: entry.id,
     source: entry.source,
@@ -142,8 +148,9 @@ function agentWorklogEntryToCore(entry: AgentWorklogEntry): WorklogCoreEntry {
     ...(entry.summary !== undefined ? { summary: entry.summary } : {}),
     status: entry.status,
     startedAt: entry.startedAt,
-    endedAt: entry.endedAt,
-    durationMs: entry.durationMs,
+    endedAt:
+      liveEndMs === null ? entry.endedAt : DateTime.formatIso(DateTime.makeUnsafe(liveEndMs)),
+    durationMs: liveEndMs === null ? entry.durationMs : Math.max(0, liveEndMs - startedAtMs),
     turnCount: entry.turnCount,
     stats: entry.stats,
     ...(entry.threadUrl !== undefined ? { threadUrl: entry.threadUrl } : {}),
@@ -237,6 +244,8 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
 export interface EnvironmentWorklogEntries {
   readonly environmentId: EnvironmentId;
   readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  /** Now on this environment's clock, which stamped its entries; running entries extend to it. */
+  readonly nowMs?: number | undefined;
 }
 
 export function mergeEnvironmentWorklogs(input: {
@@ -250,11 +259,11 @@ export function mergeEnvironmentWorklogs(input: {
   readonly topProjectsLimit?: number | undefined;
 }): MergedWorklogViewModel {
   const byCompositeKey = new Map<string, WorklogCoreEntry>();
-  for (const { environmentId, entries: envEntries } of input.entriesByEnvironment) {
+  for (const { environmentId, entries: envEntries, nowMs } of input.entriesByEnvironment) {
     for (const entry of envEntries) {
       const core: WorklogCoreEntry = {
         queriedEnvironmentId: environmentId,
-        ...agentWorklogEntryToCore(entry),
+        ...agentWorklogEntryToCore(entry, nowMs),
       };
       if (!matchesClientWorklogFilter(core, input.filter)) {
         continue;
