@@ -26,7 +26,7 @@ Derive platform-specific settings (GitHub Releases, Electron builders, Expo/EAS 
 
 ### Runtime overrides
 
-The server also accepts `T3CODE_RELAY_URL`, `T3CODE_HOSTED_APP_URL`, and `T3CODE_CLERK_PUBLISHABLE_KEY` at runtime ([publicConfig.ts](../../apps/server/src/cloud/publicConfig.ts)). They cross the same isolation boundary as build-time values, so they reuse the shared checks and reject upstream hosts and upstream or malformed Clerk keys. `T3CODE_HOSTED_APP_URL` must be a fork-owned HTTPS origin, with one exception for local development: a bare `http:` origin on `localhost`, `127.0.0.1`, or `[::1]`, on any port. The exception never applies to the relay URL or to build-time hosted Web settings.
+The server also accepts `T3CODE_RELAY_URL`, `T3CODE_HOSTED_APP_URL`, `T3CODE_CLERK_PUBLISHABLE_KEY`, and `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID` at runtime ([publicConfig.ts](../../apps/server/src/cloud/publicConfig.ts)). The origins and the Clerk key cross the same isolation boundary as build-time values, so they reuse the shared checks and reject upstream hosts and upstream or malformed Clerk keys. The CLI client ID is opaque and is used only with the validated publishable key. `T3CODE_HOSTED_APP_URL` must be a fork-owned HTTPS origin, with one exception for local development: a bare `http:` origin on `localhost`, `127.0.0.1`, or `[::1]`, on any port. The exception never applies to the relay URL or to build-time hosted Web settings.
 
 ## Product identity
 
