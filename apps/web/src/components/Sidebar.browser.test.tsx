@@ -706,6 +706,85 @@ describe("sidebar project folder drops", () => {
   });
 });
 
+it("opens grouped and uncategorized workspace repositories at their scoped route", async () => {
+  const local = EnvironmentId.make("local");
+  const mac = EnvironmentId.make("mac");
+  const badge = (environmentId: EnvironmentId) => ({
+    environmentId,
+    label: environmentId,
+    isLocal: environmentId === local,
+    online: true,
+  });
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
+  stack.defer(() => vi.mocked(useMetaProjectTree).mockReset());
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "list" });
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local);
+  vi.mocked(useProjects).mockReturnValue([]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useMetaProjectTree).mockReturnValue({
+    data: {
+      metaProjects: [
+        {
+          metaProjectId: MetaProjectId.make("release"),
+          title: "Release workspace",
+          description: null,
+          pinned: false,
+          archived: false,
+          pmThreads: [],
+          crossCuttingThreads: [],
+          repositories: [
+            {
+              environmentId: mac,
+              projectId: ProjectId.make("atlas"),
+              title: "Atlas",
+              workspaceRoot: "/Users/dev/atlas",
+              role: "other",
+              environmentBadge: badge(mac),
+              threads: [],
+              missing: false,
+            },
+          ],
+        },
+      ],
+      uncategorizedRepositories: [
+        {
+          environmentId: local,
+          projectId: ProjectId.make("beacon"),
+          title: "Beacon",
+          workspaceRoot: "/projects/beacon",
+          environmentBadge: badge(local),
+          threads: [],
+        },
+      ],
+    },
+    dataUpdatedAt: 0,
+    error: null,
+    failure: null,
+    isPending: false,
+    isSuccess: true,
+    refresh: () => {},
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Expand workspace" }));
+  await userEvent.click(screen.getByRole("button", { name: "Atlas", exact: true }));
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.pathname).toBe("/workspaces/mac/atlas"),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Beacon", exact: true }));
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.pathname).toBe("/workspaces/local/beacon"),
+  );
+});
+
 it("opens settled conversations from their own project, including beyond the recent rows", async () => {
   using stack = new DisposableStack();
   const initialUiState = useUiStateStore.getState();
