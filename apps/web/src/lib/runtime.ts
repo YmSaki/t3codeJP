@@ -26,9 +26,12 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
 }
 
-let browserRelayTraceConsent = NO_RELAY_TRACE_CONSENT;
+let browserRelayTraceConsent: BrowserRelayTraceConsent | (() => BrowserRelayTraceConsent) =
+  NO_RELAY_TRACE_CONSENT;
 
-export function setBrowserRelayTraceConsent(consent: BrowserRelayTraceConsent): void {
+export function setBrowserRelayTraceConsent(
+  consent: BrowserRelayTraceConsent | (() => BrowserRelayTraceConsent),
+): void {
   browserRelayTraceConsent = consent;
 }
 
@@ -46,7 +49,12 @@ const layerRelayTracing = RelayTracing.layer(
     isEnabled: (environmentId) =>
       typeof window !== "undefined" && window.desktopBridge
         ? relayTelemetryEnabled() === true
-        : allowsRelayTrace(browserRelayTraceConsent, environmentId),
+        : allowsRelayTrace(
+            typeof browserRelayTraceConsent === "function"
+              ? browserRelayTraceConsent()
+              : browserRelayTraceConsent,
+            environmentId,
+          ),
   },
 ).pipe(Layer.provide(layerHttpClient));
 

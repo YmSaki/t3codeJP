@@ -43,6 +43,7 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { setBrowserRelayTraceConsent } from "../lib/runtime";
 import {
   NO_RELAY_TRACE_CONSENT,
@@ -64,7 +65,11 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { environmentPresentations } from "../state/presentation";
-import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
+import {
+  serverEnvironment,
+  primaryServerConfigAtom,
+  primaryServerWelcomeAtom,
+} from "../state/server";
 import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
@@ -168,18 +173,28 @@ function WebPushServiceWorkerRegistration() {
 }
 
 const browserRelayTraceConsentAtom = Atom.make((get) =>
-  resolveBrowserRelayTraceConsent(get(environmentPresentations.presentationsAtom)),
+  resolveBrowserRelayTraceConsent(
+    new Map(
+      [...get(environmentPresentations.presentationsAtom)].map(([id, presentation]) => [
+        id,
+        {
+          connection: presentation.connection,
+          serverConfig: get(serverEnvironment.liveConfigValueAtom(id)),
+        },
+      ]),
+    ),
+  ),
 ).pipe(Atom.withEquality(sameRelayTraceConsent));
 
 function BrowserTelemetryConsentSync() {
-  const consent = useAtomValue(browserRelayTraceConsentAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs each environment's telemetry consent to the module-level browser relay tracer gate
+  useAtomValue(browserRelayTraceConsentAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a live consent reader; each span reads the registry rather than a previous React render
   useEffect(() => {
-    setBrowserRelayTraceConsent(consent);
+    setBrowserRelayTraceConsent(() => appAtomRegistry.get(browserRelayTraceConsentAtom));
     return () => {
       setBrowserRelayTraceConsent(NO_RELAY_TRACE_CONSENT);
     };
-  }, [consent]);
+  }, []);
   return null;
 }
 

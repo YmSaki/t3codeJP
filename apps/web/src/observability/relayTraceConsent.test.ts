@@ -82,22 +82,22 @@ describe("resolveBrowserRelayTraceConsent", () => {
         consenting: { phase: "connected", telemetryEnabled: true },
       },
       allowed: ["consenting"],
-      accountLevel: true,
+      accountLevel: false,
     },
     {
-      name: "reconnecting environments keep their last known consent",
+      name: "reconnecting environments cannot use their last known consent",
       environments: {
         consenting: { phase: "reconnecting", telemetryEnabled: true },
         refusing: { phase: "reconnecting", telemetryEnabled: false },
         connected: { phase: "connected", telemetryEnabled: true },
       },
-      allowed: ["consenting", "connected"],
-      accountLevel: true,
+      allowed: ["connected"],
+      accountLevel: false,
     },
     {
-      name: "account-level work needs a connected environment",
+      name: "a disconnected environment cannot authorize tracing",
       environments: { consenting: { phase: "reconnecting", telemetryEnabled: true } },
-      allowed: ["consenting"],
+      allowed: [],
       accountLevel: false,
     },
   ] satisfies ReadonlyArray<{

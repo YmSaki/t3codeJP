@@ -3,6 +3,8 @@ import {
   withEnvironmentRelayClientTracing,
   withRelayClientTracing,
 } from "@t3tools/shared/relayTracing";
+import { EnvironmentId } from "@t3tools/contracts";
+import { resolveBrowserRelayTraceConsent } from "../observability/relayTraceConsent";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
 // Load the runtime's module graph once at collection, outside the per-test timeout;
@@ -42,34 +44,42 @@ describe("web runtime relay telemetry policy", () => {
       desktopBridge: { getRelayTelemetryEnabled: answers(null, false, true) },
       exports: false,
     },
+    ...[false, true].map((policyDenied) => ({
+      surface: `browser reconnect with A ${policyDenied ? "policy-denied" : "off"} and B on`,
+      desktopBridge: undefined,
+      environmentId: "B",
+      exports: true,
+      reconnect: { policyDenied },
+      browserConsent: undefined,
+    })),
     {
       surface: "ordinary browser defaults to off",
       desktopBridge: undefined,
       exports: false,
     },
     {
-      surface: "ordinary browser exports account-level work when opted in",
+      surface: "ordinary browser refuses unscoped work even with consenting environments",
       desktopBridge: undefined,
-      browserConsent: { environments: new Set<string>(), accountLevel: true },
-      exports: true,
+      browserConsent: { environments: new Set(["consenting"]) },
+      exports: false,
     },
     {
       surface: "ordinary browser exports a consenting environment's relay work",
       desktopBridge: undefined,
-      browserConsent: { environments: new Set(["consenting"]), accountLevel: false },
+      browserConsent: { environments: new Set(["consenting"]) },
       environmentId: "consenting",
       exports: true,
     },
     {
       surface: "ordinary browser keeps a refusing environment's relay work local",
       desktopBridge: undefined,
-      browserConsent: { environments: new Set(["consenting"]), accountLevel: true },
+      browserConsent: { environments: new Set(["consenting"]) },
       environmentId: "refusing",
       exports: false,
     },
   ])(
     "applies $surface before the first relay span",
-    async ({ desktopBridge, browserConsent, environmentId, exports }) => {
+    async ({ desktopBridge, browserConsent, environmentId, exports, ...scenario }) => {
       vi.resetModules();
       vi.stubEnv("T3CODE_TELEMETRY_ENABLED", "false");
       vi.stubEnv("T3CODE_OTEL_SDK_DISABLED", "true");
@@ -89,6 +99,57 @@ describe("web runtime relay telemetry policy", () => {
       const userSpans: Array<string> = [];
 
       try {
+        if ("reconnect" in scenario && scenario.reconnect) {
+          const { policyDenied } = scenario.reconnect;
+          const config = (enabled: boolean, denied = false) => ({
+            settings: { telemetryEnabled: enabled },
+            managedPolicy: {
+              organization: "Example",
+              lockedSettings: [],
+              limits: { telemetry: !denied },
+            },
+          });
+          const stages = [
+            { connection: { phase: "connected" }, serverConfig: config(true) },
+            { connection: { phase: "reconnecting" }, serverConfig: config(true) },
+            { connection: { phase: "connecting" }, serverConfig: config(true) },
+            { connection: { phase: "connected" }, serverConfig: null },
+            {
+              connection: { phase: "connected" },
+              serverConfig: config(policyDenied, policyDenied),
+            },
+          ];
+          let liveConsent = resolveBrowserRelayTraceConsent(new Map());
+          setBrowserRelayTraceConsent(() => liveConsent);
+          for (const [index, a] of stages.entries()) {
+            liveConsent = resolveBrowserRelayTraceConsent(
+              new Map([
+                [EnvironmentId.make("A"), a],
+                [
+                  EnvironmentId.make("B"),
+                  { connection: { phase: "connected" }, serverConfig: config(true) },
+                ],
+              ]),
+            );
+            // The initial ON stage establishes prior consent without exporting work.
+            if (index === 0) continue;
+            await freshRuntime.runPromise(
+              Effect.void.pipe(
+                Effect.withSpan(`relay.A.${index}`),
+                withEnvironmentRelayClientTracing("A"),
+              ),
+            );
+            await freshRuntime.runPromise(
+              Effect.void.pipe(
+                Effect.withSpan(`relay.B.${index}`),
+                withEnvironmentRelayClientTracing("B"),
+              ),
+            );
+            await freshRuntime.runPromise(
+              Effect.void.pipe(Effect.withSpan(`relay.unscoped.${index}`), withRelayClientTracing),
+            );
+          }
+        }
         expect(
           await freshRuntime.runPromise(
             Effect.succeed("relay operation completed").pipe(
@@ -121,6 +182,11 @@ describe("web runtime relay telemetry policy", () => {
         expect(String(fetchFn.mock.calls[0]?.[0])).toBe("https://telemetry.example.test/v1/traces");
         const payload = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
         expect(payload).toContain('"name":"relay.first-operation"');
+        if ("reconnect" in scenario) {
+          expect(payload).not.toContain('"name":"relay.A.');
+          expect(payload).not.toContain('"name":"relay.unscoped.');
+          for (const index of [1, 2, 3, 4]) expect(payload).toContain(`"name":"relay.B.${index}"`);
+        }
       } else {
         expect(fetchFn).not.toHaveBeenCalled();
       }
