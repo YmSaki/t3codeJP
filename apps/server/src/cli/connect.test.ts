@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -78,7 +79,7 @@ it.effect("does not install the relay client when the user declines the managed 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "t3 connect unlink relay revocation",
   (it) => {
-    const runUnlink = (boundRelayOrigin: string) =>
+    const runUnlink = (boundRelayOrigin: string, failSend = false) =>
       Effect.gen(function* () {
         const requests: Array<string> = [];
         const stored = new TextEncoder().encode(
@@ -94,28 +95,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             },
           }),
         );
+        let persisted: Uint8Array | undefined = stored;
+        const fetchOptions: Array<RequestInit | undefined> = [];
+        let writes = 0;
         const result = yield* unlinkRelayEnvironment().pipe(
           Effect.provide(
             CliTokenManager.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
                   Layer.mock(ServerSecretStore.ServerSecretStore)({
-                    get: () => Effect.succeedSome(stored),
+                    get: () => Effect.sync(() => Option.fromNullishOr(persisted)),
+                    set: (_name, value) =>
+                      Effect.sync(() => {
+                        persisted = new Uint8Array(value);
+                        writes++;
+                      }),
+                    remove: () =>
+                      Effect.sync(() => {
+                        persisted = undefined;
+                        writes++;
+                      }),
                   }),
                   Layer.mock(ExternalLauncher.ExternalLauncher)({}),
                 ),
               ),
             ),
           ),
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.sync(() => {
-                requests.push(`${request.method} ${request.url} ${request.headers.authorization}`);
-                return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
-              }),
-            ),
-          ),
+          Effect.result,
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            fetchOptions.push(init);
+            const headers = new Headers(init?.headers);
+            requests.push(`${init?.method} ${String(input)} ${headers.get("authorization")}`);
+            if (failSend) throw new TypeError("fetch failed: redirect rejected");
+            return Response.json({ ok: true });
+          }),
           Effect.provideService(
             ServerEnvironment.ServerEnvironmentIdentity,
             ServerEnvironment.ServerEnvironmentIdentity.of({
@@ -134,25 +148,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             ),
           ),
         );
-        return { result, requests };
+        assert.deepEqual(persisted, stored);
+        assert.equal(writes, 0);
+        return { result, requests, fetchOptions };
       });
 
     it.effect("revokes through the relay the credential is bound to", () =>
       Effect.gen(function* () {
-        const { result, requests } = yield* runUnlink("https://relay.example.test");
+        const { result, requests, fetchOptions } = yield* runUnlink("https://relay.example.test");
 
-        assert.deepEqual(result, { status: "revoked" });
+        assert.equal(result._tag, "Success");
+        if (result._tag === "Success") assert.deepEqual(result.success, { status: "revoked" });
+        assert.equal(fetchOptions[0]?.redirect, "error");
         assert.deepEqual(requests, [
           "DELETE https://relay.example.test/v1/client/environment-links/env_123 Bearer cli-access",
         ]);
       }),
     );
 
+    it.effect(
+      "rejects redirects at the Fetch boundary on unlink without changing credentials",
+      () =>
+        Effect.gen(function* () {
+          const { result, requests, fetchOptions } = yield* runUnlink(
+            "https://relay.example.test",
+            true,
+          );
+          assert.equal(result._tag, "Failure");
+          assert.lengthOf(requests, 1);
+          assert.equal(fetchOptions[0]?.redirect, "error");
+        }),
+    );
+
     it.effect("sends nothing when the credential is bound to another relay", () =>
       Effect.gen(function* () {
         const { result, requests } = yield* runUnlink("https://relay.other.test");
 
-        assert.deepEqual(result, { status: "not-authenticated" });
+        assert.equal(result._tag, "Success");
+        if (result._tag === "Success")
+          assert.deepEqual(result.success, { status: "not-authenticated" });
         assert.deepEqual(requests, []);
       }),
     );

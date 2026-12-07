@@ -47,7 +47,6 @@ import * as Jwk from "effect/jose/Jwk";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -74,6 +73,7 @@ import {
   readCliDesiredLinkMode,
   setCliDesiredCloudLink,
 } from "./CliState.ts";
+import { withoutCredentialRedirects } from "./credentialHttp.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
@@ -849,6 +849,7 @@ const make = Effect.gen(function* () {
       HttpClientRequest.bearerToken(input.token),
       HttpClientRequest.bodyJson(input.payload),
       Effect.flatMap(httpClient.execute),
+      withoutCredentialRedirects,
       Effect.flatMap(filterRelayResponse),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(input.schema)),
       Effect.timeout(input.timeout ?? "10 seconds"),
@@ -1262,7 +1263,7 @@ const make = Effect.gen(function* () {
     ).pipe(
       HttpClientRequest.bearerToken(credential.value.token.accessToken),
       httpClient.execute,
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      withoutCredentialRedirects,
       Effect.flatMap(filterRelayResponse),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
       withRelayClientTracing,
@@ -1458,7 +1459,7 @@ const make = Effect.gen(function* () {
               payload: { cloudUserId: bytesToString(cloudUserId.value), liveActivitiesEnabled },
             })
             .pipe(
-              Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+              withoutCredentialRedirects,
               Effect.timeout("10 seconds"),
               Effect.catch(internalError("update-live-activity-preference")),
             );

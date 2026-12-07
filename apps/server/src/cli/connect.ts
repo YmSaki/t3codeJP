@@ -32,6 +32,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import { withoutCredentialRedirects } from "../cloud/credentialHttp.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
@@ -418,6 +419,7 @@ export const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environm
   ).pipe(
     HttpClientRequest.bearerToken(credential.value.token.accessToken),
     httpClient.execute,
+    withoutCredentialRedirects,
     Effect.flatMap(filterRelayResponse),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
     withRelayClientTracing,

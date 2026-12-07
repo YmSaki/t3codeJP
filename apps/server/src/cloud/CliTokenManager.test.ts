@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -212,6 +213,59 @@ const provideRefreshManager = (
       Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
     ),
   );
+
+it.effect.each(["refresh", "device exchange"] as const)(
+  "rejects redirects at the Fetch boundary during $0 and preserves the stored record",
+  (operation) => {
+    const original = expiredStoredToken;
+    const secrets = makeMemorySecrets(original);
+    const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.endsWith("/device_authorization")) {
+        return new Response(DEVICE_AUTHORIZATION_BODY, {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new TypeError("fetch failed: redirect rejected");
+    };
+    return Effect.gen(function* () {
+      const httpClient = yield* HttpClient.HttpClient;
+      yield* Effect.gen(function* () {
+        const manager = yield* CliTokenManager.CloudCliTokenManager;
+        if (operation === "refresh") {
+          const error = yield* manager.getExisting.pipe(Effect.flip);
+          assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
+          assert.isFalse(error.requiresLogin);
+        } else {
+          // End the device flow after the first rejected poll, without waiting for expiry.
+          const requested = yield* Deferred.make<void>();
+          const fiber = yield* manager
+            .loginHeadless(() => Deferred.succeed(requested, undefined))
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(requested);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.interrupt(fiber);
+        }
+        const tokenRequests = requests.filter(({ url }) => url.endsWith("/oauth/token"));
+        assert.lengthOf(tokenRequests, 1);
+        assert.equal(tokenRequests[0]!.init?.redirect, "error");
+        assert.equal(
+          new URLSearchParams(String(tokenRequests[0]!.init?.body)).get("grant_type"),
+          operation === "refresh"
+            ? "refresh_token"
+            : "urn:ietf:params:oauth:grant-type:device_code",
+        );
+        assert.equal(secrets.state.writes, 0);
+        assert.deepEqual(secrets.state.stored, original);
+      }).pipe(provideRefreshManager(httpClient, secrets.layer));
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+    );
+  },
+);
 
 it.effect(
   "persists rotated credentials under the lock despite shutdown, while queued callers can cancel",
