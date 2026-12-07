@@ -3590,11 +3590,11 @@ export const layerWsRpc = (
               const keybindingsChanges = yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
               // Subscribe before the snapshot read; shell notifications do not replay current state.
-              const telemetryBuffer = yield* Queue.unbounded<ServerTelemetryStatus>();
+              // Buffer refresh signals, then read live status after the snapshot is sent.
+              const telemetryBuffer = yield* Queue.unbounded<void>();
               yield* Effect.forkScoped(
                 desktopTelemetry.shellEnvironmentChanges.pipe(
-                  Stream.mapEffect(() => analytics.status),
-                  Stream.runForEach((status) => Queue.offer(telemetryBuffer, status)),
+                  Stream.runForEach(() => Queue.offer(telemetryBuffer, undefined)),
                 ),
                 { startImmediately: true },
               );
@@ -3721,7 +3721,7 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
-                Stream.fromQueue(telemetryBuffer),
+                Stream.fromQueue(telemetryBuffer).pipe(Stream.mapEffect(() => analytics.status)),
               );
               return Stream.concat(
                 rpcInitialItems([

@@ -26,6 +26,7 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { managedTelemetryOffMessage } from "../../state/managedPolicy";
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";
@@ -150,15 +151,7 @@ export function telemetryOverrideNotes(
               ),
             )
         : status.source === "policy"
-          ? config?.managedPolicy &&
-            resolve(
-              msg(
-                "{organization} turned off anonymous usage data. Contact your organization administrator to change this policy.",
-                {
-                  organization: config.managedPolicy.organization,
-                },
-              ),
-            )
+          ? managedTelemetryOffMessage(config?.managedPolicy, resolve)
           : status.source === "unconfigured"
             ? resolve(
                 msg(

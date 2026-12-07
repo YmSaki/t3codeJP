@@ -1088,6 +1088,7 @@ it.effect.each([
   "direct-failed",
   "direct-interrupted",
   "shell-race",
+  "shell-stale",
 ] as const)(
   "%s endpoint discovery preserves initial config and updates through discovery and ACK",
   (discovery) =>
@@ -1119,20 +1120,32 @@ it.effect.each([
       const directStopped = yield* Deferred.make<void>();
       const shellChanges = yield* PubSub.unbounded<void>();
       const shellSubscribed = yield* Deferred.make<void>();
+      const staleBuffered = yield* Deferred.make<void>();
+      const shellRace = discovery === "shell-race" || discovery === "shell-stale";
       let shellApplied = false;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
         DesktopTelemetryReceiver.layerTest({
-          shellEnvironmentChanges: Stream.unwrap(
-            PubSub.subscribe(shellChanges).pipe(
-              Effect.tap(() => Deferred.succeed(shellSubscribed, undefined)),
-              Effect.map(Stream.fromSubscription),
+          shellEnvironmentChanges: Stream.concat(
+            discovery === "shell-stale"
+              ? Stream.concat(
+                  Stream.make(undefined),
+                  Stream.fromEffect(Deferred.succeed(staleBuffered, undefined)).pipe(Stream.drain),
+                )
+              : Stream.empty,
+            Stream.unwrap(
+              PubSub.subscribe(shellChanges).pipe(
+                Effect.tap(() => Deferred.succeed(shellSubscribed, undefined)),
+                Effect.map(Stream.fromSubscription),
+              ),
             ),
           ),
         }),
         Layer.mock(AnalyticsService.AnalyticsService)({
           status: Effect.gen(function* () {
+            if (discovery === "shell-stale")
+              return { source: "environment" as const, enabled: shellApplied };
             if (discovery !== "shell-race")
               return { source: "environment" as const, enabled: false };
             if (shellApplied) return { source: "environment" as const, enabled: true };
@@ -1258,7 +1271,12 @@ it.effect.each([
       yield* Deferred.await(discoveryStarted);
       assert.isTrue(yield* Deferred.isDone(remoteDiscoveryStarted));
 
-      const duringDiscovery = yield* discovery === "shell-race"
+      if (discovery === "shell-stale") {
+        // The first notification was consumed while status was OFF, before the initial read.
+        yield* Deferred.await(staleBuffered);
+        shellApplied = true;
+      }
+      const duringDiscovery = yield* shellRace
         ? settings.getSettings
         : settings.updateSettings({ defaultAutoPull: true });
       yield* Deferred.succeed(finishDiscovery, undefined);
@@ -1277,11 +1295,13 @@ it.effect.each([
       assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
       assert.deepEqual(
         snapshot.config.telemetry,
-        discovery === "shell-race"
-          ? { source: "pending" }
-          : { source: "environment", enabled: false },
+        discovery === "shell-stale"
+          ? { source: "environment", enabled: true }
+          : discovery === "shell-race"
+            ? { source: "pending" }
+            : { source: "environment", enabled: false },
       );
-      const duringAck = yield* discovery === "shell-race"
+      const duringAck = yield* shellRace
         ? keybindings.getSnapshot
         : keybindings.upsertKeybindingRule({
             key: "mod+alt+y",
@@ -1308,17 +1328,20 @@ it.effect.each([
         yield* acknowledge;
       }
       const expectedSettings = (
-        discovery === "shell-race" ? [latestSettings] : [duringDiscovery, latestSettings]
+        shellRace ? [latestSettings] : [duringDiscovery, latestSettings]
       ).map((value) =>
         ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
       );
-      const expectedKeybindings =
-        discovery === "shell-race"
-          ? [latestKeybindings.keybindings]
-          : [duringAck.keybindings, latestKeybindings.keybindings];
+      const expectedKeybindings = shellRace
+        ? [latestKeybindings.keybindings]
+        : [duringAck.keybindings, latestKeybindings.keybindings];
       // The two sources can interleave, but each must retain its own publication order.
-      for (let i = 0; i < (discovery === "shell-race" ? 2 : 4); i++) {
+      // A stale pre-read shell notification must never follow the forced-ON snapshot with OFF.
+      for (let i = 0; i < (shellRace ? 2 : 4); i++) {
         const event = yield* Queue.take(responses);
+        if (discovery === "shell-stale" && event.type === "snapshot") {
+          assert.deepEqual(event.config.telemetry, { source: "environment", enabled: true });
+        }
         if (event.type === "settingsUpdated") {
           assert.deepEqual(event.payload.settings, expectedSettings.shift());
         } else {

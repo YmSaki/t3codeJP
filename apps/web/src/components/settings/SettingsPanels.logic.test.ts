@@ -27,7 +27,11 @@ describe("telemetryOverrideNotes", () => {
     savedEnabled,
     config: {
       ...(telemetry === undefined ? {} : { telemetry }),
-      managedPolicy: { organization: "Example Corp", lockedSettings: [] },
+      managedPolicy: {
+        organization: "Example Corp",
+        lockedSettings: [],
+        limits: { telemetry: false },
+      },
     },
   });
 
