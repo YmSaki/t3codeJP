@@ -1,3 +1,4 @@
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -118,7 +119,7 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
  */
 export function updateFeedFileName(
   channel: "latest" | "nightly",
-  platform: NodeJS.Platform,
+  platform: string,
   arch: string,
 ): string {
   if (platform === "darwin") return `${channel}-mac.yml`;
@@ -140,13 +141,36 @@ export function acceptsTrackSwitchRelease(
   );
 }
 
+/** What a host installs a release from: its desktop app's update feed when that app updates it
+ * here, otherwise the CLI archive. A WSL backend reports desktop-managed without
+ * `desktopAppUpdate`, and its Windows app ships the release's Linux archive into it. */
+export type ReleaseUpdateTarget =
+  | { readonly installer: "cli"; readonly archive: CliArchivePlatformKey }
+  | { readonly installer: "desktop"; readonly platform: string; readonly arch: string };
+
+export function releaseUpdateInstaller(
+  capabilities: Pick<ExecutionEnvironmentCapabilities, "serverSelfUpdate" | "desktopAppUpdate">,
+): ReleaseUpdateTarget["installer"] {
+  return capabilities.serverSelfUpdate === "desktop-managed" &&
+    capabilities.desktopAppUpdate === true
+    ? "desktop"
+    : "cli";
+}
+
+/** The asset a release must list for `target` to install `version`. */
+export function releaseUpdateAssetName(version: string, target: ReleaseUpdateTarget): string {
+  return target.installer === "cli"
+    ? cliArchiveFileName(version, target.archive)
+    : updateFeedFileName(desktopUpdateChannelOf(version), target.platform, target.arch);
+}
+
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
 export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
-/** Draft assets are not downloadable. With a `target`, only a release listing that target's
- * archive counts: a Windows-only release has no macOS archive. */
+/** Draft assets are not downloadable. With a `target`, only a release listing what that target
+ * installs from counts: a Windows-only release has no macOS archive and no Linux desktop feed. */
 export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
@@ -154,15 +178,15 @@ export function newestCliReleaseVersion(
     readonly assets?: ReadonlyArray<{ readonly name: string }> | undefined;
   }>,
   channel: CliReleaseChannel,
-  target?: CliArchivePlatformKey,
+  target?: ReleaseUpdateTarget,
 ): string | undefined {
   for (const release of releases) {
     if (release.draft) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined || cliReleaseChannelOf(version) !== channel) continue;
     if (target !== undefined) {
-      const archive = cliArchiveFileName(version, target);
-      if (!release.assets?.some((asset) => asset.name === archive)) continue;
+      const asset = releaseUpdateAssetName(version, target);
+      if (!release.assets?.some(({ name }) => name === asset)) continue;
     }
     return version;
   }
