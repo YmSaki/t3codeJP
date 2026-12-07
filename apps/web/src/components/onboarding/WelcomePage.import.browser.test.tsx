@@ -842,7 +842,17 @@ it.each<{
 }>([
   { name: "no override", telemetry: { source: "settings" }, notice: DEFAULT_TELEMETRY_NOTICE },
   { name: "older server", notice: DEFAULT_TELEMETRY_NOTICE },
-  { name: "unconfigured", telemetry: { source: "unconfigured" }, notice: DEFAULT_TELEMETRY_NOTICE },
+  {
+    name: "unconfigured",
+    telemetry: { source: "unconfigured" },
+    notice:
+      "サーバーの起動環境に T3CODE_POSTHOG_KEY と T3CODE_POSTHOG_HOST が設定されるまで、利用データは送信されません。",
+  },
+  {
+    name: "pending",
+    telemetry: { source: "pending" },
+    notice: "デスクトップアプリがシェル環境を読み込むまで、利用データは送信されません。",
+  },
   {
     name: "forced on",
     telemetry: { source: "environment", enabled: true },

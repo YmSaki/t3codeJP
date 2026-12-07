@@ -347,12 +347,9 @@ export function WelcomePage({
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const messages = useMessages();
   const config = useServerConfigs().get(environmentId);
-  // Unconfigured and pending servers send nothing, so they keep the default off-by-default notice.
   const override =
     managedTelemetryOffMessage(config?.managedPolicy, messages) ??
-    (config?.telemetry?.source === "environment"
-      ? telemetryStatusReason(config, messages)
-      : undefined);
+    telemetryStatusReason(config, messages);
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
       {override === undefined ? (
