@@ -3,7 +3,8 @@
 Agents normally browse in T3 Code's own browser. With the T3 Code Chrome extension, they can also
 open tabs in your everyday Chrome, Edge or Brave, where you are already signed in to your sites.
 Agents open their tabs in the background, grouped under **T3 Code**, so they do not take over the
-tab you are using.
+tab you are using. Keep a Chrome window open and on screen while they work: when it is minimized
+or off screen, pages respond slowly and agents cannot take screenshots.
 
 To connect:
 

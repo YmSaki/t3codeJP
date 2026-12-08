@@ -121,6 +121,21 @@ describe("CDP relay", () => {
     await settle();
     expect(written).toEqual([{ id: 1, result: {}, sessionId: "t3-preview-page" }]);
     expect(send).not.toHaveBeenCalled();
+
+    const forwarded = vi.fn(async () => ({}));
+    const focusing = makeRelay({ ...makeTarget(forwarded), emulatesFocus: true }, () => {});
+    focusing.receive(
+      JSON.stringify({
+        id: 1,
+        method: "Emulation.setFocusEmulationEnabled",
+        params: { enabled: true },
+        sessionId: "t3-preview-page",
+      }),
+    );
+    await settle();
+    expect(forwarded.mock.calls).toEqual([
+      ["Emulation.setFocusEmulationEnabled", { enabled: true }, undefined, undefined],
+    ]);
   });
 
   it("routes tab events to the page session once the page is announced", async () => {

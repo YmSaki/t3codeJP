@@ -28,6 +28,8 @@ export interface CdpRelayTarget {
    * change them, so the relay acknowledges Playwright's request without applying it.
    */
   readonly keepsOwnDownloads?: boolean;
+  /** Nothing else manages the page's focus, so Playwright's focus emulation reaches the page. */
+  readonly emulatesFocus?: boolean;
 }
 
 export interface CdpRelayConnection {
@@ -229,7 +231,9 @@ export function createCdpRelayConnection(
       return Promise.resolve({});
     }
     // Playwright asks for this on every page; the host emulates focus only while it is in use.
-    if (command.method === "Emulation.setFocusEmulationEnabled") return Promise.resolve({});
+    if (command.method === "Emulation.setFocusEmulationEnabled" && !target.emulatesFocus) {
+      return Promise.resolve({});
+    }
     if (command.method === "Page.screencastFrameAck" && child === undefined) {
       // A restart keeps the slot too, or restarting would let frames past an unacknowledged one.
       const sessionId = command.sessionId!;

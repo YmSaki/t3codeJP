@@ -253,6 +253,17 @@ const make = Effect.gen(function* () {
       ...(sessionId === undefined ? {} : { sessionId }),
     });
 
+  // Chrome stops rendering a background tab, which stalls screenshots and Playwright's
+  // actionability checks. A captured tab keeps rendering, so while Playwright runs no screencast
+  // of its own, a tiny one runs; the relay acknowledges its frames and Playwright never sees them.
+  const KEEP_RENDERING_SCREENCAST = {
+    format: "jpeg",
+    quality: 1,
+    maxWidth: 32,
+    maxHeight: 32,
+    everyNthFrame: 30,
+  };
+
   const endpoint = Effect.fn("ChromeExtensionChannel.endpoint")(function* (tabId: number) {
     const connection = current;
     if (connection === null) return yield* notConnected();
@@ -286,11 +297,28 @@ const make = Effect.gen(function* () {
           const reader = yield* socket.reader;
           const outbound = yield* Queue.unbounded<string>();
           const closed = yield* Deferred.make<void>();
+          let playwrightCasts = false;
+          const keepRendering = () =>
+            runPromise(cdp(tabId, "Page.startScreencast", KEEP_RENDERING_SCREENCAST, undefined));
           const relay = createCdpRelayConnection(
             {
-              send: (method, params, sessionId) =>
-                runPromise(cdp(tabId, method, params, sessionId)),
-              receivesScreencast: () => true,
+              send: (method, params, sessionId) => {
+                const forward = () => runPromise(cdp(tabId, method, params, sessionId));
+                // Chrome runs one screencast per tab and refuses to start a second.
+                if (sessionId === undefined && method === "Page.startScreencast") {
+                  playwrightCasts = true;
+                  return runPromise(cdp(tabId, "Page.stopScreencast", {}, undefined)).then(forward);
+                }
+                if (sessionId === undefined && method === "Page.stopScreencast") {
+                  playwrightCasts = false;
+                  return forward().then(async (result) => {
+                    await keepRendering().catch(() => undefined);
+                    return result;
+                  });
+                }
+                return forward();
+              },
+              receivesScreencast: () => playwrightCasts,
               ackScreencastFrame: (frameId) =>
                 void runPromise(
                   cdp(tabId, "Page.screencastFrameAck", { sessionId: frameId }, undefined),
@@ -306,6 +334,8 @@ const make = Effect.gen(function* () {
               // The user's Chrome saves downloads where the user told it to.
               setDownloadDirectory: () => {},
               keepsOwnDownloads: true,
+              // Agent tabs stay in the background; pages should still act focused.
+              emulatesFocus: true,
             },
             (message) => Queue.offerUnsafe(outbound, message),
             () => Deferred.doneUnsafe(closed, Effect.void),
@@ -327,6 +357,7 @@ const make = Effect.gen(function* () {
                 connection.relays.delete(tabId);
             }),
           );
+          yield* Effect.promise(() => keepRendering().catch(() => undefined));
           const decoder = new TextDecoder();
           const toChrome = reader.pull.pipe(
             Effect.flatMap((frames) =>

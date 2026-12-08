@@ -111,6 +111,60 @@ it.effect("answers requests over the socket and fails them when the extension go
   }).pipe(Effect.provide(ChromeExtensionChannel.layer)),
 );
 
+// Chrome stops painting a background tab, which stalls Playwright's actionability checks and
+// screenshots; a screencast keeps it painting, and Chrome allows only one per tab.
+it.live("keeps a relayed tab painting around Playwright's own screencasts", () =>
+  Effect.gen(function* () {
+    const channel = yield* ChromeExtensionChannel.ChromeExtensionChannel;
+    const extension = yield* connectExtension(channel);
+    yield* extension.send(hello());
+    yield* extension.next;
+    const screencasts = yield* Queue.unbounded<string>();
+    yield* Effect.gen(function* () {
+      const { request } = yield* extension.nextJson;
+      if (request.type === "cdp" && request.method.endsWith("Screencast")) {
+        yield* Queue.offer(
+          screencasts,
+          `${request.method} ${request.params?.maxWidth ?? ""}`.trim(),
+        );
+      }
+      const result =
+        request.type === "tabInfo"
+          ? { tabId: request.tabId, url: "https://example.com/", title: "", userAgent: "Chrome" }
+          : request.method === "Target.getTargetInfo"
+            ? { targetInfo: { targetId: "target" } }
+            : {};
+      yield* extension.send(JSON.stringify({ type: "result", id: request.id, result }));
+    }).pipe(Effect.forever, Effect.forkScoped);
+
+    const socket = new WebSocket(yield* channel.endpoint(7));
+    yield* Effect.addFinalizer(() => Effect.sync(() => socket.close()));
+    const replies = yield* Queue.unbounded<{ readonly id?: number }>();
+    socket.addEventListener("message", (event) =>
+      Queue.offerUnsafe(replies, JSON.parse(String(event.data))),
+    );
+    yield* Effect.promise(
+      () => new Promise<void>((resolve) => socket.addEventListener("open", () => resolve())),
+    );
+    const playwright = Effect.fn("test.playwright")(function* (
+      id: number,
+      method: string,
+      params: object = {},
+    ) {
+      socket.send(JSON.stringify({ id, method, params, sessionId: "t3-preview-page" }));
+      while ((yield* Queue.take(replies)).id !== id);
+    });
+    const next = Queue.takeN(screencasts, 2);
+
+    expect(yield* Queue.take(screencasts)).toBe("Page.startScreencast 32");
+    socket.send(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    yield* playwright(2, "Page.startScreencast", { maxWidth: 800 });
+    expect(yield* next).toEqual(["Page.stopScreencast", "Page.startScreencast 800"]);
+    yield* playwright(3, "Page.stopScreencast");
+    expect(yield* next).toEqual(["Page.stopScreencast", "Page.startScreencast 32"]);
+  }).pipe(Effect.scoped, Effect.provide(ChromeExtensionChannel.layer)),
+);
+
 it.effect("lets a newer extension connection replace the older one", () =>
   Effect.gen(function* () {
     const channel = yield* ChromeExtensionChannel.ChromeExtensionChannel;
