@@ -166,6 +166,13 @@ and path, and to start a thread, copy a path, pin the project, or open its setti
 from T3 Code…** removes one checkout's entry and its threads after you confirm; the folder and
 files on disk are kept. When a project is on more than one environment, the menu names each one.
 
+Click a workspace in the sidebar to filter the thread list to its projects and open their
+folders. Choose **All projects** in the project filter to see everything again. The workspace's
+pen button starts a thread: a workspace with one project opens that project's draft, and
+otherwise you choose a project by its name and environment. A project whose environment is
+offline, or that is no longer in T3 Code, cannot be chosen. The gear button opens the
+workspace's handbook, members, pull requests, and issues.
+
 To add a project to a workspace, drag its folder heading onto the workspace in the sidebar.
 If the folder groups several checkouts, choose which checkout to add. To add a checkout on another machine,
 [link that machine from the environment that owns the workspace](remote-access.md#link-another-environment) first.

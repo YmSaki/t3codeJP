@@ -13123,6 +13123,7 @@
   "461acc49f173eb0b": "Fijar hilo",
   "98f2af6b5589c1cd": "Archivar hilo",
   "a23f6a80bc8334c5": "Acciones de {name}",
+  "8fbe5db5d013251d": "Administrar {name}",
   "070e8d2523890f69": "{count, plural, one {{count} hilo} other {{count} hilos}}",
   "afb8bba375e0ff0e": "Copiar ruta",
   "cd3dbe69897724f3": "Fijar proyecto",

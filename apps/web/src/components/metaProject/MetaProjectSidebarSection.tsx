@@ -22,6 +22,7 @@ import {
   PinOffIcon,
   PlusIcon,
   SettingsIcon,
+  SquarePenIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
@@ -37,10 +38,12 @@ import {
   makeSidebarProjectDragId,
   parseMetaProjectDropId,
   parseSidebarProjectDragPayload,
+  resolveMetaProjectNewThreadTarget,
   SIDEBAR_PROJECT_FOLDER_DRAG_TYPE,
   summarizeMetaProjectCounts,
   toggleMetaProjectExpanded,
   toggleUncategorizedExpanded,
+  type MetaProjectMemberAvailability,
   type SidebarMetaProjectExpansionState,
   type SidebarProjectDragPayload,
   type SidebarProjectDropAssignment,
@@ -73,6 +76,12 @@ export interface MetaProjectRepositoryActions {
   readonly remove: (ref: MetaProjectRepositoryRef) => void;
 }
 
+/** Starts a thread on one member checkout; availability is the client's own view. */
+export interface MetaProjectNewThreadActions {
+  readonly readAvailability: (ref: MetaProjectRepositoryRef) => MetaProjectMemberAvailability;
+  readonly start: (ref: MetaProjectRepositoryRef) => void;
+}
+
 type MenuAnchor = { readonly getBoundingClientRect: () => DOMRect } | null;
 
 interface ProjectFolderDropActions {
@@ -86,7 +95,10 @@ export interface MetaProjectSidebarSectionProps {
   readonly activeThreadId?: ThreadId | null | undefined;
   readonly searchQuery?: string | undefined;
   readonly appearances?: Readonly<Record<string, MetaProjectAppearancePreference>> | undefined;
+  /** Shows the workspace's conversations; its dashboard opens from `onManageMetaProject`. */
   readonly onOpenMetaProject?: (metaProjectId: MetaProjectId) => void;
+  readonly onManageMetaProject?: (metaProjectId: MetaProjectId) => void;
+  readonly newThread?: MetaProjectNewThreadActions | undefined;
   readonly onCreateMetaProject?: () => void;
   readonly onEditMetaProject?: (metaProjectId: MetaProjectId) => void;
   readonly onSelectThread?: (ref: {
@@ -368,14 +380,79 @@ function RepositoryActionsMenu(props: {
   );
 }
 
+function MetaProjectNewThreadMenu(props: {
+  readonly title: string;
+  readonly members: ReadonlyArray<MetaProjectRepositoryNode>;
+  readonly actions: MetaProjectNewThreadActions;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const resolve = () =>
+    resolveMetaProjectNewThreadTarget(props.members, props.actions.readAvailability);
+  // Read only while open; connection state can change between renders of the row.
+  const target = open ? resolve() : null;
+  return (
+    <Menu
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setOpen(false);
+          return;
+        }
+        const resolved = resolve();
+        if (resolved.kind === "start") props.actions.start(resolved.member);
+        else if (resolved.kind === "choose") setOpen(true);
+      }}
+    >
+      <MenuTrigger
+        render={
+          <Button
+            size="icon-tiny"
+            variant="ghost"
+            aria-label={gt("New thread in {project}", { project: props.title })}
+          />
+        }
+      >
+        <SquarePenIcon className="size-3" />
+      </MenuTrigger>
+      <MenuPopup side="bottom" align="start" className="max-w-72">
+        {target?.kind === "choose"
+          ? target.options.map(({ member, availability }) => (
+              <MenuItem
+                key={`${member.environmentId}:${member.projectId}`}
+                disabled={availability !== "ready"}
+                onClick={() => props.actions.start(member)}
+              >
+                <FolderGit2Icon />
+                <span className="min-w-0 flex-1 truncate">{member.title}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {availability === "missing"
+                    ? gt("Missing")
+                    : formatEnvironmentBadgeLabel(
+                        { ...member.environmentBadge, online: availability === "ready" },
+                        { localLabel: gt("Local"), offlineSuffix: gt("offline") },
+                      )}
+                </span>
+              </MenuItem>
+            ))
+          : null}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 function MetaProjectNodeRow(props: {
   readonly node: MetaProjectTreeNode;
+  /** Every member, even those a sidebar search hides from `node`. */
+  readonly members: ReadonlyArray<MetaProjectRepositoryNode>;
   readonly expanded: boolean;
   readonly active: boolean;
   readonly activeThreadId?: ThreadId | null | undefined;
   readonly appearance?: MetaProjectAppearancePreference | undefined;
   readonly onToggle: () => void;
   readonly onOpenMetaProject?: MetaProjectSidebarSectionProps["onOpenMetaProject"];
+  readonly onManageMetaProject?: MetaProjectSidebarSectionProps["onManageMetaProject"];
+  readonly newThread?: MetaProjectNewThreadActions | undefined;
   readonly onEditMetaProject?: MetaProjectSidebarSectionProps["onEditMetaProject"];
   readonly onSelectThread?: MetaProjectSidebarSectionProps["onSelectThread"];
   readonly onSelectRepository?: MetaProjectSidebarSectionProps["onSelectRepository"];
@@ -442,7 +519,10 @@ function MetaProjectNodeRow(props: {
         <button
           type="button"
           data-sidebar-row={`meta-project:${props.node.metaProjectId}`}
-          onClick={() => props.onOpenMetaProject?.(metaId)}
+          onClick={() => {
+            if (!props.expanded) props.onToggle();
+            props.onOpenMetaProject?.(metaId);
+          }}
           className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium"
         >
           <Badge variant={props.appearance?.color ?? "secondary"} size="sm">
@@ -455,8 +535,25 @@ function MetaProjectNodeRow(props: {
           </span>
         </button>
 
-        {props.onEditMetaProject !== undefined ? (
-          <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+        <span className="flex opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+          {props.newThread !== undefined && props.members.length > 0 ? (
+            <MetaProjectNewThreadMenu
+              title={props.node.title}
+              members={props.members}
+              actions={props.newThread}
+            />
+          ) : null}
+          {props.onManageMetaProject !== undefined ? (
+            <Button
+              size="icon-tiny"
+              variant="ghost"
+              aria-label={gt("Manage {name}", { name: props.node.title })}
+              onClick={() => props.onManageMetaProject?.(metaId)}
+            >
+              <SettingsIcon className="size-3" />
+            </Button>
+          ) : null}
+          {props.onEditMetaProject !== undefined ? (
             <Button
               size="icon-tiny"
               variant="ghost"
@@ -465,8 +562,8 @@ function MetaProjectNodeRow(props: {
             >
               <PencilIcon className="size-3" />
             </Button>
-          </span>
-        ) : null}
+          ) : null}
+        </span>
       </div>
 
       <CollapsiblePanel>
@@ -570,6 +667,11 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
             <MetaProjectNodeRow
               key={node.metaProjectId}
               node={node}
+              members={
+                rawTree.metaProjects.find(
+                  (candidate) => candidate.metaProjectId === node.metaProjectId,
+                )?.repositories ?? node.repositories
+              }
               expanded={isMetaProjectExpanded(expansion, node.metaProjectId)}
               active={props.activeMetaProjectId === node.metaProjectId}
               activeThreadId={props.activeThreadId}
@@ -578,6 +680,8 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
                 setExpansion((prev) => toggleMetaProjectExpanded(prev, node.metaProjectId))
               }
               onOpenMetaProject={props.onOpenMetaProject}
+              onManageMetaProject={props.onManageMetaProject}
+              newThread={props.newThread}
               onEditMetaProject={props.onEditMetaProject}
               onSelectThread={props.onSelectThread}
               onSelectRepository={props.onSelectRepository}

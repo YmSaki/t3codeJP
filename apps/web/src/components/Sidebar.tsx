@@ -4,6 +4,8 @@ import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   computeProjectDropAssignment,
+  metaProjectMemberAvailability,
+  metaProjectScopeKeys,
   type SidebarProjectDropAssignment,
 } from "../sidebarMetaProject.logic";
 import {
@@ -152,7 +154,7 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
-import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { type NewThreadHandler, useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -211,6 +213,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
 import {
   MetaProjectSidebarSection,
+  type MetaProjectNewThreadActions,
   type MetaProjectRepositoryActions,
   type MetaProjectRepositoryRef,
   resolveMetaProjectDragEndAssignment,
@@ -1097,6 +1100,9 @@ function SidebarHubSection(props: {
   readonly readDraggedFolder: () => SidebarProjectSnapshot | null;
   readonly onNavigate: () => void;
   readonly onSelectThread: (threadRef: ScopedThreadRef) => void;
+  /** Filters the thread list to the projects that hold these checkouts. */
+  readonly onScopeToCheckouts: (checkouts: readonly MetaProjectRepositoryRef[]) => void;
+  readonly onNewThread: NewThreadHandler;
 }) {
   const router = useRouter();
   const { metaProjectId: activeMetaProjectId } = useParams({ strict: false });
@@ -1214,6 +1220,22 @@ function SidebarHubSection(props: {
       });
     },
   };
+  const connectedEnvironmentIds = new Set(useConnectedEnvironmentIds());
+  const newThread: MetaProjectNewThreadActions = {
+    readAvailability: (ref) =>
+      metaProjectMemberAvailability(ref, { projects, connectedEnvironmentIds }),
+    start: (ref) => {
+      props.onNavigate();
+      void props.onNewThread(scopeProjectRef(ref.environmentId, ref.projectId)).then((created) => {
+        // A chosen checkout is the target; automatic routing must not move it to another machine.
+        if (created === null) return;
+        useComposerDraftStore.getState().setDraftThreadContext(created.draftId, {
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        });
+      });
+    },
+  };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);
   const removeMember = useAtomCommand(metaProjectEnvironment.removeMember);
   const sensors = useSensors(
@@ -1321,9 +1343,16 @@ function SidebarHubSection(props: {
           onCreateMetaProject={() => setDialogTarget({ metaProjectId: null })}
           onEditMetaProject={(metaProjectId) => setDialogTarget({ metaProjectId })}
           onOpenMetaProject={(metaProjectId) => {
+            const workspace = treeQuery.data?.metaProjects.find(
+              (candidate) => candidate.metaProjectId === metaProjectId,
+            );
+            if (workspace !== undefined) props.onScopeToCheckouts(workspace.repositories);
+          }}
+          onManageMetaProject={(metaProjectId) => {
             props.onNavigate();
             void router.navigate({ to: "/workspace/$metaProjectId", params: { metaProjectId } });
           }}
+          newThread={newThread}
           onSelectThread={({ environmentId, threadId }) =>
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
           }
@@ -1544,6 +1573,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [projectScopeMenuState, dispatchProjectScopeMenu] = useReducer(
     reduceSidebarProjectScopeMenuState,
     { open: false, query: "" },
@@ -3892,6 +3922,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (isMobile) setOpenMobile(false);
             }}
             onSelectThread={(threadRef) => void navigateToThread(threadRef)}
+            onScopeToCheckouts={(checkouts) => {
+              const keys = metaProjectScopeKeys(checkouts, scopeGroups);
+              if (keys.length === 0) return;
+              setProjectScopeKeys(keys);
+              for (const group of scopeGroups) {
+                if (keys.includes(group.projectKey)) {
+                  setProjectExpanded(sidebarFolderExpansionKeys(group), true);
+                }
+              }
+            }}
+            onNewThread={handleNewThread}
           />
           {!projectFoldersEnabled && !isSearchingThreads
             ? scopedProjectGroups.map((project) => (

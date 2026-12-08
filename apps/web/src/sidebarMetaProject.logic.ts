@@ -1,3 +1,5 @@
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type {
   MetaProjectEnvironmentBadge,
@@ -200,6 +202,79 @@ export function formatEnvironmentBadgeLabel(
     return options?.offlineSuffix ? `${baseLabel} (${options.offlineSuffix})` : baseLabel;
   }
   return baseLabel;
+}
+
+interface MetaProjectMemberRef {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+/** Whether this client can open a draft on the member's own checkout right now. */
+export type MetaProjectMemberAvailability = "ready" | "offline" | "missing";
+
+export function metaProjectMemberAvailability(
+  member: MetaProjectMemberRef,
+  client: {
+    readonly projects: ReadonlyArray<
+      Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">
+    >;
+    readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  },
+): MetaProjectMemberAvailability {
+  const project = client.projects.find(
+    (candidate) =>
+      candidate.environmentId === member.environmentId && candidate.id === member.projectId,
+  );
+  if (project === undefined || !isPickableProjectMember(project)) return "missing";
+  return client.connectedEnvironmentIds.has(member.environmentId) ? "ready" : "offline";
+}
+
+export type MetaProjectNewThreadTarget<Member> =
+  | { readonly kind: "start"; readonly member: Member }
+  | {
+      readonly kind: "choose";
+      readonly options: ReadonlyArray<{
+        readonly member: Member;
+        readonly availability: MetaProjectMemberAvailability;
+      }>;
+    }
+  | { readonly kind: "none" };
+
+/**
+ * A workspace with exactly one member starts on it. Any other count, or an unavailable sole
+ * member, asks which checkout to use: an unavailable member is never replaced by another.
+ */
+export function resolveMetaProjectNewThreadTarget<Member extends MetaProjectMemberRef>(
+  members: ReadonlyArray<Member>,
+  availabilityOf: (member: Member) => MetaProjectMemberAvailability,
+): MetaProjectNewThreadTarget<Member> {
+  if (members.length === 0) return { kind: "none" };
+  const options = members.map((member) => ({ member, availability: availabilityOf(member) }));
+  const [only] = options;
+  if (options.length === 1 && only?.availability === "ready") {
+    return { kind: "start", member: only.member };
+  }
+  return { kind: "choose", options };
+}
+
+/** The sidebar scope keys of the project groups that hold any of the members. */
+export function metaProjectScopeKeys(
+  members: ReadonlyArray<MetaProjectMemberRef>,
+  groups: ReadonlyArray<{
+    readonly projectKey: string;
+    readonly memberProjectRefs: ReadonlyArray<MetaProjectMemberRef>;
+  }>,
+): string[] {
+  return groups
+    .filter((group) =>
+      group.memberProjectRefs.some((ref) =>
+        members.some(
+          (member) =>
+            member.environmentId === ref.environmentId && member.projectId === ref.projectId,
+        ),
+      ),
+    )
+    .map((group) => group.projectKey);
 }
 
 export function filterMetaProjectTree(

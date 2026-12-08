@@ -13137,6 +13137,7 @@
   "461acc49f173eb0b": "Pin thread",
   "98f2af6b5589c1cd": "Archive thread",
   "a23f6a80bc8334c5": "Actions for {name}",
+  "8fbe5db5d013251d": "Manage {name}",
   "070e8d2523890f69": "{count, plural, one {{count} thread} other {{count} threads}}",
   "afb8bba375e0ff0e": "Copy path",
   "cd3dbe69897724f3": "Pin project",

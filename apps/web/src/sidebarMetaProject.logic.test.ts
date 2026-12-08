@@ -11,7 +11,10 @@ import {
   isMetaProjectExpanded,
   makeMetaProjectDropId,
   makeSidebarProjectDragId,
+  metaProjectMemberAvailability,
+  metaProjectScopeKeys,
   parseMetaProjectDropId,
+  resolveMetaProjectNewThreadTarget,
   parseSidebarProjectDragPayload,
   summarizeMetaProjectCounts,
   toggleMetaProjectExpanded,
@@ -172,5 +175,75 @@ describe("sidebarMetaProject.logic", () => {
     const filtered = filterMetaProjectTree(sampleTree, "sandbox");
     expect(filtered.metaProjects).toEqual([]);
     expect(filtered.uncategorizedRepositories.map((r) => r.projectId)).toEqual(["proj-solo"]);
+  });
+
+  it("starts a new thread directly only on a sole reachable member, never on another", () => {
+    const member = (environmentId: EnvironmentId, projectId: ProjectId) => ({
+      environmentId,
+      projectId,
+    });
+    const projects = [
+      { environmentId: envLocal, id: projWeb, archivedAt: null },
+      { environmentId: envRemote, id: projWeb, archivedAt: null },
+      { environmentId: envLocal, id: projApi, archivedAt: "2026-03-01T10:00:00.000Z" },
+    ];
+    const local = member(envLocal, projWeb);
+    const remote = member(envRemote, projWeb);
+    const archived = member(envLocal, projApi);
+    const deleted = member(envLocal, projSolo);
+    const availabilityOf = (connected: readonly EnvironmentId[]) => (ref: typeof local) =>
+      metaProjectMemberAvailability(ref, { projects, connectedEnvironmentIds: new Set(connected) });
+
+    const cases = [
+      { members: [local], connected: [envLocal], expected: { kind: "start", member: local } },
+      { members: [remote], connected: [envLocal], expected: { kind: "choose" } },
+      { members: [deleted], connected: [envLocal], expected: { kind: "choose" } },
+      { members: [archived], connected: [envLocal], expected: { kind: "choose" } },
+      { members: [local, remote], connected: [envLocal], expected: { kind: "choose" } },
+      { members: [], connected: [envLocal], expected: { kind: "none" } },
+    ] as const;
+    for (const { members, connected, expected } of cases) {
+      const target = resolveMetaProjectNewThreadTarget(members, availabilityOf(connected));
+      expect(target.kind).toBe(expected.kind);
+      if (expected.kind === "start") expect(target).toEqual(expected);
+    }
+
+    // Same project id and title on two machines stay two choices, each with its own state.
+    const choice = resolveMetaProjectNewThreadTarget(
+      [local, remote, deleted, archived],
+      availabilityOf([envLocal]),
+    );
+    expect(choice).toEqual({
+      kind: "choose",
+      options: [
+        { member: local, availability: "ready" },
+        { member: remote, availability: "offline" },
+        { member: deleted, availability: "missing" },
+        { member: archived, availability: "missing" },
+      ],
+    });
+  });
+
+  it("scopes the thread list to the project groups that hold a workspace's members", () => {
+    const groups = [
+      { projectKey: "api", memberProjectRefs: [{ environmentId: envLocal, projectId: projApi }] },
+      {
+        projectKey: "web",
+        memberProjectRefs: [
+          { environmentId: envLocal, projectId: projWeb },
+          { environmentId: envRemote, projectId: projWeb },
+        ],
+      },
+    ];
+    expect(
+      metaProjectScopeKeys(
+        [
+          { environmentId: envRemote, projectId: projWeb },
+          { environmentId: envLocal, projectId: projWeb },
+          { environmentId: envRemote, projectId: projApi },
+        ],
+        groups,
+      ),
+    ).toEqual(["web"]);
   });
 });
