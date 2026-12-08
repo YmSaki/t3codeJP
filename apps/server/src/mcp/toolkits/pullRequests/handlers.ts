@@ -37,7 +37,10 @@ import {
   ownPullRequestRepositories,
   pullRequestSyncKey,
 } from "../../../pullRequest/pullRequestSyncKey.ts";
-import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
+import {
+  postedRemarkKinds,
+  sourceControlDefinitions,
+} from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
@@ -1188,8 +1191,9 @@ const make = Effect.gen(function* () {
           yield* whilePosting(
             thread.id,
             target,
-            // Hosts other than GitHub can read a reply back as an issue comment.
-            reviewThreadId === undefined ? ["issue-comment"] : ["review-comment", "issue-comment"],
+            reviewThreadId === undefined
+              ? ["issue-comment"]
+              : postedRemarkKinds(target.url).threadReply,
             reviewThreadId === undefined
               ? pullRequests.comment({ ...ref, body: input.body })
               : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body }),
@@ -1224,10 +1228,10 @@ const make = Effect.gen(function* () {
         yield* whilePosting(
           thread.id,
           target,
-          // GitLab and Bitbucket read a review's body back as an issue comment.
-          comments.length === 0
-            ? ["review", "issue-comment"]
-            : ["review", "review-comment", "issue-comment"],
+          [
+            ...postedRemarkKinds(target.url).reviewBody,
+            ...(comments.length === 0 ? [] : ["review-comment" as const]),
+          ],
           pullRequests.submitReview({
             ...ref,
             verdict: input.verdict,

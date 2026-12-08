@@ -91,6 +91,7 @@ import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
+import { watchDeliversRemarkAt } from "./pullRequestWatch.core.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -8169,6 +8170,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const bare = { from: "2026-10-02T12:02:00.000Z", to: "2026-10-02T12:02:10.000Z" };
       yield* post("bare", bare);
       assert.deepEqual(yield* windowsByNumber, { 7: [reply, bare], 8: [cli, bare] });
+    }),
+  );
+
+  it.effect("leaves Repo Monitor a comment posted before the watch started", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const postedBefore = DateTime.formatIso(yield* DateTime.now);
+      yield* TestClock.adjust("1 minute");
+      const { threadId } = yield* createWatchedThread("monitor-before-watch");
+      yield* TestClock.adjust("1 minute");
+      const postedAfter = DateTime.formatIso(yield* DateTime.now);
+      const links = (yield* orchestrator.getThreadShell(threadId))?.pullRequests ?? [];
+      const comment = "https://github.com/pingdotgg/t3code/pull/7#issuecomment-1";
+      // The watch reads only what came after it, so the monitor's webhook still sends the older.
+      assert.isFalse(watchDeliversRemarkAt(links, comment, postedBefore));
+      assert.isTrue(watchDeliversRemarkAt(links, comment, postedAfter));
     }),
   );
 

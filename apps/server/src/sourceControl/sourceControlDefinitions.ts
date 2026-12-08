@@ -89,6 +89,13 @@ export function changeRequestPostBy(
   };
 }
 
+/** The kinds a reply and a review's body on this change request read back as. */
+export const postedRemarkKinds = (changeRequestUrl: string) =>
+  sourceControlDefinitions.findByChangeRequestUrl(changeRequestUrl)?.postedRemarkKinds ?? {
+    threadReply: ["review-comment", "issue-comment"] as const,
+    reviewBody: ["review", "issue-comment"] as const,
+  };
+
 // Every host's merge, close and post takes one change request, so any later one is option text.
 function changeRequestNamedAt(command: string, index: number): number | "any" {
   // From the match's start, since Azure's match runs through `--id` to `--status`.

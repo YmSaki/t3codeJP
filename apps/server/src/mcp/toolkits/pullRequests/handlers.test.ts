@@ -1555,7 +1555,7 @@ describe("source control tools", () => {
       expect(result).toMatchObject({ replied: true, resolved: true });
       expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
       // The reply is noted on this PR alone, as a reply, so a review elsewhere still arrives.
-      const noted = { pullRequest: { number: 42 }, kinds: ["review-comment", "issue-comment"] };
+      const noted = { pullRequest: { number: 42 }, kinds: ["review-comment"] };
       expect(yield* Ref.get(harness.posts)).toMatchObject([
         { ...noted, ended: false },
         { ...noted, ended: true },
@@ -1622,10 +1622,7 @@ describe("source control tools", () => {
           ],
         },
       ]);
-      const noted = {
-        pullRequest: { number: 42 },
-        kinds: ["review", "review-comment", "issue-comment"],
-      };
+      const noted = { pullRequest: { number: 42 }, kinds: ["review", "review-comment"] };
       expect(yield* Ref.get(harness.posts)).toMatchObject([
         { ...noted, ended: false },
         { ...noted, ended: true },

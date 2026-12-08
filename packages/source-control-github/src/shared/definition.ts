@@ -34,11 +34,16 @@ const KIND = SourceControlProviderKind.make("github");
 
 // `gh api` writes when it names a method, sends fields, or runs a GraphQL mutation.
 // Every GraphQL call is a POST, so only a mutation posts; REST fields post unless sent as GET.
-const GH_API_WRITE = String.raw`(?:(?=[^\n;&|]*\bgraphql\b)(?=[^\n;&|]*\bmutation\b)|(?![^\n;&|]*\bgraphql\b)(?![^\n;&|]*?(?:-X|--method)[\s=]*GET\b)[^\n;&|]*?(?:\s(?:-X|--method)[\s=]*(?:POST|PATCH)\b|\s(?:-[fF]|--(?:raw-)?field)\s))`;
+const GH_API_WRITE = String.raw`(?:(?=[^\n;&|]*\bgraphql\b)(?=[^\n;&|]*\bmutation\b)|(?![^\n;&|]*\bgraphql\b)(?![^\n;&|]*?(?:-X|--method)[\s=]*GET\b)[^\n;&|]*?(?:\s(?:-X|--method)[\s=]*(?:POST|PATCH)\b|\s(?:-[fF]|--(?:raw-)?field|--input)\s))`;
 // A `gh api` write to `repos/<owner>/<repo>/<path>`, capturing the pull request number in it.
 const ghApiWriteTo = (path: string) =>
   new RegExp(
     String.raw`\bgh\s+api\b(?=[^\n;&|]*\brepos/[^/\s]+/[^/\s]+/${path})${GH_API_WRITE}`,
+    "u",
+  );
+const ghGraphqlMutation = (name: string) =>
+  new RegExp(
+    String.raw`\bgh\s+api\s+graphql\b(?=[^\n;&|]*\bmutation\b)(?=[^\n;&|]*\b${name}\b)`,
     "u",
   );
 
@@ -150,8 +155,19 @@ export const definition = defineSourceControl({
       pattern: ghApiWriteTo(String.raw`pulls/(\d+)/reviews\b`),
       kinds: ["review", "review-comment"],
     },
+    // GraphQL names node IDs, not numbers, so only the mutation tells what it posts.
+    { pattern: ghGraphqlMutation("addComment"), kinds: ["issue-comment"] },
+    {
+      pattern: ghGraphqlMutation("addPullRequestReview(?:Comment|Thread|ThreadReply)"),
+      kinds: ["review-comment"],
+    },
+    {
+      pattern: ghGraphqlMutation("(?:add|submit)PullRequestReview"),
+      kinds: ["review", "review-comment"],
+    },
     { pattern: new RegExp(String.raw`\bgh\s+api\b${GH_API_WRITE}`, "u") },
   ],
+  postedRemarkKinds: { threadReply: ["review-comment"], reviewBody: ["review"] },
   // `new` is gh's alias for `create`.
   changeRequestCreateCommand: /\bgh\s+pr\s+(?:create|new)\b/u,
   authorProfileUrl: (login, repositoryUrl) =>

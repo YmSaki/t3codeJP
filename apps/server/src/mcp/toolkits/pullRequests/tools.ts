@@ -417,7 +417,7 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Hand a PR back to the user; stop: true also ends its news.",
+  description: "Hand a PR back to the user, or end its news with stop: true.",
   parameters: Schema.Struct({
     ...PullRequestTargetInput.fields,
     stop: Schema.optional(Schema.Boolean),

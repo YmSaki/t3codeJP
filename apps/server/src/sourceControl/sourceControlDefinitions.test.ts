@@ -4,6 +4,7 @@ import {
   BUILT_IN_SOURCE_CONTROL_DRIVER_LIST,
   changeRequestPostBy,
   changeRequestsClosedBy,
+  postedRemarkKinds,
   sourceControlDefinitions,
 } from "./sourceControlDefinitions.ts";
 
@@ -96,9 +97,25 @@ it.each([
     "gh api --method=POST /repos/o/r/pulls/19/reviews --input review.json",
     { kinds: [...review, ...inline], number: 19 },
   ],
+  [
+    "gh api repos/o/r/pulls/19/reviews --input review.json",
+    { kinds: [...review, ...inline], number: 19 },
+  ],
+  [
+    "gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'",
+    { kinds: comment },
+  ],
+  [
+    "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) { comment { id } } }'",
+    { kinds: inline },
+  ],
+  [
+    "gh api graphql -f query='mutation { submitPullRequestReview(input: {}) { clientMutationId } }'",
+    { kinds: [...review, ...inline] },
+  ],
   ["gh api -X PATCH repos/o/r/issues/comments/5 --field body=x", {}],
   [
-    "gh api graphql -f query='mutation { addPullRequestReview(input: {}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { resolveReviewThread(input: {}) { clientMutationId } }'",
     {},
   ],
   ['glab mr note 7 -m "Fixed."', { kinds: comment, number: 7 }],
@@ -111,4 +128,15 @@ it.each([
   ["gh api --method GET repos/o/r/pulls -F per_page=100", undefined],
 ] as const)("%s posts %j", (command, posted) => {
   expect(changeRequestPostBy(command)).toEqual(posted);
+});
+
+it.each([
+  ["https://github.com/o/r/pull/7", { threadReply: inline, reviewBody: review }],
+  // A review's body and a reply outside the diff read back as general notes here.
+  [
+    "https://gitlab.com/o/r/-/merge_requests/7",
+    { threadReply: [...inline, ...comment], reviewBody: [...review, ...comment] },
+  ],
+] as const)("a post to %s reads back as %j", (url, kinds) => {
+  expect(postedRemarkKinds(url)).toEqual(kinds);
 });

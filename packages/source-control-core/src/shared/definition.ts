@@ -325,6 +325,14 @@ export interface SourceControlDefinition {
     readonly kinds?: ReadonlyArray<PullRequestCommentKind>;
   }>;
   /**
+   * The kinds this host reads back for a reply in a review thread and for a review's body, so a
+   * watch hides only what its thread posted. Absent: each may read back as an issue comment.
+   */
+  readonly postedRemarkKinds?: {
+    readonly threadReply: ReadonlyArray<PullRequestCommentKind>;
+    readonly reviewBody: ReadonlyArray<PullRequestCommentKind>;
+  };
+  /**
    * Matches a shell command that opens a change request with this host's CLI and prints its URL
    * on a line of its own. Absent for a host with no such CLI.
    */
