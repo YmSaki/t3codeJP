@@ -536,16 +536,14 @@ a ready runtime in the distro, then for the archive in `<T3 home>\wsl-runtime\`
 downloads it from this fork's release for that version (or the
 `T3CODE_RELEASE_BASE_URL` mirror), never from upstream. A download is renamed to
 its final name only after its digest and size match; a failed, timed-out or
-cancelled download removes only its own `.partial` file. Archives of other
-versions, which may be a user's offline rollback copy, are removed only after
-this version's archive is verified. WSL then extracts the verified archive into
+cancelled download removes only its own `.partial` file, so an update that
+cannot fetch its archive leaves archives of other versions in place for an
+offline rollback. Once this version's archive is verified, archives of other
+versions are removed. WSL then extracts the verified archive into
 `~/.t3/wsl-runtime/sha256-<archive-digest>` inside the selected distro, which
-keeps that runtime and the newest previous one. Unpackaged builds and builds
-without the manifest never download a runtime.
-
-The download runs while the backend starts, not while Settings waits: stopping
-the backend, switching distro or turning WSL off cancels a start that is still
-resolving its configuration, so the old request never launches a backend.
+keeps that runtime and the newest previous one, so a rollback to the previous
+version in that distro needs no archive. Unpackaged builds and builds without
+the manifest never download a runtime.
 
 Each Windows desktop artifact also carries `wsl-runtime.sha256`, the digest it
 pinned, and release collection refuses to publish when it differs from the

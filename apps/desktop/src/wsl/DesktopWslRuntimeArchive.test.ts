@@ -24,6 +24,7 @@ import * as DesktopWslRuntimeArchive from "./DesktopWslRuntimeArchive.ts";
 
 const VERSION = "1.2.3";
 const FILE_NAME = `t3-${VERSION}-linux-x64.tar.gz`;
+const ROLLBACK_FILE_NAME = "t3-1.2.2-linux-x64.tar.gz";
 const RELEASE_URL = `https://github.com/YmSaki/t3codeJP/releases/download/v${VERSION}/${FILE_NAME}`;
 const ARCHIVE = new TextEncoder().encode("the exact linux cli archive bytes");
 const sha256 = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -129,15 +130,6 @@ const pinnedRuntime = Effect.gen(function* () {
   const service = yield* DesktopWslRuntimeArchive.DesktopWslRuntimeArchive;
   return Option.getOrThrow(service.pinned);
 });
-
-const assertNoArchive = (harness: Harness) =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const entries = yield* fileSystem
-      .readDirectory(harness.cacheDir)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    assert.deepEqual(entries, []);
-  });
 
 describe("DesktopWslRuntimeArchive", () => {
   it.effect("pins the runtime from the installer manifest", () =>
@@ -264,7 +256,7 @@ describe("DesktopWslRuntimeArchive", () => {
     ),
   );
 
-  it.effect("never keeps an archive that fails download or verification", () =>
+  it.effect("never keeps an archive that fails, nor deletes another version's", () =>
     Effect.gen(function* () {
       const cases: ReadonlyArray<{
         readonly name: string;
@@ -328,6 +320,15 @@ describe("DesktopWslRuntimeArchive", () => {
       for (const testCase of cases) {
         yield* withArchiveService(
           {
+            prepare: (harness) =>
+              Effect.gen(function* () {
+                const fileSystem = yield* FileSystem.FileSystem;
+                yield* fileSystem.makeDirectory(harness.cacheDir, { recursive: true });
+                yield* fileSystem.writeFileString(
+                  `${harness.cacheDir}/${ROLLBACK_FILE_NAME}`,
+                  "pre-staged rollback archive",
+                );
+              }),
             respond: testCase.respond,
             ...(testCase.releaseBaseUrl === undefined
               ? {}
@@ -341,41 +342,16 @@ describe("DesktopWslRuntimeArchive", () => {
               assert.equal(error.reason, testCase.reason, testCase.name);
               assert.include(error.message, harness.cacheDir, testCase.name);
               assert.include(error.message, FILE_NAME, testCase.name);
-              yield* assertNoArchive(harness);
+              // Only this attempt's partial file goes; another version may be a rollback copy.
+              assert.deepEqual(
+                yield* (yield* FileSystem.FileSystem).readDirectory(harness.cacheDir),
+                [ROLLBACK_FILE_NAME],
+                testCase.name,
+              );
             }),
         );
       }
     }),
-  );
-
-  it.effect("keeps another version's archive when this version cannot be fetched", () =>
-    withArchiveService(
-      {
-        prepare: (harness) =>
-          Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            yield* fileSystem.makeDirectory(harness.cacheDir, { recursive: true });
-            yield* fileSystem.writeFileString(
-              `${harness.cacheDir}/t3-1.2.2-linux-x64.tar.gz`,
-              "pre-staged rollback archive",
-            );
-          }),
-        respond: (request) =>
-          Effect.succeed(
-            HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
-          ),
-      },
-      (harness) =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const exit = yield* Effect.exit((yield* pinnedRuntime).acquire);
-
-          assert.isTrue(Exit.isFailure(exit));
-          assert.deepEqual(yield* fileSystem.readDirectory(harness.cacheDir), [
-            "t3-1.2.2-linux-x64.tar.gz",
-          ]);
-        }),
-    ),
   );
 
   it.effect("removes the partial download when acquisition is interrupted mid-transfer", () => {
