@@ -639,6 +639,7 @@ function ConfiguredCloudLinkRow({
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
     return () => window.clearInterval(interval);
   }, []);
+  const linkSuspended = linkRevoked ? undefined : cloudLinkState.data?.linkSuspended;
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
   const reachabilityStatus =
     reachability?.status === "reachable" ? (
@@ -734,21 +735,27 @@ function ConfiguredCloudLinkRow({
                   )
                 : linkRevoked
                   ? gt("This environment was removed from T3 Connect. Turn it on to link it again.")
-                  : managedTunnelActive
-                    ? reachability?.status === "unreachable"
-                      ? gt("T3 Connect is on, but other devices cannot reach this environment.")
-                      : reachability?.status === "reachable"
-                        ? gt(
-                            "This environment is available to your other devices through T3 Connect.",
-                          )
-                        : gt("T3 Connect is on. Reachability has not been checked yet.")
-                    : managedTunnelOutOfSync
+                  : linkSuspended === "relay_unconfigured"
+                    ? gt("T3 Connect is paused: this environment's host has no valid relay set.")
+                    : linkSuspended === "relay_changed"
                       ? gt(
-                          "T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.",
+                          "T3 Connect is paused: this environment's host now uses a different relay. Turn it off and on to link it again, or restore the host's previous relay.",
                         )
-                      : gt(
-                          "Make this environment available to your other devices through T3 Connect.",
-                        )
+                      : managedTunnelActive
+                        ? reachability?.status === "unreachable"
+                          ? gt("T3 Connect is on, but other devices cannot reach this environment.")
+                          : reachability?.status === "reachable"
+                            ? gt(
+                                "This environment is available to your other devices through T3 Connect.",
+                              )
+                            : gt("T3 Connect is on. Reachability has not been checked yet.")
+                        : managedTunnelOutOfSync
+                          ? gt(
+                              "T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.",
+                            )
+                          : gt(
+                              "Make this environment available to your other devices through T3 Connect.",
+                            )
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
           managed={managedTunnelActive ? undefined : connectDenial}
@@ -775,6 +782,17 @@ function ConfiguredCloudLinkRow({
           description={gt(
             "This environment was removed from T3 Connect. Run `t3 connect link` on the host to link it again.",
           )}
+        />
+      ) : linkSuspended !== undefined ? (
+        <SettingsRow
+          title={setting("t3-connect").title}
+          description={
+            linkSuspended === "relay_unconfigured"
+              ? gt("T3 Connect is paused: this environment's host has no valid relay set.")
+              : gt(
+                  "T3 Connect is paused: this environment's host now uses a different relay. Run `t3 connect link` on the host to link it again, or restore its previous relay.",
+                )
+          }
         />
       ) : (
         <SettingsRow

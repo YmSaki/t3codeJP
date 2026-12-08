@@ -1,3 +1,4 @@
+import type { EnvironmentCloudLinkSuspension } from "@t3tools/contracts";
 import {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
@@ -7,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { relayLinkSuspension } from "./connectAuthority.core.ts";
 
 export const CLOUD_MINT_PUBLIC_KEY = "cloud-mint-ed25519-public-key";
 export const CLOUD_ENDPOINT_RUNTIME_CONFIG = "cloud-endpoint-runtime-config";
@@ -44,56 +46,68 @@ export function isAgentActivityPublishingEnabledValue(value: string | null): boo
   return value === "true";
 }
 
+const readNonEmptySecretString = (name: string) =>
+  ServerSecretStore.ServerSecretStore.pipe(
+    Effect.flatMap((secrets) => secrets.get(name)),
+    Effect.map((bytes) =>
+      Option.isSome(bytes) && bytes.value.length > 0 ? new TextDecoder().decode(bytes.value) : null,
+    ),
+  );
+
+const readSecretString = (name: string) =>
+  readNonEmptySecretString(name).pipe(Effect.orElseSucceed(() => null));
+
+export interface RelayConnection {
+  readonly url: string;
+  readonly issuer: string;
+  readonly environmentCredential: string;
+}
+
+export type RelayLink =
+  | { readonly status: "unlinked" }
+  | { readonly status: "suspended"; readonly reason: EnvironmentCloudLinkSuspension }
+  | { readonly status: "active"; readonly connection: RelayConnection };
+
+/** Every reader of the stored link goes through here, so its credential reaches only its own relay. */
+export const readRelayLink = (configuredRelayOrigin: string | null) =>
+  Effect.all([
+    readNonEmptySecretString(RELAY_URL_SECRET),
+    readNonEmptySecretString(RELAY_ISSUER_SECRET),
+    readNonEmptySecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+  ]).pipe(
+    Effect.map(([url, issuer, environmentCredential]): RelayLink => {
+      if (url === null || environmentCredential === null) return { status: "unlinked" };
+      const reason = relayLinkSuspension(url, configuredRelayOrigin);
+      return reason === null
+        ? { status: "active", connection: { url, issuer: issuer ?? url, environmentCredential } }
+        : { status: "suspended", reason };
+    }),
+  );
+
+/** The connection to send through, or `null` when there is none or it cannot be read. */
+export const readRelayConnection = (configuredRelayOrigin: string | null) =>
+  readRelayLink(configuredRelayOrigin).pipe(
+    Effect.map((link) => (link.status === "active" ? link.connection : null)),
+    Effect.orElseSucceed(() => null),
+  );
+
 /**
  * Mirrors the per-publish gate in AgentAwarenessRelay, so the descriptor
     capability never advertises publishing that the publisher would skip.
  */
 export const readAgentActivityPublishingActive: (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
-) => Effect.Effect<boolean> = Effect.fn("config.readAgentActivityPublishingActive")(
-  function* (secrets: ServerSecretStore.ServerSecretStore["Service"]) {
-    const readSecretString = (name: string) =>
-      secrets
-        .get(name)
-        .pipe(
-          Effect.map((bytes) =>
-            Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : null,
-          ),
-        );
-    const [enabled, url, environmentCredential] = yield* Effect.all([
-      readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET),
-      readSecretString(RELAY_URL_SECRET),
-      readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-    ]);
-    // Match the publisher, which treats empty strings as unconfigured.
-    return (
-      isAgentActivityPublishingEnabledValue(enabled) &&
-      url !== null &&
-      url !== "" &&
-      environmentCredential !== null &&
-      environmentCredential !== ""
-    );
-  },
-  Effect.orElseSucceed(() => false),
-);
-
-const readSecretString = (name: string) =>
-  ServerSecretStore.ServerSecretStore.pipe(
-    Effect.flatMap((secrets) => secrets.get(name)),
-    Effect.map((bytes) =>
-      Option.isSome(bytes) && bytes.value.length > 0 ? new TextDecoder().decode(bytes.value) : null,
-    ),
-    Effect.orElseSucceed(() => null),
-  );
-
-export const readRelayConnection = Effect.all([
-  readSecretString(RELAY_URL_SECRET),
-  readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-]).pipe(
-  Effect.map(([url, environmentCredential]) =>
-    url && environmentCredential ? { url, environmentCredential } : null,
-  ),
-);
+  configuredRelayOrigin: string | null,
+) => Effect.Effect<boolean> = Effect.fn("config.readAgentActivityPublishingActive")(function* (
+  secrets: ServerSecretStore.ServerSecretStore["Service"],
+  configuredRelayOrigin: string | null,
+) {
+  const [enabled, connection] = yield* Effect.all([
+    readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET),
+    readRelayConnection(configuredRelayOrigin),
+  ]).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
+  return isAgentActivityPublishingEnabledValue(enabled) && connection !== null;
+});
 
 export const readHoldWebhooksWhileOffline = readSecretString(
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,

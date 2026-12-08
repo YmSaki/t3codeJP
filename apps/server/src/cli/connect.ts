@@ -1,6 +1,7 @@
 import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  type EnvironmentCloudLinkSuspension,
   type EnvironmentConnectReachability,
   formatConnectReachable,
   type RelayClientInstallProgressEvent,
@@ -41,9 +42,10 @@ import {
   CLOUD_LINKED_USER_ID,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  readRelayLink,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
+import { resolveConfiguredRelayOrigin } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -139,9 +141,12 @@ function stringToBytes(value: string): Uint8Array {
 
 interface CloudCliStatus {
   readonly desired: boolean;
+  /** A usable CLI sign-in, or a link whose credential may reach the configured relay. */
   readonly authenticated: boolean;
+  readonly cliCredential: CliTokenManager.CliCredentialStatus;
   readonly linked: boolean;
   readonly revoked: boolean;
+  readonly linkSuspended: EnvironmentCloudLinkSuspension | null;
   readonly cloudUserId: string | null;
   readonly relayUrl: string | null;
   readonly publishAgentActivity: boolean;
@@ -176,6 +181,28 @@ function formatRelayClientStatus(executable: RelayClient.RelayClientStatus): Rea
   }
 }
 
+const CLI_CREDENTIAL_MISMATCH_SUBJECT = {
+  issuer: "sign-in service",
+  client: "OAuth client",
+  relay: "relay",
+} as const;
+
+function formatAuthorization(status: CloudCliStatus): string {
+  if (status.authenticated) return "stored credential";
+  switch (status.cliCredential) {
+    case "usable":
+      return "stored credential";
+    case "missing":
+      return "missing";
+    case "unconfigured":
+      return "stored, but T3 Connect is not configured on this host";
+    case "unbound":
+      return "sign in again (the stored sign-in predates connection binding)";
+    default:
+      return `sign in again (the stored sign-in is for a different T3 Connect ${CLI_CREDENTIAL_MISMATCH_SUBJECT[status.cliCredential]})`;
+  }
+}
+
 function formatCloudStatus(
   status: CloudCliStatus,
   commands: { readonly link: string; readonly serviceStatus: string },
@@ -187,30 +214,37 @@ function formatCloudStatus(
 
   const provisioned = status.revoked
     ? "removed from T3 Connect"
-    : status.linked
-      ? "provisioned"
-      : status.desired && status.authenticated
-        ? "pending server startup"
-        : "not provisioned";
+    : status.linkSuspended === "relay_changed"
+      ? "suspended (linked through a different relay than this host is configured for)"
+      : status.linkSuspended === "relay_unconfigured"
+        ? "suspended (no valid T3 Connect relay is configured on this host)"
+        : status.linked
+          ? "provisioned"
+          : status.desired && status.authenticated
+            ? "pending server startup"
+            : "not provisioned";
   const publishOnly = status.desired && status.linkMode === "publish_only";
   // An app-made link needs no CLI credential once provisioned.
   const nextStep =
-    status.desired && status.linked && !status.revoked
+    status.desired && status.linked && !status.revoked && status.linkSuspended === null
       ? undefined
-      : !status.authenticated
-        ? `Run \`${commands.link}\` to authorize and enable T3 Connect.`
-        : status.revoked
-          ? `Run \`${commands.link}\` to link this environment again.`
-          : !status.desired
-            ? `Run \`${commands.link}\` to enable T3 Connect.`
-            : publishOnly
-              ? "Start T3 to provision the environment link."
-              : "Start T3 to provision the environment link and launch its managed tunnel.";
+      : status.linkSuspended === "relay_unconfigured" ||
+          (!status.authenticated && status.cliCredential === "unconfigured")
+        ? "Configure this host's T3 Connect relay, then restart T3."
+        : !status.authenticated
+          ? `Run \`${commands.link}\` to authorize and enable T3 Connect.`
+          : status.revoked || status.linkSuspended !== null
+            ? `Run \`${commands.link}\` to link this environment again.`
+            : !status.desired
+              ? `Run \`${commands.link}\` to enable T3 Connect.`
+              : publishOnly
+                ? "Start T3 to provision the environment link."
+                : "Start T3 to provision the environment link and launch its managed tunnel.";
 
   return [
     "T3 Connect",
     `  Exposure: ${publishOnly ? "publish-only" : status.desired ? "enabled" : "disabled"}`,
-    `  Authorization: ${status.authenticated ? "stored credential" : "missing"}`,
+    `  Authorization: ${formatAuthorization(status)}`,
     `  Environment link: ${provisioned}`,
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
@@ -672,8 +706,8 @@ const connectStatusCommand = Command.make("status", {
         const [
           cliDesired,
           managedTunnel,
-          cliAuthenticated,
-          relayCredential,
+          cliCredential,
+          relayLink,
           cloudUserId,
           relayUrl,
           publishAgentActivity,
@@ -684,8 +718,8 @@ const connectStatusCommand = Command.make("status", {
           [
             CliState.readCliDesiredCloudLink,
             secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-            tokens.hasCredential,
-            secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+            tokens.credentialStatus,
+            readRelayLink(yield* resolveConfiguredRelayOrigin),
             secrets.get(CLOUD_LINKED_USER_ID),
             secrets.get(RELAY_URL_SECRET),
             secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
@@ -698,15 +732,20 @@ const connectStatusCommand = Command.make("status", {
         // A link made in the desktop, web, or mobile app saves the tunnel config but no CLI marker.
         const desired = cliDesired || Option.isSome(managedTunnel);
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
-        const authenticated = cliAuthenticated || Option.isSome(relayCredential);
+        const authenticated = cliCredential === "usable" || relayLink.status === "active";
         // A publish-only link has no tunnel for other devices to reach.
         const reachability =
           desired && linkMode === "managed" ? yield* checkLiveReachability() : null;
         const status: CloudCliStatus = {
           desired,
           authenticated,
+          cliCredential,
           linked: Option.isSome(cloudUserId),
           revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
+          linkSuspended:
+            Option.isSome(cloudUserId) && relayLink.status === "suspended"
+              ? relayLink.reason
+              : null,
           cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
           relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
           publishAgentActivity: isAgentActivityPublishingEnabledValue(
@@ -764,12 +803,20 @@ const connectPublishCommand = Command.make("publish", {
         }
 
         yield* Console.log("Publishing agent activity enabled.");
-        const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
-        if (linked) {
+        const link = yield* readRelayLink(yield* resolveConfiguredRelayOrigin);
+        if (link.status === "active") {
+          return;
+        }
+        // A suspended link may still carry a managed tunnel; a publish-only relink would drop it.
+        if (link.status === "suspended") {
+          const linkCommand = yield* resolveHostCliHint("connect link", flags.baseDir);
+          yield* Console.log(
+            `This environment's T3 Connect link is suspended. Run \`${linkCommand}\` to link it again; publishing resumes once it links.`,
+          );
           return;
         }
 
-        if (!(yield* tokens.hasCredential)) {
+        if ((yield* tokens.credentialStatus) !== "usable") {
           const loginCommand = yield* resolveHostCliHint("connect login", flags.baseDir);
           yield* Console.log(
             `Run \`${loginCommand}\` first so this environment can be authorized to publish.`,

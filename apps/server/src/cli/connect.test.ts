@@ -32,6 +32,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import {
   makePersistedServerRuntimeState,
@@ -234,10 +235,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       recordedPid: number,
       options?: {
         readonly portFreed?: boolean;
-        readonly command?: "unlink" | "status";
+        readonly command?: "unlink" | "status" | "publish";
         readonly linkMode?: "managed" | "publish_only";
         /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
         readonly linkedByApp?: boolean;
+        readonly appLinkRelayUrl?: string;
+        /** A stored CLI sign-in bound to this relay, or a pre-binding record when `"unbound"`. */
+        readonly cliTokenRelay?: string;
       },
     ) =>
       Effect.gen(function* () {
@@ -274,7 +278,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: recordedPid },
         });
-        if (options?.command === "status") {
+        if (options?.command === "status" || options?.command === "publish") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
           yield* options.linkedByApp
@@ -291,11 +295,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                   `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
                   "relay_credential",
                 ),
+                fs.writeFileString(
+                  `${baseDir}/userdata/secrets/${RELAY_URL_SECRET}.bin`,
+                  options.appLinkRelayUrl ?? "https://relay.example.test",
+                ),
               ])
             : fs.writeFileString(
                 `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
                 options.linkMode ?? "managed",
               );
+          if (options.cliTokenRelay !== undefined) {
+            yield* fs.writeFileString(
+              `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
+              JSON.stringify({
+                accessToken: "stored-access",
+                refreshToken: "stored-refresh",
+                expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                ...(options.cliTokenRelay === "unbound"
+                  ? {}
+                  : {
+                      version: 2,
+                      binding: {
+                        issuer: "https://clerk.example.test",
+                        clientId: "oauth_client_test",
+                        relayOrigin: options.cliTokenRelay,
+                      },
+                    }),
+              }),
+            );
+          }
         }
 
         yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
@@ -318,7 +346,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: {
+                  T3CODE_RELAY_URL: "https://relay.example.test",
+                  T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+                  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+                },
+              }),
+            ),
             Layer.fresh(TestConsole.layer),
           ),
         ),
@@ -379,6 +415,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         assert.notInclude(printed, "Exposure: disabled");
         assert.notInclude(printed, "Authorization: missing");
         assert.notInclude(printed, "Next:");
+      }),
+    );
+
+    it.effect.each([
+      { cliTokenRelay: "https://relay.example.test", authorization: "stored credential" },
+      {
+        cliTokenRelay: "https://old-relay.example.test",
+        authorization: "sign in again (the stored sign-in is for a different T3 Connect relay)",
+      },
+      {
+        cliTokenRelay: "unbound",
+        authorization: "sign in again (the stored sign-in predates connection binding)",
+      },
+    ])("status reports a CLI sign-in for $cliTokenRelay as $authorization", (row) =>
+      Effect.gen(function* () {
+        const { printed } = yield* runConnect(deadPid, {
+          command: "status",
+          cliTokenRelay: row.cliTokenRelay,
+        });
+
+        assert.include(printed, `Authorization: ${row.authorization}`);
+      }),
+    );
+
+    it.effect("status reports an app link through another relay as suspended", () =>
+      Effect.gen(function* () {
+        const { printed } = yield* runConnect(deadPid, {
+          command: "status",
+          linkedByApp: true,
+          appLinkRelayUrl: "https://old-relay.example.test",
+        });
+
+        assert.include(
+          printed,
+          "Environment link: suspended (linked through a different relay than this host is configured for)",
+        );
+        assert.include(printed, "Authorization: missing");
+        assert.include(printed, "Next:");
+      }),
+    );
+
+    it.effect("publish does not relink a suspended app link as publish-only", () =>
+      Effect.gen(function* () {
+        const { printed } = yield* runConnect(deadPid, {
+          command: "publish",
+          linkedByApp: true,
+          appLinkRelayUrl: "https://old-relay.example.test",
+          cliTokenRelay: "https://relay.example.test",
+        });
+
+        assert.include(printed, "T3 Connect link is suspended");
+        assert.notInclude(printed, "Restart T3 to finish authorizing");
       }),
     );
 
