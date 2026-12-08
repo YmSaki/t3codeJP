@@ -203,6 +203,19 @@ it.effect("launches a local worker through ThreadLaunchService with the PM threa
       modelSelection: claudeDefault,
     });
 
+    yield* options.launchWorker!(
+      launchRequest({
+        providerInstanceId: claude,
+        projectId: apiProject,
+        model: "claude-opus-4-1",
+      }),
+    );
+    expect(harness.launches[2]?.modelSelection).toEqual({
+      instanceId: claude,
+      model: "claude-opus-4-1",
+    });
+    expect(harness.projectDefaultReads).toHaveLength(2);
+
     yield* options.stopWorker!({
       pmThreadId,
       workerThreadId: launched.workerThreadId,
