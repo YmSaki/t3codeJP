@@ -15,6 +15,7 @@ import {
 import { buildDraftThreadRouteParams } from "../../threadRoutes";
 import {
   type DraftCheckoutPullRequest,
+  isCheckoutDraft,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -74,10 +75,12 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       throw new Error(m(msg("No active project is available for this pull request.")));
     }
     const activeProjectRef = scopeProjectRef(activeProject.environmentId, activeProject.id);
-    const logicalProjectKey = deriveLogicalProjectKeyFromSettings(
-      activeProject,
-      projectGroupingSettings,
-    );
+    const activeDraftSession = routeKind === "draft" && draftId ? getDraftSession(draftId) : null;
+    // A draft opened for its checkout stays indexed by that checkout, not by its project group.
+    const logicalProjectKey =
+      activeDraftSession && isCheckoutDraft(activeDraftSession)
+        ? activeDraftSession.logicalProjectKey
+        : deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
     const storedDraftSession = getDraftSessionByLogicalProjectKey(logicalProjectKey);
     if (storedDraftSession) {
       setDraftThreadContext(storedDraftSession.draftId, input);
@@ -99,7 +102,6 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       return storedDraftSession.threadId;
     }
 
-    const activeDraftSession = routeKind === "draft" && draftId ? getDraftSession(draftId) : null;
     if (!isServerThread && activeDraftSession?.logicalProjectKey === logicalProjectKey && draftId) {
       setDraftThreadContext(draftId, input);
       setLogicalProjectDraftThreadId(logicalProjectKey, activeProjectRef, draftId, {

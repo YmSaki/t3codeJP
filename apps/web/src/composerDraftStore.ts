@@ -1560,6 +1560,16 @@ function projectDraftKey(projectRef: ScopedProjectRef): string {
   return scopedProjectKey(projectRef);
 }
 
+/** A draft opened for one chosen checkout, indexed by that checkout rather than its project group. */
+export function isCheckoutDraft(
+  draft: Pick<DraftThreadState, "environmentId" | "projectId" | "logicalProjectKey">,
+): boolean {
+  return (
+    draft.logicalProjectKey ===
+    projectDraftKey(scopeProjectRef(draft.environmentId, draft.projectId))
+  );
+}
+
 function logicalProjectDraftKey(logicalProjectKey: string): string {
   return logicalProjectKey.trim();
 }

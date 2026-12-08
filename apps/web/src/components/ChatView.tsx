@@ -253,6 +253,7 @@ import {
 } from "../sidebarPendingFileDropStore";
 import {
   composerDraftHasUserContent,
+  isCheckoutDraft,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   composerTargetKey,
@@ -1292,7 +1293,8 @@ export default function ChatView(props: ChatViewProps) {
     canPickEnvironment: hasMultipleEnvironments,
     chosenDraft:
       draftId !== null &&
-      draftThread?.environmentSelection === "manual" &&
+      draftThread != null &&
+      isCheckoutDraft(draftThread) &&
       draftThread.promotedTo == null,
     knownEnvironmentCount: environments.length,
   });

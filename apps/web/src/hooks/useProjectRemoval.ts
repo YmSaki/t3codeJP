@@ -3,7 +3,7 @@ import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/sta
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import { useGT } from "gt-react";
 
-import { useComposerDraftStore } from "../composerDraftStore";
+import { DraftId, isCheckoutDraft, useComposerDraftStore } from "../composerDraftStore";
 import { m as resolveMessage } from "../i18n/messages";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { readLocalApi } from "../localApi";
@@ -104,20 +104,30 @@ export function useProjectRemoval() {
           projectRef,
           memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
         );
-        const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
-        // A draft pinned to this checkout must not reach one the user never chose: it keeps
+        // A draft opened for this checkout must not reach one the user never chose: it keeps
         // its text and the missing project stops its send until another is picked.
-        if (projectDraftThread?.environmentSelection === "manual") continue;
-        if (projectDraftThread && remainingMember) {
-          draftStore.setDraftThreadContext(projectDraftThread.draftId, {
-            projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
-            environmentSelection: "manual",
-            loadBalancedEnvironmentId: null,
-          });
-        } else if (projectDraftThread) {
-          draftStore.clearDraftThread(projectDraftThread.draftId);
+        const movableDrafts = Object.entries(
+          useComposerDraftStore.getState().draftThreadsByThreadKey,
+        ).filter(
+          ([, draft]) =>
+            draft.environmentId === projectRef.environmentId &&
+            draft.projectId === projectRef.projectId &&
+            !isCheckoutDraft(draft),
+        );
+        const preferredDraftId = draftStore.getDraftThreadByProjectRef(projectRef)?.draftId;
+        const handedOverId = (movableDrafts.find(([draftId]) => draftId === preferredDraftId) ??
+          movableDrafts.find(([, draft]) => draft.promotedTo == null))?.[0];
+        for (const [draftId] of movableDrafts) {
+          if (remainingMember && draftId === handedOverId) {
+            draftStore.setDraftThreadContext(DraftId.make(draftId), {
+              projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
+              environmentSelection: "manual",
+              loadBalancedEnvironmentId: null,
+            });
+          } else {
+            draftStore.clearDraftThread(DraftId.make(draftId));
+          }
         }
-        draftStore.clearProjectDraftThreadId(projectRef);
       }
       return true;
     };

@@ -74,7 +74,7 @@ export function resolveEnvironmentOptionLabel(
 export function shouldShowEnvironmentIndicator(input: {
   activeEnvironment: Pick<EnvironmentOption, "isPrimary"> | null;
   canPickEnvironment: boolean;
-  /** An unsent draft pinned to the checkout the user picked. */
+  /** An unsent draft opened for the checkout the user picked. */
   chosenDraft: boolean;
   knownEnvironmentCount: number;
 }): boolean {

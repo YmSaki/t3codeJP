@@ -25,7 +25,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import { isCheckoutDraft, useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import { useEnvironments } from "../state/environments";
@@ -659,7 +659,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const chosenDraft = useComposerDraftStore((store) => {
     const draft = draftId ? store.getDraftSession(draftId) : null;
-    return draft?.environmentSelection === "manual" && draft.promotedTo == null;
+    return draft != null && isCheckoutDraft(draft) && draft.promotedTo == null;
   });
   const { environments } = useEnvironments();
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.

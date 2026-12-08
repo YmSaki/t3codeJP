@@ -625,10 +625,17 @@ function useSidebarThreads(input: {
   const hasUnloadedOlder = (ref: ScopedProjectRef) =>
     (olderSettledShelf.environments.get(ref.environmentId)?.older?.counts.get(ref.projectId) ?? 0) >
     (loadedOlderByProject.get(scopedProjectKey(ref)) ?? 0);
+  // A workspace scope lists only its member checkouts, so folder history skips the rest.
+  const listedMembers = (group: SidebarProjectSnapshot) =>
+    scopedProjectKeys === null
+      ? group.memberProjectRefs
+      : group.memberProjectRefs.filter((ref) =>
+          scopedProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
+        );
   const folderCandidates = groupSidebarThreadsByProject(
     folderGroups ?? [],
     folderGroups === null ? EMPTY_THREADS : [...activeThreads, ...settledThreads],
-    (group) => keepEmpty(group) || group.memberProjectRefs.some(hasOlderSettledThreads),
+    (group) => keepEmpty(group) || listedMembers(group).some(hasOlderSettledThreads),
   ).map((folder) => {
     const collapsed = !resolveProjectExpanded(
       projectExpandedById,
@@ -654,7 +661,7 @@ function useSidebarThreads(input: {
         : [
             {
               key: folder.group.projectKey,
-              members: folder.group.memberProjectRefs,
+              members: listedMembers(folder.group),
               settledThreads: folder.settledThreads,
               visibleCount: folder.visibleCount,
             },
@@ -692,7 +699,7 @@ function useSidebarThreads(input: {
           }
           const hasMoreConversations =
             folder.settledThreads.length > folder.visibleCount ||
-            (shelf?.hasOlderPages ?? folder.group.memberProjectRefs.some(hasUnloadedOlder)) ||
+            (shelf?.hasOlderPages ?? listedMembers(folder.group).some(hasUnloadedOlder)) ||
             shelf?.loading === true ||
             shelf?.failed === true;
           return {
