@@ -11,6 +11,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
+import type { ConnectAuthority } from "./connectAuthority.core.ts";
+
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
@@ -153,7 +155,7 @@ export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   );
 }
 
-export const relayUrlConfig = makeRelayUrlConfig();
+const relayUrlConfig = makeRelayUrlConfig();
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -197,6 +199,7 @@ export function makeAgentApprovalAppUrlConfig(fallback = defaultAgentApprovalApp
 }
 
 export interface CloudCliOAuthConfig {
+  readonly issuer: string;
   readonly tokenEndpoint: string;
   readonly deviceAuthorizationEndpoint: string;
   readonly clientId: string;
@@ -243,6 +246,7 @@ export function makeCloudCliOAuthConfig({
         Effect.map(
           (clerkFrontendApiUrl) =>
             ({
+              issuer: clerkFrontendApiUrl,
               tokenEndpoint: `${clerkFrontendApiUrl}/oauth/token`,
               deviceAuthorizationEndpoint: `${clerkFrontendApiUrl}/oauth/device_authorization`,
               clientId,
@@ -257,6 +261,21 @@ export function makeCloudCliOAuthConfig({
 }
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
+
+/** The current Connect authority: where a CLI credential may be refreshed and sent. */
+export const cloudCliAuthorityConfig = Config.all({
+  oauth: cloudCliOAuthConfig,
+  relayOrigin: relayUrlConfig,
+}).pipe(
+  Config.map(({ oauth, relayOrigin }) => ({
+    oauth,
+    authority: {
+      issuer: oauth.issuer,
+      clientId: oauth.clientId,
+      relayOrigin,
+    } satisfies ConnectAuthority,
+  })),
+);
 
 type CloudPublicConfigStatus =
   | { readonly _tag: "configured" }

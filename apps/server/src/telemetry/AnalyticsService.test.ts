@@ -21,7 +21,11 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  isTelemetrySending,
+  type ManagedPolicyDocument,
+  type ServerTelemetryStatus,
+} from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -118,7 +122,7 @@ const recordTwentyEvents = Effect.gen(function* () {
 const analyticsLayerWith = (
   client: HttpClient.HttpClient,
   policy?: ManagedPolicyDocument,
-  env?: Readonly<Record<string, string | undefined>>,
+  env?: Readonly<Record<string, string | boolean | undefined>>,
 ) =>
   AnalyticsService.layer.pipe(
     Layer.provideMerge(
@@ -275,6 +279,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         });
         assert.deepEqual(denied, []);
       }),
+  );
+
+  it.effect("reports the status that decides whether events are sent", () =>
+    Effect.gen(function* () {
+      const deny: ManagedPolicyDocument = {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { telemetry: false },
+      };
+      const cases: ReadonlyArray<{
+        readonly env: Readonly<Record<string, string | boolean | undefined>>;
+        readonly saved: boolean;
+        readonly policy?: ManagedPolicyDocument;
+        readonly status: ServerTelemetryStatus;
+        readonly sent: boolean;
+      }> = [
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          saved: true,
+          status: { source: "settings" },
+          sent: true,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          saved: false,
+          status: { source: "settings" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: false },
+          saved: true,
+          status: { source: "environment", enabled: false },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: true },
+          saved: false,
+          status: { source: "environment", enabled: true },
+          sent: true,
+        },
+        { env: {}, saved: true, policy: deny, status: { source: "policy" }, sent: false },
+        {
+          env: { T3CODE_POSTHOG_KEY: undefined },
+          saved: true,
+          status: { source: "unconfigured" },
+          sent: false,
+        },
+      ];
+      for (const { env, saved, policy, status, sent } of cases) {
+        let sends = 0;
+        const client = HttpClient.make((request) => {
+          sends += 1;
+          return respondWithStatus(204)(request);
+        });
+        const reported = yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.status");
+          yield* analytics.flush;
+          return yield* analytics.status;
+        }).pipe(
+          Effect.provide(
+            analyticsLayerWith(client, policy, env).pipe(
+              Layer.provide(
+                ServerSettings.ServerSettingsService.layerTest({ telemetryEnabled: saved }),
+              ),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        assert.deepEqual(reported, status);
+        assert.equal(sends > 0, sent, JSON.stringify(status));
+        assert.equal(isTelemetrySending(reported, saved), sent, JSON.stringify(status));
+      }
+    }),
   );
 
   it.effect("reports WSL as a boolean without the user-defined distro name", () =>

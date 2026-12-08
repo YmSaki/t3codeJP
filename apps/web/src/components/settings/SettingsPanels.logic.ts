@@ -4,10 +4,12 @@ import type {
   ProviderInstanceConfig,
   PreviewViewportSetting,
   ProviderInstanceId,
+  ServerConfig,
   ServerSettings,
   SidebarProjectGroupingMode,
   UnifiedSettings,
 } from "@t3tools/contracts";
+import { isTelemetrySending } from "@t3tools/contracts";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -24,6 +26,7 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { managedTelemetryOffMessage } from "../../state/managedPolicy";
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";
@@ -35,27 +38,6 @@ export function projectGroupingModeFromToggle(
 ): SidebarProjectGroupingMode {
   if (!enabled) return "separate";
   return lastEnabledMode === "repository_path" ? "repository_path" : "repository";
-}
-
-const LAST_ENABLED_PROJECT_GROUPING_MODE_KEY = "t3code:last-enabled-project-grouping-mode";
-
-export function readLastEnabledProjectGroupingMode(): SidebarProjectGroupingMode {
-  try {
-    // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: touches localStorage; move persistence to the shell
-    return localStorage.getItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY) === "repository_path"
-      ? "repository_path"
-      : "repository";
-  } catch {
-    return "repository";
-  }
-}
-
-export function rememberEnabledProjectGroupingMode(mode: SidebarProjectGroupingMode): void {
-  if (mode === "separate") return;
-  try {
-    // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: touches localStorage; move persistence to the shell
-    localStorage.setItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY, mode);
-  } catch {}
 }
 
 export function hasChangedBackgroundActivitySettings(
@@ -115,6 +97,74 @@ export function getChangedTypographySettingLabels(
       ? [resolve(msg("Terminal font"))]
       : []),
   ];
+}
+
+export interface TelemetryTarget {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly savedEnabled: boolean;
+  readonly config: Pick<ServerConfig, "telemetry" | "managedPolicy"> | undefined;
+}
+
+/** What decides a server's sending instead of the saved preference, if anything does. */
+export function telemetryStatusReason(
+  config: TelemetryTarget["config"],
+  resolve: MessageResolver = m,
+): string | undefined {
+  const status = config?.telemetry;
+  if (status === undefined) return undefined;
+  switch (status.source) {
+    case "settings":
+      return undefined;
+    case "environment":
+      return status.enabled
+        ? resolve(
+            msg(
+              "T3CODE_TELEMETRY_ENABLED where the server starts turns usage data on. Change it there and restart the server.",
+            ),
+          )
+        : resolve(
+            msg(
+              "T3CODE_TELEMETRY_ENABLED where the server starts turns usage data off. Change it there and restart the server.",
+            ),
+          );
+    case "policy":
+      return managedTelemetryOffMessage(config?.managedPolicy, resolve);
+    case "unconfigured":
+      return resolve(
+        msg(
+          "Usage data stays off until T3CODE_POSTHOG_KEY and T3CODE_POSTHOG_HOST are set where the server starts.",
+        ),
+      );
+    case "pending":
+      return resolve(
+        msg("Usage data stays off until the desktop app reads your shell environment."),
+      );
+  }
+}
+
+/** Why sending differs from the saved preference, for each target where it does. */
+export function telemetryOverrideNotes(
+  targets: ReadonlyArray<TelemetryTarget>,
+  resolve: MessageResolver = m,
+): Array<{ readonly environmentId: string; readonly text: string }> {
+  return targets.flatMap(({ environmentId, label, savedEnabled, config }) => {
+    const status = config?.telemetry;
+    if (status === undefined || isTelemetrySending(status, savedEnabled) === savedEnabled) {
+      return [];
+    }
+    const reason = telemetryStatusReason(config, resolve);
+    if (reason === undefined) return [];
+    return [
+      {
+        environmentId,
+        text:
+          targets.length > 1
+            ? resolve(msg("{environment}: {reason}", { environment: label, reason }))
+            : reason,
+      },
+    ];
+  });
 }
 
 export type BrowserDefaultSettings = Pick<

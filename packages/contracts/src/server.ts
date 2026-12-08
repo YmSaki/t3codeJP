@@ -716,6 +716,27 @@ export const ServerEventLoopStall = Schema.Struct({
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
+/**
+ * What decides whether a server sends product usage events. Only `settings` defers to the saved
+ * `telemetryEnabled`; `pending` waits for the desktop app to read the login shell's environment.
+ */
+export const ServerTelemetryStatus = Schema.Union([
+  Schema.Struct({ source: Schema.Literal("environment"), enabled: Schema.Boolean }),
+  Schema.Struct({ source: Schema.Literals(["settings", "policy", "unconfigured", "pending"]) }),
+]);
+export type ServerTelemetryStatus = typeof ServerTelemetryStatus.Type;
+
+export function isTelemetrySending(status: ServerTelemetryStatus, savedEnabled: boolean): boolean {
+  switch (status.source) {
+    case "settings":
+      return savedEnabled;
+    case "environment":
+      return status.enabled;
+    default:
+      return false;
+  }
+}
+
 /** The boolean `T3CODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
 export const ServerFeatureFlags = Schema.Struct({
   secretProviders: Schema.optionalKey(Schema.Boolean),
@@ -741,6 +762,8 @@ export const ServerConfig = Schema.Struct({
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /** Older servers omit it, so clients cannot tell whether the saved preference applies. */
+  telemetry: Schema.optionalKey(ServerTelemetryStatus),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
