@@ -37,6 +37,7 @@ export interface PersistedUiState {
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
+  sidebarScopeCheckoutKeys?: string[];
   threadChangedFilesExpansionVersion?: number;
   threadChangedFilesExpandedById?: Record<string, Record<string, boolean>>;
   pullRequestMergeMethod?: string;
@@ -46,6 +47,8 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: ProjectOrderEntry[];
   sidebarProjectScopeKeys: string[];
+  /** `environmentId:projectId` keys narrowing the scope's groups to a workspace's members; empty keeps them whole. */
+  sidebarScopeCheckoutKeys: string[];
 }
 
 export interface UiThreadState {
@@ -68,6 +71,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  sidebarScopeCheckoutKeys: [],
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
   defaultAdvertisedEndpointKey: null,
@@ -195,6 +199,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
+    sidebarScopeCheckoutKeys: sanitizeStringArray(parsed.sidebarScopeCheckoutKeys),
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -270,6 +275,7 @@ export function persistState(state: UiState): void {
           state.sidebarProjectScopeKeys.length === 1
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
+        sidebarScopeCheckoutKeys: state.sidebarScopeCheckoutKeys,
         threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
         threadChangedFilesExpandedById: state.threadChangedFilesExpandedById,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
@@ -368,17 +374,27 @@ function setDefaultAdvertisedEndpointKey(state: UiState, key: string | null): Ui
   };
 }
 
-function setSidebarProjectScopeKeys(state: UiState, projectKeys: readonly string[]): UiState {
+const sameKeys = (left: readonly string[], right: readonly string[]) =>
+  left.length === right.length && left.every((key, index) => key === right[index]);
+
+// Every scope change replaces the checkout narrowing, so it never outlives the scope it was set with.
+function setSidebarProjectScopeKeys(
+  state: UiState,
+  projectKeys: readonly string[],
+  checkoutKeys: readonly string[] = [],
+): UiState {
   const nextKeys = sanitizeStringArray(projectKeys);
+  const nextCheckoutKeys = sanitizeStringArray(checkoutKeys);
   if (
-    nextKeys.length === state.sidebarProjectScopeKeys.length &&
-    nextKeys.every((key, index) => key === state.sidebarProjectScopeKeys[index])
+    sameKeys(nextKeys, state.sidebarProjectScopeKeys) &&
+    sameKeys(nextCheckoutKeys, state.sidebarScopeCheckoutKeys)
   ) {
     return state;
   }
   return {
     ...state,
     sidebarProjectScopeKeys: nextKeys,
+    sidebarScopeCheckoutKeys: nextCheckoutKeys,
   };
 }
 
@@ -507,7 +523,10 @@ interface UiStateStore extends UiState {
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setThreadChangedFilesExpanded: (threadId: string, turnId: string, expanded: boolean) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
-  setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
+  setSidebarProjectScopeKeys: (
+    projectKeys: readonly string[],
+    checkoutKeys?: readonly string[],
+  ) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
@@ -527,8 +546,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setThreadChangedFilesExpanded(state, threadId, turnId, expanded)),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
-  setSidebarProjectScopeKeys: (projectKeys) =>
-    set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
+  setSidebarProjectScopeKeys: (projectKeys, checkoutKeys) =>
+    set((state) => setSidebarProjectScopeKeys(state, projectKeys, checkoutKeys)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),

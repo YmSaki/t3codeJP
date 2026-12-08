@@ -13,6 +13,7 @@ import {
   makeSidebarProjectDragId,
   metaProjectMemberAvailability,
   metaProjectScopeKeys,
+  scopedCheckoutRefs,
   parseMetaProjectDropId,
   resolveMetaProjectNewThreadTarget,
   parseSidebarProjectDragPayload,
@@ -245,5 +246,10 @@ describe("sidebarMetaProject.logic", () => {
         groups,
       ),
     ).toEqual(["web"]);
+    // The group is the folder; its conversations come only from the members in it.
+    expect(scopedCheckoutRefs(groups, [`${envLocal}:${projWeb}`])).toEqual([
+      { environmentId: envLocal, projectId: projWeb },
+    ]);
+    expect(scopedCheckoutRefs(groups, [])).toHaveLength(3);
   });
 });

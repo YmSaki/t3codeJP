@@ -277,6 +277,17 @@ export function metaProjectScopeKeys(
     .map((group) => group.projectKey);
 }
 
+/** The groups' checkouts a scope lists conversations from; checkout keys narrow them to those. */
+export function scopedCheckoutRefs<Ref extends MetaProjectMemberRef>(
+  groups: ReadonlyArray<{ readonly memberProjectRefs: ReadonlyArray<Ref> }>,
+  checkoutKeys: ReadonlyArray<string>,
+): Ref[] {
+  const refs = groups.flatMap((group) => group.memberProjectRefs);
+  return checkoutKeys.length === 0
+    ? refs
+    : refs.filter((ref) => checkoutKeys.includes(`${ref.environmentId}:${ref.projectId}`));
+}
+
 export function filterMetaProjectTree(
   tree: MetaProjectHierarchyTree,
   rawQuery: string,

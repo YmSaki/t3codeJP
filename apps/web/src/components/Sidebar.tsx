@@ -6,6 +6,7 @@ import {
   computeProjectDropAssignment,
   metaProjectMemberAvailability,
   metaProjectScopeKeys,
+  scopedCheckoutRefs,
   type SidebarProjectDropAssignment,
 } from "../sidebarMetaProject.logic";
 import {
@@ -1571,6 +1572,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const scopeCheckoutKeys = useUiStateStore((store) => store.sidebarScopeCheckoutKeys);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [projectScopeMenuState, dispatchProjectScopeMenu] = useReducer(
     reduceSidebarProjectScopeMenuState,
@@ -1638,9 +1640,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
-  const setProjectScopeKeys = (keys: readonly string[]) => {
+  const setProjectScopeKeys = (keys: readonly string[], checkoutKeys?: readonly string[]) => {
     clearSelection();
-    setPersistedProjectScopeKeys(keys);
+    setPersistedProjectScopeKeys(keys, checkoutKeys);
     scrollSidebarToTop(sidebarContentRef.current);
   };
   // A scope whose project is gone reads as all projects once every snapshot has
@@ -1662,14 +1664,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
+  const chosenProjectRefs = scopedCheckoutRefs(chosenProjectGroups, scopeCheckoutKeys);
   const chosenScopeProjectKeys =
     chosenProjectGroups.length === 0
       ? null
       : new Set(
-          chosenProjectGroups.flatMap((project) =>
-            project.memberProjectRefs.map(
-              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
-            ),
+          chosenProjectRefs.map(
+            (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
           ),
         );
   const threads = useQuietThreadShells();
@@ -1755,7 +1756,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
+  const scopedProjectRefs = revealWidensScope ? [] : chosenProjectRefs;
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
@@ -3923,7 +3924,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             onScopeToCheckouts={(checkouts) => {
               const keys = metaProjectScopeKeys(checkouts, scopeGroups);
               if (keys.length === 0) return false;
-              setProjectScopeKeys(keys);
+              setProjectScopeKeys(
+                keys,
+                checkouts.map((checkout) => `${checkout.environmentId}:${checkout.projectId}`),
+              );
               for (const group of scopeGroups) {
                 if (keys.includes(group.projectKey)) {
                   setProjectExpanded(sidebarFolderExpansionKeys(group), true);

@@ -714,26 +714,48 @@ it("opens a workspace's conversations and starts a thread on its only checkout",
   stack.defer(() => useUiStateStore.setState(initialUiState, true));
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "projects" });
+  const settings = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarLayout: "projects" as const,
+    sidebarProjectGroupingMode: "repository" as const,
+  };
+  __setClientSettingsForTests(settings);
   stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
   stack.defer(() => vi.mocked(useConnectedEnvironmentIds).mockReset());
   stack.defer(() => vi.mocked(useMetaProjectTree).mockReset());
-  const atlas = project("Atlas");
+  const repositoryIdentity = {
+    canonicalKey: "github.com/example/atlas",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/example/atlas.git",
+    },
+  };
+  const atlas = { ...project("Atlas"), repositoryIdentity };
+  // The same repository on another machine shares Atlas's folder but is not a member.
+  const atlasMac = {
+    ...atlas,
+    id: ProjectId.make("Atlas-mac"),
+    title: "Atlas mac",
+    environmentId: EnvironmentId.make("mac"),
+    workspaceRoot: "/Users/dev/Atlas",
+  };
   const beacon = project("Beacon");
   const atlasFolder = buildSidebarProjectSnapshots({
-    projects: [atlas, beacon],
-    settings: DEFAULT_CLIENT_SETTINGS,
+    projects: [atlas, atlasMac, beacon],
+    settings,
     primaryEnvironmentId: null,
     resolveEnvironmentLabel: () => null,
   }).find((group) => group.id === atlas.id)!;
+  expect(atlasFolder.memberProjectRefs).toHaveLength(2);
   // A collapsed member folder must still show its conversations once the workspace opens.
   useUiStateStore.setState({ sidebarProjectScopeKeys: [], projectExpandedById: {} });
   useUiStateStore.getState().setProjectExpanded(sidebarFolderExpansionKeys(atlasFolder), false);
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(atlas.environmentId);
   vi.mocked(useConnectedEnvironmentIds).mockReturnValue([atlas.environmentId]);
-  vi.mocked(useProjects).mockReturnValue([atlas, beacon]);
+  vi.mocked(useProjects).mockReturnValue([atlas, atlasMac, beacon]);
   vi.mocked(useQuietThreadShells).mockReturnValue(
-    [atlas, beacon].map((owner) =>
+    [atlas, atlasMac, beacon].map((owner) =>
       makeThreadFixture({
         environmentId: owner.environmentId,
         projectId: owner.id,
@@ -802,6 +824,7 @@ it("opens a workspace's conversations and starts a thread on its only checkout",
   await userEvent.click(screen.getByText("Release workspace", { exact: true }));
   await expect.element(screen.getByText("Atlas plan", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Beacon plan", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Atlas mac plan", { exact: true })).not.toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "New thread in Release workspace" }));
   expect(startThread).toHaveBeenCalledExactlyOnceWith(
