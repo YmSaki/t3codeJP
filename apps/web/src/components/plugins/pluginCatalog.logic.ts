@@ -80,10 +80,15 @@ export function resolvePluginCatalogView(
   if (usable.length === 0) return { kind: "unsupported" };
   // A scan still in flight may yet succeed; one that ended without a snapshot did not.
   const missing = usable.filter(
-    (provider) => provider.read === "failed" || (provider.read === "pending" && !input.scanning),
+    (provider) =>
+      provider.read === "failed" ||
+      provider.read === "unknown" ||
+      (provider.read === "pending" && !input.scanning),
   );
   if (catalog.entries.length > 0) return { kind: "list", missing };
   if (input.scanning) return { kind: "loading" };
+  // An older server alone cannot say whether it can list plugins.
+  if (usable.every((provider) => provider.read === "unknown")) return { kind: "unsupported" };
   return { kind: missing.length > 0 ? "failed" : "empty" };
 }
 

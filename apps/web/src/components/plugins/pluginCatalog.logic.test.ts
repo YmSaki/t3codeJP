@@ -137,6 +137,21 @@ describe("resolvePluginCatalogView", () => {
     ["plugins enabled", [codexWith(snapshot("/w", [drive], "ready"))], false, list()],
     ["an older server that listed plugins", [codexWith(snapshot("/w", [drive]))], false, list()],
     [
+      "on an older server, one Codex instance listed plugins and another sent an empty list",
+      [codexWith(snapshot("/w", [drive])), codexWith(snapshot("/w", []), "codex-work")],
+      false,
+      list("codex-work"),
+    ],
+    [
+      "one Codex instance listed plugins and another lacks plugin/installed",
+      [
+        codexWith(snapshot("/w", [drive], "ready")),
+        codexWith(snapshot("/w", [], "unsupported"), "codex-work"),
+      ],
+      false,
+      list(),
+    ],
+    [
       "one Codex instance listed plugins and another failed",
       [
         codexWith(snapshot("/w", [drive], "ready")),

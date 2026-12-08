@@ -147,7 +147,7 @@ export function resolveProviderPluginsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
 }
 
-export type ProviderPluginsRead = "pending" | "unsupported" | "failed" | "read";
+export type ProviderPluginsRead = "pending" | "unsupported" | "unknown" | "failed" | "read";
 
 /** Whether `cwd`'s plugin list is known, and if not, why. */
 export function resolveProviderPluginsReadForCwd(
@@ -160,7 +160,7 @@ export function resolveProviderPluginsReadForCwd(
   if (snapshot.pluginsStatus === "ready") return "read";
   if (snapshot.pluginsStatus) return snapshot.pluginsStatus;
   // Servers before `pluginsStatus` also sent `[]` when the read failed, so only a non-empty list is known.
-  return snapshot.plugins?.length ? "read" : "unsupported";
+  return snapshot.plugins?.length ? "read" : "unknown";
 }
 
 export function searchComposerPlugins(
