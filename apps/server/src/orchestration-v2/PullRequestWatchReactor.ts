@@ -250,7 +250,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.checksPending === right.checksPending &&
     left.until === right.until &&
     left.handoff === right.handoff &&
-    JSON.stringify(left.ownPostWindows ?? []) === JSON.stringify(right.ownPostWindows ?? [])
+    JSON.stringify(left.ownPostWindows ?? []) === JSON.stringify(right.ownPostWindows ?? []) &&
+    left.remarksHeld === right.remarksHeld
   );
 }
 
@@ -271,16 +272,16 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
-  // Watches whose remarks a read held for a post, by the reads since that came back incomplete.
-  // An ended pull request's watch waits for a complete read through transient failures, but only
-  // up to the failure limit through incomplete reads, since some hosts' lists never read complete.
-  const remarksOwed = new Map<string, number>();
+  // Reads that came back incomplete for a watch whose remarks were held for a post. An ended pull
+  // request's watch waits for a complete read through transient failures, but only up to the
+  // failure limit through incomplete reads, since some hosts' lists never read complete.
+  const incompleteReads = new Map<string, number>();
   const owesRemarks = (target: WatchTarget, transient: boolean) => {
-    const tries = remarksOwed.get(lifeKey(target));
-    if (tries === undefined) return false;
+    if (target.watch.remarksHeld !== true) return false;
     if (transient) return true;
+    const tries = incompleteReads.get(lifeKey(target)) ?? 0;
     if (tries >= READ_FAILURE_LIMIT) return false;
-    remarksOwed.set(lifeKey(target), tries + 1);
+    incompleteReads.set(lifeKey(target), tries + 1);
     return true;
   };
 
@@ -313,7 +314,7 @@ export const make = Effect.gen(function* () {
     reason: WatchEndReason,
   ) {
     lives.delete(key);
-    remarksOwed.delete(key);
+    incompleteReads.delete(key);
     const now = yield* Clock.currentTimeMillis;
     const quietMs = now - life.pushedAt;
     yield* Effect.logInfo("pull request watch ended", {
@@ -668,7 +669,7 @@ export const make = Effect.gen(function* () {
         awaitingPosts.add(threadPullRequestKeyOf(target.link));
         return false;
       }
-      return !(transient && remarksOwed.has(lifeKey(target)));
+      return !(transient && target.watch.remarksHeld === true);
     });
     yield* eachTarget({ ...group, targets: merged }, (target) =>
       target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
@@ -819,7 +820,7 @@ export const make = Effect.gen(function* () {
     const posting = group.targets.filter((target) => postInFlight(watchOf(target), now));
     for (const target of posting) {
       awaitingPosts.add(threadPullRequestKeyOf(target.link));
-      remarksOwed.set(lifeKey(target), 0);
+      incompleteReads.delete(lifeKey(target));
     }
     const needsSettings = group.targets.some((target) =>
       requiresOwnPostsSettings(watchOf(target), detail, remarks),
@@ -849,7 +850,11 @@ export const make = Effect.gen(function* () {
       // The remarks a closing read found still arrive, with the end. A post still running keeps
       // its watch until it names its remarks, and the first complete read after it ends the watch.
       return yield* eachTarget(group, (target) => {
-        if (posting.includes(target)) return Effect.void;
+        if (posting.includes(target)) {
+          return target.watch.remarksHeld === true
+            ? Effect.void
+            : record(target, { ...target.watch, remarksHeld: true });
+        }
         const targetRemarks = remarksFor(target);
         if (targetRemarks === null && owesRemarks(target, commentsFailed)) return Effect.void;
         const report = evaluatePullRequestWatch(
@@ -889,7 +894,7 @@ export const make = Effect.gen(function* () {
     });
     yield* eachTarget(group, (target) => {
       const targetRemarks = remarksFor(target);
-      if (targetRemarks !== null) remarksOwed.delete(lifeKey(target));
+      if (targetRemarks !== null) incompleteReads.delete(lifeKey(target));
       const report = evaluatePullRequestWatch(
         watchOf(target),
         detail,
@@ -897,6 +902,11 @@ export const make = Effect.gen(function* () {
         now,
         ownPostsSince,
       );
+      // Held remarks stay owed, across restarts, until a read passes them on with its watermark.
+      const next =
+        posting.includes(target) || (targetRemarks === null && target.watch.remarksHeld === true)
+          ? { ...report.next, remarksHeld: true as const }
+          : report.next;
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -919,10 +929,10 @@ export const make = Effect.gen(function* () {
                 wake,
                 reason: "comment-limit",
               }
-            : { groupKey: group.key, target, next: report.next, wake },
+            : { groupKey: group.key, target, next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      return watchesEqual(next, target.watch) ? Effect.void : record(target, next);
     });
   });
 

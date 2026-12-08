@@ -161,6 +161,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   postsInFlight: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, since: IsoDateTime })),
   ),
+  /** A read held remarks for one of those posts; the watch ends only after one that read them. */
+  remarksHeld: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

@@ -50,6 +50,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -58,6 +59,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -8388,13 +8390,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["open", "merged", "closed", "merged-snapshot", "merged-truncated"] as const)(
-    "holds remarks a read finds while the thread's post runs, then skips its own (%s)",
-    (ending) =>
+  it.effect.each([
+    { ending: "open", restart: false },
+    { ending: "merged", restart: false },
+    { ending: "closed", restart: false },
+    { ending: "merged-snapshot", restart: false },
+    { ending: "merged-truncated", restart: false },
+    // The server restarts after the post named its remarks, before they were passed on.
+    { ending: "merged", restart: true },
+    { ending: "closed", restart: true },
+    { ending: "merged-snapshot", restart: true },
+  ] as const)(
+    "holds remarks a read finds while the thread's post runs, then skips its own ($ending, restart $restart)",
+    ({ ending, restart }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const { threadId, key } = yield* createWatchedThread(`posting-${ending}`);
+        const { threadId, key } = yield* createWatchedThread(
+          `posting-${ending}${restart ? "-restart" : ""}`,
+        );
         let state: PullRequestDetail["state"] = "open";
         let unreadable = false;
         let commentsUnreadable = false;
@@ -8466,8 +8480,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const wakes = Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), (records) =>
           records.messages.filter((message) => message.notification != null),
         );
-        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
-        yield* reactor.start();
+        let reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        const firstRun = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(firstRun, Exit.void));
+        yield* reactor.start().pipe(Effect.provideService(Scope.Scope, firstRun));
         yield* Deferred.await(following);
         yield* Queue.take(detailReads);
 
@@ -8527,6 +8543,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         // The first reads after the post fail to fetch its comments, or the merged pull request.
         if (ending === "merged-truncated") truncated = true;
         else if (ending !== "merged-snapshot") commentsUnreadable = true;
+        if (restart) yield* Scope.close(firstRun, Exit.void);
 
         // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
         yield* orchestrator.dispatch({
@@ -8537,6 +8554,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           postId: "post-1",
           remarkIds: ["own-1"],
         });
+        if (restart) {
+          // A new reactor reads the watch the projection kept, and its first read fails.
+          reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+          yield* reactor.start();
+        }
         yield* Queue.take(detailReads);
         yield* reactor.sweep;
         yield* worker.drain();
@@ -8567,6 +8589,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(text.includes("wakes you on the next change"), ending === "open");
         const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
         assert.equal(watch === undefined, ending !== "open");
+        // The read that passed the held remarks on cleared the hold with its watermark.
+        assert.isUndefined(watch?.remarksHeld);
       }),
   );
 
