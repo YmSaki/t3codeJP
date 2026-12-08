@@ -8388,7 +8388,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["open", "merged", "closed", "merged-snapshot", "merged-unreadable"] as const)(
+  it.effect.each(["open", "merged", "closed", "merged-snapshot", "merged-truncated"] as const)(
     "holds remarks a read finds while the thread's post runs, then skips its own (%s)",
     (ending) =>
       Effect.gen(function* () {
@@ -8398,6 +8398,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let state: PullRequestDetail["state"] = "open";
         let unreadable = false;
         let commentsUnreadable = false;
+        let truncated = false;
         const failure = (operation: string) =>
           new PullRequestOperationError({
             operation,
@@ -8451,7 +8452,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 : Effect.sync(() => ({
                     comments,
                     commentCount: comments.length,
-                    commentsTruncated: false,
+                    commentsTruncated: truncated,
                     reviewThreads: [],
                     commits: [],
                   })),
@@ -8524,7 +8525,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         // The sweep read too; only a read the post's end starts may answer the next take.
         yield* Queue.takeAll(detailReads);
         // The first reads after the post fail to fetch its comments, or the merged pull request.
-        if (ending !== "merged-snapshot") commentsUnreadable = true;
+        if (ending === "merged-truncated") truncated = true;
+        else if (ending !== "merged-snapshot") commentsUnreadable = true;
 
         // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
         yield* orchestrator.dispatch({
@@ -8541,15 +8543,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.lengthOf(yield* wakes, 0);
         assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
 
-        const recovers = ending !== "merged-unreadable";
+        const recovers = ending !== "merged-truncated";
+        // Failed reads keep the watch past the failure limit; a list that never reads complete
+        // holds an ended pull request's watch only that long.
+        for (let read = 0; read < 8; read++) yield* reactor.sweep;
         if (recovers) {
+          yield* worker.drain();
+          assert.lengthOf(yield* wakes, 0);
           // The host recovers, and the next read passes the held review on.
           unreadable = false;
           commentsUnreadable = false;
           yield* reactor.sweep;
-        } else {
-          // Comments that never read complete hold an ended pull request's watch for a while only.
-          for (let read = 0; read < 8; read++) yield* reactor.sweep;
         }
         yield* worker.drain();
         const woken = yield* wakes;

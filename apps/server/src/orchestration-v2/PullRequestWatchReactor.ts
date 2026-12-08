@@ -85,6 +85,11 @@ const providerFailureReason = (cause: Cause.Cause<PullRequestService.PullRequest
         ? error.cause.reason
         : null,
   });
+/** A rate limit or a transport failure, which a later read can outlast. */
+const transientFailure = (cause: Cause.Cause<PullRequestService.PullRequestError>) => {
+  const reason = providerFailureReason(cause);
+  return reason === "rate-limited" || reason === "failed";
+};
 
 const logFailure =
   (message: string, fields: Record<string, unknown>) =>
@@ -266,13 +271,15 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
-  // Watches whose remarks a read held for a post, by the reads since that could not pass them on.
-  // An ended pull request's watch waits for a complete read, up to the failure limit, since some
-  // hosts' comment lists never read complete.
+  // Watches whose remarks a read held for a post, by the reads since that came back incomplete.
+  // An ended pull request's watch waits for a complete read through transient failures, but only
+  // up to the failure limit through incomplete reads, since some hosts' lists never read complete.
   const remarksOwed = new Map<string, number>();
-  const owesRemarks = (target: WatchTarget) => {
+  const owesRemarks = (target: WatchTarget, transient: boolean) => {
     const tries = remarksOwed.get(lifeKey(target));
-    if (tries === undefined || tries >= READ_FAILURE_LIMIT) return false;
+    if (tries === undefined) return false;
+    if (transient) return true;
+    if (tries >= READ_FAILURE_LIMIT) return false;
     remarksOwed.set(lifeKey(target), tries + 1);
     return true;
   };
@@ -648,10 +655,11 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.map((landed) => landed.every(Boolean)));
 
   // A merged PR's watch holds its thread from settling, so it must not wait out the host, except
-  // for a post of the thread still running or the remarks held for one: a later read passes
-  // them on.
+  // for a post of the thread still running or, through a transient failure, the remarks held for
+  // one: a later read passes them on.
   const endMergedSnapshots = Effect.fn("PullRequestWatchReactor.endMergedSnapshots")(function* (
     group: WatchGroup,
+    transient: boolean,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const merged = group.targets.filter((target) => {
@@ -660,7 +668,7 @@ export const make = Effect.gen(function* () {
         awaitingPosts.add(threadPullRequestKeyOf(target.link));
         return false;
       }
-      return !owesRemarks(target);
+      return !(transient && remarksOwed.has(lifeKey(target)));
     });
     yield* eachTarget({ ...group, targets: merged }, (target) =>
       target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
@@ -722,7 +730,7 @@ export const make = Effect.gen(function* () {
       if (Cause.hasInterruptsOnly(detailRead.cause))
         return yield* Effect.failCause(detailRead.cause);
       lastReads.delete(group.key);
-      const unended = yield* endMergedSnapshots(group);
+      const unended = yield* endMergedSnapshots(group, transientFailure(detailRead.cause));
       if (unended.targets.length === 0) {
         readFailures.delete(group.key);
         return;
@@ -772,6 +780,7 @@ export const make = Effect.gen(function* () {
     const activity = Exit.isSuccess(activityRead)
       ? activityRead.value
       : Option.none<PullRequestActivity>();
+    const commentsFailed = Exit.isFailure(activityRead) && transientFailure(activityRead.cause);
 
     // Never advance the remark watermark past comments an incomplete read could have missed.
     const remarks = Option.isSome(activity)
@@ -842,7 +851,7 @@ export const make = Effect.gen(function* () {
       return yield* eachTarget(group, (target) => {
         if (posting.includes(target)) return Effect.void;
         const targetRemarks = remarksFor(target);
-        if (targetRemarks === null && owesRemarks(target)) return Effect.void;
+        if (targetRemarks === null && owesRemarks(target, commentsFailed)) return Effect.void;
         const report = evaluatePullRequestWatch(
           watchOf(target),
           detail,
@@ -1002,7 +1011,7 @@ export const make = Effect.gen(function* () {
           }),
           Effect.flatMap((fingerprint) =>
             fingerprint === "paused"
-              ? endMergedSnapshots(group).pipe(Effect.asVoid)
+              ? endMergedSnapshots(group, true).pipe(Effect.asVoid)
               : reads.withPermit(
                   readGroup(group, fingerprint).pipe(
                     Effect.catchCause(
