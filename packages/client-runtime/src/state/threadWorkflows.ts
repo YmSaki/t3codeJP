@@ -4,6 +4,7 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  runHoldsQueue,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { mFallback, msg } from "gt-i18n";
@@ -135,8 +136,11 @@ export function getUserQueuedThreadRuns(
       )
       .map((message) => message.id),
   );
+  // A held notice waits for a person, so it shows like their own queued message.
   return projection.runs.filter(
-    (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
+    (run) =>
+      run.status === "queued" &&
+      (run.notifyOnly === true || !automaticCompletionMessageIds.has(run.userMessageId)),
   );
 }
 
@@ -179,7 +183,7 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: projection.runs.some(runHoldsQueue),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

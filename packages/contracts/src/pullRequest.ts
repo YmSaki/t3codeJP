@@ -164,6 +164,10 @@ export const PullRequestComment = Schema.Struct({
   reviewState: Schema.NullOr(Schema.String),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
   canEdit: Schema.optional(Schema.Boolean),
+  /** A later comment in a review thread, answering the one that opened it. */
+  reply: Schema.optional(Schema.Boolean),
+  /** The commit a review or line comment was made on; absent where the host does not say. */
+  commitSha: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type PullRequestComment = typeof PullRequestComment.Type;
 

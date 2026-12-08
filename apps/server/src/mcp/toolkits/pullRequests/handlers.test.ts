@@ -197,7 +197,9 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
-    Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.mock(PullRequestWatchService.PullRequestWatchService)({
+      notePosting: () => Effect.void,
+    }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),

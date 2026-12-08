@@ -484,7 +484,13 @@ describe("pull request detail decoding", () => {
   const detailJson = JSON.stringify({
     comments: [{ id: "c1", body: "second", createdAt: "2026-07-04T00:00:00Z" }],
     reviews: [
-      { id: "r1", body: "first", state: "CHANGES_REQUESTED", submittedAt: "2026-07-03T00:00:00Z" },
+      {
+        id: "r1",
+        body: "first",
+        state: "CHANGES_REQUESTED",
+        submittedAt: "2026-07-03T00:00:00Z",
+        commit: { oid: "abc1234" },
+      },
       { id: "r2", body: "   ", state: "APPROVED", submittedAt: "2026-07-06T00:00:00Z" },
     ],
     commits: [
@@ -527,6 +533,7 @@ describe("pull request detail decoding", () => {
                   isMinimized: false,
                   author: null,
                   submittedAt: null,
+                  commit: null,
                   ...review,
                 }),
               ),
@@ -678,7 +685,11 @@ describe("pull request detail decoding", () => {
 
   it("merges reviews with comments in time order and keeps a bodyless approval", () => {
     const detail = expectSuccess(activity(JSON.parse(detailJson) as Record<string, unknown>));
-    expect(detail.comments.map((comment) => comment.id)).toEqual(["r1", "c1", "r2"]);
+    expect(detail.comments.map((comment) => [comment.id, comment.commitSha])).toEqual([
+      ["r1", "abc1234"],
+      ["c1", undefined],
+      ["r2", undefined],
+    ]);
     expect(detail.comments.at(-1)?.reviewState).toBe("APPROVED");
   });
 

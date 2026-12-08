@@ -86,6 +86,7 @@ import {
   type ThreadId,
   ProviderInteractionMode,
   resolveIdleCompaction,
+  runHoldsQueue,
   RuntimeMode,
 } from "@t3tools/contracts";
 import {
@@ -884,10 +885,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
-  const hasHeldQueuedRuns =
-    isServerThread &&
-    serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
-      true;
+  const hasHeldQueuedRuns = isServerThread && serverProjection?.runs.some(runHoldsQueue) === true;
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null

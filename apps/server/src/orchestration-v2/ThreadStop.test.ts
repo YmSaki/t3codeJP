@@ -916,14 +916,29 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each([false, true])(
-  "a completed watch records whether it ended through Stop (%s)",
-  (stopped) =>
+it.effect.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "a completed watch records whether it ended through Stop (%s, handed off: %s)",
+  ([stopped, handedOff]) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const threadId = ThreadId.make(`thread:watch-completion:${stopped}`);
+      const threadId = ThreadId.make(`thread:watch-completion:${stopped}:${handedOff}`);
       yield* createWatchingThread(threadId, 7);
+      if (handedOff) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`hand-off:${threadId}`),
+          threadId,
+          ...pullRequest(7),
+          watching: true,
+          handoff: "notify",
+        });
+      }
       yield* send(threadId, "watch", "start_immediately");
       const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
       const now = yield* DateTime.now;

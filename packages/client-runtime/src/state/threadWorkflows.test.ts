@@ -231,6 +231,34 @@ describe("thread workflows", () => {
     }
   });
 
+  it("shows a held notice without pausing the queue", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      runs: [
+        {
+          id: "notice",
+          status: "queued",
+          userMessageId: "message",
+          ordinal: 1,
+          queueHeld: true,
+          notifyOnly: true,
+        },
+      ],
+      messages: [
+        {
+          id: "message",
+          text: "New review on #7",
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "#7" },
+        },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+    expect(state.isHeld).toBe(false);
+    expect(state.queuedRuns.map(({ text }) => text)).toEqual(["New review on #7"]);
+  });
+
   it("hides automatic completion delivery from the visible queue", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },

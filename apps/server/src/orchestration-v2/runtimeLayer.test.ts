@@ -4983,6 +4983,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   it.effect.each([
     // The agent's merge of #19 needs no wake, but its command did not close #20.
     { name: "completed", status: "completed", wakes: ["#20: closed, stopped watching"] },
+    // A command that also posts still counts as the agent's merge.
+    {
+      name: "posted-first",
+      status: "completed",
+      input: "gh pr comment 19 -b done && gh pr merge 19 --squash",
+      wakes: ["#20: closed, stopped watching"],
+    },
     // A merge command that failed ended nothing itself.
     {
       name: "failed",
@@ -7210,6 +7217,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const manual: PullRequestComment = { ...remark, body: "Manual inline review." };
       let ownRemarks = [historical, automated, manual];
       if (ownPosts) {
+        // The thread posted all of these, so only the opt-in lets any reach it.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`pr-watch-wake-posting-${mode}`),
+          threadId,
+          window: { from: initialWatch.startedAt, to: "2999-01-01T00:00:10.000Z" },
+        });
         yield* TestClock.adjust("2 seconds");
         yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
       }
@@ -7393,6 +7407,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const { threadId, key, watch } = yield* createWatchedThread(`own-post-consumption-${mode}`);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`${threadId}-posting`),
+          threadId,
+          window: {
+            from: watch.startedAt,
+            to: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(watch.startedAt) + 1000)),
+          },
+        });
         const settingsLayer = ServerSettings.layer.pipe(
           Layer.provide(ServerSecretStore.layer),
           Layer.provide(ManagedPolicy.layerTest()),
@@ -7874,6 +7897,214 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           .map((message) => message.notification?.summary),
         [finalNotice ? "#7: closed, stopped watching" : "#7: checks failed"],
       );
+    }),
+  );
+
+  it.effect("a handed-off watch passes news on and leaves it for the user", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { threadId, key, watch, snapshotSyncedAt } = yield* createWatchedThread("handoff");
+      const watchOf = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      const userMessage = (id: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-${id}`),
+          text: id,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      const handOff = (id: string, handoff?: "notify" | "resume") =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          ...key,
+          watching: true,
+          ...(handoff === undefined ? {} : { handoff }),
+        });
+      const wake = (id: string, recorded: typeof watch) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: recorded,
+          wake: {
+            messageId: MessageId.make(`${threadId}-${id}`),
+            text: "New review",
+            notification: { source: { kind: "monitor" }, outcome: "updated", summary: "#7" },
+            includesRemarks: true,
+          },
+        });
+      const runFor = (id: string) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+          projection.runs.find((run) => run.userMessageId === MessageId.make(`${threadId}-${id}`)),
+        );
+      const complete = (run: OrchestrationV2Run) =>
+        Effect.gen(function* () {
+          const completedAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${run.id}-completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: completedAt,
+                payload: { ...run, status: "completed", completedAt },
+              },
+            ],
+          });
+        });
+
+      yield* userMessage("active");
+      const activeRun = yield* runFor("active");
+      assert.isDefined(activeRun);
+      yield* handOff("hand-off", "notify");
+      assert.deepEqual(yield* watchOf, { ...watch, handoff: "notify" });
+
+      // A post's closing window replaces the open one its start noted.
+      const opening = { from: "2026-10-02T12:00:00.000Z", to: "2026-10-02T12:02:00.000Z" };
+      const window = { from: opening.from, to: "2026-10-02T12:00:10.000Z" };
+      for (const [id, noted] of [
+        ["post-start", opening],
+        ["post-end", window],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          window: noted,
+        });
+      }
+      // A read that began before the hand-off and the post must keep both.
+      yield* wake("news-while-running", { ...watch, headSha: "abc123" });
+      assert.deepEqual(yield* watchOf, {
+        ...watch,
+        headSha: "abc123",
+        handoff: "notify",
+        ownPostWindows: [window],
+      });
+      // News for a running thread is queued after the run, as before the hand-off.
+      const queuedWhileRunning = yield* runFor("news-while-running");
+      assert.equal(queuedWhileRunning?.status, "queued");
+      assert.isUndefined(queuedWhileRunning?.queueHeld);
+      assert.isUndefined(queuedWhileRunning?.notifyOnly);
+      assert.isDefined(queuedWhileRunning);
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`${threadId}-cancel-running-news`),
+        threadId,
+        runId: queuedWhileRunning.id,
+      });
+
+      yield* complete(activeRun);
+      for (const id of ["news-while-idle", "news-later"]) {
+        yield* wake(id, { ...watch, headSha: "abc123" });
+      }
+      // Resuming the queue leaves each notice for the user to send on its own.
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make(`${threadId}-resume`),
+        threadId,
+      });
+      for (const id of ["news-while-idle", "news-later"]) {
+        const held = yield* runFor(id);
+        assert.isTrue(held?.queueHeld);
+        assert.isTrue(held?.notifyOnly);
+      }
+      // The user's own message runs without taking the held news with it.
+      yield* userMessage("follow-up");
+      assert.equal((yield* runFor("follow-up"))?.status, "starting");
+      for (const id of ["news-while-idle", "news-later"]) {
+        const held = yield* runFor(id);
+        assert.equal(held?.status, "queued");
+        assert.isTrue(held?.queueHeld);
+      }
+      // Sending one notice leaves the others held.
+      const followUp = yield* runFor("follow-up");
+      assert.isDefined(followUp);
+      yield* complete(followUp);
+      const picked = yield* runFor("news-while-idle");
+      assert.isDefined(picked);
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make(`${threadId}-send-notice`),
+        threadId,
+        runId: picked.id,
+      });
+      const sent = yield* runFor("news-while-idle");
+      assert.isFalse(sent?.queueHeld);
+      assert.isTrue((yield* runFor("news-later"))?.queueHeld);
+      assert.isDefined(sent);
+      yield* complete(sent);
+
+      // Watching again holds the thread.
+      yield* handOff("rewatch");
+      assert.isUndefined((yield* watchOf)?.handoff);
+
+      // The notice that ends a handed-off watch waits for the user too.
+      yield* handOff("hand-off-again", "notify");
+      const handedOff = yield* watchOf;
+      assert.isDefined(handedOff);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make(`${threadId}-merged`),
+        threadId,
+        ...key,
+        startedAt: handedOff.startedAt,
+        watch: null,
+        wake: {
+          messageId: MessageId.make(`${threadId}-merged`),
+          text: "Merged, stopped watching",
+          notification: { source: { kind: "monitor" }, outcome: "completed", summary: "#7" },
+        },
+      });
+      assert.isUndefined(yield* watchOf);
+      const endNotice = yield* runFor("merged");
+      assert.isTrue(endNotice?.queueHeld);
+      assert.isTrue(endNotice?.notifyOnly);
+      // A notice the user picks after the merge still goes as they saw it.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-link.sync",
+        commandId: CommandId.make(`${threadId}-merged-snapshot`),
+        threadId,
+        ...key,
+        snapshot: {
+          state: "merged",
+          title: "Watched pull request",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: snapshotSyncedAt,
+        },
+        stack: null,
+      });
+      const later = yield* runFor("news-later");
+      assert.isDefined(later);
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make(`${threadId}-send-later`),
+        threadId,
+        runId: later.id,
+      });
+      assert.equal((yield* runFor("news-later"))?.status, "starting");
+      // A hand-off never starts a subscription.
+      yield* handOff("late-hand-off", "notify");
+      assert.isUndefined(yield* watchOf);
     }),
   );
 

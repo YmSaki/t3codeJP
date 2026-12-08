@@ -1,5 +1,6 @@
 import {
   resolveIdleCompaction,
+  runHoldsQueue,
   type ModelSelection,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderTurnTokenUsage,
@@ -317,7 +318,7 @@ export function compactBeforeSendTokens(input: {
     !provider.slashCommands.some((command) => command.name === "compact") ||
     resolvePendingHandoff(projection, input.selection, input.providers) !== null ||
     projection.runtimeRequests.some((request) => request.status === "pending") ||
-    projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
+    projection.runs.some(runHoldsQueue) ||
     (!input.visibleTurnItems.some(
       ({ item }) =>
         item.type === "user_message" &&

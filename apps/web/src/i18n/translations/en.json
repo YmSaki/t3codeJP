@@ -4346,6 +4346,11 @@
     }
   ],
   "159ddd0d146a0f22": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
+  "eaab522c49ea0bea": "Start the agent on new comments for #{number}",
+  "251662d00a55d918": "Handed back to you: new comments and reviews wait here until you send them. Click to stop.",
+  "9067143a1d63ca80": "Handed back to you: new comments and reviews start the agent. Click to stop.",
+  "48362b862abee389": "New comments and reviews start the agent. Click to only notify.",
+  "32e172c8917821f8": "New comments and reviews only notify. Click to start the agent on them.",
   "1cbc8b5db51b4c77": "Merge",
   "a3d040c4ef4fc6e9": "Ahead of pace",
   "b16fdf56b16d99c9": "On pace",

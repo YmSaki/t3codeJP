@@ -42,6 +42,7 @@ const makeHarness = () => {
     viewers: null as ReadonlyArray<string> | null,
     issues: [] as ReadonlyArray<RepoMonitorIssueSnapshot>,
     failLaunch: false,
+    watchedRemarkUrls: [] as ReadonlyArray<string>,
   };
   const dispatched: Array<{ kind: string; input: RepoMonitorActionDispatchInput }> = [];
   const ports: RepoMonitorRuntimeWiring.RepoMonitorDispatchPorts = {
@@ -53,6 +54,8 @@ const makeHarness = () => {
             Effect.as(LAUNCHED),
           ),
     sendToThread: (input) => Effect.sync(() => void dispatched.push({ kind: "send", input })),
+    watchDelivers: (_threadId, remarkUrl) =>
+      Effect.sync(() => state.watchedRemarkUrls.includes(remarkUrl)),
   };
   const source = RepoMonitorRuntimeWiring.makeSnapshotSource({
     workspaceRoot: (projectId) => Effect.succeed(projectId === PROJECT_ID ? "/work/repo" : null),
@@ -104,6 +107,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         notifyPm: () => Effect.sync(() => void calls.push("notify")),
         launchThread: () => Effect.sync(() => (calls.push("launch"), LAUNCHED)),
         sendToThread: (input) => Effect.sync(() => void calls.push(`send:${input.threadId}`)),
+        watchDelivers: () => Effect.succeed(true),
       });
       const rule: RepoMonitorRule = {
         ...pushRule,
@@ -130,6 +134,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         dispatchedThreadId: LAUNCHED,
       });
       const target = ThreadId.make("thread-target");
+      // Only a pull request comment can be one a watch already delivers.
       assert.deepStrictEqual(
         yield* dispatch(input({ actionKind: "send_to_thread", targetThreadId: target })),
         { dispatchedThreadId: target },
@@ -301,6 +306,59 @@ describe("RepoMonitorRuntimeWiring", () => {
       }).pipe(Effect.provide(harness.layer));
     },
   );
+
+  it.effect("leaves a pull request comment to the watch of the thread it would go to", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* Migration0109;
+      yield* TestClock.adjust(Duration.hours(100));
+      const service = yield* RepoMonitorService.RepoMonitorService;
+      yield* service.upsertRule({
+        ...pushRule,
+        eventKinds: ["pr_comment"],
+        actionKind: "send_to_thread",
+        targetThreadId: ThreadId.make("thread-watching"),
+      });
+      harness.state.viewers = ["t3-agent"];
+      yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
+      harness.state.watchedRemarkUrls = ["https://github.com/o/r/pull/7#c1"];
+      const comment = (number: number, id: number) => {
+        const body = JSON.stringify({
+          action: "created",
+          issue: { number, title: "Feature", html_url: "", labels: [], pull_request: {} },
+          comment: {
+            id,
+            body: "Please rename this.",
+            html_url: `https://github.com/o/r/pull/${number}#c${id}`,
+            user: { login: "bob" },
+            created_at: "2026-11-22T11:00:00Z",
+          },
+        });
+        return RepoMonitorRuntimeWiring.handleRepoMonitorWebhook({
+          projectId: PROJECT_ID,
+          secret: SECRET,
+          headers: { "x-github-event": "issue_comment", "x-hub-signature-256": sign(body) },
+          body: new TextEncoder().encode(body),
+        }).pipe(
+          Effect.map((outcome) =>
+            outcome.status === "accepted"
+              ? outcome.events.map((event): ReadonlyArray<string | null | undefined> => [
+                  event.outcome,
+                  event.dispatchedThreadId,
+                ])
+              : outcome.status,
+          ),
+        );
+      };
+
+      assert.deepStrictEqual(yield* comment(7, 1), [["skipped_dedupe", null]]);
+      assert.deepStrictEqual(yield* comment(8, 2), [["triggered", "thread-watching"]]);
+      assert.deepStrictEqual(
+        harness.dispatched.map(({ input }) => input.event.pullRequestNumber),
+        [8],
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
 
   it.effect(
     "never runs on its own issues while pull requests cannot be listed, and recovers once they can",

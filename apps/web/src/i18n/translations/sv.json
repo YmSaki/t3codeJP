@@ -4345,6 +4345,11 @@
     }
   ],
   "159ddd0d146a0f22": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter. Klicka för att sluta.",
+  "eaab522c49ea0bea": "Starta agenten vid nya kommentarer på #{number}",
+  "251662d00a55d918": "Lämnat tillbaka till dig: nya kommentarer och granskningar väntar här tills du skickar dem. Klicka för att sluta.",
+  "9067143a1d63ca80": "Lämnat tillbaka till dig: nya kommentarer och granskningar startar agenten. Klicka för att sluta.",
+  "48362b862abee389": "Nya kommentarer och granskningar startar agenten. Klicka för att bara notifiera.",
+  "32e172c8917821f8": "Nya kommentarer och granskningar notifierar bara. Klicka för att starta agenten på dem.",
   "1cbc8b5db51b4c77": "Merga",
   "a3d040c4ef4fc6e9": "Före takten",
   "b16fdf56b16d99c9": "I takt",

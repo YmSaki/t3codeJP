@@ -315,6 +315,11 @@ export interface SourceControlDefinition {
    */
   readonly changeRequestCloseCommand?: RegExp;
   /**
+   * Matches a shell command that posts or edits a comment or review on a change request with this
+   * host's CLI, so a watch can tell the thread's own posts apart. Absent where none is known.
+   */
+  readonly changeRequestPostCommand?: RegExp;
+  /**
    * Matches a shell command that opens a change request with this host's CLI and prints its URL
    * on a line of its own. Absent for a host with no such CLI.
    */

@@ -11,11 +11,13 @@ import {
   type PullRequestState,
   type PullRequestWatchUntil,
   type OrchestrationV2ThreadShell,
+  pullRequestWatchMode,
   type ThreadId,
   type ThreadPullRequestLink,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -66,6 +68,7 @@ import {
   PullRequestsToolkit,
   type ThreadPullRequestEntry,
   alreadyEndedWatchNext,
+  handedOffWatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
 } from "./tools.ts";
 
@@ -193,7 +196,8 @@ function entryOf(
     number: link.number,
     url: link.url,
     source: link.source,
-    watching: link.watch !== undefined,
+    // A PR handed back still delivers news, but this thread no longer works on it.
+    watching: pullRequestWatchMode(link.watch) === "holding",
     state: link.snapshot?.state ?? null,
     title: link.snapshot?.title ?? null,
     headBranch: link.snapshot?.headBranch ?? null,
@@ -277,6 +281,24 @@ const make = Effect.gen(function* () {
       Effect.map((uuid) => CommandId.make(`server:${tag}:${threadId}:${uuid}`)),
     );
 
+  // Posting matters more than telling the thread's watches about it.
+  const whilePosting = Effect.fn("PullRequestsToolkit.whilePosting")(function* <A, E, R>(
+    threadId: ThreadId,
+    post: Effect.Effect<A, E, R>,
+  ) {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const note = (ended: boolean) =>
+      watches
+        .notePosting(threadId, startedAt, ended)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("noting a pull request post for the thread's watches failed", error),
+          ),
+        );
+    yield* note(false);
+    return yield* post.pipe(Effect.ensuring(note(true)));
+  });
+
   const requireThread = Effect.fn("PullRequestsToolkit.requireThread")(function* (
     Failure:
       | typeof PullRequestLinkFailedError
@@ -323,19 +345,30 @@ const make = Effect.gen(function* () {
 
   // The domain service owns the registration span.
   const setWatching = Effect.fnUntraced(function* (
-    input: PullRequestTargetInput & { readonly until?: PullRequestWatchUntil | undefined },
+    input: PullRequestTargetInput & {
+      readonly until?: PullRequestWatchUntil | undefined;
+      readonly stop?: boolean | undefined;
+    },
     watching: boolean,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = input.threadId ?? scope.thread?.threadId;
     if (threadId === undefined) return yield* new PullRequestThreadRequiredError();
     return yield* watches
-      .setWatching({ threadId, target: input, watching, until: input.until })
+      .setWatching({
+        threadId,
+        target: input,
+        watching,
+        until: input.until,
+        handOff: !watching && input.stop !== true,
+      })
       .pipe(
-        Effect.map((result) =>
-          result.state === undefined
-            ? result
-            : { ...result, next: alreadyEndedWatchNext(result.state) },
+        Effect.map(({ handoff, ...result }) =>
+          result.state !== undefined
+            ? { ...result, next: alreadyEndedWatchNext(result.state) }
+            : handoff === undefined
+              ? result
+              : { ...result, next: handedOffWatchNext(handoff) },
         ),
         Effect.catchTags({
           PullRequestWatchThreadNotFoundError: (error) =>
@@ -1142,13 +1175,14 @@ const make = Effect.gen(function* () {
             detail: "resolved needs reviewThreadId.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { thread, target, ref } = yield* locate(input);
         const reviewThreadId = input.reviewThreadId;
         if (input.body !== undefined) {
-          yield* (
+          yield* whilePosting(
+            thread.id,
             reviewThreadId === undefined
               ? pullRequests.comment({ ...ref, body: input.body })
-              : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body })
+              : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body }),
           ).pipe(Effect.mapError(forgeFailure));
         }
         if (reviewThreadId !== undefined && input.resolved !== undefined) {
@@ -1175,11 +1209,17 @@ const make = Effect.gen(function* () {
     ),
     pull_request_review: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { thread, target, ref } = yield* locate(input);
         const comments = yield* reviewComments(ref, input.comments ?? []);
-        yield* pullRequests
-          .submitReview({ ...ref, verdict: input.verdict, body: input.body ?? "", comments })
-          .pipe(Effect.mapError(forgeFailure));
+        yield* whilePosting(
+          thread.id,
+          pullRequests.submitReview({
+            ...ref,
+            verdict: input.verdict,
+            body: input.body ?? "",
+            comments,
+          }),
+        ).pipe(Effect.mapError(forgeFailure));
         return identityOf(target);
       }),
     ),

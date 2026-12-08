@@ -2,17 +2,67 @@ import type {
   PullRequestComment,
   PullRequestDetail,
   ServerSettings,
+  ThreadPullRequestLink,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { DateTime } from "effect";
 
 export type OwnPostsSince = NonNullable<ServerSettings["pullRequestWatchOwnPostsSince"]>;
 
-export const ownPostLogin = (detail: Pick<PullRequestDetail, "viewer" | "author">) =>
+const ownPostLogin = (detail: Pick<PullRequestDetail, "viewer" | "author">) =>
   (detail.viewer ?? detail.author?.login)?.toLowerCase();
 
 export const remarkActiveAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
 
 const remarkSecond = (at: string) => Math.floor(Date.parse(at) / 1000) * 1000;
+
+/** Windows the thread posted in that a remark at or after `through` can still fall in. */
+const OWN_POST_WINDOWS = 20;
+
+/**
+ * A post is the thread's own only when the reading account made it while the thread was posting.
+ * The same account posting at any other time is someone else: a maintainer, or another thread.
+ */
+export function isThreadOwnPost(
+  watch: Pick<ThreadPullRequestWatch, "ownPostWindows">,
+  detail: Pick<PullRequestDetail, "viewer" | "author">,
+  remark: PullRequestComment,
+): boolean {
+  if (remark.author?.login.toLowerCase() !== ownPostLogin(detail)) return false;
+  const at = Date.parse(remarkActiveAt(remark));
+  return (watch.ownPostWindows ?? []).some(
+    (window) => remarkSecond(window.from) <= at && at <= Date.parse(window.to),
+  );
+}
+
+/**
+ * The window a post starting now lands in: a few seconds of clock skew before, and time for the
+ * host to take it after. A longer post is noted again when it finishes.
+ */
+export const ownPostWindowOver = (startedAt: number, endedAt: number) => ({
+  from: DateTime.formatIso(DateTime.makeUnsafe(startedAt - 5_000)),
+  to: DateTime.formatIso(DateTime.makeUnsafe(endedAt + 5_000)),
+});
+
+export const ownPostWindowAt = (now: number) => ownPostWindowOver(now, now + 2 * 60_000);
+
+export function liveOwnPostWindows(
+  windows: ThreadPullRequestWatch["ownPostWindows"],
+  remarksThrough: string,
+): ThreadPullRequestWatch["ownPostWindows"] {
+  const through = remarkSecond(remarksThrough);
+  const live = (windows ?? []).filter((window) => Date.parse(window.to) >= through);
+  return live.length === 0 ? undefined : live.slice(-OWN_POST_WINDOWS);
+}
+
+/** Whether a watch on one of these links already passes on a remark posted at this URL. */
+export const watchDeliversRemarkAt = (
+  links: ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>,
+  remarkUrl: string,
+) => {
+  const page = remarkUrl.split("#")[0];
+  return links.some((link) => link.watch !== undefined && link.url === page);
+};
 
 export const initialOwnRemarksThrough = (watch: Pick<ThreadPullRequestWatch, "startedAt">) =>
   remarkSecond(watch.startedAt);
@@ -43,8 +93,8 @@ export function requiresOwnPostsSettings(
   return (
     detail.provider === "github" &&
     detail.viewer !== undefined &&
-    unseenPullRequestRemarks(watch, detail, remarks).some(
-      (remark) => remark.author?.login.toLowerCase() === ownPostLogin(detail),
+    unseenPullRequestRemarks(watch, detail, remarks).some((remark) =>
+      isThreadOwnPost(watch, detail, remark),
     )
   );
 }
@@ -54,7 +104,6 @@ export function unseenPullRequestRemarks(
   detail: Pick<PullRequestDetail, "viewer" | "author">,
   remarks: readonly PullRequestComment[] | null,
 ): readonly PullRequestComment[] {
-  const own = ownPostLogin(detail);
   const through = Date.parse(watch.remarksThrough);
   const suppressedById = new Map(
     (watch.suppressedRemarks ?? []).map((remark) => [remark.id, remark.at]),
@@ -66,7 +115,7 @@ export function unseenPullRequestRemarks(
     return (
       at > through ||
       (at === through && !watch.remarkIds.includes(remark.id)) ||
-      (remark.author?.login.toLowerCase() === own &&
+      (isThreadOwnPost(watch, detail, remark) &&
         through === Date.parse(watch.startedAt) &&
         at >= initialOwnThrough &&
         !watch.remarkIds.includes(remark.id))

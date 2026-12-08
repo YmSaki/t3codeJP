@@ -16,6 +16,7 @@ import { commandIndicatesFailure } from "@t3tools/shared/toolOutput";
 import {
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
+  isChangeRequestPostCommand,
 } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -55,7 +56,12 @@ import {
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
 
-import { remarkActiveAt, requiresOwnPostsSettings } from "./pullRequestWatch.core.ts";
+import {
+  ownPostWindowAt,
+  ownPostWindowOver,
+  remarkActiveAt,
+  requiresOwnPostsSettings,
+} from "./pullRequestWatch.core.ts";
 
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
@@ -235,7 +241,9 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
-    left.until === right.until
+    left.until === right.until &&
+    left.handoff === right.handoff &&
+    JSON.stringify(left.ownPostWindows ?? []) === JSON.stringify(right.ownPostWindows ?? [])
   );
 }
 
@@ -461,7 +469,15 @@ export const make = Effect.gen(function* () {
         visibleThrough,
         tails,
       });
-      return remarks.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      const replies = new Set([
+        ...activity.reviewThreads.flatMap((thread) =>
+          thread.comments.slice(1).map((comment) => comment.id),
+        ),
+        ...[...tails.values()].flatMap((tail) => tail.comments.map((comment) => comment.id)),
+      ]);
+      return remarks
+        .map((remark) => (replies.has(remark.id) ? { ...remark, reply: true } : remark))
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     },
     Effect.catch((error) =>
       Effect.logWarning("pull request watch comment pagination failed", { error }).pipe(
@@ -951,6 +967,37 @@ export const make = Effect.gen(function* () {
     // Reading a thread's watches as its agent's merge or close ends lets them end at once.
     const agentReads = yield* FiberMap.make<string>();
     const finished = new Set<string>();
+    // A post is noted when its command starts, before a read can see it, and again over the
+    // whole command when it ends, which covers one that outlasts the first window.
+    const postsRunning = new Map<string, number>();
+    const notePost = Effect.fn("PullRequestWatchReactor.notePost")(function* (
+      threadId: ThreadId,
+      itemId: string,
+      running: boolean,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const startedAt = postsRunning.get(itemId);
+      if (running && startedAt !== undefined) return;
+      if (running) postsRunning.set(itemId, now);
+      else postsRunning.delete(itemId);
+      const window = running ? ownPostWindowAt(now) : ownPostWindowOver(startedAt ?? now, now);
+      // Forked like the reads below, so the event stream never waits on its own dispatch.
+      // One key per post, so its closing window lands after its opening one.
+      yield* FiberMap.run(
+        agentReads,
+        `post ${itemId}`,
+      )(
+        Effect.gen(function* () {
+          const uuid = yield* random.uuidV4();
+          yield* engine.dispatch({
+            type: "thread.pull-request-watch.own-post",
+            commandId: CommandId.make(`server:pr-own-post:${threadId}:${uuid}`),
+            threadId,
+            window,
+          });
+        }).pipe(Effect.catchCause(logFailure("noting a pull request post failed", { threadId }))),
+      );
+    });
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type === "run.updated") {
@@ -965,17 +1012,22 @@ export const make = Effect.gen(function* () {
         }
         if (event.type !== "turn-item.updated") return Effect.void;
         const item = event.payload;
+        // A command can both post and merge, so a post still reaches the close check.
+        const posting =
+          item.type === "command_execution" && isChangeRequestPostCommand(item.input)
+            ? notePost(event.threadId, item.id, isOrchestrationV2WorkActive(item.status))
+            : Effect.void;
         if (
           item.type !== "command_execution" ||
           finished.has(item.id) ||
           !isChangeRequestCloseCommand(item.input)
         ) {
-          return Effect.void;
+          return posting;
         }
         const commands = agentEnds.get(event.threadId) ?? new Map();
         agentEnds.set(event.threadId, commands);
         commands.set(item.id, changeRequestsClosedBy(item.input));
-        if (isOrchestrationV2WorkActive(item.status)) return Effect.void;
+        if (isOrchestrationV2WorkActive(item.status)) return posting;
         finished.add(item.id);
         const done = Effect.sync(() => {
           commands.delete(item.id);
@@ -984,12 +1036,16 @@ export const make = Effect.gen(function* () {
           }
         });
         // Some providers report a command that failed as completed.
-        return Effect.andThen(
-          item.status === "completed" && !commandIndicatesFailure(item) ? Effect.void : done,
-          FiberMap.run(
-            agentReads,
-            item.id,
-          )(readThreadWatches(event.threadId).pipe(Effect.ensuring(done))),
+        return posting.pipe(
+          Effect.andThen(
+            item.status === "completed" && !commandIndicatesFailure(item) ? Effect.void : done,
+          ),
+          Effect.andThen(
+            FiberMap.run(
+              agentReads,
+              item.id,
+            )(readThreadWatches(event.threadId).pipe(Effect.ensuring(done))),
+          ),
         );
       }).pipe(Effect.catchCause(logFailure("pull request watch command stream failed", {}))),
     );

@@ -80,6 +80,16 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+/** notify: news waits in the thread for a person to send it. resume: news starts a turn. */
+export const PullRequestWatchHandoff = Schema.Literals(["notify", "resume"]);
+export type PullRequestWatchHandoff = typeof PullRequestWatchHandoff.Type;
+
+export const PullRequestOwnPostWindow = Schema.Struct({
+  from: IsoDateTime,
+  to: IsoDateTime,
+});
+export type PullRequestOwnPostWindow = typeof PullRequestOwnPostWindow.Type;
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   headSha: Schema.NullOr(TrimmedNonEmptyString),
@@ -132,8 +142,27 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /**
+   * Set once the agent handed the work back: the watch holds nothing, and news either only
+   * notifies the thread or resumes it. Absent while the agent watches the pull request itself.
+   */
+  handoff: Schema.optional(PullRequestWatchHandoff),
+  /**
+   * When this thread was posting to the host, newest last. Posts from the reading account in one
+   * of these are the thread's own; posts from that account at any other time are delivered.
+   */
+  ownPostWindows: Schema.optionalKey(Schema.Array(PullRequestOwnPostWindow)),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
+
+/**
+ * `holding` keeps the thread working on the PR. A handed-off watch keeps passing news on and
+ * either leaves it for the user (`notify`) or starts a turn (`resume`).
+ */
+export const pullRequestWatchMode = (
+  watch: Pick<ThreadPullRequestWatch, "handoff"> | undefined,
+): "holding" | PullRequestWatchHandoff | null =>
+  watch === undefined ? null : (watch.handoff ?? "holding");
 
 /** `merged` also ends when the PR closes or the agent unwatches it. */
 export const PullRequestWatchUntil = Schema.Literals(["checks", "merged"]);

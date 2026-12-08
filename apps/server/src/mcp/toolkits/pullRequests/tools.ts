@@ -269,6 +269,11 @@ export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
   `This PR is already ${state}, so there is nothing to watch. Report that and end your turn.`;
 
+export const handedOffWatchNext = (handoff: "notify" | "resume") =>
+  handoff === "notify"
+    ? "This thread no longer works on the PR. New comments and reviews wait in it until the user sends them. End your turn."
+    : "This thread no longer works on the PR. The user chose to have new comments and reviews start a turn here. End your turn.";
+
 export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
   source: ThreadPullRequestLinkSource,
@@ -412,8 +417,14 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
-  parameters: PullRequestTargetInput,
+  description:
+    "Hand a watched PR back to the user. New comments and reviews still reach this thread but wait for the user. It stays linked.",
+  parameters: Schema.Struct({
+    ...PullRequestTargetInput.fields,
+    stop: Schema.optional(
+      Schema.Boolean.annotate({ description: "Also stop sending its comments and reviews." }),
+    ),
+  }),
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
   dependencies: watchDependencies,

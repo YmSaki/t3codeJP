@@ -18,7 +18,11 @@ import {
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { AuthOrchestrationOperateScope, type ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  pullRequestWatchMode,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
 
@@ -148,7 +152,8 @@ export function useLinkedPullRequestActions(input: {
 
   const menuActions = (link: ThreadPullRequestLink): MenuAction[] => {
     const open = link.snapshot === null || link.snapshot.state === "open";
-    const watching = link.watch !== undefined;
+    const mode = pullRequestWatchMode(link.watch);
+    const watching = mode !== null;
     return [
       { id: "copy", title: gt("Copy link"), image: "link" },
       { id: "browser", title: gt("Open in browser"), image: "safari" },
@@ -158,6 +163,18 @@ export function useLinkedPullRequestActions(input: {
               id: "watch",
               title: watching ? gt("Stop watching") : gt("Watch for changes"),
               image: watching ? "eye.slash" : "eye",
+            },
+          ]
+        : []),
+      ...(canWatch && open && (mode === "notify" || mode === "resume")
+        ? [
+            {
+              id: "auto-resume",
+              title:
+                mode === "resume"
+                  ? gt("Only notify on new comments")
+                  : gt("Start the agent on new comments"),
+              image: mode === "resume" ? "bell" : "bolt",
             },
           ]
         : []),
@@ -208,6 +225,21 @@ export function useLinkedPullRequestActions(input: {
             repository: link.repository,
             number: link.number,
             watching: link.watch === undefined,
+          },
+        }),
+      );
+    else if (action === "auto-resume" && thread !== null)
+      void run(
+        gt("Couldn't change watching"),
+        watch({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            watching: true,
+            handoff: link.watch?.handoff === "resume" ? "notify" : "resume",
           },
         }),
       );
