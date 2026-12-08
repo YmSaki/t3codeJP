@@ -966,13 +966,23 @@ const readCodexWorkspaceInventory = Effect.fn("CodexProvider.readWorkspaceInvent
       client.request("skills/list", { cwds: [cwd], forceReload }),
       client.request("plugin/installed", { cwds: [workspaceCwd] }).pipe(
         Effect.timeout("3 seconds"),
-        Effect.orElseSucceed(() => undefined),
+        Effect.map((response) => ({ response, status: undefined })),
+        // Older Codex builds lack the method; a timeout or RPC error is a failed read, not zero plugins.
+        Effect.catch((cause) =>
+          Effect.succeed({
+            response: undefined,
+            status:
+              cause._tag === "CodexAppServerRequestError" && cause.code === -32601
+                ? ("unsupported" as const)
+                : ("failed" as const),
+          }),
+        ),
       ),
     ],
     { concurrency: 2 },
   );
   const enabledPlugins = new Map<string, ServerProviderPlugin>();
-  for (const marketplace of plugins?.marketplaces ?? []) {
+  for (const marketplace of plugins.response?.marketplaces ?? []) {
     for (const plugin of marketplace.plugins) {
       if (
         !plugin.installed ||
@@ -1003,6 +1013,7 @@ const readCodexWorkspaceInventory = Effect.fn("CodexProvider.readWorkspaceInvent
   return {
     skills: parseCodexSkillsListResponse(skills, cwd),
     plugins: [...enabledPlugins.values()],
+    ...(plugins.status ? { pluginsStatus: plugins.status } : {}),
   };
 });
 

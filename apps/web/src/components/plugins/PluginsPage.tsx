@@ -23,6 +23,7 @@ import {
   buildPluginCatalog,
   filterPluginCatalog,
   listPluginMarketplaces,
+  resolvePluginCatalogView,
   resolvePluginWorkspace,
   type PluginCatalogEntry,
 } from "./pluginCatalog.logic";
@@ -101,22 +102,19 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
   const marketplaces = listPluginMarketplaces(catalog.entries);
   const entries = filterPluginCatalog(catalog.entries, { query, marketplace, pluginKey });
 
-  if (loadedProviders === null) return <PluginsEmpty title={gt("Loading plugins…")} />;
-  if (!catalog.supported) {
+  const view = resolvePluginCatalogView(catalog, {
+    providersLoaded: loadedProviders !== null,
+    scanning,
+  });
+  if (view === "loading") return <PluginsEmpty title={gt("Loading plugins…")} />;
+  if (view === "unsupported") {
     return <PluginsEmpty title={gt("No provider in this environment reports plugins.")} />;
   }
-  if (catalog.entries.length === 0) {
-    return (
-      <PluginsEmpty
-        title={
-          scanning
-            ? gt("Loading plugins…")
-            : catalog.complete
-              ? gt("No plugins are installed for this workspace.")
-              : gt("Couldn't load plugins for this workspace.")
-        }
-      />
-    );
+  if (view === "failed") {
+    return <PluginsEmpty title={gt("Couldn't load plugins for this workspace.")} />;
+  }
+  if (view === "empty") {
+    return <PluginsEmpty title={gt("No plugins are installed for this workspace.")} />;
   }
 
   return (

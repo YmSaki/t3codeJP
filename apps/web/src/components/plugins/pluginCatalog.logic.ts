@@ -2,6 +2,7 @@ import {
   hasCompleteProviderWorkspaceSnapshot,
   providerReportsPlugins,
   resolveProviderPluginsForCwd,
+  resolveProviderPluginsStatusForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import type {
   EnvironmentId,
@@ -21,9 +22,9 @@ export interface PluginCatalogEntry {
 }
 
 export interface PluginCatalog {
-  /** False when no usable provider in the environment reports plugins at all. */
+  /** False when no usable provider in the environment can list plugins. */
   readonly supported: boolean;
-  /** Every reporting provider has a finished scan of this workspace. */
+  /** Every such provider has a finished scan of this workspace whose plugin read succeeded. */
   readonly complete: boolean;
   readonly entries: ReadonlyArray<PluginCatalogEntry>;
 }
@@ -32,7 +33,11 @@ export function buildPluginCatalog(
   providers: ReadonlyArray<ServerProvider>,
   cwd: string,
 ): PluginCatalog {
-  const reporting = providers.filter(providerReportsPlugins);
+  const reporting = providers.filter(
+    (provider) =>
+      providerReportsPlugins(provider) &&
+      resolveProviderPluginsStatusForCwd(provider, cwd) !== "unsupported",
+  );
   const entries = reporting.flatMap((provider) =>
     resolveProviderPluginsForCwd(provider, cwd).map((plugin) => ({
       key: `${provider.instanceId}\u0000${plugin.id}`,
@@ -44,13 +49,30 @@ export function buildPluginCatalog(
   );
   return {
     supported: reporting.length > 0,
-    complete: reporting.every((provider) => hasCompleteProviderWorkspaceSnapshot(provider, cwd)),
+    complete: reporting.every(
+      (provider) =>
+        hasCompleteProviderWorkspaceSnapshot(provider, cwd) &&
+        resolveProviderPluginsStatusForCwd(provider, cwd) === undefined,
+    ),
     entries: entries.toSorted(
       (left, right) =>
         left.plugin.displayName.localeCompare(right.plugin.displayName) ||
         left.key.localeCompare(right.key),
     ),
   };
+}
+
+export type PluginCatalogView = "loading" | "unsupported" | "failed" | "empty" | "list";
+
+export function resolvePluginCatalogView(
+  catalog: PluginCatalog,
+  input: { readonly providersLoaded: boolean; readonly scanning: boolean },
+): PluginCatalogView {
+  if (!input.providersLoaded) return "loading";
+  if (catalog.entries.length > 0) return "list";
+  if (!catalog.supported) return "unsupported";
+  if (input.scanning) return "loading";
+  return catalog.complete ? "empty" : "failed";
 }
 
 interface PluginWorkspaceRef {

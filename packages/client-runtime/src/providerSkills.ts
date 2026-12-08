@@ -147,6 +147,10 @@ export function resolveProviderPluginsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
 }
 
+export function resolveProviderPluginsStatusForCwd(provider: ServerProvider, cwd: string | null) {
+  return resolveProviderWorkspaceSnapshot(provider, cwd)?.pluginsStatus;
+}
+
 export function searchComposerPlugins(
   provider: ServerProvider | null,
   cwd: string | null,

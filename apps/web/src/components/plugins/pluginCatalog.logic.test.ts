@@ -12,6 +12,7 @@ import {
   buildPluginCatalog,
   filterPluginCatalog,
   listPluginMarketplaces,
+  resolvePluginCatalogView,
   resolvePluginWorkspace,
 } from "./pluginCatalog.logic";
 
@@ -41,12 +42,17 @@ const provider = (
   ...(snapshots ? { workspaceSnapshots: snapshots } : {}),
 });
 
-const snapshot = (cwd: string, plugins?: ReadonlyArray<ServerProviderPlugin>) => ({
+const snapshot = (
+  cwd: string,
+  plugins?: ReadonlyArray<ServerProviderPlugin>,
+  pluginsStatus?: "unsupported" | "failed",
+) => ({
   cwd,
   checkedAt: "2026-01-01T00:01:00.000Z",
   slashCommands: [],
   skills: [],
   ...(plugins ? { plugins } : {}),
+  ...(pluginsStatus ? { pluginsStatus } : {}),
 });
 
 const drive = plugin("drive", "OpenAI Curated", "Search Google Drive");
@@ -63,29 +69,54 @@ const ids = (entries: ReadonlyArray<{ readonly plugin: ServerProviderPlugin }>) 
 describe("buildPluginCatalog", () => {
   it("lists the workspace's provider plugins, never skills or another cwd's plugins", () => {
     const catalog = buildPluginCatalog([codex, provider("claudeAgent", undefined)], "/workspace/a");
-    expect(catalog.supported).toBe(true);
-    expect(catalog.complete).toBe(true);
     expect(ids(catalog.entries)).toEqual(["drive", "figma", "notes"]);
     expect(catalog.entries[0]?.instanceId).toBe(codex.instanceId);
 
     expect(ids(buildPluginCatalog([codex], "/workspace/b").entries)).toEqual(["notes"]);
   });
+});
 
-  it("tells a workspace without a finished scan apart from one with no plugins", () => {
-    const catalog = buildPluginCatalog([codex], "/workspace/new");
-    expect(catalog).toMatchObject({ supported: true, complete: false, entries: [] });
-  });
-
-  it("is unsupported when no usable provider reports plugins", () => {
-    const skillsOnly = provider("claudeAgent", [snapshot("/workspace/a")]);
-    expect(buildPluginCatalog([skillsOnly], "/workspace/a")).toEqual({
-      supported: false,
-      complete: true,
-      entries: [],
-    });
-    expect(buildPluginCatalog([{ ...codex, enabled: false }], "/workspace/a").supported).toBe(
+describe("resolvePluginCatalogView", () => {
+  const codexWith = (workspace: ReturnType<typeof snapshot>) => provider("codex", [workspace]);
+  const cases: ReadonlyArray<
+    readonly [string, ReadonlyArray<ServerProvider> | null, boolean, string]
+  > = [
+    ["providers not loaded yet", null, false, "loading"],
+    [
+      "no provider reports plugins",
+      [provider("claudeAgent", [snapshot("/w", [])])],
       false,
-    );
+      "unsupported",
+    ],
+    [
+      "Codex disabled",
+      [{ ...codexWith(snapshot("/w", [drive])), enabled: false }],
+      false,
+      "unsupported",
+    ],
+    [
+      "Codex without plugin/installed",
+      [codexWith(snapshot("/w", [], "unsupported"))],
+      false,
+      "unsupported",
+    ],
+    [
+      "plugin/installed failed or timed out",
+      [codexWith(snapshot("/w", [], "failed"))],
+      false,
+      "failed",
+    ],
+    ["scan still running", [codexWith(snapshot("/other", [drive]))], true, "loading"],
+    ["scan gave up without a snapshot", [codexWith(snapshot("/other", [drive]))], false, "failed"],
+    ["read succeeded with nothing installed", [codexWith(snapshot("/w", []))], false, "empty"],
+    ["plugins installed", [codexWith(snapshot("/w", [drive]))], false, "list"],
+  ];
+
+  it.each(cases)("%s", (_, providers, scanning, view) => {
+    const catalog = buildPluginCatalog(providers ?? [], "/w");
+    expect(
+      resolvePluginCatalogView(catalog, { providersLoaded: providers !== null, scanning }),
+    ).toBe(view);
   });
 });
 
