@@ -538,6 +538,10 @@ An agent can also hand a task to a linked machine with `delegate_task`: it runs
 there as an ordinary thread, in the project with the same repository (or the
 one `target.projectId` names), and this thread wakes with its result when it
 ends, as for any delegated task. It keeps following the task across restarts.
+With `isolation: "worktree"`, or a PM whose policy gives each worker a worktree,
+the task gets its own worktree there, started from that repository's default
+branch as the other machine fetches it. If that machine cannot fetch the default
+branch, the task is refused instead of running in the project's checkout.
 If the other machine revokes the link, or the link is removed here, the task
 fails with that reason.
 
