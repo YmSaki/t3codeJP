@@ -8388,7 +8388,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["open", "merged", "closed", "merged-snapshot"] as const)(
+  it.effect.each(["open", "merged", "closed", "merged-snapshot", "merged-unreadable"] as const)(
     "holds remarks a read finds while the thread's post runs, then skips its own (%s)",
     (ending) =>
       Effect.gen(function* () {
@@ -8511,7 +8511,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             });
             unreadable = true;
           }
-          state = ending === "merged-snapshot" ? "merged" : ending;
+          state = ending === "closed" ? "closed" : "merged";
           yield* Queue.offer(events, undefined);
           yield* Queue.take(detailReads);
           yield* reactor.sweep;
@@ -8541,15 +8541,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.lengthOf(yield* wakes, 0);
         assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
 
-        // The host recovers, and the next read passes the held review on.
-        unreadable = false;
-        commentsUnreadable = false;
-        yield* reactor.sweep;
+        const recovers = ending !== "merged-unreadable";
+        if (recovers) {
+          // The host recovers, and the next read passes the held review on.
+          unreadable = false;
+          commentsUnreadable = false;
+          yield* reactor.sweep;
+        } else {
+          // Comments that never read complete hold an ended pull request's watch for a while only.
+          for (let read = 0; read < 8; read++) yield* reactor.sweep;
+        }
         yield* worker.drain();
         const woken = yield* wakes;
         assert.lengthOf(woken, 1);
         const text = woken[0]!.text;
-        assert.lengthOf(text.split("Please fix."), 2);
+        assert.lengthOf(text.split("Please fix."), recovers ? 2 : 1);
         assert.notInclude(text, "Own review.");
         const endings = text.split("so T3 Code stopped watching it").length - 1;
         assert.equal(endings, ending === "open" ? 0 : 1);

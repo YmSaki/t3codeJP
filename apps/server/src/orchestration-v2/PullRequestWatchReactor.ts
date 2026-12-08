@@ -266,8 +266,16 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
-  // Watches whose remarks a read held for a post; none ends before a complete read passes them on.
-  const remarksOwed = new Set<string>();
+  // Watches whose remarks a read held for a post, by the reads since that could not pass them on.
+  // An ended pull request's watch waits for a complete read, up to the failure limit, since some
+  // hosts' comment lists never read complete.
+  const remarksOwed = new Map<string, number>();
+  const owesRemarks = (target: WatchTarget) => {
+    const tries = remarksOwed.get(lifeKey(target));
+    if (tries === undefined || tries >= READ_FAILURE_LIMIT) return false;
+    remarksOwed.set(lifeKey(target), tries + 1);
+    return true;
+  };
 
   const lifeOf = (target: WatchTarget): WatchLife => {
     const existing = lives.get(lifeKey(target));
@@ -652,7 +660,7 @@ export const make = Effect.gen(function* () {
         awaitingPosts.add(threadPullRequestKeyOf(target.link));
         return false;
       }
-      return !remarksOwed.has(lifeKey(target));
+      return !owesRemarks(target);
     });
     yield* eachTarget({ ...group, targets: merged }, (target) =>
       target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
@@ -802,7 +810,7 @@ export const make = Effect.gen(function* () {
     const posting = group.targets.filter((target) => postInFlight(watchOf(target), now));
     for (const target of posting) {
       awaitingPosts.add(threadPullRequestKeyOf(target.link));
-      remarksOwed.add(lifeKey(target));
+      remarksOwed.set(lifeKey(target), 0);
     }
     const needsSettings = group.targets.some((target) =>
       requiresOwnPostsSettings(watchOf(target), detail, remarks),
@@ -834,7 +842,7 @@ export const make = Effect.gen(function* () {
       return yield* eachTarget(group, (target) => {
         if (posting.includes(target)) return Effect.void;
         const targetRemarks = remarksFor(target);
-        if (targetRemarks === null && remarksOwed.has(lifeKey(target))) return Effect.void;
+        if (targetRemarks === null && owesRemarks(target)) return Effect.void;
         const report = evaluatePullRequestWatch(
           watchOf(target),
           detail,
