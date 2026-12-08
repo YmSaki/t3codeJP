@@ -266,7 +266,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
+        const { threads, projection, request } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
@@ -277,7 +277,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           answers,
         };
         // The authenticated thread answers as itself; a client with no thread acts for the user.
-        const responder = (yield* McpInvocationContext.McpInvocationContext).thread;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const responder = scope.thread;
+        // A linked environment's agent is neither the delegator nor the user.
+        if (
+          responder === undefined &&
+          scope.client?.senderThread !== undefined &&
+          request.blocking === true
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Only the delegating thread or the user can answer this question.",
+          });
         const result = yield* threads
           .dispatch(
             responder === undefined
