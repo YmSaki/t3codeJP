@@ -73,9 +73,19 @@ export function issueWriteAccess(
         : resolve(msg("This issue is outside every project's own scope, so it is read-only here."));
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
+  const comment = may(detail.capabilities.comment, detail.viewerPermissions.comment);
   return {
     blocked,
-    comment: may(detail.capabilities.comment, detail.viewerPermissions.comment),
+    comment,
+    /** Why the viewer cannot comment here; null when they can. */
+    commentBlocked: comment
+      ? null
+      : (blocked ??
+        (detail.viewerPermissions.commentRestriction === "locked"
+          ? resolve(msg("This issue is locked, so only collaborators can comment on it."))
+          : detail.viewerPermissions.commentRestriction === "archived"
+            ? resolve(msg("This issue's repository is archived, so nobody can comment on it."))
+            : resolve(msg("The tracker does not let your account comment on this issue.")))),
     edit: may(detail.capabilities.edit, detail.viewerPermissions.edit),
     labels: may(detail.capabilities.labels, detail.viewerPermissions.labels),
     assignees: may(detail.capabilities.assignees, detail.viewerPermissions.assignees),
@@ -85,4 +95,16 @@ export function issueWriteAccess(
       ? detail.states.filter((state) => state.name !== detail.state.name)
       : [],
   };
+}
+
+/** A write the tracker refused for the signed-in account, which the detail could not foresee. */
+export function isIssueWriteForbidden(failure: unknown): boolean {
+  return (
+    typeof failure === "object" &&
+    failure !== null &&
+    "_tag" in failure &&
+    failure._tag === "IssueOperationError" &&
+    "reason" in failure &&
+    failure.reason === "forbidden"
+  );
 }

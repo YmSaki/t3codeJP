@@ -1,3 +1,4 @@
+import { isIssueWriteForbidden } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueRef } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
@@ -34,6 +35,8 @@ export function IssueCommentComposer({
   const gt = useGT();
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // The tracker refused a post the detail allowed; the draft stays for the tracker's own page.
+  const [refused, setRefused] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const locked = blocked !== null || submitting;
@@ -53,13 +56,15 @@ export function IssueCommentComposer({
     const result = await comment({ environmentId, input: { ...reference, body: text } });
     setSubmitting(false);
     if (result._tag === "Failure") {
+      const failure = squashAtomCommandFailure(result);
+      const forbidden = isIssueWriteForbidden(failure);
+      setRefused(forbidden);
       toastManager.add({
         type: "error",
-        title: m(msg("The comment could not be posted")),
-        description: readableFailure(
-          squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
-        ),
+        title: forbidden
+          ? m(msg("The tracker does not let your account comment on this issue"))
+          : m(msg("The comment could not be posted")),
+        description: readableFailure(failure, m(msg("The tracker refused it."))),
       });
       return;
     }
@@ -100,7 +105,7 @@ export function IssueCommentComposer({
               }}
             />
             <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5">
-              {blocked !== null ? (
+              {blocked !== null || refused ? (
                 <span className="mr-auto pl-1">
                   <InlineButton
                     tone="muted"

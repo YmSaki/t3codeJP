@@ -133,7 +133,9 @@ function toIssueError(operation: string): (error: IssueTrackerError) => IssueErr
       : new IssueOperationError({
           operation,
           detail: trackerDetail(error),
-          ...(error.reason === "not-found" || error.reason === "rate-limited"
+          ...(error.reason === "not-found" ||
+          error.reason === "forbidden" ||
+          error.reason === "rate-limited"
             ? { reason: error.reason }
             : {}),
           ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),

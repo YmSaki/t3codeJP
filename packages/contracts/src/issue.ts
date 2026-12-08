@@ -205,6 +205,8 @@ export type IssueCapabilities = typeof IssueCapabilities.Type;
 export const IssueViewerPermissions = Schema.Struct({
   setState: Schema.Boolean,
   comment: Schema.Boolean,
+  /** Why `comment` is false, where the tracker says: the conversation is locked or archived. */
+  commentRestriction: Schema.optional(Schema.Literals(["locked", "archived"])),
   edit: Schema.Boolean,
   labels: Schema.Boolean,
   assignees: Schema.Boolean,
@@ -488,7 +490,10 @@ export class IssueOperationError extends Schema.TaggedError<IssueOperationError>
   {
     operation: Schema.String,
     detail: TrimmedNonEmptyString,
-    reason: Schema.optional(Schema.Literals(["not-found", "read-only", "rate-limited"])),
+    /** `forbidden`: the tracker refused the signed-in account; `read-only`: this server did. */
+    reason: Schema.optional(
+      Schema.Literals(["not-found", "read-only", "forbidden", "rate-limited"]),
+    ),
     retryAt: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
   },

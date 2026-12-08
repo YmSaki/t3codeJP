@@ -484,6 +484,29 @@ describe("IssueService", () => {
       });
       expect(writes).toEqual(["acme/web#1"]);
 
+      // A refusal only the tracker could know arrives as one the client can tell apart.
+      const refusing = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            comment: () =>
+              Effect.fail(
+                new IssueTrackerError({
+                  tracker: GITHUB,
+                  operation: "comment",
+                  reason: "forbidden",
+                  detail: "GitHub refused this for the signed-in account.",
+                }),
+              ),
+          }),
+        ],
+      });
+      expect(yield* refusing.comment({ ...own, body: "no" }).pipe(Effect.flip)).toMatchObject({
+        _tag: "IssueOperationError",
+        reason: "forbidden",
+        detail: "GitHub refused this for the signed-in account.",
+      });
+
       // A link's port picks the server: the project bound with it, not a default-port namesake.
       const ported = yield* makeService({
         projects: [
