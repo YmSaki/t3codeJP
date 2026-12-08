@@ -30,6 +30,7 @@ import type {
   ModelCapabilities,
   ProviderOptionDescriptor,
   ServerProviderModel,
+  ServerProviderPlugin,
   ServerProviderSkill,
 } from "@t3tools/contracts";
 import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@t3tools/contracts";
@@ -906,27 +907,126 @@ const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
   ),
 );
 
-export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(function* (input: {
+const PLUGIN_ICON_MIME: Readonly<Record<string, string>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+};
+// Inlined into every workspace snapshot over the WebSocket, so only small composer icons qualify.
+const PLUGIN_ICON_MAX_BYTES = 4_096;
+
+const readLocalPluginIcon = Effect.fn("CodexProvider.readLocalPluginIcon")(
+  function* (pluginRoot: string, iconPath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const mime = PLUGIN_ICON_MIME[path.extname(iconPath).toLowerCase()];
+    if (!mime || !path.isAbsolute(pluginRoot) || !path.isAbsolute(iconPath)) return undefined;
+    const root = yield* fs.realPath(pluginRoot);
+    const source = yield* fs.realPath(iconPath);
+    const relative = path.relative(root, source);
+    if (
+      !relative ||
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      return undefined;
+    }
+    const stat = yield* fs.stat(source);
+    if (stat.type !== "File" || stat.size > BigInt(PLUGIN_ICON_MAX_BYTES)) return undefined;
+    const file = yield* fs.open(source, { flag: "r" });
+    const bytes = Option.getOrUndefined(yield* file.readAlloc(PLUGIN_ICON_MAX_BYTES + 1));
+    return bytes && bytes.length <= PLUGIN_ICON_MAX_BYTES
+      ? `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`
+      : undefined;
+  },
+  Effect.scoped,
+  Effect.orElseSucceed(() => undefined),
+);
+
+function pluginHttpsIcon(url: string | null | undefined) {
+  if (!url || url.length > 2048 || !URL.canParse(url)) return undefined;
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" && !parsed.username && !parsed.password
+    ? parsed.href
+    : undefined;
+}
+
+const readCodexWorkspaceInventory = Effect.fn("CodexProvider.readWorkspaceInventory")(function* (
+  client: Effect.Success<ReturnType<typeof withCodexAppServerClient>>["client"],
+  cwd: string,
+  workspaceCwd: string,
+  forceReload: boolean,
+) {
+  const [skills, plugins] = yield* Effect.all(
+    [
+      client.request("skills/list", { cwds: [cwd], forceReload }),
+      client.request("plugin/installed", { cwds: [workspaceCwd] }).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    ],
+    { concurrency: 2 },
+  );
+  const enabledPlugins = new Map<string, ServerProviderPlugin>();
+  for (const marketplace of plugins?.marketplaces ?? []) {
+    for (const plugin of marketplace.plugins) {
+      if (
+        !plugin.installed ||
+        !plugin.enabled ||
+        plugin.availability === "DISABLED_BY_ADMIN" ||
+        enabledPlugins.has(plugin.id)
+      )
+        continue;
+      const description = plugin.interface?.shortDescription?.trim();
+      const source = plugin.source;
+      const localIcon = plugin.interface?.composerIcon ?? plugin.interface?.logo;
+      const iconUrl =
+        pluginHttpsIcon(plugin.interface?.composerIconUrl) ??
+        (source.type === "local" && localIcon
+          ? yield* readLocalPluginIcon(source.path, localIcon)
+          : undefined) ??
+        pluginHttpsIcon(plugin.interface?.logoUrl);
+      enabledPlugins.set(plugin.id, {
+        id: plugin.id,
+        name: plugin.name,
+        displayName: plugin.interface?.displayName?.trim() || plugin.name,
+        marketplace: marketplace.interface?.displayName?.trim() || marketplace.name,
+        ...(description ? { description } : {}),
+        ...(iconUrl ? { iconUrl } : {}),
+      });
+    }
+  }
+  return {
+    skills: parseCodexSkillsListResponse(skills, cwd),
+    plugins: [...enabledPlugins.values()],
+  };
+});
+
+export const probeCodexWorkspaceForCwd = Effect.fn("probeCodexWorkspaceForCwd")(function* (input: {
   readonly binaryPath: string;
   readonly homePath?: string;
   readonly launchArgs?: string;
   readonly cwd: string;
+  readonly workspaceCwd: string;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const { client } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  return yield* readCodexWorkspaceInventory(client, input.cwd, input.workspaceCwd, false);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
 // binary open, and Windows refuses to overwrite or delete a running executable.
-const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
+const CODEX_WORKSPACE_HELPER_IDLE_TTL = "30 seconds";
 
 /** Reuses one app-server per launch identity; each read passes its cwd and rescans from disk. */
-export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* () {
+export const makeCodexWorkspaceProbe = Effect.fn("makeCodexWorkspaceProbe")(function* () {
   const helpers = yield* RcMap.make({
     lookup: (launch: {
       readonly binaryPath: string;
@@ -937,16 +1037,17 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
         Effect.map(({ client }) => client),
       ),
-    idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
+    idleTimeToLive: CODEX_WORKSPACE_HELPER_IDLE_TTL,
   });
-  return Effect.fn("CodexSkillsProbe.probe")(function* (input: {
+  return Effect.fn("CodexWorkspaceProbe.probe")(function* (input: {
     readonly binaryPath: string;
     readonly homePath?: string;
     readonly launchArgs?: string;
     readonly cwd: string;
+    readonly workspaceCwd: string;
     readonly environment?: NodeJS.ProcessEnv;
   }) {
-    const { cwd, ...rest } = input;
+    const { cwd, workspaceCwd, ...rest } = input;
     const launch = {
       ...rest,
       environment: providerProbeEnvironment(rest.environment ?? process.env),
@@ -956,14 +1057,13 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       (key) => !Equal.equals(key, launch),
     );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
-    const skillsResponse = yield* RcMap.get(helpers, launch).pipe(
-      Effect.flatMap((client) => client.request("skills/list", { cwds: [cwd], forceReload: true })),
+    return yield* RcMap.get(helpers, launch).pipe(
+      Effect.flatMap((client) => readCodexWorkspaceInventory(client, cwd, workspaceCwd, true)),
       Effect.scoped,
       // RcMap keeps a failed spawn, and a dead helper keeps failing; drop it so the retry respawns.
       Effect.onError(() => RcMap.invalidate(helpers, launch)),
       Effect.retry({ times: 1 }),
     );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
   });
 });
 

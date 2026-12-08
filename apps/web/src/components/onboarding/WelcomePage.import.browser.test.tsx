@@ -13,8 +13,11 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   type EnvironmentCloudLinkStateResult,
+  type ManagedPolicySummary,
   type ServerProvider,
+  type ServerTelemetryStatus,
 } from "@t3tools/contracts";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -32,6 +35,8 @@ const state = vi.hoisted(() => ({
   projects: null as unknown,
   providers: null as unknown,
   config: null as unknown,
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
+  telemetry: undefined as ServerTelemetryStatus | undefined,
   candidates: null as unknown,
   createProject: vi.fn(),
   importThreads: vi.fn(),
@@ -119,6 +124,10 @@ vi.mock(import("../../state/entities"), async (original) => {
   const { useAtomValue } = await import("@effect/atom-react");
   return {
     ...(await original()),
+    useServerConfigs: (() =>
+      new Map([
+        [primaryId, { managedPolicy: state.managedPolicy, telemetry: state.telemetry }],
+      ])) as never,
     useProjects: (() => useAtomValue(state.projects as Atom.Atom<Project[]>)) as never,
     readProjects: (() => appAtomRegistry.get(state.projects as Atom.Atom<Project[]>)) as never,
     waitForProject: ((ref: unknown) => state.waitForProject(ref)) as never,
@@ -329,6 +338,8 @@ async function mountWelcome() {
 function setup() {
   const now = vi.spyOn(Date, "now").mockReturnValue(NOW);
   state.sessions.clear();
+  state.managedPolicy = undefined;
+  state.telemetry = undefined;
   for (const id of [primaryId]) {
     state.sessions.set(
       id,
@@ -814,3 +825,75 @@ it("says the phone is set up only once this computer is shared with the signed-i
   await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
   expect(pageText()).not.toContain("Check T3 Connect");
 });
+
+const DEFAULT_TELEMETRY_NOTICE =
+  "T3CodeJP の利用統計は既定でオフになっており、任意で有効にできます。詳細は";
+const managedTelemetryOff: ManagedPolicySummary = {
+  organization: "Example Org",
+  lockedSettings: [],
+  limits: { telemetry: false },
+};
+
+it.each<{
+  name: string;
+  managedPolicy?: ManagedPolicySummary;
+  telemetry?: ServerTelemetryStatus;
+  notice: string;
+}>([
+  { name: "no override", telemetry: { source: "settings" }, notice: DEFAULT_TELEMETRY_NOTICE },
+  { name: "older server", notice: DEFAULT_TELEMETRY_NOTICE },
+  {
+    name: "unconfigured",
+    telemetry: { source: "unconfigured" },
+    notice:
+      "サーバーの起動環境に T3CODE_POSTHOG_KEY と T3CODE_POSTHOG_HOST が設定されるまで、利用データは送信されません。",
+  },
+  {
+    name: "pending",
+    telemetry: { source: "pending" },
+    notice: "デスクトップアプリがシェル環境を読み込むまで、利用データは送信されません。",
+  },
+  {
+    name: "forced on",
+    telemetry: { source: "environment", enabled: true },
+    notice: "T3CODE_TELEMETRY_ENABLED が利用データの送信をオンにしています。",
+  },
+  {
+    name: "forced off",
+    telemetry: { source: "environment", enabled: false },
+    notice: "T3CODE_TELEMETRY_ENABLED が利用データの送信をオフにしています。",
+  },
+  {
+    name: "managed policy",
+    managedPolicy: managedTelemetryOff,
+    telemetry: { source: "policy" },
+    notice: "Example Org は匿名の使用状況データを無効にしています。",
+  },
+  {
+    name: "managed policy on an older server",
+    managedPolicy: managedTelemetryOff,
+    notice: "Example Org は匿名の使用状況データを無効にしています。",
+  },
+])(
+  "shows the Japanese usage-data disclosure for $name",
+  async ({ managedPolicy, telemetry, notice }) => {
+    using _now = setup();
+    state.managedPolicy = managedPolicy;
+    state.telemetry = telemetry;
+    const translations = await getTranslationsSnapshot("ja");
+    await using screen = await render(
+      <GTProvider locale="ja" translations={translations}>
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <WelcomePage environmentId={primaryId} onDone={state.onDone} />
+        </RegistryContext.Provider>
+      </GTProvider>,
+    );
+    await expect.element(screen.getByText(notice, { exact: false })).toBeVisible();
+    if (notice !== DEFAULT_TELEMETRY_NOTICE) {
+      expect(pageText()).not.toContain(DEFAULT_TELEMETRY_NOTICE);
+    }
+    await expect
+      .element(screen.getByRole("link", { name: "プライバシーポリシー" }))
+      .toHaveAttribute("href", "https://github.com/YmSaki/t3codeJP/blob/main/PRIVACYPOLICY.md");
+  },
+);

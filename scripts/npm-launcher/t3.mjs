@@ -6,9 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const { version } = JSON.parse(
-  fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
-);
+const {
+  version,
+  t3code: { homeDirectory, releaseBaseUrl, releasesPageUrl },
+} = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"));
 
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
@@ -16,7 +17,7 @@ const TERMINATE_GRACE_MS = 5_000;
 
 function t3Home() {
   const raw = (process.env.T3CODE_HOME || "").trim();
-  if (raw === "") return path.join(os.homedir(), ".t3codejp");
+  if (raw === "") return path.join(os.homedir(), homeDirectory);
   if (raw === "~") return os.homedir();
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(os.homedir(), raw.slice(2));
   return path.resolve(raw);
@@ -77,9 +78,7 @@ async function download(url, file) {
 
 async function install(dir, key) {
   const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
-  const base = (
-    process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/YmSaki/t3codeJP/releases/download"
-  ).replace(/\/+$/, "");
+  const base = (process.env.T3CODE_RELEASE_BASE_URL || releaseBaseUrl).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
   const line = sums
@@ -179,7 +178,7 @@ async function main() {
   if (!SUPPORTED.includes(key)) {
     throw new Error(
       `no T3 Code CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/YmSaki/t3codeJP/releases",
+        `The desktop app is at ${releasesPageUrl}`,
     );
   }
   const dir = path.join(t3Home(), "runtime", "versions", version);
