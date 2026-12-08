@@ -374,7 +374,8 @@ const normalizePairingCredential = (credential: string): string => {
 
 const CREDENTIAL_DIGEST_PREFIX = "hmac:v1:";
 
-const make = Effect.gen(function* () {
+/** @public */
+export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const config = yield* ServerConfig.ServerConfig;
   const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
@@ -776,10 +777,12 @@ const make = Effect.gen(function* () {
       const link = row.value;
       const credential = yield* deriveConnectCredential(link.id);
       // A denial from before digests lost its code; restore it so retries still hit the denial.
-      yield* pairingLinks.restoreCredentialDigest({
-        id: link.id,
-        credentialDigest: yield* digestCredential(credential),
-      });
+      if (link.credentialRetired === 1) {
+        yield* pairingLinks.restoreCredentialDigest({
+          id: link.id,
+          credentialDigest: yield* digestCredential(credential),
+        });
+      }
       return Option.some<IssuedBootstrapCredential>({
         id: link.id,
         credential,

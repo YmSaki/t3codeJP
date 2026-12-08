@@ -141,6 +141,20 @@ const AuthPairingLinkRawDbRow = Schema.Struct({
 
 const decodeAuthPairingLinkDbRow = Schema.decodeUnknownEffect(AuthPairingLinkRecord);
 
+export const PendingConnectPairingLinkRecord = Schema.Struct({
+  ...AuthPairingLinkRecord.fields,
+  /** Migration 113 dropped this link's code, so it must get a digest before it can answer. */
+  credentialRetired: SqliteFlag,
+});
+export type PendingConnectPairingLinkRecord = typeof PendingConnectPairingLinkRecord.Type;
+
+const PendingConnectRawDbRow = Schema.Struct({
+  ...AuthPairingLinkRawDbRow.fields,
+  credentialRetired: Schema.Unknown,
+});
+
+const decodePendingConnectDbRow = Schema.decodeUnknownEffect(PendingConnectPairingLinkRecord);
+
 export class AuthPairingLinkRepository extends Context.Service<
   AuthPairingLinkRepository,
   {
@@ -165,7 +179,10 @@ export class AuthPairingLinkRepository extends Context.Service<
     /** The device's open or denied request, so its retries do not stack up or re-prompt. */
     readonly findPendingConnect: (
       input: FindPendingConnectPairingLinkInput,
-    ) => Effect.Effect<Option.Option<AuthPairingLinkRecord>, AuthPairingLinkRepositoryError>;
+    ) => Effect.Effect<
+      Option.Option<PendingConnectPairingLinkRecord>,
+      AuthPairingLinkRepositoryError
+    >;
     /** Keeps the first description a device gave, so it cannot be swapped while someone decides. */
     readonly recordConnectRequestClient: (
       input: RecordConnectRequestClientInput,
@@ -350,8 +367,7 @@ export const make = Effect.gen(function* () {
       `,
   });
 
-  const selectRow = sql`
-    SELECT
+  const rowColumns = sql`
       id AS "id",
       method AS "method",
       scopes AS "scopes",
@@ -368,8 +384,8 @@ export const make = Effect.gen(function* () {
         WHERE auth_connect_devices.proof_key_thumbprint = auth_pairing_links.proof_key_thumbprint
       ) AS "connectApproved",
       requested_client_json AS "requestedClient"
-    FROM auth_pairing_links
   `;
+  const selectRow = sql`SELECT ${rowColumns} FROM auth_pairing_links`;
 
   const getPairingLinkRowByCredentialDigest = SqlSchema.findOneOption({
     Request: GetAuthPairingLinkByCredentialDigestInput,
@@ -396,10 +412,11 @@ export const make = Effect.gen(function* () {
 
   const findPendingConnectPairingLinkRow = SqlSchema.findOneOption({
     Request: FindPendingConnectPairingLinkInput,
-    Result: AuthPairingLinkRawDbRow,
+    Result: PendingConnectRawDbRow,
     execute: ({ proofKeyThumbprint, now }) =>
       sql`
-        ${selectRow}
+        SELECT ${rowColumns}, credential = 'revoked:' || id AS "credentialRetired"
+        FROM auth_pairing_links
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
           AND requires_connect_approval = 1
           -- A denied request stays the device's answer until it expires, so retries get a
@@ -461,7 +478,22 @@ export const make = Effect.gen(function* () {
           "AuthPairingLinkRepository.findPendingConnect:decodeRow",
         ),
       ),
-      Effect.flatMap(decodeOptionalRow("AuthPairingLinkRepository.findPendingConnect:decodeRow")),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: (row) =>
+            decodePendingConnectDbRow(row).pipe(
+              Effect.mapError((cause) =>
+                PersistenceDecodeError.fromSchemaError(
+                  "AuthPairingLinkRepository.findPendingConnect:decodeRow",
+                  cause,
+                  { pairingLinkId: row.id },
+                ),
+              ),
+              Effect.asSome,
+            ),
+        }),
+      ),
     );
 
   const recordConnectRequestClient: AuthPairingLinkRepository["Service"]["recordConnectRequestClient"] =
