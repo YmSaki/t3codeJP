@@ -360,6 +360,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "question-respond",
   ),
   t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
+  t3_ask_delegator: tool(["Ask", "Asking", "Asked", "the delegating thread"], "question-respond"),
   t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
   t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
   t3_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),

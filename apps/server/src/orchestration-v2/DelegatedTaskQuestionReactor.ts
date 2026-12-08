@@ -4,6 +4,8 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  questionBlocksWork,
+  type RunId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -39,10 +41,9 @@ const make = Effect.gen(function* () {
     if (task.childThreadId === null) return;
     const key = `${task.threadId}:${request.id}`;
     const label = reportLabel(task.title?.trim() || task.prompt);
-    const situation =
-      request.responseCapability.type === "message"
-        ? `Delegated task ${task.id} asked a question and is still working.`
-        : `Delegated task ${task.id} is blocked on a question and cannot continue until it is answered.`;
+    const situation = questionBlocksWork(request)
+      ? `Delegated task ${task.id} is blocked on a question and cannot continue until it is answered.`
+      : `Delegated task ${task.id} asked a question and is still working.`;
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
@@ -92,6 +93,52 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // Its deterministic command id keeps a question's wake single, also when a restart delivers it again.
+  const deliverQuestion = Effect.fnUntraced(function* (
+    childThreadId: ThreadId,
+    requestId: RuntimeRequestId,
+    runId: RunId | undefined,
+  ) {
+    const child = yield* projections.getThread(childThreadId);
+    const parentThreadId = child.lineage.parentThreadId;
+    if (parentThreadId === null) return;
+    const request = yield* projections.getRuntimeRequest(childThreadId, requestId);
+    if (request?.status !== "pending") {
+      yield* cancelQueuedWakes(parentThreadId, [requestId]);
+      return;
+    }
+    const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
+    const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
+    const run =
+      runs.find((run) => run.id === runId) ?? runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+    const taskId =
+      run?.delegatedTaskId ??
+      (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+    const task = parent.subagents.find(
+      (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
+    );
+    if (
+      task === undefined ||
+      parent.thread.archivedAt !== null ||
+      parent.thread.deletedAt !== null
+    ) {
+      return;
+    }
+    // A blocking delegate_task wait delivers the question itself.
+    if (
+      task.completionWake === "settled_only" &&
+      questionBlocksWork(request) &&
+      parent.runs.some(
+        (run) =>
+          run.id === task.runId &&
+          (run.status === "preparing" || run.status === "starting" || run.status === "running"),
+      )
+    ) {
+      return;
+    }
+    yield* wakeParent(task, request);
+  });
+
   // Runs for every domain event; most events return before any work is needed.
   const handle: DelegatedTaskQuestionReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
@@ -117,7 +164,7 @@ const make = Effect.gen(function* () {
             if (
               request.kind !== "user_input" ||
               request.status !== "pending" ||
-              request.responseCapability.type !== "live"
+              !questionBlocksWork(request)
             ) {
               continue;
             }
@@ -177,45 +224,14 @@ const make = Effect.gen(function* () {
       if (event.type !== "runtime-request.updated" || event.payload.kind !== "user_input") {
         return;
       }
+      if (event.payload.status === "pending") {
+        return yield* deliverQuestion(event.threadId, event.payload.id, event.runId);
+      }
       const child = yield* projections.getThread(event.threadId);
-      const parentThreadId = child.lineage.parentThreadId;
-      if (parentThreadId === null) return;
-      const request = yield* projections.getRuntimeRequest(event.threadId, event.payload.id);
-      if (event.payload.status !== "pending" || request?.status !== "pending") {
-        yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
-        return;
-      }
-      const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
-      const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
-      const run =
-        runs.find((run) => run.id === event.runId) ??
-        runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-      const taskId =
-        run?.delegatedTaskId ??
-        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
-      const task = parent.subagents.find(
-        (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
-      );
-      if (
-        task === undefined ||
-        parent.thread.archivedAt !== null ||
-        parent.thread.deletedAt !== null
-      ) {
-        return;
-      }
-      // A blocking delegate_task wait delivers the question itself.
-      if (
-        task.completionWake === "settled_only" &&
-        event.payload.responseCapability.type === "live" &&
-        parent.runs.some(
-          (run) =>
-            run.id === task.runId &&
-            (run.status === "preparing" || run.status === "starting" || run.status === "running"),
-        )
-      ) {
-        return;
-      }
-      yield* wakeParent(task, request);
+      if (child.lineage.parentThreadId === null) return;
+      yield* cancelQueuedWakes(child.lineage.parentThreadId, [event.payload.id]);
+      // An answer or dismissal ends the task's decision wait; settle or resume its status now.
+      if (event.payload.blocking === true) yield* engine.recoverDelegatedTask(event.threadId);
     },
     (effect, event) =>
       effect.pipe(
@@ -226,6 +242,51 @@ const make = Effect.gen(function* () {
           }),
         ),
       ),
+  );
+
+  // Blocking questions outlive their runs, so one asked before a restart still reaches the parent.
+  const deliverBlockingQuestions = Effect.fn(
+    "DelegatedTaskQuestionReactor.deliverBlockingQuestions",
+  )(
+    function* (parentReactions: KeyedLock.KeyedRunner<ThreadId>) {
+      for (const childThreadId of yield* projections.getBlockingQuestionThreadIds()) {
+        yield* Effect.gen(function* () {
+          const child = yield* projections.getThread(childThreadId);
+          const parentThreadId = child.lineage.parentThreadId;
+          if (parentThreadId === null) return;
+          const { runtimeRequests } = yield* projections.getThreadRecords(
+            childThreadId,
+            ["runtimeRequests"],
+            { runtimeRequestStatuses: ["pending"] },
+          );
+          for (const request of runtimeRequests) {
+            if (request.kind !== "user_input" || request.blocking !== true) continue;
+            yield* parentReactions.run(
+              parentThreadId,
+              deliverQuestion(childThreadId, request.id, undefined).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("delivering a blocking question after restart failed", {
+                    threadId: childThreadId,
+                    requestId: request.id,
+                    cause,
+                  }),
+                ),
+              ),
+            );
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("reading a child's blocking questions after restart failed", {
+              threadId: childThreadId,
+              cause,
+            }),
+          ),
+        );
+      }
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("reading blocking questions after restart failed", { cause }),
+    ),
   );
 
   // Every wake and cancel goes to the parent, so keying by it keeps a question's wake ahead of
@@ -251,6 +312,7 @@ const make = Effect.gen(function* () {
     "DelegatedTaskQuestionReactor.start",
   )(function* () {
     const parentReactions = yield* KeyedLock.makeRunner<ThreadId>();
+    yield* forkParked(deliverBlockingQuestions(parentReactions));
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) =>
         parentOf(event).pipe(

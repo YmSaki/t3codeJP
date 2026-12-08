@@ -270,14 +270,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
+        const common = {
+          threadId: projection.thread.id,
+          commandId: yield* newCommandId(),
+          requestId,
+          answers,
+        };
+        // The authenticated thread answers as itself; a client with no thread acts for the user.
+        const responder = (yield* McpInvocationContext.McpInvocationContext).thread;
         const result = yield* threads
-          .dispatch({
-            type: "runtime-request.respond",
-            threadId: projection.thread.id,
-            commandId: yield* newCommandId(),
-            requestId,
-            answers,
-          })
+          .dispatch(
+            responder === undefined
+              ? { ...common, type: "runtime-request.respond" }
+              : {
+                  ...common,
+                  type: "runtime-request.agent-respond",
+                  responderThreadId: responder.threadId,
+                  ...(input.rationale === undefined ? {} : { rationale: input.rationale }),
+                },
+          )
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
       }),
@@ -305,6 +316,28 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                       : error.message,
                 })
               : unavailable(),
+          ),
+        );
+    }),
+  ),
+  t3_ask_delegator: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { scope, threads } = yield* readCaller();
+      if (scope.thread === undefined) return yield* unavailable();
+      return yield* threads
+        .askDelegator({
+          threadId: scope.thread.threadId,
+          commandId: yield* newCommandId(),
+          questions: input.questions,
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "ThreadManagementNoSteerableRunError"
+              ? new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "Ask from a running turn.",
+                })
+              : dispatchFailure(error),
           ),
         );
     }),

@@ -10,6 +10,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderRef,
   OrchestrationV2Run,
+  OrchestrationV2RuntimeRequest,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
@@ -392,6 +393,26 @@ export function subagentHoldsCompletion(
   );
 }
 
+/**
+ * An unanswered blocking question keeps delegated work waiting for a decision after its provider
+ * run ends. Stopping that run ends the wait instead.
+ */
+export function delegatedTaskAwaitsDecision(
+  runtimeRequests: ReadonlyArray<
+    Pick<OrchestrationV2RuntimeRequest, "kind" | "status" | "blocking">
+  >,
+  resultRun: Pick<OrchestrationV2Run, "status"> | undefined,
+): boolean {
+  return (
+    resultRun?.status !== "interrupted" &&
+    resultRun?.status !== "cancelled" &&
+    runtimeRequests.some(
+      (request) =>
+        request.kind === "user_input" && request.status === "pending" && request.blocking === true,
+    )
+  );
+}
+
 export function delegatedTaskProgress(projection: {
   readonly runs: OrchestrationV2ThreadProjection["runs"];
   readonly messages: ReadonlyArray<
@@ -402,6 +423,9 @@ export function delegatedTaskProgress(projection: {
   >;
   readonly providerThreads: ReadonlyArray<
     Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
+  >;
+  readonly runtimeRequests: ReadonlyArray<
+    Pick<OrchestrationV2RuntimeRequest, "kind" | "status" | "blocking">
   >;
 }) {
   const terminal = (status: string) =>
@@ -425,9 +449,11 @@ export function delegatedTaskProgress(projection: {
     state:
       active || resultRun === undefined
         ? ("working" as const)
-        : children
-          ? ("waiting_for_children" as const)
-          : ("result_available" as const),
+        : delegatedTaskAwaitsDecision(projection.runtimeRequests, resultRun)
+          ? ("waiting_for_decision" as const)
+          : children
+            ? ("waiting_for_children" as const)
+            : ("result_available" as const),
     resultRun,
   };
 }

@@ -67,6 +67,7 @@ import {
   ACTIVE_RUN_STATUSES,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
+  questionBlocksWork,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
@@ -105,6 +106,7 @@ import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
   subagentStopNotice,
+  delegatedTaskAwaitsDecision,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
 } from "@t3tools/provider-core/server/subagentProjection";
@@ -1870,9 +1872,11 @@ const make = Effect.gen(function* () {
         ? progress.state
         : !isTerminalTaskStatus(taskStatusForRun(taskResultRun))
           ? "working"
-          : delegatedTaskAwaitsWork(followupRuns, childControls)
-            ? "waiting_for_children"
-            : "result_available";
+          : delegatedTaskAwaitsDecision(childControls.runtimeRequests, taskResultRun)
+            ? "waiting_for_decision"
+            : delegatedTaskAwaitsWork(followupRuns, childControls)
+              ? "waiting_for_children"
+              : "result_available";
     const heldForRestart =
       task.result === null &&
       taskWorkState === "result_available" &&
@@ -2006,7 +2010,7 @@ const make = Effect.gen(function* () {
           (request) =>
             request.kind === "user_input" &&
             request.status === "pending" &&
-            request.responseCapability.type === "live",
+            questionBlocksWork(request),
         ),
       pendingApproval:
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
@@ -3195,6 +3199,7 @@ const make = Effect.gen(function* () {
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
       if (
         current.workState !== "waiting_for_children" &&
+        current.workState !== "waiting_for_decision" &&
         ThreadManagementService.latestActiveRun(child) === undefined &&
         !child.runs.some(
           (run) =>

@@ -292,7 +292,10 @@ action `list`, `read` (with `requestId`), or `respond`, or ask the user; the tas
 task's own unfinished work also ends the wait. Its identity appears in `pendingApproval`;
 it grants no approval authority. Read the fresh full request in the child thread before
 responding, since the durable record can outlive its provider callback. Async questions
-do not end the wait.
+do not end the wait; a `t3_ask_delegator` question does.
+An agent's `respond` is recorded with the calling thread as its responder and an
+optional `rationale`; only the delegating thread or the user can answer a
+`t3_ask_delegator` question.
 
 ### `task_status`
 
@@ -301,7 +304,8 @@ from another parent thread is rejected. `childRunId` identifies the original
 run. `status: "starting"` means the child's provider has not started its turn
 yet, so a task that stays there has not begun work. A task in a linked
 environment reads its run's status there for this. `workState` distinguishes
-active work, a finished turn waiting for children, and an available result. The
+active work, a finished turn waiting for children, a finished turn waiting for a
+decision on its `t3_ask_delegator` question, and an available result. The
 task remains nonterminal until its known work finishes. Its published `summary`
 and result transfer then remain stable across later follow-ups.
 `hasPendingChildRuns` reports later queued or executing turns; `latestTerminal*`
@@ -477,6 +481,16 @@ newest turn that was asked and has not answered yet, which is how an agent that
 ended its turn to wait gives its result after it is woken. A rejection names what did not fit, so the agent can
 correct it and call again; a later accepted submission replaces an earlier one.
 
+### `t3_ask_delegator`
+
+Offered only to a delegated child. Records a question from the child's running
+turn that its task must wait on. The child ends its turn; the task stays
+unfinished after that turn ends, and its result is not delivered, until the
+question is answered, dismissed, or the child is stopped or cancelled. The answer
+arrives in the child as a message and continues the same task. A dismissal, stop,
+or cancel ends the wait without restarting the child, and a later answer is
+rejected.
+
 ### `t3_thread_wait`
 
 Waits for a selected run to become `completed`, `failed`, `cancelled`,
@@ -551,6 +565,9 @@ long-running orchestrator turn that may never end. Otherwise it queues. If the
 question is answered or dismissed before a queued notification starts a turn,
 that queued turn is cancelled. Approvals are not
 routed, because those tools cannot answer them.
+A pending `t3_ask_delegator` question is the durable record that its parent is
+still owed that notification: on startup the server notifies again for each one,
+and the notification's command ID, derived from the question, keeps it to one.
 A parent still blocked in a `delegate_task` wait gets the blocking question
 through that wait instead.
 If the provider cuts that wait short, a still-pending live question wakes the

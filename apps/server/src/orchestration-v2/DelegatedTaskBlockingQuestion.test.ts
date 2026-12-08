@@ -1,0 +1,579 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  NodeId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2UserInputQuestion,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+const adapter = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("No provider process needed for delegated questions"),
+} as ProviderAdapter.ProviderAdapterV2["Service"];
+const layerDatabase = SqlitePersistence.layerMemory;
+const layerTest = DelegatedTaskQuestionReactor.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerDatabase,
+      ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+      EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "delegated-blocking-question" },
+        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        { databaseLayer: layerDatabase, runEffectWorker: false },
+      ),
+    ),
+  ),
+);
+
+const askedQuestions: readonly [OrchestrationV2UserInputQuestion] = [
+  {
+    id: "scope",
+    header: "Scope",
+    question: "Which scope should the migration cover?",
+    options: [
+      { label: "Server", description: "Only the server tables." },
+      { label: "All", description: "Server and client caches." },
+    ],
+  },
+];
+
+/** A parent that delegated one task whose child turn is running, as `delegate_task` leaves it. */
+const seedDelegatedTask = Effect.fn("test.seedDelegatedTask")(function* (key: string) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const parentThreadId = ThreadId.make(`thread:${key}-parent`);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create-${key}-parent`),
+    threadId: parentThreadId,
+    projectId: ProjectId.make(`project:${key}`),
+    title: "Parent",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`start-${key}-parent`),
+    threadId: parentThreadId,
+    messageId: MessageId.make(`message:${key}-parent`),
+    text: "Delegate the migration",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+  yield* orchestrator.dispatch({
+    type: "delegated_task.request",
+    commandId: CommandId.make(`delegate-${key}`),
+    parentThreadId,
+    parentRunId: parentRun.id,
+    parentNodeId: parentRun.rootNodeId!,
+    task: "Plan the migration",
+    completionWake: "always",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  const task = (yield* projections.getThreadRecords(parentThreadId, ["subagents"])).subagents[0]!;
+  const childThreadId = task.childThreadId!;
+  const queued = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
+  const now = yield* DateTime.now;
+  // The effect worker is off, so the child's turn is put in progress here.
+  yield* eventSink.write({
+    commandId: CommandId.make(`command:runtime-reconcile:${key}-child-running`),
+    events: [
+      {
+        id: EventId.make(`event:${key}-child-running`),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: queued.id,
+        occurredAt: now,
+        payload: { ...queued, status: "running", startedAt: now },
+      },
+    ],
+  });
+  const childRun = { ...queued, status: "running" as const, startedAt: now };
+  return { parentThreadId, task, childThreadId, childRun };
+});
+
+const ask = Effect.fn("test.ask")(function* (
+  seeded: Effect.Success<ReturnType<typeof seedDelegatedTask>>,
+  key: string,
+  run: OrchestrationV2Run = seeded.childRun,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const requestId = RuntimeRequestId.make(`delegator-question:${key}`);
+  yield* orchestrator.dispatch({
+    type: "runtime-request.ask",
+    commandId: CommandId.make(`ask-${key}`),
+    threadId: seeded.childThreadId,
+    runId: run.id,
+    requestId,
+    nodeId: NodeId.make(`node:${requestId}`),
+    turnItemId: TurnItemId.make(`turn-item:${requestId}`),
+    questions: askedQuestions,
+  });
+  return requestId;
+});
+
+/** Ends a child turn as its provider would, then lets finalization see it. */
+const endChildRun = Effect.fn("test.endChildRun")(function* (
+  childThreadId: ThreadId,
+  run: OrchestrationV2Run,
+  status: "completed" | "interrupted",
+) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  yield* eventSink.write({
+    commandId: CommandId.make(`command:runtime-reconcile:end-${run.id}`),
+    events: [
+      {
+        id: EventId.make(`event:end-${run.id}`),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status, completedAt: now },
+      },
+    ],
+  });
+  yield* orchestrator.recoverDelegatedTasks;
+});
+
+const readTask = Effect.fn("test.readTask")(function* (
+  seeded: Effect.Success<ReturnType<typeof seedDelegatedTask>>,
+) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const parent = yield* projections.getThreadRecords(seeded.parentThreadId, ["subagents"]);
+  const child = yield* projections.getThreadRecords(seeded.childThreadId, [
+    "runs",
+    "runtimeRequests",
+    "messages",
+    "subagents",
+    "providerThreads",
+  ]);
+  const task = parent.subagents.find((candidate) => candidate.id === seeded.task.id)!;
+  return {
+    task,
+    tasks: parent.subagents,
+    child,
+    workState: delegatedTaskProgress({
+      ...child,
+      runs: child.runs.filter((run) => run.delegatedTaskId === undefined),
+    }).state,
+  };
+});
+
+const answerFrom = (
+  seeded: Effect.Success<ReturnType<typeof seedDelegatedTask>>,
+  requestId: RuntimeRequestId,
+  key: string,
+  responder: "parent" | "child" | "user",
+) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.dispatch(
+      responder === "user"
+        ? {
+            type: "runtime-request.respond",
+            commandId: CommandId.make(`answer-${key}`),
+            threadId: seeded.childThreadId,
+            requestId,
+            answers: { scope: "All" },
+          }
+        : {
+            type: "runtime-request.agent-respond",
+            commandId: CommandId.make(`answer-${key}`),
+            threadId: seeded.childThreadId,
+            requestId,
+            answers: { scope: "Server" },
+            responderThreadId:
+              responder === "parent" ? seeded.parentThreadId : seeded.childThreadId,
+            rationale: "The issue scopes the migration to the server.",
+          },
+    ),
+  );
+
+it.layer(layerTest)("delegated task blocking questions", (it) => {
+  it.effect("keeps the task waiting for a decision after its turn ends", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seedDelegatedTask("wait");
+      const requestId = yield* ask(seeded, "wait");
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+      yield* Orchestrator.OrchestratorV2.use((orchestrator) => orchestrator.recoverDelegatedTasks);
+
+      const { task, child, workState } = yield* readTask(seeded);
+      assert.deepEqual(
+        [
+          task.status,
+          task.result,
+          workState,
+          child.runtimeRequests.find((request) => request.id === requestId)?.status,
+        ],
+        ["waiting", null, "waiting_for_decision", "pending"],
+      );
+    }),
+  );
+
+  it.effect.each(["parent", "user"] as const)(
+    "accepts the first of two answers (%s first) and continues the same task once",
+    (first) =>
+      Effect.gen(function* () {
+        const key = `race-${first}`;
+        const seeded = yield* seedDelegatedTask(key);
+        const requestId = yield* ask(seeded, key);
+        yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+
+        const selfAnswer = yield* Effect.exit(
+          answerFrom(seeded, requestId, `${key}-self`, "child"),
+        );
+        assert.isTrue(Exit.isFailure(selfAnswer));
+
+        // Answers to one question serialize on its thread, so the second finds it answered.
+        const second = first === "parent" ? "user" : "parent";
+        yield* answerFrom(seeded, requestId, `${key}-${first}`, first);
+        const lost = yield* Effect.exit(answerFrom(seeded, requestId, `${key}-${second}`, second));
+        assert.isTrue(Exit.isFailure(lost));
+        // A retried winner replays its receipt and starts nothing more.
+        yield* answerFrom(seeded, requestId, `${key}-${first}`, first);
+
+        const answered = yield* readTask(seeded);
+        const request = answered.child.runtimeRequests.find(
+          (candidate) => candidate.id === requestId,
+        );
+        const answerMessages = answered.child.messages.filter(
+          (message) => message.id === `async-answer:${requestId}`,
+        );
+        const continuations = answered.child.runs.filter(
+          (run) => run.userMessageId === `async-answer:${requestId}`,
+        );
+        assert.equal(answerMessages.length, 1);
+        assert.equal(continuations.length, 1);
+        assert.equal(continuations[0]?.delegatedTaskId, undefined);
+        if (first === "parent") {
+          assert.deepEqual(request?.answeredBy, {
+            type: "agent",
+            threadId: seeded.parentThreadId,
+            rationale: "The issue scopes the migration to the server.",
+          });
+          assert.deepEqual(
+            [answerMessages[0]?.createdBy, answerMessages[0]?.senderThreadId],
+            ["agent", seeded.parentThreadId],
+          );
+        } else {
+          assert.deepEqual(request?.answeredBy, { type: "user" });
+          assert.equal(answerMessages[0]?.createdBy, "user");
+        }
+
+        // The answer takes the task back to work, and its result is the continuation's.
+        yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
+          orchestrator.recoverDelegatedTask(seeded.childThreadId),
+        );
+        assert.deepEqual(
+          [(yield* readTask(seeded)).task.status, (yield* readTask(seeded)).workState],
+          ["running", "working"],
+        );
+        yield* endChildRun(
+          seeded.childThreadId,
+          { ...continuations[0]!, status: "running" },
+          "completed",
+        );
+        const finished = yield* readTask(seeded);
+        assert.deepEqual(
+          [finished.tasks.length, finished.task.status, finished.workState],
+          [1, "completed", "result_available"],
+        );
+      }),
+  );
+
+  it.effect("continues a follow-up task with its delegator's answer", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const seeded = yield* seedDelegatedTask("followup");
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("followup-message"),
+        threadId: seeded.childThreadId,
+        messageId: MessageId.make("message:followup"),
+        text: "Also plan the client caches",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = (yield* readTask(seeded)).child.runs.find(
+        (run) => run.userMessageId === "message:followup",
+      )!;
+      const now = yield* DateTime.now;
+      const followUpRun = { ...queued, status: "running" as const, startedAt: now };
+      yield* eventSink.write({
+        commandId: CommandId.make("command:runtime-reconcile:followup-running"),
+        events: [
+          {
+            id: EventId.make("event:followup-running"),
+            type: "run.updated",
+            threadId: seeded.childThreadId,
+            runId: queued.id,
+            occurredAt: now,
+            payload: followUpRun,
+          },
+        ],
+      });
+      const requestId = yield* ask(seeded, "followup", followUpRun);
+      yield* endChildRun(seeded.childThreadId, followUpRun, "completed");
+      const followUpOf = Effect.map(readTask(seeded), ({ tasks }) =>
+        tasks.find((task) => task.id === queued.delegatedTaskId),
+      );
+      assert.deepEqual(
+        [(yield* followUpOf)?.status, (yield* followUpOf)?.result],
+        ["waiting", null],
+      );
+
+      yield* answerFrom(seeded, requestId, "followup", "parent");
+      const continuation = (yield* readTask(seeded)).child.runs.find(
+        (run) => run.userMessageId === `async-answer:${requestId}`,
+      )!;
+      assert.equal(continuation.delegatedTaskId, queued.delegatedTaskId);
+      yield* orchestrator.recoverDelegatedTask(seeded.childThreadId);
+      assert.equal((yield* followUpOf)?.status, "running");
+      yield* endChildRun(seeded.childThreadId, { ...continuation, status: "running" }, "completed");
+      const finished = yield* readTask(seeded);
+      assert.deepEqual([finished.tasks.length, (yield* followUpOf)?.status], [2, "completed"]);
+    }),
+  );
+
+  it.effect("ends the wait on dismiss without resuming the child", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const seeded = yield* seedDelegatedTask("dismiss");
+      const requestId = yield* ask(seeded, "dismiss");
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+      yield* orchestrator.dispatch({
+        type: "thread.user-input.dismiss",
+        commandId: CommandId.make("dismiss-question"),
+        threadId: seeded.childThreadId,
+        requestId,
+      });
+      // The reactor recovers the task when the question resolves.
+      yield* orchestrator.recoverDelegatedTask(seeded.childThreadId);
+      const ended = yield* readTask(seeded);
+      assert.deepEqual(
+        [
+          ended.child.runtimeRequests.find((request) => request.id === requestId)?.decision,
+          ended.child.runs.length,
+          ended.child.messages.some((message) => message.id === `async-answer:${requestId}`),
+          ended.task.status,
+          ended.workState,
+        ],
+        ["cancel", 1, false, "completed", "result_available"],
+      );
+    }),
+  );
+
+  it.effect("rejects an answer once the task that asked was cancelled", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const seeded = yield* seedDelegatedTask("cancelled");
+      const requestId = yield* ask(seeded, "cancelled");
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+      const { task } = yield* readTask(seeded);
+      yield* eventSink.write({
+        commandId: CommandId.make("command:runtime-reconcile:cancelled-task"),
+        events: [
+          {
+            id: EventId.make("event:cancelled-task"),
+            type: "subagent.updated",
+            threadId: seeded.parentThreadId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...task, cancelledRunId: seeded.childRun.id },
+          },
+        ],
+      });
+      const late = yield* Effect.exit(answerFrom(seeded, requestId, "cancelled", "user"));
+      assert.isTrue(Exit.isFailure(late));
+      assert.isFalse(
+        (yield* readTask(seeded)).child.messages.some(
+          (message) => message.id === `async-answer:${requestId}`,
+        ),
+      );
+    }),
+  );
+
+  it.effect.each(["stop", "cancel"] as const)(
+    "ends the wait on %s and rejects a late answer",
+    (ending) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const seeded = yield* seedDelegatedTask(`late-${ending}`);
+        const requestId = yield* ask(seeded, `late-${ending}`);
+        yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+        const stop = {
+          type: "thread.stop" as const,
+          commandId: CommandId.make(`stop-late-${ending}`),
+          threadId: seeded.childThreadId,
+        };
+        if (ending === "stop") {
+          yield* orchestrator.dispatch(stop);
+        } else {
+          yield* orchestrator.cancelDelegatedTask({
+            parentThreadId: seeded.parentThreadId,
+            taskId: seeded.task.id,
+            command: stop,
+            stopDescendants: () => Effect.void,
+          });
+        }
+        yield* orchestrator.recoverDelegatedTasks;
+
+        const late = yield* Effect.exit(answerFrom(seeded, requestId, `late-${ending}`, "parent"));
+        assert.isTrue(Exit.isFailure(late));
+        const ended = yield* readTask(seeded);
+        assert.deepEqual(
+          [
+            ended.child.runtimeRequests.find((request) => request.id === requestId)?.status,
+            ended.child.runs.length,
+            ended.child.messages.some((message) => message.id === `async-answer:${requestId}`),
+            ended.task.result !== null,
+            ended.workState,
+          ],
+          ["resolved", 1, false, true, "result_available"],
+        );
+        // Stopping a finished turn leaves its own outcome; a cancel settles as interrupted.
+        assert.equal(ended.task.status, ending === "stop" ? "completed" : "interrupted");
+      }),
+  );
+
+  it.effect("notifies the parent of a question its server missed, once", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+      const seeded = yield* seedDelegatedTask("restart");
+      const requestId = yield* ask(seeded, "restart");
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+      const isWake = (event: OrchestrationV2DomainEvent) =>
+        event.type === "message.updated" &&
+        event.threadId === seeded.parentThreadId &&
+        event.payload.notification !== undefined &&
+        event.payload.text.includes(`requestId ${requestId}.`);
+
+      // No reactor saw the question, as after a restart; startup catches up from the record.
+      const afterSequence = yield* eventSink.latestSequence();
+      yield* reactor.start();
+      const wake = yield* eventSink.stream({ afterSequence }).pipe(
+        Stream.map((stored) => stored.event),
+        Stream.filter(isWake),
+        Stream.runHead,
+      );
+      assert.isTrue(Option.isSome(wake));
+
+      const pending = (yield* projections.getThreadRecords(seeded.childThreadId, [
+        "runtimeRequests",
+      ])).runtimeRequests.find((request) => request.id === requestId)!;
+      yield* reactor.handle({
+        id: EventId.make("event:restart-question-again"),
+        type: "runtime-request.updated",
+        threadId: seeded.childThreadId,
+        occurredAt: yield* DateTime.now,
+        payload: pending,
+      });
+      const wakes = (yield* projections.getThreadRecords(seeded.parentThreadId, [
+        "messages",
+      ])).messages.filter((message) => message.text.includes(`requestId ${requestId}.`));
+      assert.equal(wakes.length, 1);
+      assert.include(wakes[0]?.text, "is blocked on a question");
+    }),
+  );
+
+  it.effect("leaves a non-blocking question and an approval out of the decision wait", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const seeded = yield* seedDelegatedTask("unchanged");
+      const now = yield* DateTime.now;
+      const request = (id: string, kind: "user_input" | "command") =>
+        ({
+          id: EventId.make(`event:${id}`),
+          type: "runtime-request.updated",
+          threadId: seeded.childThreadId,
+          runId: seeded.childRun.id,
+          occurredAt: now,
+          payload: {
+            id: RuntimeRequestId.make(id),
+            nodeId: seeded.childRun.rootNodeId!,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind,
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      yield* eventSink.write({
+        events: [request("async-question", "user_input"), request("approval", "command")],
+      });
+      const approval = yield* Effect.exit(
+        orchestrator.dispatch({
+          type: "runtime-request.agent-respond",
+          commandId: CommandId.make("answer-approval"),
+          threadId: seeded.childThreadId,
+          requestId: RuntimeRequestId.make("approval"),
+          answers: { approve: "yes" },
+          responderThreadId: seeded.parentThreadId,
+        }),
+      );
+      assert.isTrue(Exit.isFailure(approval));
+
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+      const ended = yield* readTask(seeded);
+      assert.deepEqual(
+        [ended.task.status, ended.workState, ended.task.result !== null],
+        ["completed", "result_available", true],
+      );
+    }),
+  );
+});
