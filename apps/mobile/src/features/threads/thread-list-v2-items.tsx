@@ -1566,7 +1566,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   }),
                 })
               : limitResume?.kind === "cancelled"
-                ? gt("Auto-resume cancelled because the provider changed")
+                ? limitResume.reason === "provider_disabled"
+                  ? gt("Auto-resume cancelled because the provider is turned off for this project")
+                  : gt("Auto-resume cancelled because the provider changed")
                 : thread.runtime.lastError}
           </Text>
         ) : props.environmentLabel || limitResume?.kind === "resumed" ? (

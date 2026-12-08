@@ -12618,6 +12618,7 @@
   "c22c98b363411b81": "Reanudado tras el límite de uso",
   "82a6131f0df261d8": "No se pudo reanudar automáticamente: {reason}",
   "10344ce5e3f94ae5": "Reanudación automática cancelada porque cambió el proveedor",
+  "0964b2c25d58a12d": "Reanudación automática cancelada porque el proveedor está desactivado para este proyecto",
   "9cad9ee49fa37943": "Abre el hilo y envía un mensaje para continuar.",
   "37ffec8201f153c1": "Falló",
   "984b361806ce8d25": "Reactivado",

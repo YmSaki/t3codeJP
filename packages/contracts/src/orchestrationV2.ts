@@ -423,6 +423,13 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
 });
 export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2ProviderCapabilities.Type;
 
+export const OrchestrationV2LimitRecoveryCancelReason = Schema.Literals([
+  "provider_changed",
+  "provider_disabled",
+]);
+export type OrchestrationV2LimitRecoveryCancelReason =
+  typeof OrchestrationV2LimitRecoveryCancelReason.Type;
+
 export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
@@ -430,7 +437,7 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
   /** Why the server turned auto-resume off on its own. Absent from older servers. */
-  cancelledReason: Schema.optional(Schema.Literal("provider_changed")),
+  cancelledReason: Schema.optional(OrchestrationV2LimitRecoveryCancelReason),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -3866,6 +3873,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.pull-request-watch.checks-reopen"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  /** Turns off the one usage-limit reservation it names, after the server found it cannot run. */
+  Schema.Struct({
+    type: Schema.Literal("thread.limit-recovery.cancel"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    resetAt: IsoDateTime,
+    requestId: Schema.optional(CommandId),
+    reason: OrchestrationV2LimitRecoveryCancelReason,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

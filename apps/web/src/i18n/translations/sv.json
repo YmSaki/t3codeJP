@@ -12631,6 +12631,7 @@
   "c22c98b363411b81": "Återupptogs efter användningsgränsen",
   "82a6131f0df261d8": "Automatisk återupptagning misslyckades: {reason}",
   "10344ce5e3f94ae5": "Automatisk återupptagning avbröts eftersom leverantören ändrades",
+  "0964b2c25d58a12d": "Automatisk återupptagning avbröts eftersom leverantören är avstängd för det här projektet",
   "9cad9ee49fa37943": "Öppna tråden och skicka ett meddelande för att fortsätta.",
   "37ffec8201f153c1": "Misslyckades",
   "984b361806ce8d25": "Väckt",

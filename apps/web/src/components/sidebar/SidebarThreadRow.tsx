@@ -408,7 +408,11 @@ function SidebarThreadTooltip({
               {limitResume?.kind === "scheduled" ? (
                 <UsageLimitResumesAt resumesAt={limitResume.resumesAt} />
               ) : limitResume?.kind === "cancelled" ? (
-                gt("Auto-resume cancelled because the provider changed")
+                limitResume.reason === "provider_disabled" ? (
+                  gt("Auto-resume cancelled because the provider is turned off for this project")
+                ) : (
+                  gt("Auto-resume cancelled because the provider changed")
+                )
               ) : limitResume?.kind === "failed" ? (
                 gt("Auto-resume failed: {reason}", { reason: thread.runtime.lastError })
               ) : thread.runtime.lastErrorClass === "usage_limit" ? (

@@ -4,6 +4,7 @@ import {
   PullRequestUnavailableError,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -13775,6 +13776,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "stop-before-arm-mismatched-recovery",
     "provider-switch",
     "arm-after-provider-switch",
+    "snooze-after-provider-switch",
+    "legacy-provider-switch",
+    "provider-disabled",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -13986,6 +13990,128 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.isNull(
           limitRecoveryCommand(cancelled, true, DateTime.toEpochMillis(yield* DateTime.now)),
         );
+        return;
+      }
+      const listedRecovery = Effect.map(
+        orchestrator.getShellSnapshot(),
+        (snapshot) => snapshot.threads.find((thread) => thread.id === threadId)?.limitRecovery,
+      );
+      const switchTo = (instanceId: ProviderInstanceId, step: string) =>
+        orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`recovery:switch:${step}:${scenario}`),
+          threadId,
+          modelSelection: { ...modelSelection, instanceId },
+        });
+      if (scenario === "snooze-after-provider-switch") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:arm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        yield* switchTo(alternateInstanceId, "away");
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:snooze:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, snooze: true },
+        });
+        assert.deepInclude(yield* listedRecovery, {
+          autoResume: false,
+          snooze: true,
+          cancelledReason: "provider_changed",
+        });
+        yield* switchTo(modelSelection.instanceId, "back");
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:rearm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        const rearmed = yield* listedRecovery;
+        assert.deepInclude(rearmed, { autoResume: true, snooze: true });
+        assert.isUndefined(rearmed?.cancelledReason);
+        return;
+      }
+      // The shared layer's scheduler ignores this test's clock, so run the worker's sweep directly.
+      const sweepOnce = Effect.gen(function* () {
+        const sweeps = new Map<string, Effect.Effect<void>>();
+        yield* Layer.build(
+          UsageLimitRecoveryWorker.layer.pipe(
+            Layer.provide(
+              Layer.succeed(Scheduler.Scheduler, {
+                register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                  Effect.map(Effect.context<R>(), (context) => {
+                    sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                  }),
+              }),
+            ),
+          ),
+        );
+        yield* sweeps.get("usage-limit-recovery")!;
+      });
+      if (scenario === "legacy-provider-switch") {
+        // Servers before provider-switch cancellation stored the switch with the reservation armed.
+        const current = yield* orchestrator.getThreadProjection(threadId);
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`recovery:legacy-armed:${scenario}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...current.thread,
+                providerInstanceId: alternateInstanceId,
+                modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+                limitRecovery: { runId: run.id, resetAt, autoResume: true, snooze: false },
+              },
+            },
+          ],
+        });
+        const legacyShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        const legacyResume = limitRecoveryCommand(legacyShell, false, Date.parse(resetAt));
+        assert(legacyResume?.type === "message.dispatch");
+        // The older server's resume attempt left a receipt; dispatching it again only re-reads it.
+        yield* orchestrator.dispatch(legacyResume);
+        yield* orchestrator.dispatch(legacyResume);
+        assert.deepInclude(yield* listedRecovery, { autoResume: true });
+        yield* sweepOnce;
+        assert.deepInclude(yield* listedRecovery, {
+          runId: run.id,
+          resetAt,
+          autoResume: false,
+          cancelledReason: "provider_changed",
+        });
+        yield* TestClock.adjust("1 minute");
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+        return;
+      }
+      if (scenario === "provider-disabled") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:arm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+          },
+        });
+        yield* TestClock.adjust("1 minute");
+        yield* sweepOnce;
+        assert.deepInclude(yield* listedRecovery, {
+          runId: run.id,
+          resetAt,
+          autoResume: false,
+          cancelledReason: "provider_disabled",
+        });
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
         return;
       }
       const snooze = scenario === "wake" || scenario === "cancel-resume-keep-snooze";

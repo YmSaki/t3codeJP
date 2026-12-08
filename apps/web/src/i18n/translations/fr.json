@@ -12623,6 +12623,7 @@
   "c22c98b363411b81": "Repris après la limite d'utilisation",
   "82a6131f0df261d8": "Échec de la reprise automatique : {reason}",
   "10344ce5e3f94ae5": "Reprise automatique annulée, car le fournisseur a changé",
+  "0964b2c25d58a12d": "Reprise automatique annulée, car le fournisseur est désactivé pour ce projet",
   "9cad9ee49fa37943": "Ouvrez le fil et envoyez un message pour continuer.",
   "37ffec8201f153c1": "Échec",
   "984b361806ce8d25": "Réveillé",

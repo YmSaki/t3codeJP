@@ -965,6 +965,14 @@ describe("deriveUsageLimitResumeState", () => {
         { kind: "cancelled", reason: "provider_changed" },
       ],
       [
+        "auto-resume refused by a provider turned off for the project",
+        {
+          ...limited,
+          limitRecovery: { ...armed, autoResume: false, cancelledReason: "provider_disabled" },
+        },
+        { kind: "cancelled", reason: "provider_disabled" },
+      ],
+      [
         "a provider-switch cancel for an earlier stop",
         {
           ...limited,

@@ -289,6 +289,8 @@ limit**. If the continuation fails, the thread shows why; open it and send a
 message to continue by hand. A continuation can only run on the provider that
 stopped, so switching the thread to another provider cancels a scheduled resume
 and the thread says so. Switch back and choose **Resume at reset** to schedule it again.
+If the provider is turned off for the project when the reset arrives, the scheduled resume is
+cancelled the same way; turn the provider back on, then resume the thread or send a message.
 If it stops on a usage limit again, the same choices and settings apply to the new stop.
 
 Choose **Snooze until reset** to hide the thread until its allowance returns.

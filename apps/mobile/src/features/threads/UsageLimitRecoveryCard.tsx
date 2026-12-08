@@ -78,16 +78,19 @@ export function UsageLimitRecoveryCard({
         minute: "2-digit",
       })
     : null;
+  const cancelledReason = limitRecoveryCancelledReason({ runId, resetAt, recovery });
   const resetText =
-    limitRecoveryCancelledReason({ runId, resetAt, recovery }) === "provider_changed"
+    cancelledReason === "provider_changed"
       ? gt("Auto-resume cancelled because the provider changed")
-      : resetDate === null
-        ? null
-        : resumesUpcoming
-          ? gt("Resumes {date}.", { date: resetDate })
-          : resetPassed
-            ? gt("Reset {date}.", { date: resetDate })
-            : gt("Resets {date}.", { date: resetDate });
+      : cancelledReason === "provider_disabled"
+        ? gt("Auto-resume cancelled because the provider is turned off for this project")
+        : resetDate === null
+          ? null
+          : resumesUpcoming
+            ? gt("Resumes {date}.", { date: resetDate })
+            : resetPassed
+              ? gt("Reset {date}.", { date: resetDate })
+              : gt("Resets {date}.", { date: resetDate });
   const snoozed =
     limitRecoveryOwnsSnooze({
       runId,

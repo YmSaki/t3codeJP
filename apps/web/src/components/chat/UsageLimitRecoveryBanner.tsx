@@ -111,13 +111,15 @@ export function usageLimitRecoveryBannerItem(
   const resetDescription =
     cancelledReason === "provider_changed"
       ? resolve(msg("Auto-resume cancelled because the provider changed"))
-      : formattedTime !== null
-        ? resumesUpcoming
-          ? resolve(msg("Resumes {time}", { time: formattedTime }))
-          : resetPassed
-            ? resolve(msg("Reset {time}", { time: formattedTime }))
-            : resolve(msg("Resets {time}", { time: formattedTime }))
-        : resolve(msg("Reset time unavailable; retry manually"));
+      : cancelledReason === "provider_disabled"
+        ? resolve(msg("Auto-resume cancelled because the provider is turned off for this project"))
+        : formattedTime !== null
+          ? resumesUpcoming
+            ? resolve(msg("Resumes {time}", { time: formattedTime }))
+            : resetPassed
+              ? resolve(msg("Reset {time}", { time: formattedTime }))
+              : resolve(msg("Resets {time}", { time: formattedTime }))
+          : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,

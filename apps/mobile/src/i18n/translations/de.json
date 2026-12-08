@@ -4818,6 +4818,7 @@
   "c22c98b363411b81": "Nach Nutzungslimit fortgesetzt",
   "82a6131f0df261d8": "Automatisches Fortsetzen fehlgeschlagen: {reason}",
   "10344ce5e3f94ae5": "Automatisches Fortsetzen abgebrochen, weil der Anbieter gewechselt wurde",
+  "0964b2c25d58a12d": "Automatisches Fortsetzen abgebrochen, weil der Anbieter für dieses Projekt ausgeschaltet ist",
   "9cad9ee49fa37943": "Öffne den Thread und sende eine Nachricht, um fortzufahren.",
   "6583fff72f2231e8": "Fertig",
   "bb58e9ed3a2d0e54": "Erledigen",
