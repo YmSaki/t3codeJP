@@ -1623,6 +1623,39 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("shells flag a latest run that continues a usage-limit stop", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("limit-continuation");
+    const initial = yield* store.getThreadProjection(threadId);
+    const source = initial.runs[0]!;
+    const at = initial.updatedAt;
+    const shells = Effect.gen(function* () {
+      return [
+        (yield* store.getThreadShell(threadId))?.latestRunUsageLimitContinuation,
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))
+          .latestRunUsageLimitContinuation,
+      ];
+    });
+    assert.deepEqual(yield* shells, [false, false]);
+    yield* store.apply({
+      id: EventId.make("event:limit-continuation:run"),
+      type: "run.created",
+      threadId,
+      occurredAt: at,
+      payload: {
+        ...source,
+        id: RunId.make("run:limit-continuation:continuation"),
+        ordinal: 2,
+        userMessageId: MessageId.make("message:limit-continuation:continuation"),
+        status: "running",
+        usageLimitContinuationOfRunId: source.id,
+      },
+    });
+    assert.deepEqual(yield* shells, [true, true]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
