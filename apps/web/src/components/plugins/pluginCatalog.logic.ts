@@ -23,8 +23,8 @@ export interface PluginCatalogEntry {
 export interface PluginCatalog {
   /** False when no usable provider in the environment reports plugins at all. */
   readonly supported: boolean;
-  /** True while a reporting provider has not yet scanned this workspace. */
-  readonly pending: boolean;
+  /** Every reporting provider has a finished scan of this workspace. */
+  readonly complete: boolean;
   readonly entries: ReadonlyArray<PluginCatalogEntry>;
 }
 
@@ -44,7 +44,7 @@ export function buildPluginCatalog(
   );
   return {
     supported: reporting.length > 0,
-    pending: reporting.some((provider) => !hasCompleteProviderWorkspaceSnapshot(provider, cwd)),
+    complete: reporting.every((provider) => hasCompleteProviderWorkspaceSnapshot(provider, cwd)),
     entries: entries.toSorted(
       (left, right) =>
         left.plugin.displayName.localeCompare(right.plugin.displayName) ||

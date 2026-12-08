@@ -64,23 +64,23 @@ describe("buildPluginCatalog", () => {
   it("lists the workspace's provider plugins, never skills or another cwd's plugins", () => {
     const catalog = buildPluginCatalog([codex, provider("claudeAgent", undefined)], "/workspace/a");
     expect(catalog.supported).toBe(true);
-    expect(catalog.pending).toBe(false);
+    expect(catalog.complete).toBe(true);
     expect(ids(catalog.entries)).toEqual(["drive", "figma", "notes"]);
     expect(catalog.entries[0]?.instanceId).toBe(codex.instanceId);
 
     expect(ids(buildPluginCatalog([codex], "/workspace/b").entries)).toEqual(["notes"]);
   });
 
-  it("reports a workspace whose snapshot has not arrived as pending, not empty", () => {
+  it("tells a workspace without a finished scan apart from one with no plugins", () => {
     const catalog = buildPluginCatalog([codex], "/workspace/new");
-    expect(catalog).toMatchObject({ supported: true, pending: true, entries: [] });
+    expect(catalog).toMatchObject({ supported: true, complete: false, entries: [] });
   });
 
   it("is unsupported when no usable provider reports plugins", () => {
     const skillsOnly = provider("claudeAgent", [snapshot("/workspace/a")]);
     expect(buildPluginCatalog([skillsOnly], "/workspace/a")).toEqual({
       supported: false,
-      pending: false,
+      complete: true,
       entries: [],
     });
     expect(buildPluginCatalog([{ ...codex, enabled: false }], "/workspace/a").supported).toBe(
