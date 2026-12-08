@@ -101,6 +101,17 @@ describe("price table edits", () => {
     expect(missing.errors.has("model:example")).toBe(true);
   });
 
+  it("leaves automatic pricing alone when an edit on a shared row is cleared", () => {
+    const edits = [draft({ cacheReadCostPerMillionTokens: "" })];
+    const custom = usagePriceTableChanges(
+      target("a", { example: { ...price, cacheReadCostPerMillionTokens: 1 } }),
+      edits,
+    );
+    const automatic = usagePriceTableChanges(target("b", {}), edits);
+    expect(custom).toEqual({ changes: [{ model: "example", price }], errors: new Map() });
+    expect(automatic).toEqual({ changes: [], errors: new Map() });
+  });
+
   it("mapping a model drops its own price and resetting removes the mapping", () => {
     const priced = target("a", { example: price });
     expect(usagePriceTableChanges(priced, [{ ...draft({}), alias: " example-model " }])).toEqual({
