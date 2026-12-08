@@ -153,7 +153,7 @@ const layerTest = GuestShareService.layer.pipe(
   Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
   Layer.provide(layerConnect),
   Layer.provideMerge(layerAnalytics),
-  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerDatabase))),
   Layer.provide(DocumentText.layer),
   Layer.provideMerge(layerConfig),
   Layer.provideMerge(

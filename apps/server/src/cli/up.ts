@@ -549,7 +549,7 @@ export const statusCommand = Command.make("status", {
       // Only what readSetup reads: no database, unlike the T3 Connect commands.
       const setup = yield* readSetup().pipe(
         Effect.provide(
-          Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
+          Layer.merge(CliService.layer(config), ServerSecretStore.layerReadOnly).pipe(
             Layer.provideMerge(ServerConfig.layer(config)),
           ),
         ),

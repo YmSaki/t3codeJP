@@ -68,7 +68,7 @@ export const layerEnvironmentAuth = (prefix: string) =>
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
     Layer.provide(Sqlite.layerMemory),
-    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(Sqlite.layerMemory))),
     Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix })),
     Layer.provideMerge(
@@ -213,7 +213,7 @@ export const layerLinkingEnvironment = <E = never>(
     Layer.provideMerge(PeerLinks.layer),
     Layer.provideMerge(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
     Layer.provideMerge(database),
-    Layer.provide(Layer.mergeAll(secrets, FetchHttpClient.layer)),
+    Layer.provide(Layer.mergeAll(secrets.pipe(Layer.provide(database)), FetchHttpClient.layer)),
     // Peers here are served on 127.0.0.1, so only `localhost` stands for this machine.
     Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => host === "localhost")),
     // Services that act for this environment, such as delegation, name it too.

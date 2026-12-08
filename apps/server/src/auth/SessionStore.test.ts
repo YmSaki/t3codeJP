@@ -47,7 +47,7 @@ const layerSessionStore = (
 ) =>
   SessionStore.layer.pipe(
     Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Layer.provide(SecretStorePlatform.layerMemory()),
     Layer.provide(layerServerEnvironment(environmentId)),
     Layer.provide(layerServerConfig(overrides)),
@@ -73,7 +73,7 @@ const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(functio
   const layerPersistence = SqlitePersistence.layerFromPath(paths.dbPath);
   return SessionStore.layer.pipe(
     Layer.provide(layerPersistence),
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerPersistence))),
     Layer.provide(SecretStorePlatform.layerMemory()),
     Layer.provide(layerServerEnvironment(EnvironmentId.make(baseDir))),
     Layer.provide(
@@ -431,7 +431,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }).pipe(
       Effect.provide(
         SessionStore.layer.pipe(
-          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provideMerge(
+            ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
           Layer.provideMerge(SecretStorePlatform.layerMemory()),
           Layer.provide(SqlitePersistence.layerMemory),
           Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),

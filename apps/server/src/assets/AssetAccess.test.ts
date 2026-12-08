@@ -35,6 +35,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { assetFileResponse } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
@@ -125,7 +126,12 @@ const layerTest = Layer.mergeAll(
   ),
   NativeAppIconResolver.layer.pipe(Layer.provide(layerConfig)),
   AssetSigner.layer.pipe(
-    Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+    Layer.provideMerge(
+      ServerSecretStore.layer.pipe(
+        Layer.provide(layerConfig),
+        Layer.provide(SqlitePersistence.layerMemory),
+      ),
+    ),
   ),
   WorkspacePreviewRevisions.layer,
 ).pipe(

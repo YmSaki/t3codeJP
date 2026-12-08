@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import * as CliState from "./CliState.ts";
 import {
@@ -36,6 +37,7 @@ const persistedCloudLinkSecrets = [
 
 const layerTest = () =>
   ServerSecretStore.layer.pipe(
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-cloud-cli-state-test-",

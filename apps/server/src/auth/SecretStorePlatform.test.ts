@@ -6,6 +6,7 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as SecretStorePlatform from "./SecretStorePlatform.ts";
@@ -25,21 +26,47 @@ const accessRules = (target: string) =>
     .split(/\r?\n/)
     .filter(Boolean);
 
-it.effect("refuses the key store on Linux when no Secret Service answers", () =>
+it.effect("never falls back to a key store that forgets the key", () =>
   Effect.gen(function* () {
-    const probed: Array<string> = [];
-    const platform = SecretStorePlatform.make("linux", {}, (command) => {
-      probed.push(command);
-      return Promise.resolve(false);
+    // As the binding behaves on Linux without a Secret Service: an entry pinned to it throws,
+    // and an unpinned one lands in the kernel keyring, which a reboot clears.
+    const volatile = new Map<string, Uint8Array>();
+    const platform = SecretStorePlatform.make("linux", {}, (_service, account, options) => {
+      if (options.linux?.store === "secret-service") throw new Error("No Secret Service");
+      return {
+        getSecret: async () => {
+          const secret = volatile.get(account);
+          return secret === undefined ? null : Array.from(secret);
+        },
+        setSecret: async (secret) => {
+          volatile.set(account, secret);
+        },
+        deleteCredential: async () => volatile.delete(account),
+      };
     });
 
     for (const operation of [
-      platform.writeKey("probe", new Uint8Array(32)),
-      platform.readKey("probe").pipe(Effect.asVoid),
+      platform.writeKey("key", new Uint8Array(32)),
+      platform.readKey("key").pipe(Effect.asVoid),
     ]) {
       assert.equal((yield* Effect.flip(operation))._tag, "SecretStoreKeyUnavailableError");
     }
-    assert.deepEqual(probed.slice(0, 3), ["dbus-send", "gdbus", "busctl"]);
+    assert.equal(volatile.size, 0);
+  }),
+);
+
+it.effect("tells a missing key apart from a key store that cannot be read", () =>
+  Effect.gen(function* () {
+    const platform = SecretStorePlatform.make("darwin", {}, (_service, account) => ({
+      getSecret: () =>
+        account === "missing" ? Promise.resolve(null) : Promise.reject(new Error("locked")),
+      setSecret: () => Promise.resolve(),
+      deleteCredential: () => Promise.resolve(false),
+    }));
+
+    assert.isTrue(Option.isNone(yield* platform.readKey("missing")));
+    const locked = yield* Effect.flip(platform.readKey("locked"));
+    assert.equal(locked._tag, "SecretStoreKeyUnavailableError");
   }),
 );
 

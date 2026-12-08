@@ -109,7 +109,12 @@ const withProjectService = <A, E>(
       Layer.provideMerge(WorkspacePaths.layer),
       Layer.provideMerge(
         ServerSettings.layer.pipe(
-          Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+          Layer.provide(
+            Layer.merge(
+              ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+              ManagedPolicy.layerTest(),
+            ),
+          ),
         ),
       ),
       Layer.provideMerge(SqlitePersistence.layerConfig),

@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { isReplayMarkerName } from "./replayMarkerNames.ts";
 import { pruneExpiredReplayMarkers, REPLAY_MARKER_MAX_AGE } from "./replayMarkers.ts";
 import * as SecretStorePlatform from "./SecretStorePlatform.ts";
@@ -86,6 +87,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
       Effect.provide(
         ServerSecretStore.layer.pipe(
           Layer.provide(SecretStorePlatform.layerMemory()),
+          Layer.provide(SqlitePersistence.layerMemory),
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-replay-markers-test-" }),
           ),

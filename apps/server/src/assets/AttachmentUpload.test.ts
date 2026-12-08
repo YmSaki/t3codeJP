@@ -21,6 +21,7 @@ import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   claimPendingAttachments,
   releaseClaimedAttachments,
@@ -34,7 +35,7 @@ import {
 } from "./AttachmentUpload.ts";
 
 const layerTest = AssetSigner.layer.pipe(
-  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-upload-" })),
   Layer.provideMerge(
     DocumentText.layer.pipe(

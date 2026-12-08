@@ -46,7 +46,7 @@ const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oaut
 const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ManagedPolicy.layerTest()),
   Layer.provide(Sqlite.layerMemory),
-  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(Sqlite.layerMemory))),
   Layer.provideMerge(SecretStorePlatform.layerMemory()),
   Layer.provideMerge(ServerEnvironment.layerIdentity),
   Layer.provide(layerConfig),

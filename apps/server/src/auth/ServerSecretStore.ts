@@ -13,6 +13,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import {
+  isMigrationRecorded,
+  SECRET_STORE_FORMAT_MIGRATION_ID,
+} from "../persistence/Migrations.ts";
 import { isReplayMarkerName, REPLAY_MARKER_PREFIXES } from "./replayMarkerNames.ts";
 import { SecretStoreKeyUnavailableError, SecretStorePlatform } from "./SecretStorePlatform.ts";
 
@@ -162,7 +166,25 @@ export class SecretStoreKeyMissingError extends Schema.TaggedError<SecretStoreKe
   },
 ) {
   override get message(): string {
-    return `The OS key store did not return the ${this.resource}; it may be locked or the entry was deleted. Encrypted secrets depend on it, so a new key was not created.`;
+    return `The ${this.resource} is gone: the OS key store has no entry for it, or secrets/master-key.json, which names it, is missing. Encrypted secrets depend on it, so a new key was not created.`;
+  }
+}
+
+export class SecretStoreFormatPendingError extends Schema.TaggedError<SecretStoreFormatPendingError>()(
+  "SecretStoreFormatPendingError",
+  {},
+) {
+  override get message(): string {
+    return "The database has not recorded the encrypted secret format yet, so secrets were left as they are. Start the T3 Code server once to upgrade the database, then retry.";
+  }
+}
+
+export class SecretStoreReadOnlyError extends Schema.TaggedError<SecretStoreReadOnlyError>()(
+  "SecretStoreReadOnlyError",
+  { resource: Schema.String },
+) {
+  override get message(): string {
+    return `Refused to change ${this.resource}: this command opens the secret store read-only.`;
   }
 }
 
@@ -181,6 +203,8 @@ export const SecretStoreError = Schema.Union([
   SecretStoreMigrationError,
   SecretStoreKeyMissingError,
   SecretStoreKeyUnavailableError,
+  SecretStoreFormatPendingError,
+  SecretStoreReadOnlyError,
 ]);
 export type SecretStoreError = typeof SecretStoreError.Type;
 export const isSecretStoreError = Schema.is(SecretStoreError);
@@ -230,11 +254,10 @@ const bytesEqual = (left: Uint8Array, right: Uint8Array) =>
 /**
  * Secrets are AES-256-GCM files, `<name>.enc` = version ‖ nonce ‖ ciphertext ‖ tag, under a
  * master key that lives in the OS key store. `master-key.json` names that key. Plaintext
- * `<name>.bin` files from older builds migrate on first access. Replay markers stay plaintext.
- *
- * @public
+ * `<name>.bin` files from older builds migrate when the store opens. Replay markers stay plaintext.
+ * A read-only store never writes, so it reads an unmigrated `.bin` as it is.
  */
-export const make = Effect.gen(function* () {
+const makeStore = Effect.fn("ServerSecretStore.open")(function* (readOnly: boolean) {
   const crypto = yield* SecureRandom.SecureRandom;
   const aead = yield* Aead.Aead;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -243,25 +266,27 @@ export const make = Effect.gen(function* () {
   const platform = yield* SecretStorePlatform;
   const directory = serverConfig.secretsDir;
 
-  yield* fileSystem.makeDirectory(directory, { recursive: true });
-  yield* fileSystem.chmod(directory, 0o700).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SecretStoreSecureError({
-          resource: `secrets directory ${directory}`,
-          cause,
-        }),
-    ),
-  );
-  // Markers are not secret, and DPoP writes one per request, so their files are not visited.
-  yield* platform
-    .restrictDirectory(directory, REPLAY_MARKER_PREFIXES)
-    .pipe(
+  if (!readOnly) {
+    yield* fileSystem.makeDirectory(directory, { recursive: true });
+    yield* fileSystem.chmod(directory, 0o700).pipe(
       Effect.mapError(
         (cause) =>
-          new SecretStoreSecureError({ resource: `secrets directory ${directory}`, cause }),
+          new SecretStoreSecureError({
+            resource: `secrets directory ${directory}`,
+            cause,
+          }),
       ),
     );
+    // Markers are not secret, and DPoP writes one per request, so their files are not visited.
+    yield* platform
+      .restrictDirectory(directory, REPLAY_MARKER_PREFIXES)
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new SecretStoreSecureError({ resource: `secrets directory ${directory}`, cause }),
+        ),
+      );
+  }
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
   const resolveSecretPath = (
@@ -408,20 +433,14 @@ export const make = Effect.gen(function* () {
   const initializeMasterKey = Effect.gen(function* () {
     const existing = yield* readMasterKeyMetadata;
     if (Option.isSome(existing)) return yield* loadMasterKey(existing.value.keyId);
-    if (yield* hasEncryptedSecrets) {
+    if (readOnly || (yield* hasEncryptedSecrets)) {
       // Metadata is published before any secret is encrypted, so re-read it once.
       const published = yield* readMasterKeyMetadata;
       if (Option.isSome(published)) return yield* loadMasterKey(published.value.keyId);
       return yield* new SecretStoreKeyMissingError({ resource: masterKeyResource });
     }
     const keyId = Hex.encode(yield* randomBytes(masterKeyResource, 16));
-    const keyBytes = yield* randomBytes(masterKeyResource, MASTER_KEY_BYTES);
-    yield* platform.writeKey(keyId, keyBytes);
-    const metadata = yield* encodeMasterKeyMetadata({ version: FORMAT_VERSION, keyId }).pipe(
-      Effect.mapError(
-        (cause) => new SecretStoreEncodeError({ resource: masterKeyResource, cause }),
-      ),
-    );
+    const candidate = yield* randomBytes(masterKeyResource, MASTER_KEY_BYTES);
     const discardCandidate = platform
       .deleteKey(keyId)
       .pipe(
@@ -429,6 +448,21 @@ export const make = Effect.gen(function* () {
           Effect.logWarning("Failed to delete an unused secret store master key", { cause }),
         ),
       );
+    yield* platform.writeKey(keyId, candidate);
+    // A store can accept a write it does not keep. Only a key that reads back is used.
+    const stored = yield* platform.readKey(keyId).pipe(Effect.tapError(() => discardCandidate));
+    if (Option.isNone(stored) || !bytesEqual(stored.value, candidate)) {
+      yield* discardCandidate;
+      return yield* new SecretStoreKeyUnavailableError({
+        cause: "The OS key store did not return the master key it was given.",
+      });
+    }
+    const keyBytes = stored.value;
+    const metadata = yield* encodeMasterKeyMetadata({ version: FORMAT_VERSION, keyId }).pipe(
+      Effect.mapError(
+        (cause) => new SecretStoreEncodeError({ resource: masterKeyResource, cause }),
+      ),
+    );
     const published = yield* createAt(
       masterKeyResource,
       masterKeyPath,
@@ -537,14 +571,18 @@ export const make = Effect.gen(function* () {
     const encryptedPath = yield* resolveSecretPath(name, "enc");
     const legacyPath = yield* resolveSecretPath(name, "bin");
     const stored = yield* readOptional(`secret ${name}`, encryptedPath);
-    if (Option.isNone(stored)) return yield* settleLegacy(name, encryptedPath, legacyPath);
+    if (Option.isNone(stored)) {
+      return readOnly
+        ? yield* readOptional(`secret ${name}`, legacyPath)
+        : yield* settleLegacy(name, encryptedPath, legacyPath);
+    }
     const plaintext = yield* decrypt(name, stored.value);
     const legacy = yield* readOptional(`secret ${name}`, legacyPath);
     if (Option.isSome(legacy)) {
       if (!bytesEqual(plaintext, legacy.value)) {
         return yield* new SecretStoreMigrationError({ resource: `secret ${name}` });
       }
-      yield* removeIfPresent(`secret ${name}`, legacyPath);
+      if (!readOnly) yield* removeIfPresent(`secret ${name}`, legacyPath);
     }
     return Option.some(plaintext);
   });
@@ -654,18 +692,30 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  if (readOnly) {
+    const refuse = (name: string) =>
+      Effect.fail(new SecretStoreReadOnlyError({ resource: `secret ${name}` }));
+    return ServerSecretStore.of({
+      directory: serverConfig.secretsDir,
+      get,
+      set: refuse,
+      create: refuse,
+      // Untraced: `get` already traces the read.
+      getOrCreateRandom: Effect.fnUntraced(function* (name) {
+        const stored = yield* get(name);
+        if (Option.isSome(stored) && stored.value.byteLength > 0) return stored.value;
+        return yield* refuse(name);
+      }),
+      remove: refuse,
+    });
+  }
+
   // Plaintext from older builds is encrypted now rather than on its first read, which may never
-  // come. A secret that cannot migrate keeps its file and reports the error when it is read.
+  // come. A secret that cannot migrate keeps its file and stops the store from opening.
   const legacyNames = (yield* fileSystem.readDirectory(directory)).flatMap((file) =>
     file.endsWith(".bin") && !isReplayMarkerName(file) ? [file.slice(0, -".bin".length)] : [],
   );
-  yield* Effect.forEach(legacyNames, (name) =>
-    getEncrypted(name).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not encrypt a plaintext secret", { name, error: error.message }),
-      ),
-    ),
-  );
+  yield* Effect.forEach(legacyNames, getEncrypted, { discard: true });
 
   return ServerSecretStore.of({
     directory: serverConfig.secretsDir,
@@ -677,4 +727,22 @@ export const make = Effect.gen(function* () {
   });
 });
 
+/**
+ * Opens the store once the database has recorded the format migration, so an older build that
+ * would not read `.enc` files is refused before any plaintext file is replaced.
+ *
+ * @public
+ */
+export const make = Effect.gen(function* () {
+  if (!(yield* isMigrationRecorded(SECRET_STORE_FORMAT_MIGRATION_ID))) {
+    return yield* new SecretStoreFormatPendingError();
+  }
+  return yield* makeStore(false);
+});
+
+/** For commands that only read and open no database: legacy files are read, never migrated. */
+export const makeReadOnly = makeStore(true);
+
 export const layer = Layer.effect(ServerSecretStore, make);
+
+export const layerReadOnly = Layer.effect(ServerSecretStore, makeReadOnly);

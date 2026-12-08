@@ -4318,7 +4318,9 @@ it.layer(
           Layer.provideMerge(
             Layer.succeed(ServerSettingsModule.ServerSettingsService, serverSettings),
           ),
-          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provideMerge(
+            ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), {
               prefix: "t3-provider-registry-",
@@ -4446,7 +4448,9 @@ it.layer(
           Layer.provideMerge(
             Layer.succeed(ServerSettingsModule.ServerSettingsService, serverSettings),
           ),
-          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provideMerge(
+            ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), {
               prefix: "t3-provider-registry-",
@@ -4554,7 +4558,10 @@ it.layer(
       const dependencies = yield* Layer.build(
         Layer.mergeAll(
           AntigravityInstallation.AntigravityInstallation.layer,
-          ServerSecretStore.layer.pipe(Layer.provide(SecretStorePlatform.layerMemory())),
+          ServerSecretStore.layer.pipe(
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provide(SecretStorePlatform.layerMemory()),
+          ),
           OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
         ).pipe(
           Layer.provideMerge(

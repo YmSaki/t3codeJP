@@ -49,7 +49,7 @@ const layerConfig = Layer.effect(
 const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ManagedPolicy.layerTest()),
   Layer.provide(SqlitePersistence.layerMemory),
-  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
   Layer.provide(SecretStorePlatform.layerMemory()),
   Layer.provide(ServerEnvironment.layerIdentity),
   Layer.provide(layerConfig),

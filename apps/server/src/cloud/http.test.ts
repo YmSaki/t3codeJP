@@ -112,7 +112,7 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
       HttpClient.make(() => Effect.die("Unexpected relay call")),
     ),
   ]),
-  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
   Layer.provide(layerConfig),
   Layer.provideMerge(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
   Layer.provideMerge(

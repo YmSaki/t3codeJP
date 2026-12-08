@@ -85,7 +85,10 @@ If the file contains credentials, restrict access to that file with `chmod 600`
 
 Linux needs systemd user services. Setup enables lingering so T3 Code starts at
 boot and keeps running after logout. If this needs administrator permission,
-setup prints a recovery command before changing the service.
+setup prints a recovery command before changing the service. The service needs
+an unlocked Secret Service for its account. Started at boot before one is
+available, it stops; run `t3 service restart` once it is unlocked. See
+[how saved secrets are protected](./secrets.md#how-saved-secrets-are-protected).
 
 macOS starts the service when you log in and stops it when you log out. Keep the
 Mac logged in and awake for unattended remote access. Installing over SSH while

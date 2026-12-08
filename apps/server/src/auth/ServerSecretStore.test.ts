@@ -10,7 +10,12 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
 
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+
 import * as ServerConfig from "../config.ts";
+import { runMigrations, SECRET_STORE_FORMAT_MIGRATION_ID } from "../persistence/Migrations.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import * as SecretStorePlatform from "./SecretStorePlatform.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
@@ -20,14 +25,28 @@ const layerServerConfig = () =>
 const layerServerSecretStore = (
   platform = SecretStorePlatform.layerMemory(new Map<string, Uint8Array>()),
 ) =>
-  ServerSecretStore.layer.pipe(Layer.provideMerge(Layer.mergeAll(layerServerConfig(), platform)));
+  ServerSecretStore.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(layerServerConfig(), platform, SqlitePersistence.layerMemory),
+    ),
+  );
 
 const layerFakeFileSystemSecretStore = (fileSystem: Layer.Layer<FileSystem.FileSystem>) =>
   ServerSecretStore.layer.pipe(
     Layer.provide(layerServerConfig()),
     Layer.provide(SecretStorePlatform.layerMemory(new Map<string, Uint8Array>())),
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(fileSystem),
   );
+
+// The T3 home's own database file, migrated only as far as `throughId`.
+const migrateHomeDatabase = (throughId?: number) =>
+  Effect.gen(function* () {
+    const { dbPath } = yield* ServerConfig.ServerConfig;
+    yield* runMigrations({ toMigrationInclusive: throughId }).pipe(
+      Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+    );
+  });
 
 const encode = (value: string) => new TextEncoder().encode(value);
 
@@ -186,6 +205,7 @@ const layerAlteredReadBackSecretStore = () =>
   ServerSecretStore.layer.pipe(
     Layer.provideMerge(layerServerConfig()),
     Layer.provide(SecretStorePlatform.layerMemory(new Map<string, Uint8Array>())),
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(
       Layer.effect(
         FileSystem.FileSystem,
@@ -424,13 +444,148 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       }
       assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), []);
 
-      // A plaintext secret from an older build is not handed out while it cannot be encrypted.
+      // A plaintext secret from an older build is not handed out while it cannot be encrypted,
+      // and a store that finds one at startup does not open.
       const legacy = yield* secretFile("cloud-relay-url.bin");
       yield* fileSystem.writeFile(legacy, encode("https://relay.example"));
       const read = yield* Effect.flip(secretStore.get("cloud-relay-url"));
       assert.equal(read._tag, "SecretStoreKeyUnavailableError");
-      assert.isTrue(yield* fileSystem.exists(legacy));
+      const reopened = yield* Effect.flip(ServerSecretStore.make);
+      assert.equal(reopened._tag, "SecretStoreKeyUnavailableError");
+      assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), ["cloud-relay-url.bin"]);
     }).pipe(Effect.provide(layerServerSecretStore(unavailablePlatform("locked")))),
+  );
+
+  it.effect("does not open while a plaintext secret disagrees with its encrypted copy", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* (yield* ServerSecretStore.ServerSecretStore).set("cloud-relay-url", encode("new"));
+      const legacy = yield* secretFile("cloud-relay-url.bin");
+      yield* fileSystem.writeFile(legacy, encode("old"));
+
+      const error = yield* Effect.flip(ServerSecretStore.make);
+
+      assert.equal(error._tag, "SecretStoreMigrationError");
+      assert.isTrue(yield* fileSystem.exists(legacy));
+      assert.isTrue(yield* fileSystem.exists(yield* secretFile("cloud-relay-url.enc")));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("uses a new master key only once the OS key store returns it", () =>
+    Effect.gen(function* () {
+      const keys = new Map<string, Uint8Array>();
+      // The write reports success, but the store keeps nothing, as a volatile backend would after
+      // a restart.
+      const forgetful = Layer.succeed(
+        SecretStorePlatform.SecretStorePlatform,
+        SecretStorePlatform.SecretStorePlatform.of({
+          ...SecretStorePlatform.makeMemory(keys),
+          writeKey: () => Effect.void,
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { secretsDir } = yield* ServerConfig.ServerConfig;
+        yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+        yield* fileSystem.writeFile(yield* secretFile("cloud-relay-url.bin"), encode("relay"));
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const error = yield* Effect.flip(ServerSecretStore.make);
+          assert.equal(error._tag, "SecretStoreKeyUnavailableError");
+          assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), ["cloud-relay-url.bin"]);
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(layerServerConfig(), forgetful, SqlitePersistence.layerMemory),
+        ),
+      );
+    }),
+  );
+
+  it.effect("leaves plaintext secrets alone until the database records the new format", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { dbPath, secretsDir } = yield* ServerConfig.ServerConfig;
+      const legacy = yield* secretFile("cloud-relay-url.bin");
+      yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+      yield* fileSystem.writeFile(legacy, encode("relay"));
+      yield* migrateHomeDatabase(SECRET_STORE_FORMAT_MIGRATION_ID - 1);
+
+      // The format migration is not recorded yet.
+      const unrecorded = yield* Effect.flip(
+        ServerSecretStore.make.pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath }))),
+      );
+      assert.equal(unrecorded._tag, "SecretStoreFormatPendingError");
+      assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), ["cloud-relay-url.bin"]);
+
+      // A running server owns the home, so the CLI cannot migrate its database.
+      const owned = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+          yield* ServerOwnership.holdServerOwnershipLock(serverRuntimeStatePath);
+          return yield* Effect.flip(
+            Effect.void.pipe(
+              Effect.provide(
+                ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerCliConfig)),
+              ),
+            ),
+          );
+        }),
+      );
+      assert.instanceOf(owned, SqlitePersistence.ServerOwnsDatabaseError);
+      assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), ["cloud-relay-url.bin"]);
+
+      // Once the owner is gone, the retry migrates the database and then the secret.
+      const secretStore = yield* ServerSecretStore.ServerSecretStore.pipe(
+        Effect.provide(
+          ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerCliConfig)),
+        ),
+      );
+      assert.equal(
+        new TextDecoder().decode(Option.getOrThrow(yield* secretStore.get("cloud-relay-url"))),
+        "relay",
+      );
+      assert.isFalse(yield* fileSystem.exists(legacy));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerServerConfig(),
+          SecretStorePlatform.layerMemory(new Map<string, Uint8Array>()),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("reads plaintext secrets as they are and refuses changes when read-only", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { secretsDir } = yield* ServerConfig.ServerConfig;
+      yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+      yield* fileSystem.writeFile(yield* secretFile("cloud-relay-url.bin"), encode("relay"));
+
+      const secretStore = yield* ServerSecretStore.makeReadOnly;
+
+      assert.equal(
+        new TextDecoder().decode(Option.getOrThrow(yield* secretStore.get("cloud-relay-url"))),
+        "relay",
+      );
+      for (const operation of [
+        secretStore.set("cloud-relay-url", encode("x")),
+        secretStore.create("cloud-linked-user-id", encode("x")),
+        secretStore.remove("cloud-relay-url"),
+        secretStore.getOrCreateRandom("session-signing-key", 32).pipe(Effect.asVoid),
+      ]) {
+        assert.equal((yield* Effect.flip(operation))._tag, "SecretStoreReadOnlyError");
+      }
+      assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), ["cloud-relay-url.bin"]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerServerConfig(),
+          SecretStorePlatform.layerMemory(new Map<string, Uint8Array>()),
+        ),
+      ),
+    ),
   );
 
   it.effect("keeps the plaintext file when its encrypted copy does not read back", () =>
@@ -504,7 +659,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
           new TextDecoder().decode(Option.getOrThrow(yield* second.get("first-secret"))),
           "one",
         );
-      }).pipe(Effect.provide(Layer.mergeAll(layerServerConfig(), racingPlatform)));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(layerServerConfig(), racingPlatform, SqlitePersistence.layerMemory),
+        ),
+      );
     }),
   );
 

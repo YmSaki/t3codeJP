@@ -15,6 +15,7 @@ import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Identify from "./Identify.ts";
 
 interface CapturedLog {
@@ -48,7 +49,7 @@ const unsignedJwt = (claims: Readonly<Record<string, unknown>>) =>
 
 const layerIdentity = (prefix: string, logs?: CapturedLog[]) =>
   Layer.provideMerge(
-    ServerSecretStore.layer,
+    ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
     ServerConfig.layerTest(process.cwd(), { prefix }),
   ).pipe(
     Layer.merge(

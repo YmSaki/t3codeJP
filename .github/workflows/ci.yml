@@ -145,7 +145,7 @@ jobs:
         if: needs.changes.outputs.build != 'false'
 
       # Runs in the background while Vite+ installs; the step before the build waits for it.
-      # Xvfb is for the desktop launch check below.
+      # Xvfb and GNOME Keyring are for the desktop launch check below; the server needs a key store.
       - name: Start installing browser secret helper build libraries
         if: needs.changes.outputs.build != 'false'
         run: |
@@ -158,7 +158,7 @@ jobs:
             sudo apt-get update -o Acquire::Languages=none \
               -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
               -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
-              sudo apt-get install -y libsecret-1-dev pkg-config xvfb
+              sudo apt-get install -y libsecret-1-dev pkg-config xvfb dbus gnome-keyring
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
@@ -219,8 +219,12 @@ jobs:
         timeout-minutes: 4
         run: |
           electron=$(node -p "require('./apps/desktop/node_modules/electron')")
-          xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
-            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+          # An unlocked Secret Service on a private session bus, as a desktop login provides.
+          dbus-run-session -- sh -c '
+            printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+              exec xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$0" --app apps/desktop \
+                --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+          ' "$electron"
 
       - name: Upload desktop launch check
         if: ${{ !cancelled() && (steps.desktop_launch.outcome == 'success' || steps.desktop_launch.outcome == 'failure') }}
@@ -505,6 +509,13 @@ jobs:
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
 
+      # Tests that start the real server or CLI need a Secret Service for the secret store's key.
+      - name: Install a Secret Service
+        if: steps.changes.outputs.test_server != 'false'
+        run: |
+          sudo apt-get update -o Acquire::Languages=none
+          sudo apt-get install -y dbus gnome-keyring
+
       # Each server test file runs in its own Vitest process, and a fresh install starts
       # Vitest's content-keyed module cache empty, so every file re-transformed its imports.
       # Only pushes to main save it, so pull requests never evict each other's entries.
@@ -523,10 +534,13 @@ jobs:
           T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
           T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH: ${{ runner.temp }}/thread-transfer-scenarios.json
         # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
-        run: >-
-          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
-          --uncached apps/server/integration/transferBudgetV2.integration.test.ts
-          --verify-hits 1 apps/server
+        run: |
+          dbus-run-session -- sh -c '
+            printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+              exec vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
+                --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
+                --verify-hits 1 apps/server
+          '
 
       - name: Save Vitest module cache
         if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false'

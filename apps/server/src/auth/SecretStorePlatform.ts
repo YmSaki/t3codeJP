@@ -15,7 +15,8 @@ export class SecretStoreKeyUnavailableError extends Schema.TaggedError<SecretSto
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "The OS key store did not provide the secret store master key. It may be locked, denied, or not installed.";
+    const reason = this.cause instanceof Error ? this.cause.message : String(this.cause);
+    return `The OS key store did not provide the secret store master key: ${reason}`;
   }
 }
 
@@ -52,31 +53,33 @@ export class SecretStorePlatform extends Context.Service<
 
 const KEYRING_SERVICE = `${PRODUCT_SLUG}.secret-store`;
 
+type KeyringEntry = Pick<
+  import("@napi-rs/keyring").AsyncEntry,
+  "getSecret" | "setSecret" | "deleteCredential"
+>;
+
+/** Opens a key store entry; throws when the required store is unavailable. */
+export type OpenKeyringEntry = (
+  service: string,
+  account: string,
+  options: import("@napi-rs/keyring").EntryOptions,
+) => KeyringEntry;
+
 // A single-executable server resolves packages on disk only through `require`.
 const requireExternal = NodeModule.createRequire(import.meta.url);
 
-const keyringEntry = (keyId: string) =>
-  Effect.try({
-    try: () =>
-      new (requireExternal("@napi-rs/keyring") as typeof import("@napi-rs/keyring")).AsyncEntry(
-        KEYRING_SERVICE,
-        keyId,
-      ),
-    catch: (cause) => new SecretStoreKeyUnavailableError({ cause }),
-  });
-
-const keyringCall = <A>(
-  keyId: string,
-  call: (entry: import("@napi-rs/keyring").AsyncEntry) => Promise<A>,
-) =>
-  keyringEntry(keyId).pipe(
-    Effect.flatMap((entry) =>
-      Effect.tryPromise({
-        try: () => call(entry),
-        catch: (cause) => new SecretStoreKeyUnavailableError({ cause }),
-      }),
-    ),
+const openNativeKeyringEntry: OpenKeyringEntry = (service, account, options) =>
+  new (requireExternal("@napi-rs/keyring") as typeof import("@napi-rs/keyring")).AsyncEntry(
+    service,
+    account,
+    options,
   );
+
+// Without a pin, Linux falls back to the kernel keyring, which forgets the key at reboot or
+// logout, whenever no Secret Service answers. Other platforms ignore the option.
+const DURABLE_STORE: import("@napi-rs/keyring").EntryOptions = {
+  linux: { store: "secret-service" },
+};
 
 // Effective rules include inherited ones, so a file passes only if every rule allows this account.
 const WINDOWS_RESTRICT_SCRIPT = `
@@ -120,61 +123,6 @@ const decodeWindowsRestrictResult = Schema.decodeEffect(
 );
 
 const COMMAND_TIMEOUT_MS = 60_000;
-
-/** Runs a short command to completion; true only when it exits 0. */
-export type CommandProbe = (
-  command: string,
-  args: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv,
-) => Promise<boolean>;
-
-const runCommandProbe: CommandProbe = (command, args, env) =>
-  new Promise((resolve) => {
-    NodeChildProcess.execFile(
-      command,
-      args,
-      { env, timeout: COMMAND_TIMEOUT_MS, windowsHide: true },
-      (error) => resolve(error === null),
-    );
-  });
-
-// Each asks the session bus to start the Secret Service, as the keyring's own client would.
-const SECRET_SERVICE_PROBES: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
-  [
-    "dbus-send",
-    [
-      "--session",
-      "--print-reply",
-      "--dest=org.freedesktop.secrets",
-      "/org/freedesktop/secrets",
-      "org.freedesktop.DBus.Peer.Ping",
-    ],
-  ],
-  [
-    "gdbus",
-    [
-      "call",
-      "--session",
-      "--dest",
-      "org.freedesktop.secrets",
-      "--object-path",
-      "/org/freedesktop/secrets",
-      "--method",
-      "org.freedesktop.DBus.Peer.Ping",
-    ],
-  ],
-  [
-    "busctl",
-    [
-      "--user",
-      "call",
-      "org.freedesktop.secrets",
-      "/org/freedesktop/secrets",
-      "org.freedesktop.DBus.Peer",
-      "Ping",
-    ],
-  ],
-];
 
 const restrictWindowsDirectory = (
   directory: string,
@@ -230,52 +178,29 @@ const restrictWindowsDirectory = (
 export const make = (
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
-  probe: CommandProbe = runCommandProbe,
+  openEntry: OpenKeyringEntry = openNativeKeyringEntry,
 ) => {
-  // On Linux the keyring silently falls back to the kernel keyring, which forgets the key at
-  // reboot or logout, whenever it cannot reach a Secret Service. Refuse instead.
-  let secretServiceReachable = platform !== "linux";
-  const requireDurableStore = Effect.suspend(() =>
-    secretServiceReachable
-      ? Effect.void
-      : Effect.tryPromise({
-          try: async () => {
-            for (const [command, args] of SECRET_SERVICE_PROBES) {
-              if (await probe(command, args, env)) return true;
-            }
-            return false;
-          },
-          catch: (cause) => new SecretStoreKeyUnavailableError({ cause }),
-        }).pipe(
-          Effect.flatMap((reachable) => {
-            if (!reachable) {
-              return Effect.fail(
-                new SecretStoreKeyUnavailableError({
-                  cause: "No Secret Service answered on the D-Bus session bus.",
-                }),
-              );
-            }
-            secretServiceReachable = true;
-            return Effect.void;
-          }),
-        ),
-  );
-  const durableKeyringCall = <A>(
+  const keyringCall = <A>(
     keyId: string,
-    call: (entry: import("@napi-rs/keyring").AsyncEntry) => Promise<A>,
-  ) => requireDurableStore.pipe(Effect.andThen(keyringCall(keyId, call)));
+    call: (entry: KeyringEntry, signal: AbortSignal) => Promise<A>,
+  ) =>
+    Effect.tryPromise({
+      // A missing native binding or an unavailable Secret Service throws here.
+      try: (signal) => call(openEntry(KEYRING_SERVICE, keyId, DURABLE_STORE), signal),
+      catch: (cause) => new SecretStoreKeyUnavailableError({ cause }),
+    });
 
   return SecretStorePlatform.of({
-    // The keyring reports a locked or denied store as a missing entry, so None can mean either.
+    // The keyring resolves null only for a missing entry; a locked or denied store rejects.
     readKey: Effect.fn("SecretStorePlatform.readKey")(function* (keyId) {
-      const secret = yield* durableKeyringCall(keyId, (entry) => entry.getSecret());
+      const secret = yield* keyringCall(keyId, (entry, signal) => entry.getSecret(signal));
       return Option.map(Option.fromNullishOr(secret), (bytes) => Uint8Array.from(bytes));
     }),
     writeKey: Effect.fn("SecretStorePlatform.writeKey")(function* (keyId, key) {
-      yield* durableKeyringCall(keyId, (entry) => entry.setSecret(key));
+      yield* keyringCall(keyId, (entry, signal) => entry.setSecret(key, signal));
     }),
     deleteKey: Effect.fn("SecretStorePlatform.deleteKey")(function* (keyId) {
-      yield* durableKeyringCall(keyId, (entry) => entry.deleteCredential());
+      yield* keyringCall(keyId, (entry, signal) => entry.deleteCredential(signal));
     }),
     // Elsewhere the store's 0700 directory mode already limits access to the owner.
     restrictDirectory: Effect.fn("SecretStorePlatform.restrictDirectory")(

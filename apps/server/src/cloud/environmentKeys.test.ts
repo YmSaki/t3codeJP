@@ -9,6 +9,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   EnvironmentSigningKey,
   getOrCreateEnvironmentKeyPairFromSecretStore,
@@ -17,6 +18,7 @@ import {
 
 const layerServerSecretStore = () =>
   ServerSecretStore.layer.pipe(
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-environment-keys-test-" })),
   );
 

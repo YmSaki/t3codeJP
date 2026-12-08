@@ -243,6 +243,18 @@ const migrationEntries = [
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
+/** Recorded before the secret store changes format, so the service preflight refuses older builds. */
+export const SECRET_STORE_FORMAT_MIGRATION_ID = 114;
+
+export const isMigrationRecorded = Effect.fn("isMigrationRecorded")(function* (id: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const name = migrationEntries.find(([entryId]) => entryId === id)?.[1] ?? "";
+  const rows = yield* sql`
+    SELECT 1 FROM effect_sql_migrations WHERE migration_id = ${id} AND name = ${name}
+  `;
+  return rows.length > 0;
+});
+
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
     Object.fromEntries(

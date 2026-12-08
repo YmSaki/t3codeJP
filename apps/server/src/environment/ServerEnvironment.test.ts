@@ -21,11 +21,14 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
+
+const layerSecretStore = ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
 
 const layerServerEnvironment = (baseDir: string) =>
   ServerEnvironment.layer.pipe(
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(layerSecretStore),
     Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
 
@@ -337,8 +340,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           prefix: "t3-server-environment-publish-test-",
         });
         const layerTest = Layer.mergeAll(
-          ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer)),
-          ServerSecretStore.layer,
+          ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore)),
+          layerSecretStore,
         ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
 
         yield* Effect.gen(function* () {
