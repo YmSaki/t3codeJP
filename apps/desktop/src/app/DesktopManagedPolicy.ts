@@ -4,7 +4,7 @@
  *
  * @module DesktopManagedPolicy
  */
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument, ManagedPolicyOrigin } from "@t3tools/contracts";
 import {
   layerWindowsRegistry,
   ManagedPolicyFileError,
@@ -49,8 +49,11 @@ export const layer = Layer.effect(
   }),
 ).pipe(Layer.provide(layerWindowsRegistry(() => import("ffi-rs"))));
 
-/** A machine with `policy` deployed, one whose policy cannot be used, or none. */
-export const layerTest = (policy?: ManagedPolicyDocument | ManagedPolicyFileError) =>
+/** A machine with `policy` deployed at `origin`, one whose policy cannot be used, or none. */
+export const layerTest = (
+  policy?: ManagedPolicyDocument | ManagedPolicyFileError,
+  origin: ManagedPolicyOrigin = "product",
+) =>
   Layer.succeed(
     DesktopManagedPolicy,
     DesktopManagedPolicy.of({
@@ -59,6 +62,6 @@ export const layerTest = (policy?: ManagedPolicyDocument | ManagedPolicyFileErro
           ? Effect.undefined
           : isManagedPolicyFileError(policy)
             ? Effect.fail(policy)
-            : Effect.succeed({ source: "/test/policy.json", document: policy }),
+            : Effect.succeed({ origin, source: "/test/policy.json", document: policy }),
     }),
   );

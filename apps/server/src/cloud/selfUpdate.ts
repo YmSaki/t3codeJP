@@ -144,7 +144,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const httpClient = yield* HttpClient.HttpClient;
-  const mirror = managedUpdateMirror(policy.document);
+  const mirror = managedUpdateMirror(policy);
   const releaseBaseUrl =
     mirror?.feedUrl ??
     Option.getOrUndefined(yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option));
@@ -173,7 +173,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
     const policyRefusal = managedUpdateRefusal(
-      policy.document,
+      policy,
       capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,
     );
     if (policyRefusal !== undefined) {

@@ -1,43 +1,211 @@
 import { assert, it } from "@effect/vitest";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import {
-  MACOS_MANAGED_PREFERENCES_PATH,
+  readManagedPolicy,
+  type RegistryKey,
   WINDOWS_POLICY_GROUPS,
   WINDOWS_POLICY_LISTS,
   WINDOWS_POLICY_VALUES,
+  WindowsRegistry,
 } from "@t3tools/shared/managedPolicyFile";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcessSpawner } from "effect/process";
 
-import { macosProfile, windowsAdmx } from "./policyTemplates.ts";
+import { macosProfile, windowsAdml, windowsAdmx } from "./policyTemplates.ts";
 
-it("targets the preference domain the macOS reader loads", () => {
-  const profile = macosProfile(
-    { schemaVersion: 1, organization: "Example Corp" },
-    { profile: "profile-uuid", payload: "payload-uuid" },
+// Where upstream T3 Code's templates install; the product's must not replace or join them.
+const UPSTREAM_DOMAIN = "com.t3tools.t3code";
+const UPSTREAM_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
+
+const unrestricted: ManagedPolicyDocument = { schemaVersion: 1, organization: "Example Corp" };
+const restrictive: ManagedPolicyDocument = {
+  schemaVersion: 1,
+  organization: "Example Corp",
+  limits: { telemetry: false, clients: ["desktop"] },
+};
+
+/** A machine where `files` exist, plutil prints `plutil`, and the registry holds `registry`. */
+const machine = (
+  files: ReadonlyArray<string>,
+  plutil: string,
+  registry: Readonly<Record<string, RegistryKey>>,
+) =>
+  Layer.mergeAll(
+    FileSystem.layerNoop({ exists: (path) => Effect.succeed(files.includes(path)) }),
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.make(new TextEncoder().encode(plutil)),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        ),
+      ),
+    ),
+    Layer.succeed(
+      WindowsRegistry,
+      WindowsRegistry.of({ readMachineKey: (subkey) => Effect.succeed(registry[subkey]) }),
+    ),
   );
-  if (profile._tag !== "Valid") return assert.fail(profile.reason);
-  const payloadType = /<key>PayloadType<\/key>\s*<string>([^<]*)<\/string>/.exec(profile.profile);
-  // Earlier releases installed this domain and profile; a new profile must replace, not join, it.
-  assert.strictEqual(payloadType?.[1], "com.t3tools.t3code");
-  assert.include(profile.profile, "<string>com.t3tools.t3code.policy</string>");
-  assert.strictEqual(
-    `/Library/Managed Preferences/${payloadType?.[1]}.plist`,
-    MACOS_MANAGED_PREFERENCES_PATH,
-  );
-});
 
-it("gives every registry value the Windows reader accepts a Group Policy control", () => {
-  const admx = windowsAdmx();
-  assert.include(admx, `<target prefix="${PRODUCT_SLUG}" namespace="${PRODUCT_NAME}.Policies" />`);
-  for (const name of Object.keys(WINDOWS_POLICY_VALUES)) {
-    assert.include(admx, `valueName="${name}"`);
-  }
-  for (const key of Object.keys(WINDOWS_POLICY_LISTS)) {
-    assert.include(admx, `key="SOFTWARE\\Policies\\T3Tools\\T3Code\\${key}"`);
-  }
-  for (const name of Object.keys(WINDOWS_POLICY_GROUPS)) {
-    assert.include(admx, `valueName="${name}"`);
-  }
-});
+const unescapeXml = (text: string) =>
+  text
+    .replaceAll("&quot;", '"')
+    .replaceAll("&gt;", ">")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&amp;", "&");
+
+/** Parse the plist subset `macosProfile` writes. */
+function parsePlist(xml: string): unknown {
+  const tokens = [
+    ...xml
+      .slice(xml.indexOf("<plist"))
+      .matchAll(/<(key|string|integer|real)>([^<]*)<\/\1>|<(\/?)(\w+)\s*\/?>/g),
+  ]
+    .map(([, leaf, content, close, tag]) => ({
+      tag: leaf ?? tag,
+      content: content ?? "",
+      close: close === "/",
+    }))
+    .filter(({ tag }) => tag !== "plist");
+  let index = 0;
+  const value = (): unknown => {
+    const { tag, content } = tokens[index++]!;
+    switch (tag) {
+      case "string":
+        return unescapeXml(content);
+      case "integer":
+      case "real":
+        return Number(content);
+      case "true":
+        return true;
+      case "false":
+        return false;
+      case "array": {
+        const items: Array<unknown> = [];
+        while (!tokens[index]!.close) items.push(value());
+        index++;
+        return items;
+      }
+      case "dict": {
+        const entries: Record<string, unknown> = {};
+        while (!tokens[index]!.close) {
+          const key = unescapeXml(tokens[index++]!.content);
+          entries[key] = value();
+        }
+        index++;
+        return entries;
+      }
+      default:
+        throw new Error(`unexpected <${tag}>`);
+    }
+  };
+  return value();
+}
+
+it.effect("installs a macOS profile, beside upstream's, where the reader loads it", () =>
+  Effect.gen(function* () {
+    for (const document of [unrestricted, restrictive]) {
+      const generated = macosProfile(document, {
+        profile: "profile-uuid",
+        payload: "payload-uuid",
+      });
+      if (generated._tag !== "Valid") return assert.fail(generated.reason);
+      const profile = parsePlist(generated.profile) as {
+        readonly PayloadIdentifier: string;
+        readonly PayloadContent: ReadonlyArray<Record<string, unknown> & { PayloadType: string }>;
+      };
+      const [payload] = profile.PayloadContent;
+      if (payload === undefined) return assert.fail("the profile has no payload");
+      assert.notEqual(payload.PayloadType, UPSTREAM_DOMAIN);
+      assert.notInclude(profile.PayloadIdentifier, UPSTREAM_DOMAIN);
+      // macOS installs the payload's keys, Payload* keys included, as the domain's preferences.
+      const found = yield* readManagedPolicy("darwin").pipe(
+        Effect.provide(
+          machine(
+            [`/Library/Managed Preferences/${payload.PayloadType}.plist`],
+            JSON.stringify(payload),
+            {},
+          ),
+        ),
+      );
+      assert.equal(found?.origin, "product");
+      assert.deepStrictEqual(found?.document, document);
+    }
+  }),
+);
+
+it.effect("installs Group Policy, beside upstream's, where the reader builds the policy", () =>
+  Effect.gen(function* () {
+    const admx = windowsAdmx();
+    assert.include(
+      admx,
+      `<target prefix="${PRODUCT_SLUG}" namespace="${PRODUCT_NAME}.Policies" />`,
+    );
+    assert.include(windowsAdml(), `<displayName>${PRODUCT_NAME}</displayName>`);
+    assert.notInclude(admx, UPSTREAM_SUBKEY);
+    for (const name of [
+      ...Object.keys(WINDOWS_POLICY_VALUES),
+      ...Object.keys(WINDOWS_POLICY_GROUPS),
+    ]) {
+      assert.include(admx, `valueName="${name}"`);
+    }
+
+    // What Group Policy writes for each policy and checkbox: the template's key and value name.
+    const policyKey = (name: string) =>
+      new RegExp(`<policy name="${name}"[^>]* key="([^"]+)"`).exec(admx)?.[1] ?? "";
+    const checkboxKey = (list: keyof typeof WINDOWS_POLICY_LISTS, box: string) =>
+      new RegExp(`<boolean id="${list}_${box}" key="([^"]+)" valueName="${box}"`).exec(admx)?.[1] ??
+      "";
+    const read = (registry: Record<string, RegistryKey>) =>
+      readManagedPolicy("win32").pipe(Effect.provide(machine([], "", registry)));
+    const text = (name: string, data: string) => ({ name, type: "REG_SZ" as const, data });
+    const dword = (name: string, data: number) => ({ name, type: "REG_DWORD" as const, data });
+
+    // Organization enabled with the support URL left blank, and nothing else configured.
+    const organization = policyKey("Organization");
+    const plain = yield* read({
+      [organization]: {
+        values: [text("Organization", "Example Corp"), text("SupportUrl", "")],
+        subkeys: [],
+      },
+    });
+    assert.equal(plain?.origin, "product");
+    assert.deepStrictEqual(plain?.document, unrestricted);
+
+    // Usage data Disabled, and only the desktop app allowed.
+    assert.equal(policyKey("Telemetry"), organization);
+    assert.equal(policyKey("Clients"), organization);
+    const clients = checkboxKey("Clients", "desktop");
+    assert.equal(checkboxKey("Clients", "remote"), clients);
+    const limited = yield* read({
+      [organization]: {
+        values: [text("Organization", "Example Corp"), dword("Telemetry", 0), dword("Clients", 1)],
+        subkeys: [clients.slice(organization.length + 1)],
+      },
+      [clients]: {
+        values: [dword("desktop", 1), dword("local-browser", 0), dword("remote", 0)],
+        subkeys: [],
+      },
+    });
+    assert.deepStrictEqual(limited?.document, restrictive);
+  }),
+);
 
 it("refuses a profile for a policy with a null value, which a plist cannot hold", () => {
   const profile = macosProfile(

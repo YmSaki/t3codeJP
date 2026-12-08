@@ -1,6 +1,7 @@
 import {
   ManagedPolicyClient,
   ManagedPolicyDocument,
+  type ManagedPolicyOrigin,
   SERVER_EXIT_CODE_MANAGED_POLICY,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -16,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "./HostProcess.ts";
+import { DESKTOP_APP_ID, PRODUCT_NAME, PRODUCT_SLUG } from "./productIdentity.ts";
 
 export class ManagedPolicyFileError extends Schema.TaggedError<ManagedPolicyFileError>()(
   "ManagedPolicyFileError",
@@ -32,19 +34,57 @@ export class ManagedPolicyFileError extends Schema.TaggedError<ManagedPolicyFile
   }
 }
 
-/** The system path an administrator deploys the policy to on `platform`. */
-export function managedPolicyPath(platform: NodeJS.Platform): string {
-  switch (platform) {
-    case "darwin":
-      return "/Library/Application Support/T3Code/policy.json";
-    case "win32":
-      // Not ProgramData, where a user can create the folder first and own it; and not
-      // %ProgramFiles%, which a user can point somewhere they write.
-      return "C:\\Program Files\\T3Code\\policy.json";
-    default:
-      return "/etc/t3code/policy.json";
-  }
+/** One place an administrator deploys the policy: a native policy and a file on each OS. */
+export interface ManagedPolicyLocation {
+  /** The preference domain a configuration profile installs the policy for on macOS. */
+  readonly macosDomain: string;
+  /** Where that profile's managed preferences land. */
+  readonly macosPreferencesPath: string;
+  /** The HKLM subkey Group Policy and Intune write to on Windows. */
+  readonly windowsSubkey: string;
+  /** The same key with its hive, as errors name it. */
+  readonly windowsKey: string;
+  /** The policy file on `platform`. */
+  readonly file: (platform: NodeJS.Platform) => string;
 }
+
+const location = (
+  macosDomain: string,
+  windowsSubkey: string,
+  folder: { readonly darwin: string; readonly win32: string; readonly other: string },
+): ManagedPolicyLocation => ({
+  macosDomain,
+  macosPreferencesPath: `/Library/Managed Preferences/${macosDomain}.plist`,
+  windowsSubkey,
+  windowsKey: `HKLM\\${windowsSubkey}`,
+  file: (platform) =>
+    platform === "darwin"
+      ? `/Library/Application Support/${folder.darwin}/policy.json`
+      : platform === "win32"
+        ? // Not ProgramData, where a user can create the folder first and own it; and not
+          // %ProgramFiles%, which a user can point somewhere they write.
+          `C:\\Program Files\\${folder.win32}\\policy.json`
+        : `/etc/${folder.other}/policy.json`,
+});
+
+/**
+ * `product` is this app's own location. `shared` is upstream T3 Code's, where policies deployed
+ * before the split live; it is inherited only while the product's own holds no policy.
+ */
+export const MANAGED_POLICY_LOCATIONS: Readonly<
+  Record<ManagedPolicyOrigin, ManagedPolicyLocation>
+> = {
+  product: location(DESKTOP_APP_ID, `SOFTWARE\\Policies\\${PRODUCT_NAME}`, {
+    darwin: PRODUCT_NAME,
+    win32: PRODUCT_NAME,
+    other: PRODUCT_SLUG,
+  }),
+  shared: location("com.t3tools.t3code", "SOFTWARE\\Policies\\T3Tools\\T3Code", {
+    darwin: "T3Code",
+    win32: "T3Code",
+    other: "t3code",
+  }),
+};
 
 // Unknown keys may be restrictions from a newer release; refusing them keeps a file this
 // build cannot fully enforce from looking enforced.
@@ -94,20 +134,10 @@ export const readManagedPolicyFile = Effect.fn("readManagedPolicyFile")(function
   return yield* decodeDocument(path, raw);
 });
 
-// The native locations are shared with upstream T3 Code and not product identity: deployed
-// policies live there, and moving them would silently drop restrictions on update.
-/** The preference domain a configuration profile installs the policy for on macOS. */
-export const MACOS_POLICY_DOMAIN = "com.t3tools.t3code";
-/** Where a configuration profile's managed preferences land on macOS. */
-export const MACOS_MANAGED_PREFERENCES_PATH = `/Library/Managed Preferences/${MACOS_POLICY_DOMAIN}.plist`;
-const WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
 /**
- * The registry key Group Policy and Intune write to on Windows. It holds either the Group Policy
- * template's values, one per control, or a `Policy` string with the whole policy as JSON.
+ * Each value a Group Policy control writes, and where it lands in the document. A policy key holds
+ * either these, one per control, or a `Policy` string with the whole policy as JSON.
  */
-export const WINDOWS_POLICY_KEY = `HKLM\\${WINDOWS_POLICY_SUBKEY}`;
-
-/** Each value a Group Policy control writes, and where it lands in the document. */
 export const WINDOWS_POLICY_VALUES = {
   Organization: { type: "string", path: ["organization"] },
   SupportUrl: { type: "string", path: ["supportUrl"] },
@@ -498,9 +528,10 @@ function unwrapForced(json: string): unknown {
 const readPlatformPolicy = Effect.fnUntraced(function* (
   platform: NodeJS.Platform,
   knownDrivers: ReadonlyArray<string>,
+  location: ManagedPolicyLocation,
 ) {
   if (platform === "darwin") {
-    const path = MACOS_MANAGED_PREFERENCES_PATH;
+    const path = location.macosPreferencesPath;
     const exists = yield* (yield* FileSystem.FileSystem)
       .exists(path)
       .pipe(
@@ -522,7 +553,8 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
     return { source: path, document: yield* decodeDocument(path, unwrapForced(converted.stdout)) };
   }
   if (platform === "win32") {
-    const path = WINDOWS_POLICY_KEY;
+    const path = location.windowsKey;
+    const policySubkey = location.windowsSubkey;
     const registry = yield* WindowsRegistry;
     const readKey = (subkey: string) =>
       registry.readMachineKey(subkey).pipe(
@@ -539,7 +571,7 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
         ),
       );
     const refuse = (reason: string) => new ManagedPolicyFileError({ path, reason });
-    const root = yield* readKey(WINDOWS_POLICY_SUBKEY);
+    const root = yield* readKey(policySubkey);
     if (root === undefined) return undefined;
     const json = root.values.find((value) => value.name.toLowerCase() === "policy");
     if (json !== undefined) {
@@ -547,7 +579,7 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
       let templateSettings = root.values.length > 1;
       for (const subkey of root.subkeys) {
         if (templateSettings) break;
-        const child = yield* readKey(`${WINDOWS_POLICY_SUBKEY}\\${subkey}`);
+        const child = yield* readKey(`${policySubkey}\\${subkey}`);
         templateSettings =
           child !== undefined && (child.values.length > 0 || child.subkeys.length > 0);
       }
@@ -566,7 +598,7 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
         (name) => name.toLowerCase() === subkey.toLowerCase(),
       );
       if (list === undefined) return yield* refuse(`${subkey} is not a T3 Code policy key`);
-      const checkboxes = yield* readKey(`${WINDOWS_POLICY_SUBKEY}\\${subkey}`);
+      const checkboxes = yield* readKey(`${policySubkey}\\${subkey}`);
       if (checkboxes === undefined) continue;
       if (checkboxes.subkeys.length > 0) {
         return yield* refuse(`${subkey}\\${checkboxes.subkeys[0]} is not a T3 Code policy key`);
@@ -583,17 +615,18 @@ const readPlatformPolicy = Effect.fnUntraced(function* (
 });
 
 /**
- * Read the machine's policy from wherever an administrator put it: a configuration profile on
- * macOS, the Policies registry key on Windows, or the policy file. Two sources are refused rather
- * than merged, so what applies is never a mix nobody wrote.
+ * The policy at one location: a configuration profile on macOS, the Policies registry key on
+ * Windows, or the policy file. Two sources are refused rather than merged, so what applies is
+ * never a mix nobody wrote.
  */
-export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
+const readLocation = Effect.fnUntraced(function* (
   platform: NodeJS.Platform,
-  knownDrivers: ReadonlyArray<string> = [],
+  knownDrivers: ReadonlyArray<string>,
+  location: ManagedPolicyLocation,
 ) {
-  const filePath = managedPolicyPath(platform);
+  const filePath = location.file(platform);
   const [platformPolicy, file] = yield* Effect.all([
-    readPlatformPolicy(platform, knownDrivers),
+    readPlatformPolicy(platform, knownDrivers, location),
     readManagedPolicyFile(filePath),
   ]);
   if (platformPolicy !== undefined && file !== undefined) {
@@ -603,4 +636,19 @@ export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
     });
   }
   return platformPolicy ?? (file === undefined ? undefined : { source: filePath, document: file });
+});
+
+/**
+ * Read the machine's policy from wherever an administrator put it. A policy at the product's own
+ * location applies alone and the shared location is not read, so upstream's policy cannot stop
+ * this app; one that cannot be used stops it rather than falling back to the shared policy.
+ */
+export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
+  platform: NodeJS.Platform,
+  knownDrivers: ReadonlyArray<string> = [],
+) {
+  const product = yield* readLocation(platform, knownDrivers, MANAGED_POLICY_LOCATIONS.product);
+  if (product !== undefined) return { origin: "product" as const, ...product };
+  const shared = yield* readLocation(platform, knownDrivers, MANAGED_POLICY_LOCATIONS.shared);
+  return shared === undefined ? undefined : { origin: "shared" as const, ...shared };
 });

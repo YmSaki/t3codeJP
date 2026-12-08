@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -10,11 +11,8 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "./HostProcess.ts";
 
 import {
-  MACOS_MANAGED_PREFERENCES_PATH,
-  managedPolicyPath,
   readManagedPolicy,
   type RegistryKey,
-  WINDOWS_POLICY_KEY,
   layerWindowsRegistry,
   WindowsRegistry,
   WindowsRegistryError,
@@ -25,49 +23,85 @@ const policy = JSON.stringify({ schemaVersion: 1, organization: "Example Corp" }
 /** What a command prints and exits with. */
 type Result = { readonly stdout: string; readonly exitCode: number };
 
-/**
- * Keys below the installed policy key ("" for the key itself) or full subkeys elsewhere, or the
- * error every read fails with.
- */
-type RegistryAnswer = Readonly<Record<string, RegistryKey>> | WindowsRegistryError;
+/** Registry keys by full subkey, each holding values or failing to read; or one error for every read. */
+type RegistryAnswer =
+  | Readonly<Record<string, RegistryKey | WindowsRegistryError>>
+  | WindowsRegistryError;
 const isRegistryError = Schema.is(WindowsRegistryError);
-// Where released builds told administrators to deploy; fixed so a moved reader fails these tests.
-const POLICY_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
-const PROFILE_PATH = "/Library/Managed Preferences/com.t3tools.t3code.plist";
-// Product-named locations no release has read; a policy there must not apply.
-const UNREAD_SUBKEY = "SOFTWARE\\Policies\\T3CodeJP";
-const UNREAD_PROFILE_PATH = "/Library/Managed Preferences/io.github.ymsaki.t3codejp.plist";
 
-/** Files that exist, what a command prints and exits with by command name, and the registry. */
+// Literal, so a moved reader fails these tests. T3CodeJP's own locations come first; the shared
+// ones are where released builds and upstream T3 Code read, and are inherited only without them.
+const PRODUCT = {
+  profile: "/Library/Managed Preferences/io.github.ymsaki.t3codejp.plist",
+  subkey: "SOFTWARE\\Policies\\T3CodeJP",
+  file: {
+    darwin: "/Library/Application Support/T3CodeJP/policy.json",
+    win32: "C:\\Program Files\\T3CodeJP\\policy.json",
+    linux: "/etc/t3codejp/policy.json",
+  },
+} as const;
+const SHARED = {
+  profile: "/Library/Managed Preferences/com.t3tools.t3code.plist",
+  subkey: "SOFTWARE\\Policies\\T3Tools\\T3Code",
+  file: {
+    darwin: "/Library/Application Support/T3Code/policy.json",
+    win32: "C:\\Program Files\\T3Code\\policy.json",
+    linux: "/etc/t3code/policy.json",
+  },
+} as const;
+type Platform = keyof typeof PRODUCT.file;
+
+/**
+ * Files that exist (null: one that exists but cannot be read), what a command prints and exits
+ * with by command name or by the profile it converts, and the registry. Every path, profile and
+ * key the reader touches is pushed to `touched`.
+ */
 const machine = (
-  files: Readonly<Record<string, string>>,
+  files: Readonly<Record<string, string | null>>,
   commands: Readonly<Record<string, Result>>,
   registry: RegistryAnswer,
+  touched: Array<string> = [],
 ) =>
   Layer.mergeAll(
     Layer.succeed(
       WindowsRegistry,
       WindowsRegistry.of({
-        readMachineKey: (subkey) =>
-          isRegistryError(registry)
-            ? Effect.fail(registry)
-            : Effect.succeed(
-                registry[subkey] ??
-                  (subkey === POLICY_SUBKEY || subkey.startsWith(`${POLICY_SUBKEY}\\`)
-                    ? registry[subkey.slice(POLICY_SUBKEY.length + 1)]
-                    : undefined),
-              ),
+        readMachineKey: (subkey) => {
+          touched.push(subkey);
+          if (isRegistryError(registry)) return Effect.fail(registry);
+          const key = registry[subkey];
+          return isRegistryError(key) ? Effect.fail(key) : Effect.succeed(key);
+        },
       }),
     ),
     FileSystem.layerNoop({
-      exists: (path) => Effect.succeed(path in files),
-      readFileString: (path) => Effect.succeed(files[path] ?? ""),
+      exists: (path) => {
+        touched.push(path);
+        return Effect.succeed(path in files);
+      },
+      readFileString: (path) => {
+        const contents = files[path];
+        return contents === null || contents === undefined
+          ? Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "FileSystem",
+                method: "readFileString",
+                pathOrDescriptor: path,
+              }),
+            )
+          : Effect.succeed(contents);
+      },
     }),
     Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
-        const { command: name } = command as unknown as { readonly command: string };
-        const result = commands[name] ?? { stdout: "", exitCode: 127 };
+        const { command: name, args } = command as unknown as {
+          readonly command: string;
+          readonly args: ReadonlyArray<string>;
+        };
+        const result = commands[args.at(-1) ?? ""] ??
+          commands[name] ?? { stdout: "", exitCode: 127 };
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
@@ -87,15 +121,16 @@ const machine = (
     ),
   );
 
-/** A policy key holding `values`, with checkbox subkeys of `name=0|1` entries. */
+/** A policy key at `root` holding `values`, with checkbox subkeys of `name=0|1` entries. */
 const policyKey = (
   values: RegistryKey["values"],
   subkeys: Readonly<Record<string, Readonly<Record<string, number>>>> = {},
+  root: string = PRODUCT.subkey,
 ): Readonly<Record<string, RegistryKey>> => ({
-  "": { values, subkeys: Object.keys(subkeys) },
+  [root]: { values, subkeys: Object.keys(subkeys) },
   ...Object.fromEntries(
     Object.entries(subkeys).map(([name, boxes]) => [
-      name,
+      `${root}\\${name}`,
       {
         values: Object.entries(boxes).map(([box, data]) => ({
           name: box,
@@ -112,7 +147,7 @@ const dword = (name: string, data: number) => ({ name, type: "REG_DWORD" as cons
 
 const read = (
   platform: NodeJS.Platform,
-  files: Readonly<Record<string, string>>,
+  files: Parameters<typeof machine>[0],
   commands: Parameters<typeof machine>[1] = {},
   registry: RegistryAnswer = {},
 ) =>
@@ -128,14 +163,10 @@ describe("readManagedPolicy", () => {
   it.effect("reads a macOS configuration profile, and refuses one beside a policy file", () =>
     Effect.gen(function* () {
       const plutil = { "/usr/bin/plutil": { stdout: policy, exitCode: 0 } };
-      const profile = { [PROFILE_PATH]: "<binary plist>" };
-      const file = { [managedPolicyPath("darwin")]: policy };
+      const profile = { [PRODUCT.profile]: "<binary plist>" };
+      const file = { [PRODUCT.file.darwin]: policy };
 
-      assert.equal(yield* read("darwin", profile, plutil), MACOS_MANAGED_PREFERENCES_PATH);
-      assert.equal(MACOS_MANAGED_PREFERENCES_PATH, PROFILE_PATH);
-      const unread = { [UNREAD_PROFILE_PATH]: "<binary plist>" };
-      assert.isUndefined(yield* read("darwin", unread, plutil));
-      assert.equal(yield* read("darwin", { ...profile, ...unread }, plutil), PROFILE_PATH);
+      assert.equal(yield* read("darwin", profile, plutil), PRODUCT.profile);
       const plist = (contents: object) => ({
         "/usr/bin/plutil": { stdout: JSON.stringify(contents), exitCode: 0 },
       });
@@ -147,11 +178,11 @@ describe("readManagedPolicy", () => {
           profile,
           plist({ ...settings, PayloadUUID: "e8c7f49b", _manualProfile: true }),
         ),
-        MACOS_MANAGED_PREFERENCES_PATH,
+        PRODUCT.profile,
       );
       assert.equal(
         yield* read("darwin", profile, plist({ Forced: [{ mcx_preference_settings: settings }] })),
-        MACOS_MANAGED_PREFERENCES_PATH,
+        PRODUCT.profile,
       );
       // Keys beside the wrapper, or a second entry, are refused rather than dropped or merged.
       for (const ambiguous of [
@@ -163,10 +194,10 @@ describe("readManagedPolicy", () => {
           "does not match the policy schema",
         );
       }
-      assert.equal(yield* read("darwin", file), managedPolicyPath("darwin"));
+      assert.equal(yield* read("darwin", file), PRODUCT.file.darwin);
       const typo = JSON.stringify({ ...settings, limits: { maxRuntimeMod: "auto" } });
       assert.include(
-        yield* read("darwin", { [managedPolicyPath("darwin")]: typo }),
+        yield* read("darwin", { [PRODUCT.file.darwin]: typo }),
         '["limits"]["maxRuntimeMod"]',
       );
       assert.isUndefined(yield* read("darwin", {}));
@@ -186,27 +217,14 @@ describe("readManagedPolicy", () => {
     "reads a Policy value of JSON from the registry, and treats only an absent key as none",
     () =>
       Effect.gen(function* () {
-        const file = { [managedPolicyPath("win32")]: policy };
+        const file = { [PRODUCT.file.win32]: policy };
         const win32 = (files: Readonly<Record<string, string>>, registry: RegistryAnswer) =>
           read("win32", files, {}, registry);
         const json = policyKey([text("Policy", policy)]);
 
-        assert.equal(yield* win32({}, json), WINDOWS_POLICY_KEY);
-        assert.equal(WINDOWS_POLICY_KEY, `HKLM\\${POLICY_SUBKEY}`);
-        const unread = {
-          [UNREAD_SUBKEY]: {
-            values: [text("Policy", JSON.stringify({ schemaVersion: 1, organization: "Unread" }))],
-            subkeys: [],
-          },
-        };
-        assert.isUndefined(yield* win32({}, unread));
-        const organization = yield* readManagedPolicy("win32").pipe(
-          Effect.map((found) => found?.document.organization),
-          Effect.provide(machine({}, {}, { ...json, ...unread })),
-        );
-        assert.equal(organization, "Example Corp");
+        assert.equal(yield* win32({}, json), `HKLM\\${PRODUCT.subkey}`);
         assert.isUndefined(yield* win32({}, {}));
-        assert.equal(yield* win32(file, {}), managedPolicyPath("win32"));
+        assert.equal(yield* win32(file, {}), PRODUCT.file.win32);
         assert.include(yield* win32(file, json), "deploy the policy one way");
         // A read that fails, here access denied, is not read as no policy, file or not.
         for (const files of [{}, file]) {
@@ -236,7 +254,7 @@ describe("readManagedPolicy", () => {
         // Not Configured clears a list policy's values but can leave its empty subkey behind.
         assert.equal(
           yield* win32({}, policyKey([text("Policy", policy)], { Clients: {} })),
-          WINDOWS_POLICY_KEY,
+          `HKLM\\${PRODUCT.subkey}`,
         );
       }),
   );
@@ -329,7 +347,7 @@ describe("readManagedPolicy", () => {
         [
           {
             ...policyKey([organization, dword("Clients", 1)], { Clients: { desktop: 1 } }),
-            Clients: { values: [dword("desktop", 1)], subkeys: ["Nested"] },
+            [`${PRODUCT.subkey}\\Clients`]: { values: [dword("desktop", 1)], subkeys: ["Nested"] },
           },
           "Clients\\Nested is not a T3 Code policy key",
         ],
@@ -354,6 +372,151 @@ describe("readManagedPolicy", () => {
         assert.include(yield* document(registry), reason);
       }
     }),
+  );
+
+  it.effect(
+    "applies a valid product policy alone, inherits the shared one only without it, and never falls back from a product policy it cannot use",
+    () =>
+      Effect.gen(function* () {
+        const productDoc = { schemaVersion: 1, organization: "Product Corp" };
+        const sharedDoc = {
+          schemaVersion: 1,
+          organization: "Shared Corp",
+          limits: { telemetry: false, maxRuntimeMode: "approval-required" },
+        };
+        type Source = "none" | "valid" | "invalid";
+        type Setup = {
+          readonly files: Record<string, string | null>;
+          readonly commands: Record<string, Result>;
+          readonly registry: Record<string, RegistryKey | WindowsRegistryError>;
+        };
+        const json = (source: Source, document: object) =>
+          source === "valid" ? JSON.stringify(document) : "{ not json";
+
+        /** Each OS's sources: a policy file everywhere, and the native policy where there is one. */
+        const deploy = (
+          platform: Platform,
+          native: boolean,
+          location: typeof PRODUCT | typeof SHARED,
+          source: Source,
+          document: object,
+          setup: Setup,
+        ) => {
+          if (source === "none") return;
+          if (!native) {
+            setup.files[location.file[platform]] = json(source, document);
+          } else if (platform === "darwin") {
+            setup.files[location.profile] = "<binary plist>";
+            setup.commands[location.profile] =
+              source === "valid"
+                ? { stdout: JSON.stringify(document), exitCode: 0 }
+                : { stdout: "", exitCode: 1 };
+          } else {
+            setup.registry[location.subkey] = {
+              values: [text("Policy", json(source, document))],
+              subkeys: [],
+            };
+          }
+        };
+        const run = (setup: Setup, platform: Platform, touched: Array<string> = []) =>
+          readManagedPolicy(platform).pipe(
+            Effect.map((found) =>
+              found === undefined
+                ? "none"
+                : `${found.origin} ${found.source} ${(found.document as { organization: string }).organization}`,
+            ),
+            Effect.catchTags({
+              ManagedPolicyFileError: (error) => Effect.succeed(`error at ${error.path}`),
+            }),
+            Effect.provide(machine(setup.files, setup.commands, setup.registry, touched)),
+          );
+        const sharedTouched = (touched: ReadonlyArray<string>, platform: Platform) =>
+          touched.some(
+            (entry) =>
+              entry === SHARED.profile ||
+              entry === SHARED.file[platform] ||
+              entry.startsWith(SHARED.subkey),
+          );
+
+        const productSource = (platform: Platform, native: boolean) =>
+          !native
+            ? PRODUCT.file[platform]
+            : platform === "darwin"
+              ? PRODUCT.profile
+              : `HKLM\\${PRODUCT.subkey}`;
+        const sharedSource = (platform: Platform, native: boolean) =>
+          !native
+            ? SHARED.file[platform]
+            : platform === "darwin"
+              ? SHARED.profile
+              : `HKLM\\${SHARED.subkey}`;
+
+        const cases: ReadonlyArray<readonly [Platform, boolean]> = [
+          ["darwin", true],
+          ["darwin", false],
+          ["win32", true],
+          ["win32", false],
+          ["linux", false],
+        ];
+        for (const [platform, native] of cases) {
+          const sources: ReadonlyArray<Source> = ["none", "valid", "invalid"];
+          for (const product of sources) {
+            for (const shared of sources) {
+              const setup: Setup = { files: {}, commands: {}, registry: {} };
+              deploy(platform, native, PRODUCT, product, productDoc, setup);
+              deploy(platform, native, SHARED, shared, sharedDoc, setup);
+              const touched: Array<string> = [];
+              const expected =
+                product === "valid"
+                  ? `product ${productSource(platform, native)} Product Corp`
+                  : product === "invalid"
+                    ? `error at ${productSource(platform, native)}`
+                    : shared === "valid"
+                      ? `shared ${sharedSource(platform, native)} Shared Corp`
+                      : shared === "invalid"
+                        ? `error at ${sharedSource(platform, native)}`
+                        : "none";
+              const label = `${platform} ${native ? "native" : "file"}: product ${product}, shared ${shared}`;
+              assert.equal(yield* run(setup, platform, touched), expected, label);
+              // A product policy, usable or not, settles it: the shared location is never read.
+              assert.equal(sharedTouched(touched, platform), product === "none", label);
+            }
+          }
+        }
+
+        const organizationOnly = text("Organization", "Product Corp");
+        const inherits = `shared HKLM\\${SHARED.subkey} Shared Corp`;
+        const shared = {
+          [SHARED.subkey]: { values: [text("Policy", JSON.stringify(sharedDoc))], subkeys: [] },
+        };
+        const win32 = (registry: Setup["registry"], files: Setup["files"] = {}) =>
+          run({ files, commands: {}, registry: { ...shared, ...registry } }, "win32");
+        // An empty product key, or one holding only policies set to Disabled, is no product policy.
+        assert.equal(yield* win32(policyKey([])), inherits);
+        assert.equal(
+          yield* win32(policyKey([dword("Clients", 0)], { Clients: { desktop: 0, remote: 0 } })),
+          inherits,
+        );
+        // A product key or file that cannot be read stops startup rather than inheriting.
+        assert.equal(
+          yield* win32({ [PRODUCT.subkey]: new WindowsRegistryError({ code: 5 }) }),
+          `error at HKLM\\${PRODUCT.subkey}`,
+        );
+        assert.equal(
+          yield* win32({}, { [PRODUCT.file.win32]: null }),
+          `error at ${PRODUCT.file.win32}`,
+        );
+        assert.equal(
+          yield* win32(policyKey([organizationOnly, dword("Telemetry", 2)])),
+          `error at HKLM\\${PRODUCT.subkey}`,
+        );
+        // A product policy with no limits frees this app from a restrictive shared policy.
+        const unrestricted = yield* readManagedPolicy("win32").pipe(
+          Effect.map((found) => found?.document),
+          Effect.provide(machine({}, {}, { ...shared, ...policyKey([organizationOnly]) })),
+        );
+        assert.deepStrictEqual(unrestricted, { schemaVersion: 1, organization: "Product Corp" });
+      }),
   );
 
   it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(

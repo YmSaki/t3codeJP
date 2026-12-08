@@ -44,37 +44,50 @@ Every user on the machine can read the policy, so do not put credentials in it.
 
 ## Where the policy goes
 
-Use one of these per machine:
+T3CodeJP reads its own location first:
 
-| OS      | Native policy                                                                                        | Policy file                                       |
-| ------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| macOS   | Configuration profile for `com.t3tools.t3code`                                                       | `/Library/Application Support/T3Code/policy.json` |
-| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\T3Tools\T3Code`) | `C:\Program Files\T3Code\policy.json`             |
-| Linux   |                                                                                                      | `/etc/t3code/policy.json`                         |
+| OS      | Native policy                                                                                  | Policy file                                         |
+| ------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| macOS   | Configuration profile for `io.github.ymsaki.t3codejp`                                          | `/Library/Application Support/T3CodeJP/policy.json` |
+| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\T3CodeJP`) | `C:\Program Files\T3CodeJP\policy.json`             |
+| Linux   |                                                                                                | `/etc/t3codejp/policy.json`                         |
 
-T3 Code does not merge sources. If a machine has both a native policy and a policy file, T3 Code
-refuses to start until you remove one.
+Use one native policy or one file there. T3 Code does not merge sources: if one location has both,
+it refuses to start until you remove one.
 
-These are the same locations upstream T3 Code reads, so on a machine with both apps installed one
-policy applies to both.
+When T3CodeJP's own location holds no policy, it inherits the policy from the location shared with
+upstream T3 Code: a profile for `com.t3tools.t3code`, `HKLM\SOFTWARE\Policies\T3Tools\T3Code`, or
+`policy.json` in a `T3Code` folder (`/etc/t3code` on Linux). Earlier releases read only that
+location, so a policy you deployed before keeps applying after an update. An empty registry key, or
+one where every policy is **Not Configured** or **Disabled**, counts as no policy.
+
+Once a valid policy is at T3CodeJP's own location, it applies alone, and T3CodeJP does not read the
+shared location at all. If that policy cannot be used, because it is malformed or cannot be read,
+T3CodeJP refuses to start rather than fall back to the shared policy.
+
+An inherited policy that sets `limits.updates.feedUrl` turns updates off, since that mirror may
+serve upstream T3 Code's builds. Set the feed in T3CodeJP's own policy instead.
 
 **Policy file.** Copy the JSON to the path for the OS. Make it and its folder writable only by
 administrators.
 
 **macOS configuration profile.** Add a custom settings payload for the preference domain
-`com.t3tools.t3code`. The payload's keys are the policy's top-level keys (`schemaVersion`,
+`io.github.ymsaki.t3codejp`. The payload's keys are the policy's top-level keys (`schemaVersion`,
 `organization`, `supportUrl`, `settings`, `limits`); JSON objects become dictionaries and lists
 become arrays. To make the payload from a policy file you checked, run
-`plutil -convert xml1 -o com.t3tools.t3code.plist policy.json` and upload the result, or run
+`plutil -convert xml1 -o io.github.ymsaki.t3codejp.plist policy.json` and upload the result, or run
 `t3 policy templates <directory> --policy policy.json` to write a complete
-`macos/t3code.mobileconfig`. Install it as
-a device profile, since T3 Code ignores user profiles, and deploy only one profile for this domain.
-A profile cannot hold `null`, so use a policy file if a setting's value must be `null`.
+`macos/t3codejp.mobileconfig`. It installs beside upstream T3 Code's profile rather than replacing
+it. Install it as a device profile, since T3 Code ignores user profiles, and deploy only one profile
+for this domain. A profile cannot hold `null`, so use a policy file if a setting's value must be
+`null`.
 
 **Windows Group Policy.** Run `t3 policy templates <directory>` and copy
-`windows/t3code.admx` and `windows/en-US/t3code.adml` into your `PolicyDefinitions` folder or
-central store, or import them into Intune. The policies appear under Computer Configuration >
-Administrative Templates > T3 Code. Set **Organization** whenever you set any other T3 Code policy.
+`windows/t3codejp.admx` and `windows/en-US/t3codejp.adml` into your `PolicyDefinitions` folder or
+central store, or import them into Intune. They sit beside upstream T3 Code's templates. If an
+earlier T3CodeJP release wrote `t3code.admx` and `t3code.adml` and you copied them in, delete them
+first: they declare the same namespace and write to the shared location. The policies appear under Computer Configuration > Administrative Templates > T3CodeJP. Set
+**Organization** whenever you set any other T3 Code policy.
 Locks and provider fields go in the two JSON policies, as the same objects a policy file would hold.
 Machines pick up a change at the next Group Policy refresh; run `gpupdate /target:computer /force`
 to apply it now, then restart T3 Code.
@@ -90,9 +103,26 @@ PowerShell, as an administrator:
 
 ```powershell
 $json = (Get-Content -Raw -Encoding UTF8 policy.json) -replace '\r?\n\s*', ''
-New-Item -Path HKLM:\SOFTWARE\Policies\T3Tools\T3Code -Force | Out-Null
-Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\T3Tools\T3Code -Name Policy -Value $json -Type String
+New-Item -Path HKLM:\SOFTWARE\Policies\T3CodeJP -Force | Out-Null
+Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\T3CodeJP -Name Policy -Value $json -Type String
 ```
+
+## Manage T3CodeJP apart from upstream T3 Code
+
+On a machine with both apps, a policy at the shared location applies to both until T3CodeJP has
+its own. To give T3CodeJP a different policy:
+
+1. Update T3CodeJP on every machine first. Earlier releases read only the shared location, so keep
+   the shared policy as strict as T3CodeJP needs until then.
+2. Deploy T3CodeJP's policy to its own location. To lift every restriction for T3CodeJP alone,
+   deploy a policy with only `schemaVersion` and `organization`; an empty location inherits the
+   shared policy instead.
+3. Restart T3CodeJP and run `t3 policy show`. It names the location it read and says when the
+   policy is inherited from the shared location.
+4. Change or remove the shared policy for upstream T3 Code as you need.
+
+Removing T3CodeJP's own policy returns it to the shared policy, which may be less strict. So does
+going back to a release from before this change. Check the shared policy before you do either.
 
 ## Check what the server loaded
 
@@ -118,7 +148,7 @@ into them.
 
 T3 Code refuses to start rather than run with a policy it cannot fully enforce. That includes a
 policy it cannot read or parse, a setting it does not know, a value of the wrong type, a key this
-version does not support, or a machine with both a native policy and a file. The error names where
+version does not support, or a location with both a native policy and a file. The error names where
 the policy came from and what is wrong.
 
 `t3 policy check` catches the same problems in a JSON file. For a profile or registry value, check
@@ -301,8 +331,9 @@ own configuration, such as `~/.claude`, and which a user can also run outside T3
 those CLIs, use their own managed configuration, such as Claude Code's managed settings.
 
 On a managed Windows machine, the desktop app does not run a WSL environment. A T3 Code server a
-user starts inside WSL reads `/etc/t3code/policy.json` in that distro, not the Windows policy.
-Deploy the policy file there too if your users run T3 Code in WSL.
+user starts inside WSL reads `/etc/t3codejp/policy.json` in that distro, or `/etc/t3code/policy.json`
+without it, not the Windows policy. Deploy the policy file there too if your users run T3 Code in
+WSL.
 
 Without `remote`, T3 Code does not expose the server, but a user can still forward its local port
 with other tools.
