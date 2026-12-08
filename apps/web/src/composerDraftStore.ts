@@ -1570,6 +1570,24 @@ export function isCheckoutDraft(
   );
 }
 
+/** Moves a draft to another project; one opened for a chosen checkout stays a checkout draft. */
+export function retargetDraftProject(
+  draftId: DraftId,
+  projectRef: ScopedProjectRef,
+  logicalProjectKey: string,
+): void {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getDraftSession(draftId);
+  if (draft && isCheckoutDraft(draft)) {
+    store.setProjectDraftThreadId(projectRef, draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    return;
+  }
+  store.setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId);
+}
+
 function logicalProjectDraftKey(logicalProjectKey: string): string {
   return logicalProjectKey.trim();
 }

@@ -501,6 +501,19 @@ it("a draft whose chosen checkout was removed keeps its text and sends nowhere",
   await expect.element(editor).toHaveTextContent("ship it");
   expect(launch.calls).toEqual([]);
   expect(dispatchedCommands()).toEqual([]);
+
+  // Choosing again keeps it a chosen checkout's draft, so losing that one cannot move it either.
+  await userEvent.click(page.getByText("Choose a project", { exact: true }));
+  await userEvent.click(page.getByRole("option", { name: "render" }));
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      logicalProjectKey: `${ENVIRONMENT_ID}:${PROJECT_ID}`,
+      environmentSelection: "manual",
+    }),
+  );
+  await expect.element(editor).toHaveTextContent("ship it");
 });
 
 it.each(["new", "existing"] as const)(

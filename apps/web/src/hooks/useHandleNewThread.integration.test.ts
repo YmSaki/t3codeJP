@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { AnyRouter } from "@tanstack/react-router";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { DraftId, retargetDraftProject, useComposerDraftStore } from "../composerDraftStore";
 import { createNewThreadHandler } from "./useHandleNewThread";
 import { useProjectRemoval } from "./useProjectRemoval";
 
@@ -28,6 +28,7 @@ vi.mock("../state/entities", () => {
     ["a", "a"],
     ["b", "b"],
     ["c", "a"],
+    ["d", "a"],
   ].map(([project, environment]) => ({
     id: `project-${project}`,
     environmentId: `environment-${environment}`,
@@ -103,6 +104,7 @@ vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
 const a = scopeProjectRef(EnvironmentId.make("environment-a"), ProjectId.make("project-a"));
 const b = scopeProjectRef(EnvironmentId.make("environment-b"), ProjectId.make("project-b"));
 const c = scopeProjectRef(EnvironmentId.make("environment-a"), ProjectId.make("project-c"));
+const d = scopeProjectRef(EnvironmentId.make("environment-a"), ProjectId.make("project-d"));
 const manual = { environmentSelection: "manual" } as const;
 function setup() {
   state.archived = false;
@@ -221,7 +223,7 @@ describe("manual new thread with composerDraftStore", () => {
     ["the folder moves to a checkout on the same machine", [c], []],
     ["the folder moves to another machine", [b], ["upload-folder"]],
   ] as const)(
-    "removing a checkout keeps the uploads of a reloaded chosen draft when %s",
+    "a reloaded chosen draft keeps its uploads and checkout through removing A and then C when %s",
     async (_label, remaining, deleted) => {
       const { open, store } = setup();
       const reloaded = (draftId: DraftId, uploadId: string) =>
@@ -253,20 +255,31 @@ describe("manual new thread with composerDraftStore", () => {
       const asMember = (ref: typeof a, title: string) =>
         ({ environmentId: ref.environmentId, id: ref.projectId, title }) as never;
 
-      await useProjectRemoval().removeProjectMembers({
+      const { removeProjectMembers } = useProjectRemoval();
+      await removeProjectMembers({
         members: [asMember(a, "A")],
         scopeMemberCount: 1,
         allMembers: [asMember(a, "A"), ...remaining.map((ref) => asMember(ref, "other"))],
         displayName: "Repo",
       });
+      // The draft's project picker chooses C on the same machine; then C goes too, leaving D.
+      retargetDraftProject(chosenId, c, "same-repo");
+      await removeProjectMembers({
+        members: [asMember(c, "C")],
+        scopeMemberCount: 1,
+        allMembers: [asMember(c, "C"), asMember(d, "D")],
+        displayName: "Repo",
+      });
 
       expect(state.deletedUploads).toEqual(deleted);
-      // Choosing another checkout on the same machine, as the draft's project picker does.
-      store.setLogicalProjectDraftThreadId("same-repo", c, chosenId);
+      // Still C's, so its send stops at the missing project instead of reaching D.
       expect(store.getDraftSession(chosenId)).toMatchObject({
         environmentId: c.environmentId,
         projectId: c.projectId,
+        logicalProjectKey: `${c.environmentId}:${c.projectId}`,
+        environmentSelection: "manual",
       });
+      expect(store.getComposerDraft(chosenId)?.prompt).toContain("chosen text");
       expect(store.getComposerDraft(chosenId)?.files).toEqual(chosenFiles);
       expect(chosenFiles?.[0]).toMatchObject({
         file: null,
