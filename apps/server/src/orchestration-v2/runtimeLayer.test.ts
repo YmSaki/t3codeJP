@@ -8388,7 +8388,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["open", "merged", "closed"] as const)(
+  it.effect.each(["open", "merged", "closed", "merged-snapshot"] as const)(
     "holds remarks a read finds while the thread's post runs, then skips its own (%s)",
     (ending) =>
       Effect.gen(function* () {
@@ -8396,6 +8396,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const { threadId, key } = yield* createWatchedThread(`posting-${ending}`);
         let state: PullRequestDetail["state"] = "open";
+        let unreadable = false;
         const remark = (id: string, login: string, body: string): PullRequestComment => ({
           id,
           kind: "review",
@@ -8422,6 +8423,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               })),
             detail: (input) =>
               Queue.offer(detailReads, undefined).pipe(
+                Effect.andThen(
+                  unreadable
+                    ? Effect.fail(
+                        new PullRequestOperationError({
+                          operation: "detail",
+                          detail: "host unreadable",
+                          cause: new PullRequestProviderError({
+                            provider: SourceControlProviderKind.make("github"),
+                            operation: "detail",
+                            reason: "failed",
+                            detail: "host unreadable",
+                          }),
+                        }),
+                      )
+                    : Effect.void,
+                ),
                 Effect.as({
                   ...watchedPullRequestDetail({
                     projectId: ProjectId.make(`pr-wake-posting-${ending}-project`),
@@ -8474,7 +8491,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.lengthOf(yield* wakes, 0);
         if (ending !== "open") {
           // The pull request ends before the post does, which must not drop what was held.
-          state = ending;
+          if (ending === "merged-snapshot") {
+            // A merged snapshot ends a watch whose host cannot be read, but not while it posts.
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request-link.sync",
+              commandId: CommandId.make(`${threadId}-merged`),
+              threadId,
+              ...key,
+              snapshot: {
+                state: "merged",
+                title: "Watched pull request",
+                headBranch: "feature",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: null,
+                syncedAt: "2026-10-02T12:30:00.000Z",
+                mergedAt: "2026-10-02T12:30:00.000Z",
+              },
+              stack: null,
+            });
+            unreadable = true;
+          }
+          state = ending === "merged-snapshot" ? "merged" : ending;
           yield* Queue.offer(events, undefined);
           yield* Queue.take(detailReads);
           yield* reactor.sweep;
@@ -8486,6 +8524,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         }
         // The sweep read too; only a read the post's end starts may answer the next take.
         yield* Queue.takeAll(detailReads);
+        unreadable = false;
 
         // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
         yield* orchestrator.dispatch({
