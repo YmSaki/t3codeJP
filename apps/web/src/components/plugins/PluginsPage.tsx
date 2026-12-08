@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { providerReportsPlugins } from "@t3tools/client-runtime/providerSkills";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ProviderDriverKind } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { PuzzleIcon } from "lucide-react";
+import { PuzzleIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "../../env";
@@ -13,6 +13,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useProviderWorkspaceSnapshotsScanning } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { sortScopedProjectsForSidebar } from "../Sidebar.logic";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { Alert, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
@@ -30,6 +31,11 @@ import {
 
 const workspaceKey = (workspace: { environmentId: EnvironmentId; projectId: ProjectId }) =>
   `${workspace.environmentId}\u0000${workspace.projectId}`;
+
+const providerLabel = (provider: {
+  readonly displayName: string | undefined;
+  readonly driver: ProviderDriverKind;
+}) => provider.displayName ?? providerClients.get(provider.driver)?.label ?? provider.driver;
 
 /** Plugins the providers installed for one workspace (project root). */
 export function PluginsPage() {
@@ -106,16 +112,17 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
     providersLoaded: loadedProviders !== null,
     scanning,
   });
-  if (view === "loading") return <PluginsEmpty title={gt("Loading plugins…")} />;
-  if (view === "unsupported") {
+  if (view.kind === "loading") return <PluginsEmpty title={gt("Loading plugins…")} />;
+  if (view.kind === "unsupported") {
     return <PluginsEmpty title={gt("No provider in this environment reports plugins.")} />;
   }
-  if (view === "failed") {
+  if (view.kind === "failed") {
     return <PluginsEmpty title={gt("Couldn't load plugins for this workspace.")} />;
   }
-  if (view === "empty") {
+  if (view.kind === "empty") {
     return <PluginsEmpty title={gt("No plugins are installed for this workspace.")} />;
   }
+  const missingProviders = view.missing.map(providerLabel).join(", ");
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
@@ -143,6 +150,16 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
         })}
       </aside>
       <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 max-md:pb-20 sm:p-4">
+        {view.missing.length > 0 ? (
+          <Alert variant="warning">
+            <TriangleAlertIcon />
+            <AlertTitle>
+              {gt("Couldn't load plugins from {providers}. This list is incomplete.", {
+                providers: missingProviders,
+              })}
+            </AlertTitle>
+          </Alert>
+        ) : null}
         <Input
           aria-label={gt("Search plugins")}
           placeholder={gt("Search plugins")}
@@ -192,7 +209,7 @@ function PluginCard({ entry }: { entry: PluginCatalogEntry }) {
           {entry.plugin.marketplace}
         </Badge>
         <Badge size="sm" variant="secondary">
-          {entry.providerDisplayName ?? providerClients.get(entry.driver)?.label ?? entry.driver}
+          {providerLabel({ displayName: entry.providerDisplayName, driver: entry.driver })}
         </Badge>
       </div>
     </li>

@@ -1,8 +1,8 @@
 import {
-  hasCompleteProviderWorkspaceSnapshot,
   providerReportsPlugins,
   resolveProviderPluginsForCwd,
-  resolveProviderPluginsStatusForCwd,
+  resolveProviderPluginsReadForCwd,
+  type ProviderPluginsRead,
 } from "@t3tools/client-runtime/providerSkills";
 import type {
   EnvironmentId,
@@ -21,11 +21,16 @@ export interface PluginCatalogEntry {
   readonly plugin: ServerProviderPlugin;
 }
 
+export interface PluginCatalogProvider {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly displayName: string | undefined;
+  readonly read: ProviderPluginsRead;
+}
+
 export interface PluginCatalog {
-  /** False when no usable provider in the environment can list plugins. */
-  readonly supported: boolean;
-  /** Every such provider has a finished scan of this workspace whose plugin read succeeded. */
-  readonly complete: boolean;
+  /** Every usable provider that reports plugins, with how its read of this workspace went. */
+  readonly providers: ReadonlyArray<PluginCatalogProvider>;
   readonly entries: ReadonlyArray<PluginCatalogEntry>;
 }
 
@@ -33,11 +38,7 @@ export function buildPluginCatalog(
   providers: ReadonlyArray<ServerProvider>,
   cwd: string,
 ): PluginCatalog {
-  const reporting = providers.filter(
-    (provider) =>
-      providerReportsPlugins(provider) &&
-      resolveProviderPluginsStatusForCwd(provider, cwd) !== "unsupported",
-  );
+  const reporting = providers.filter(providerReportsPlugins);
   const entries = reporting.flatMap((provider) =>
     resolveProviderPluginsForCwd(provider, cwd).map((plugin) => ({
       key: `${provider.instanceId}\u0000${plugin.id}`,
@@ -48,12 +49,12 @@ export function buildPluginCatalog(
     })),
   );
   return {
-    supported: reporting.length > 0,
-    complete: reporting.every(
-      (provider) =>
-        hasCompleteProviderWorkspaceSnapshot(provider, cwd) &&
-        resolveProviderPluginsStatusForCwd(provider, cwd) === undefined,
-    ),
+    providers: reporting.map((provider) => ({
+      instanceId: provider.instanceId,
+      driver: provider.driver,
+      displayName: provider.displayName,
+      read: resolveProviderPluginsReadForCwd(provider, cwd),
+    })),
     entries: entries.toSorted(
       (left, right) =>
         left.plugin.displayName.localeCompare(right.plugin.displayName) ||
@@ -62,17 +63,28 @@ export function buildPluginCatalog(
   };
 }
 
-export type PluginCatalogView = "loading" | "unsupported" | "failed" | "empty" | "list";
+export type PluginCatalogView =
+  | { readonly kind: "loading" }
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "empty" }
+  /** `missing` lists providers whose plugins could not be read, so the list is partial. */
+  | { readonly kind: "list"; readonly missing: ReadonlyArray<PluginCatalogProvider> };
 
 export function resolvePluginCatalogView(
   catalog: PluginCatalog,
   input: { readonly providersLoaded: boolean; readonly scanning: boolean },
 ): PluginCatalogView {
-  if (!input.providersLoaded) return "loading";
-  if (catalog.entries.length > 0) return "list";
-  if (!catalog.supported) return "unsupported";
-  if (input.scanning) return "loading";
-  return catalog.complete ? "empty" : "failed";
+  if (!input.providersLoaded) return { kind: "loading" };
+  const usable = catalog.providers.filter((provider) => provider.read !== "unsupported");
+  if (usable.length === 0) return { kind: "unsupported" };
+  // A scan still in flight may yet succeed; one that ended without a snapshot did not.
+  const missing = usable.filter(
+    (provider) => provider.read === "failed" || (provider.read === "pending" && !input.scanning),
+  );
+  if (catalog.entries.length > 0) return { kind: "list", missing };
+  if (input.scanning) return { kind: "loading" };
+  return { kind: missing.length > 0 ? "failed" : "empty" };
 }
 
 interface PluginWorkspaceRef {

@@ -27,8 +27,9 @@ const plugin = (id: string, marketplace: string, description?: string): ServerPr
 const provider = (
   driver: string,
   snapshots: ServerProvider["workspaceSnapshots"],
+  instanceId = driver,
 ): ServerProvider => ({
-  instanceId: ProviderInstanceId.make(driver),
+  instanceId: ProviderInstanceId.make(instanceId),
   driver: ProviderDriverKind.make(driver),
   enabled: true,
   installed: true,
@@ -77,46 +78,88 @@ describe("buildPluginCatalog", () => {
 });
 
 describe("resolvePluginCatalogView", () => {
-  const codexWith = (workspace: ReturnType<typeof snapshot>) => provider("codex", [workspace]);
+  const codexWith = (workspace: ReturnType<typeof snapshot>, instanceId = "codex") =>
+    provider("codex", [workspace], instanceId);
+  const list = (...missing: string[]) => ({ kind: "list", missing });
   const cases: ReadonlyArray<
-    readonly [string, ReadonlyArray<ServerProvider> | null, boolean, string]
+    readonly [string, ReadonlyArray<ServerProvider> | null, boolean, object]
   > = [
-    ["providers not loaded yet", null, false, "loading"],
+    ["providers not loaded yet", null, false, { kind: "loading" }],
     [
       "no provider reports plugins",
       [provider("claudeAgent", [snapshot("/w", [])])],
       false,
-      "unsupported",
+      { kind: "unsupported" },
     ],
     [
       "Codex disabled",
       [{ ...codexWith(snapshot("/w", [drive])), enabled: false }],
       false,
-      "unsupported",
+      { kind: "unsupported" },
     ],
     [
       "Codex without plugin/installed",
       [codexWith(snapshot("/w", [], "unsupported"))],
       false,
-      "unsupported",
+      { kind: "unsupported" },
+    ],
+    [
+      "an older server whose snapshot carries neither plugins nor a status",
+      [codexWith(snapshot("/w"))],
+      false,
+      { kind: "unsupported" },
     ],
     [
       "plugin/installed failed or timed out",
       [codexWith(snapshot("/w", [], "failed"))],
       false,
-      "failed",
+      { kind: "failed" },
     ],
-    ["scan still running", [codexWith(snapshot("/other", [drive]))], true, "loading"],
-    ["scan gave up without a snapshot", [codexWith(snapshot("/other", [drive]))], false, "failed"],
-    ["read succeeded with nothing installed", [codexWith(snapshot("/w", []))], false, "empty"],
-    ["plugins installed", [codexWith(snapshot("/w", [drive]))], false, "list"],
+    ["scan still running", [codexWith(snapshot("/other", [drive]))], true, { kind: "loading" }],
+    [
+      "scan gave up without a snapshot",
+      [codexWith(snapshot("/other", [drive]))],
+      false,
+      { kind: "failed" },
+    ],
+    [
+      "read succeeded with nothing installed",
+      [codexWith(snapshot("/w", []))],
+      false,
+      { kind: "empty" },
+    ],
+    ["plugins installed", [codexWith(snapshot("/w", [drive]))], false, list()],
+    [
+      "one Codex instance listed plugins and another failed",
+      [codexWith(snapshot("/w", [drive])), codexWith(snapshot("/w", [], "failed"), "codex-work")],
+      false,
+      list("codex-work"),
+    ],
+    [
+      "one Codex instance listed plugins and another gave up scanning",
+      [codexWith(snapshot("/w", [drive])), codexWith(snapshot("/other", []), "codex-work")],
+      false,
+      list("codex-work"),
+    ],
+    [
+      "one Codex instance listed plugins and another is still scanning",
+      [codexWith(snapshot("/w", [drive])), codexWith(snapshot("/other", []), "codex-work")],
+      true,
+      list(),
+    ],
   ];
 
   it.each(cases)("%s", (_, providers, scanning, view) => {
     const catalog = buildPluginCatalog(providers ?? [], "/w");
+    const resolved = resolvePluginCatalogView(catalog, {
+      providersLoaded: providers !== null,
+      scanning,
+    });
     expect(
-      resolvePluginCatalogView(catalog, { providersLoaded: providers !== null, scanning }),
-    ).toBe(view);
+      resolved.kind === "list"
+        ? { kind: "list", missing: resolved.missing.map((provider) => provider.instanceId) }
+        : resolved,
+    ).toEqual(view);
   });
 });
 

@@ -147,8 +147,19 @@ export function resolveProviderPluginsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
 }
 
-export function resolveProviderPluginsStatusForCwd(provider: ServerProvider, cwd: string | null) {
-  return resolveProviderWorkspaceSnapshot(provider, cwd)?.pluginsStatus;
+export type ProviderPluginsRead = "pending" | "unsupported" | "failed" | "read";
+
+/** Whether `cwd`'s plugin list is known, and if not, why. */
+export function resolveProviderPluginsReadForCwd(
+  provider: ServerProvider,
+  cwd: string | null,
+): ProviderPluginsRead {
+  if (!providerReportsPlugins(provider)) return "unsupported";
+  const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (!snapshot || isProviderWorkspaceSnapshotPending(snapshot)) return "pending";
+  if (snapshot.pluginsStatus) return snapshot.pluginsStatus;
+  // Servers older than `pluginsStatus` send no `plugins` at all when they cannot list them.
+  return snapshot.plugins === undefined ? "unsupported" : "read";
 }
 
 export function searchComposerPlugins(
