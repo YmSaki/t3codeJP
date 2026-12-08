@@ -141,10 +141,15 @@ function Assert-Preserved {
 }
 
 function Assert-CandidatePayload {
-    $archive = Join-Path $forkInstall 'resources/wsl-runtime.tar.gz'
-    $sidecar = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
-    if ($sidecar -ne $LinuxCliSha256 -or (Get-FileHash -LiteralPath $archive).Hash -ne $LinuxCliSha256) {
-        throw 'Installed WSL archive or its sidecar differs from the CLI archive built in this run.'
+    $resources = Join-Path $forkInstall 'resources'
+    foreach ($bundled in 'wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256') {
+        if (Test-Path -LiteralPath (Join-Path $resources $bundled)) {
+            throw "Installed payload still bundles $bundled; WSL installs its runtime on demand."
+        }
+    }
+    $manifest = Get-Content -LiteralPath (Join-Path $resources 'wsl-runtime.json') -Raw | ConvertFrom-Json
+    if ($manifest.sha256 -ne $LinuxCliSha256) {
+        throw 'Installed WSL runtime manifest pins a different archive than the CLI archive built in this run.'
     }
     $updateConfig = Get-Content -LiteralPath (Join-Path $forkInstall 'resources/app-update.yml') -Raw
     if ($updateConfig -cnotmatch '(?m)^provider: github\r?$' -or

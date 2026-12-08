@@ -15,6 +15,7 @@ const { cliArchiveKey, forkReleaseTargets } = require("./fork-release-targets.cj
 const METADATA_FILE = "t3code-release.json";
 const INSTALL_SCRIPT_FILES = ["install.sh", "install.ps1"];
 const LINUX_X64_ARTIFACT_ARCH = { ".AppImage": "x86_64", ".deb": "amd64" };
+const WSL_RUNTIME_PIN_FILE = "wsl-runtime.sha256";
 
 function cliArchiveName(version, target) {
   return "t3-" + version + "-" + cliArchiveKey(target);
@@ -198,6 +199,23 @@ async function stageForkReleaseAssets({
     }
     add(artifact, name);
     cliArchives.push(name);
+  }
+  // A Windows installer downloads the Linux archive it pinned from this release, so they must match.
+  for (const target of selected.desktop.filter(({ platform }) => platform === "win")) {
+    const artifact = "desktop-" + target.id;
+    const linux = selected.cli.find(({ id }) => id === "linux-" + target.arch);
+    const archive = linux && cliArchiveName(version, linux);
+    let pinned;
+    try {
+      pinned = readFileSync(join(inputDir, artifact, WSL_RUNTIME_PIN_FILE), "utf8").trim();
+    } catch (error) {
+      throw new Error(artifact + " must contain " + WSL_RUNTIME_PIN_FILE + ".", { cause: error });
+    }
+    const published =
+      archive && (await digestFile(join(inputDir, "cli-" + linux.id, archive), "sha256", "hex"));
+    if (pinned !== published) {
+      throw new Error(artifact + " pins a WSL runtime other than the released Linux archive.");
+    }
   }
 
   const installScripts = INSTALL_SCRIPT_FILES.map((name) => [

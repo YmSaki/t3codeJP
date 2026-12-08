@@ -46,7 +46,7 @@ import {
   resolveMergedStageDependencies,
   resolveBuildOptions,
   resolveDesktopPublishConfig,
-  stageWslRuntimeArchive,
+  stageWslRuntimeManifest,
   ancestorNodeModulesPaths,
   copyDirectoryPreservingSymlinks,
   LinuxBrowserSecretHostError,
@@ -64,12 +64,11 @@ import {
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_HASH_NAME,
-  WSL_RUNTIME_ARCHIVE_NAME,
+  WSL_RUNTIME_MANIFEST_EXTRA_RESOURCE,
+  WslRuntimeArchiveInvalidError,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
+import { WslRuntimeManifestJson } from "@t3tools/shared/wslRuntimeManifest";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -112,9 +111,12 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
     yield* fs.makeDirectory(path.dirname(memberPath), { recursive: true });
     yield* fs.writeFileString(memberPath, member);
   }
-  const archivePath = path.join(input.root, `${input.stem}.tar.gz`);
+  const archiveName = `${input.stem}.tar.gz`;
+  const archivePath = path.join(input.root, archiveName);
+  // Relative paths: GNU tar reads a `C:` drive prefix as a remote host.
   const tar = yield* spawner.spawn(
-    ChildProcess.make("tar", ["-czf", archivePath, "-C", contentRoot, "."], {
+    ChildProcess.make("tar", ["-czf", archiveName, "-C", "content", "."], {
+      cwd: input.root,
       stdin: "ignore",
       stdout: "ignore",
       stderr: "pipe",
@@ -146,9 +148,8 @@ const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
-  readonly wslRuntime?: "valid" | "loose-server-tree" | "missing-pty" | "bad-digest";
-  readonly targetArch?: "x64" | "arm64";
-  readonly ptyPrebuildArch?: "x64" | "arm64";
+  // "bundled" also ships the archive itself, which a package must never do.
+  readonly wslRuntime?: "pinned" | "bundled";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -186,34 +187,18 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
 
   if (input.wslRuntime !== undefined) {
-    const stem = wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, input.targetArch ?? "x64");
-    const sourceArchivePath =
-      input.wslRuntime === "loose-server-tree"
-        ? yield* makeLinuxCliArchiveFixture({
-            root: path.join(tempDir, "wsl-runtime"),
-            stem: "apps",
-            omitMembers: ["apps/t3", "apps/client/index.html"],
-            extraMembers: ["apps/server/dist/bin.mjs", "node_modules/node-pty/package.json"],
-          })
-        : yield* makeLinuxCliArchiveFixture({
-            root: path.join(tempDir, "wsl-runtime"),
-            stem,
-            ...(input.wslRuntime === "missing-pty" || input.ptyPrebuildArch !== undefined
-              ? { omitMembers: [`${stem}/node_modules/node-pty/build/Release/pty.node`] }
-              : {}),
-            ...(input.ptyPrebuildArch !== undefined
-              ? {
-                  extraMembers: [
-                    `${stem}/node_modules/node-pty/prebuilds/linux-${input.ptyPrebuildArch}/pty.node`,
-                  ],
-                }
-              : {}),
-          });
-    const archivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
-    const hashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
-    yield* stageWslRuntimeArchive({ sourceArchivePath, archivePath, hashPath });
-    if (input.wslRuntime === "bad-digest") {
-      yield* fs.writeFileString(hashPath, `${"0".repeat(64)}\n`);
+    const sourceArchivePath = yield* makeLinuxCliArchiveFixture({
+      root: path.join(tempDir, "wsl-runtime"),
+      stem: wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64"),
+    });
+    yield* stageWslRuntimeManifest({
+      sourceArchivePath,
+      manifestPath: path.join(resourcesDir, WSL_RUNTIME_MANIFEST_EXTRA_RESOURCE.to),
+      version: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+      arch: "x64",
+    });
+    if (input.wslRuntime === "bundled") {
+      yield* fs.copyFile(sourceArchivePath, path.join(resourcesDir, "wsl-runtime.tar.gz"));
     }
   }
 
@@ -631,16 +616,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("keeps the bundled WSL archive outside the compressed NSIS payload", () =>
+  it.effect("ships only the WSL runtime manifest, with the NSIS payload compressed", () =>
     Effect.gen(function* () {
-      const createWindowsConfig = (wslRuntimeBundled: boolean) =>
-        createBuildConfig("win", "nsis", "1.0.0", false, null, undefined, wslRuntimeBundled);
-      const bundled = yield* createWindowsConfig(true);
-      const unbundled = yield* createWindowsConfig(false);
-      assert.propertyVal(bundled, "compression", "store");
-      assert.notProperty(unbundled, "compression");
-      assert.deepNestedPropertyVal(bundled, "nsis.preCompressedFileExtensions", [".tar.gz"]);
-      assert.notNestedProperty(unbundled, "nsis.preCompressedFileExtensions");
+      const pinned = yield* createBuildConfig("win", "nsis", "1.0.0", false, null, undefined, true);
+      const resources = pinned.extraResources as ReadonlyArray<{ readonly from: string }>;
+      assert.deepInclude(resources, WSL_RUNTIME_MANIFEST_EXTRA_RESOURCE);
+      assert.isFalse(resources.some((resource) => resource.from.endsWith(".tar.gz")));
+      assert.notProperty(pinned, "compression");
+      assert.notNestedProperty(pinned, "nsis.preCompressedFileExtensions");
     }),
   );
 
@@ -915,7 +898,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         );
         const error = yield* preflightWindowsDesktopBuild({
           arch: "x64",
-          bundlesWslRuntime: true,
+          pinsWslRuntime: true,
         }).pipe(
           Effect.provide(
             Layer.merge(
@@ -956,7 +939,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
         yield* preflightWindowsDesktopBuild({
           arch: "x64",
-          bundlesWslRuntime: true,
+          pinsWslRuntime: true,
         }).pipe(
           Effect.provide(
             Layer.merge(
@@ -1004,7 +987,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         );
         const error = yield* preflightWindowsDesktopBuild({
           arch: "x64",
-          bundlesWslRuntime: false,
+          pinsWslRuntime: false,
         }).pipe(
           Effect.provide(
             Layer.merge(
@@ -1060,138 +1043,165 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect.each(["x64", "arm64"] as const)(
-    "accepts an embedded archive with the Linux %s node-pty prebuild",
-    (targetArch) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fixture = yield* makeWindowsPayloadFixture({
-            copyUnpackedNatives: true,
-            wslRuntime: "valid",
-            targetArch,
-            ptyPrebuildArch: targetArch,
-          });
-          const result = yield* validateWindowsPackagedPayload({
-            stageDistDir: fixture.stageDistDir,
-            appExecutableName: fixture.appExecutableName,
-            targetArch,
-            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-            expectWslRuntime: true,
-          });
+  it.effect("accepts a Windows package that pins its WSL runtime without carrying it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeWindowsPayloadFixture({
+          copyUnpackedNatives: true,
+          wslRuntime: "pinned",
+        });
+        const result = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          expectWslRuntime: true,
+        });
 
-          assert.equal(result.packagedAppDir, fixture.packagedAppDir);
-        }),
-      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+        assert.equal(result.packagedAppDir, fixture.packagedAppDir);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("rejects a Windows package whose WSL runtime is missing, mismatched, or bundled", () =>
+    Effect.gen(function* () {
+      const cases = [
+        {
+          name: "missing manifest",
+          wslRuntime: undefined,
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          targetArch: "x64" as const,
+          expectWslRuntime: true,
+          reason: "wsl-runtime-missing",
+        },
+        {
+          name: "another release version",
+          wslRuntime: "pinned" as const,
+          appVersion: "9.9.9",
+          targetArch: "x64" as const,
+          expectWslRuntime: true,
+          reason: "wsl-runtime-invalid",
+        },
+        {
+          name: "another architecture",
+          wslRuntime: "pinned" as const,
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          targetArch: "arm64" as const,
+          expectWslRuntime: true,
+          reason: "wsl-runtime-invalid",
+        },
+        {
+          name: "bundled archive",
+          wslRuntime: "bundled" as const,
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          targetArch: "x64" as const,
+          expectWslRuntime: false,
+          reason: "wsl-runtime-bundled",
+        },
+      ];
+      for (const testCase of cases) {
+        const error = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const fixture = yield* makeWindowsPayloadFixture({
+              copyUnpackedNatives: true,
+              ...(testCase.wslRuntime === undefined ? {} : { wslRuntime: testCase.wslRuntime }),
+            });
+            return yield* validateWindowsPackagedPayload({
+              stageDistDir: fixture.stageDistDir,
+              appExecutableName: fixture.appExecutableName,
+              targetArch: testCase.targetArch,
+              appVersion: testCase.appVersion,
+              expectWslRuntime: testCase.expectWslRuntime,
+            }).pipe(Effect.flip);
+          }),
+        );
+
+        assert.instanceOf(error, WindowsPackagedPayloadValidationError, testCase.name);
+        assert.equal(error.reason, testCase.reason, testCase.name);
+      }
+    }),
   );
 
   it.effect.each(["x64", "arm64"] as const)(
-    "rejects a node-pty prebuild for the wrong architecture in a Linux %s archive",
-    (targetArch) =>
+    "pins a Linux %s CLI archive by the digest and size of its exact bytes",
+    (arch) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const fixture = yield* makeWindowsPayloadFixture({
-            copyUnpackedNatives: true,
-            wslRuntime: "valid",
-            targetArch,
-            ptyPrebuildArch: targetArch === "x64" ? "arm64" : "x64",
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-runtime-pin-" });
+          const stem = wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, arch);
+          const sourceArchivePath = yield* makeLinuxCliArchiveFixture({
+            root,
+            stem,
+            omitMembers: [`${stem}/node_modules/node-pty/build/Release/pty.node`],
+            extraMembers: [`${stem}/node_modules/node-pty/prebuilds/linux-${arch}/pty.node`],
           });
-          const error = yield* validateWindowsPackagedPayload({
-            stageDistDir: fixture.stageDistDir,
-            appExecutableName: fixture.appExecutableName,
-            targetArch,
-            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-            expectWslRuntime: true,
-          }).pipe(Effect.flip);
+          const manifestPath = path.join(root, "app", WSL_RUNTIME_MANIFEST_EXTRA_RESOURCE.from);
 
-          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-          assert.equal(error.reason, "wsl-runtime-invalid");
+          yield* stageWslRuntimeManifest({
+            sourceArchivePath,
+            manifestPath,
+            version: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            arch,
+          });
+
+          const source = yield* fs.readFile(sourceArchivePath);
+          const manifest = yield* fs
+            .readFileString(manifestPath)
+            .pipe(Effect.flatMap(Schema.decodeUnknownEffect(WslRuntimeManifestJson)));
+          assert.deepStrictEqual(manifest, {
+            version: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+            arch,
+            sha256: NodeCrypto.createHash("sha256").update(source).digest("hex"),
+            size: source.byteLength,
+          });
         }),
       ),
   );
 
-  it.effect("rejects an embedded archive built for a different release version", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "valid",
-        });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: "9.9.9",
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
+  it.effect("refuses to pin an archive that is not this version's Linux CLI archive", () =>
+    Effect.gen(function* () {
+      const stem = wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64");
+      const cases = [
+        { name: "another version", stem: wslRuntimeArchiveStem("9.9.9", "x64") },
+        { name: "loose server tree", stem: "apps", extraMembers: ["apps/server/dist/bin.mjs"] },
+        {
+          name: "node-pty prebuild for another architecture",
+          stem,
+          omitMembers: [`${stem}/node_modules/node-pty/build/Release/pty.node`],
+          extraMembers: [`${stem}/node_modules/node-pty/prebuilds/linux-arm64/pty.node`],
+          missingFiles: [
+            `${stem}/node_modules/node-pty/build/Release/pty.node`,
+            `${stem}/node_modules/node-pty/prebuilds/linux-x64/pty.node`,
+          ],
+        },
+      ];
+      for (const testCase of cases) {
+        const error = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-runtime-pin-" });
+            const sourceArchivePath = yield* makeLinuxCliArchiveFixture({ root, ...testCase });
+            const manifestPath = path.join(root, "wsl-runtime.json");
+            const error = yield* stageWslRuntimeManifest({
+              sourceArchivePath,
+              manifestPath,
+              version: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+              arch: "x64",
+            }).pipe(Effect.flip);
+            assert.isFalse(yield* fs.exists(manifestPath), testCase.name);
+            return error;
+          }),
+        );
 
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-invalid");
-      }),
-    ),
-  );
-
-  it.effect("rejects a Windows package missing its expected WSL runtime", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-missing");
-      }),
-    ),
-  );
-
-  it.effect("rejects an embedded archive without the Linux node-pty binary", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "missing-pty",
-        });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-invalid");
-        assert.deepStrictEqual(error.missingFiles, [
-          `${wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64")}/node_modules/node-pty/build/Release/pty.node`,
-          `${wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64")}/node_modules/node-pty/prebuilds/linux-x64/pty.node`,
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("rejects an emitted WSL archive whose sidecar digest does not match", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "bad-digest",
-        });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-invalid");
-      }),
-    ),
+        assert.instanceOf(error, WslRuntimeArchiveInvalidError, testCase.name);
+        if ("missingFiles" in testCase) {
+          assert.deepStrictEqual(error.missingFiles, testCase.missingFiles, testCase.name);
+        }
+      }
+    }),
   );
 
   it.effect("probes fff through the packaged Windows primary instead of helper executables", () => {
@@ -1930,33 +1940,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ["t3-1.2.3-linux-x64/t3", "t3-1.2.3-linux-x64/client"],
     );
   });
-
-  it.effect("stages the Linux CLI archive verbatim with its SHA-256 sidecar", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-runtime-stage-" });
-        const sourceArchivePath = yield* makeLinuxCliArchiveFixture({
-          root,
-          stem: "t3-1.2.3-linux-x64",
-        });
-        const stageAppDir = path.join(root, "app");
-        const archivePath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from);
-        const hashPath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from);
-
-        yield* stageWslRuntimeArchive({ sourceArchivePath, archivePath, hashPath });
-
-        const [source, staged] = yield* Effect.all([
-          fs.readFile(sourceArchivePath),
-          fs.readFile(archivePath),
-        ]);
-        assert.deepStrictEqual(staged, source);
-        const hash = yield* fs.readFileString(hashPath);
-        assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
-      }),
-    ),
-  );
 
   it.effect("rejects universal builds on Linux and Windows before staging binaries", () =>
     Effect.gen(function* () {

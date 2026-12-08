@@ -25,6 +25,11 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import {
+  WSL_RUNTIME_MANIFEST_FILE,
+  type WslRuntimeManifest,
+  WslRuntimeManifestJson,
+} from "@t3tools/shared/wslRuntimeManifest";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -441,7 +446,7 @@ const WINDOWS_DESKTOP_BUILD_PREREQUISITES = [
     id: "msvc",
     description: "Visual Studio Build Tools with C++, Windows SDK, and Spectre libraries",
   },
-  { id: "tar", description: "tar to inspect the bundled WSL runtime archive" },
+  { id: "tar", description: "tar to inspect the WSL runtime archive" },
 ] as const;
 
 export class WindowsDesktopBuildPrerequisitesMissingError extends Schema.TaggedError<WindowsDesktopBuildPrerequisitesMissingError>()(
@@ -728,6 +733,20 @@ export class WslRuntimeArchiveMissingError extends Schema.TaggedError<WslRuntime
   }
 }
 
+export class WslRuntimeArchiveInvalidError extends Schema.TaggedError<WslRuntimeArchiveInvalidError>()(
+  "WslRuntimeArchiveInvalidError",
+  {
+    archivePath: Schema.String,
+    problem: Schema.String,
+    missingFiles: Schema.optionalKey(Schema.Array(Schema.String)),
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `WSL runtime archive ${this.archivePath} is not a Linux CLI release archive: ${this.problem}.`;
+  }
+}
+
 export class WindowsServerSidecarPackError extends Schema.TaggedError<WindowsServerSidecarPackError>()(
   "WindowsServerSidecarPackError",
   {
@@ -761,6 +780,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "resource-monitor-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
+  "wsl-runtime-bundled",
   "file-limit-exceeded",
 ]);
 
@@ -786,10 +806,13 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
       return "Windows packaged payload is missing the resource monitor executable.";
     }
     if (this.reason === "wsl-runtime-missing") {
-      return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
+      return `Windows packaged payload is missing the WSL runtime manifest ${WSL_RUNTIME_MANIFEST_FILE}.`;
     }
     if (this.reason === "wsl-runtime-invalid") {
-      return "Windows packaged payload contains an invalid WSL runtime archive.";
+      return "Windows packaged payload pins a WSL runtime of another version or architecture, or an invalid one.";
+    }
+    if (this.reason === "wsl-runtime-bundled") {
+      return "Windows packaged payload bundles a WSL runtime archive; WSL downloads it on first use.";
     }
     if (this.reason === "sidecar-invalid") {
       return "Windows packaged payload contains an invalid server.asar sidecar.";
@@ -1011,8 +1034,7 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
-  "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
-  "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
+  "!apps/desktop/prod-resources/wsl-runtime.json",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
 ] as const;
@@ -1083,26 +1105,20 @@ export const WINDOWS_SERVER_EXTRA_RESOURCES = [
     filter: [WINDOWS_SERVER_ASAR_RESOURCE, `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked/**/*`],
   },
 ] as const;
-export const WSL_RUNTIME_ARCHIVE_NAME = "wsl-runtime.tar.gz";
-export const WSL_RUNTIME_ARCHIVE_HASH_NAME = `${WSL_RUNTIME_ARCHIVE_NAME}.sha256`;
-export const WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE = {
-  from: `apps/desktop/prod-resources/${WSL_RUNTIME_ARCHIVE_NAME}`,
-  to: WSL_RUNTIME_ARCHIVE_NAME,
-} as const;
-export const WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE = {
-  from: `apps/desktop/prod-resources/${WSL_RUNTIME_ARCHIVE_HASH_NAME}`,
-  to: WSL_RUNTIME_ARCHIVE_HASH_NAME,
+// WSL downloads the Linux CLI archive on first use, so a package must never carry it.
+export const BUNDLED_WSL_RUNTIME_FILES = [
+  "wsl-runtime.tar.gz",
+  "wsl-runtime.tar.gz.sha256",
+] as const;
+export const WSL_RUNTIME_MANIFEST_EXTRA_RESOURCE = {
+  from: `apps/desktop/prod-resources/${WSL_RUNTIME_MANIFEST_FILE}`,
+  to: WSL_RUNTIME_MANIFEST_FILE,
 } as const;
 
-export const bundlesWslRuntime = (input: {
+export const pinsWslRuntime = (input: {
   readonly platform: typeof BuildPlatform.Type;
   readonly runtimeArchivePath: string | undefined;
 }): boolean => input.platform === "win" && input.runtimeArchivePath !== undefined;
-
-export const WSL_RUNTIME_EXTRA_RESOURCES = [
-  WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
-] as const;
 export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/cursor-sdk",
@@ -2026,7 +2042,7 @@ function windowsVswherePrerequisiteScript(arch: typeof BuildArch.Type): string {
 }
 
 export const preflightWindowsDesktopBuild = Effect.fn("preflightWindowsDesktopBuild")(
-  function* (input: { readonly arch: typeof BuildArch.Type; readonly bundlesWslRuntime: boolean }) {
+  function* (input: { readonly arch: typeof BuildArch.Type; readonly pinsWslRuntime: boolean }) {
     const rustTarget = resolveResourceMonitorRustTargets("win", input.arch)[0]!;
     const reuseResourceMonitor = yield* Config.Boolean(
       "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR",
@@ -2053,7 +2069,7 @@ export const preflightWindowsDesktopBuild = Effect.fn("preflightWindowsDesktopBu
               ]),
               "Visual Studio Build Tools",
             ),
-        tar: input.bundlesWslRuntime
+        tar: input.pinsWslRuntime
           ? desktopBuildProbeSucceeds(ChildProcess.make("tar.exe", ["--version"]), "tar")
           : Effect.succeed(true),
       },
@@ -2823,7 +2839,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   signed: boolean,
   publishConfig: DesktopPublishConfig,
   macSigning: MacSigningFiles | undefined,
-  wslRuntimeBundled = false,
+  wslRuntimePinned = false,
   arch?: typeof BuildArch.Type,
 ) {
   const buildConfig: Record<string, unknown> = {
@@ -2853,7 +2869,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
-      ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
+      ...(platform === "win" && wslRuntimePinned ? [WSL_RUNTIME_MANIFEST_EXTRA_RESOURCE] : []),
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
@@ -3002,16 +3018,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterSign = buildConfig.afterPack;
     delete buildConfig.afterPack;
     buildConfig.npmRebuild = false;
-    const storeWslArchive = target === "nsis" && wslRuntimeBundled;
-    if (storeWslArchive) {
-      // NSIS otherwise recompresses the gzip stream.
-      // The differential 7-Zip archive still uses LZMA2.
-      buildConfig.compression = "store";
-    }
     buildConfig.nsis = {
       differentialPackage: true,
       include: "apps/desktop/resources/installer.nsh",
-      ...(storeWslArchive ? { preCompressedFileExtensions: [".tar.gz"] } : {}),
     };
     const winConfig: Record<string, unknown> = {
       target: [target],
@@ -3060,11 +3069,14 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   }
 });
 
-// The digest verifies extraction and names the cache; hash the exact archive bytes that ship.
-export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(function* (input: {
+// The app downloads the release's archive and trusts only this digest of the exact bytes the release publishes.
+const encodeWslRuntimeManifest = Schema.encodeEffect(WslRuntimeManifestJson);
+
+export const stageWslRuntimeManifest = Effect.fn("stageWslRuntimeManifest")(function* (input: {
   readonly sourceArchivePath: string;
-  readonly archivePath: string;
-  readonly hashPath: string;
+  readonly manifestPath: string;
+  readonly version: string;
+  readonly arch: WslRuntimeManifest["arch"];
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -3074,16 +3086,74 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
   if (!sourceExists) {
     return yield* new WslRuntimeArchiveMissingError({ archivePath: input.sourceArchivePath });
   }
-  yield* fs.makeDirectory(path.dirname(input.archivePath), { recursive: true });
-  yield* fs.copyFile(input.sourceArchivePath, input.archivePath);
+  const invalid = (
+    problem: string,
+    extra: { missingFiles?: ReadonlyArray<string>; cause?: unknown } = {},
+  ) =>
+    new WslRuntimeArchiveInvalidError({
+      archivePath: input.sourceArchivePath,
+      problem,
+      ...extra,
+    });
+
+  // GNU tar reads a drive-letter path as a remote host, so list it by name from its directory.
+  const listing = yield* spawnAndCollectOutput(
+    ChildProcess.make("tar", ["-tzf", path.basename(input.sourceArchivePath)], {
+      cwd: path.dirname(input.sourceArchivePath),
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+  ).pipe(Effect.mapError((cause) => invalid("tar could not run", { cause })));
+  if (listing.exitCode !== 0) {
+    return yield* invalid(`tar could not list it: ${listing.stderr.trim()}`);
+  }
+  const members = parseWslRuntimeArchiveMembers(listing.stdout);
+  // The WSL installer finds t3 under the archive's single stem-named directory.
+  const stem = wslRuntimeArchiveStem(input.version, input.arch);
+  const topLevel = new Set(members.map((member) => member.split("/")[0]));
+  if (topLevel.size !== 1 || !topLevel.has(stem)) {
+    return yield* invalid(
+      `it must contain a single top-level directory ${stem}, found ${[...topLevel].join(", ") || "nothing"}`,
+    );
+  }
+  const requiredMembers = [`${stem}/t3`, `${stem}/client`, `${stem}/node_modules`];
+  const missingMembers = requiredMembers.filter((member) => !members.includes(member));
+  const ptyCandidates = [
+    `${stem}/node_modules/node-pty/build/Release/pty.node`,
+    `${stem}/node_modules/node-pty/prebuilds/linux-${input.arch}/pty.node`,
+  ];
+  if (!ptyCandidates.some((member) => members.includes(member))) {
+    missingMembers.push(...ptyCandidates);
+  }
+  if (missingMembers.length > 0) {
+    return yield* invalid("required members are missing", { missingFiles: missingMembers });
+  }
+  const bundleEntry = members.find((member) => member.endsWith("/bin.mjs"));
+  if (bundleEntry !== undefined) {
+    return yield* invalid(`it contains a server bundle entry ${bundleEntry}`);
+  }
+
   const hash = NodeCrypto.createHash("sha256");
-  yield* fs
-    .stream(input.archivePath)
-    .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
-  const digest = hash.digest("hex");
-  yield* fs.writeFileString(input.hashPath, `${digest}\n`);
+  let size = 0;
+  yield* fs.stream(input.sourceArchivePath).pipe(
+    Stream.runForEach((chunk) =>
+      Effect.sync(() => {
+        hash.update(chunk);
+        size += chunk.byteLength;
+      }),
+    ),
+  );
+  const manifest: WslRuntimeManifest = {
+    version: input.version,
+    arch: input.arch,
+    sha256: hash.digest("hex"),
+    size,
+  };
+  yield* fs.makeDirectory(path.dirname(input.manifestPath), { recursive: true });
+  yield* fs.writeFileString(input.manifestPath, `${yield* encodeWslRuntimeManifest(manifest)}\n`);
   yield* Effect.log(
-    `[desktop-artifact] Staged WSL runtime archive at ${input.archivePath} (${digest}).`,
+    `[desktop-artifact] Pinned WSL runtime ${path.basename(input.sourceArchivePath)} (${manifest.sha256}, ${String(size)} bytes).`,
   );
 });
 
@@ -3542,100 +3612,43 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
-  const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
-  const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
-  const [hasWslArchive, hasWslArchiveHash] = yield* Effect.all([
-    isFile(wslArchivePath),
-    isFile(wslArchiveHashPath),
-  ]);
-  if (input.expectWslRuntime === true && (!hasWslArchive || !hasWslArchiveHash)) {
+  const bundledWslFiles: string[] = [];
+  for (const name of BUNDLED_WSL_RUNTIME_FILES) {
+    if (yield* isFile(path.join(resourcesDir, name))) bundledWslFiles.push(name);
+  }
+  if (bundledWslFiles.length > 0) {
     return yield* new WindowsPackagedPayloadValidationError({
-      reason: "wsl-runtime-missing",
+      reason: "wsl-runtime-bundled",
       packagedAppDir,
-      missingFiles: [
-        ...(hasWslArchive ? [] : [WSL_RUNTIME_ARCHIVE_NAME]),
-        ...(hasWslArchiveHash ? [] : [WSL_RUNTIME_ARCHIVE_HASH_NAME]),
-      ],
+      missingFiles: bundledWslFiles,
     });
   }
-  if (hasWslArchive !== hasWslArchiveHash) {
-    return yield* new WindowsPackagedPayloadValidationError({
-      reason: "wsl-runtime-missing",
-      packagedAppDir,
-      missingFiles: [hasWslArchive ? WSL_RUNTIME_ARCHIVE_HASH_NAME : WSL_RUNTIME_ARCHIVE_NAME],
-    });
-  }
-  if (hasWslArchive && hasWslArchiveHash) {
+  const wslManifestPath = path.join(resourcesDir, WSL_RUNTIME_MANIFEST_FILE);
+  if (input.expectWslRuntime === true) {
+    if (!(yield* isFile(wslManifestPath))) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "wsl-runtime-missing",
+        packagedAppDir,
+        missingFiles: [WSL_RUNTIME_MANIFEST_FILE],
+      });
+    }
     const invalidWslRuntime = (cause: unknown) =>
       new WindowsPackagedPayloadValidationError({
         reason: "wsl-runtime-invalid",
         packagedAppDir,
         cause,
       });
-    const recordedHash = yield* fs
-      .readFileString(wslArchiveHashPath)
-      .pipe(Effect.mapError(invalidWslRuntime));
-    const expectedHash = recordedHash.trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(expectedHash)) {
-      return yield* invalidWslRuntime(new Error("invalid WSL runtime SHA-256 sidecar"));
-    }
-    const archiveHash = NodeCrypto.createHash("sha256");
-    yield* fs.stream(wslArchivePath).pipe(
-      Stream.runForEach((chunk) => Effect.sync(() => archiveHash.update(chunk))),
-      Effect.mapError(invalidWslRuntime),
-    );
-    const actualHash = archiveHash.digest("hex");
-    if (actualHash !== expectedHash) {
-      return yield* invalidWslRuntime(
-        new Error(`WSL runtime SHA-256 mismatch: expected ${expectedHash}, got ${actualHash}`),
+    const manifest = yield* fs
+      .readFileString(wslManifestPath)
+      .pipe(
+        Effect.flatMap(Schema.decodeEffect(WslRuntimeManifestJson)),
+        Effect.mapError(invalidWslRuntime),
       );
-    }
-
-    const listing = yield* spawnAndCollectOutput(
-      ChildProcess.make("tar", ["-tzf", WSL_RUNTIME_ARCHIVE_NAME], {
-        cwd: resourcesDir,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      }),
-    ).pipe(Effect.mapError(invalidWslRuntime));
-    if (listing.exitCode !== 0) {
-      return yield* invalidWslRuntime(
-        new Error(`tar could not list WSL runtime archive: ${listing.stderr.trim()}`),
-      );
-    }
-    const members = parseWslRuntimeArchiveMembers(listing.stdout);
-    // The WSL installer finds t3 under the archive's single stem-named directory.
-    const stem = wslRuntimeArchiveStem(input.appVersion, input.targetArch);
-    const topLevel = new Set(members.map((member) => member.split("/")[0]));
-    if (topLevel.size !== 1 || !topLevel.has(stem)) {
+    if (manifest.version !== input.appVersion || manifest.arch !== input.targetArch) {
       return yield* invalidWslRuntime(
         new Error(
-          `WSL runtime archive must contain a single top-level directory ${stem}, found ${[...topLevel].join(", ") || "nothing"}`,
+          `WSL runtime manifest pins ${manifest.version} ${manifest.arch}, expected ${input.appVersion} ${input.targetArch}`,
         ),
-      );
-    }
-    const requiredMembers = [`${stem}/t3`, `${stem}/client`, `${stem}/node_modules`];
-    const missingMembers = requiredMembers.filter((member) => !members.includes(member));
-    const ptyCandidates = [
-      `${stem}/node_modules/node-pty/build/Release/pty.node`,
-      `${stem}/node_modules/node-pty/prebuilds/linux-${input.targetArch}/pty.node`,
-    ];
-    if (!ptyCandidates.some((member) => members.includes(member))) {
-      missingMembers.push(...ptyCandidates);
-    }
-    if (missingMembers.length > 0) {
-      return yield* new WindowsPackagedPayloadValidationError({
-        reason: "wsl-runtime-invalid",
-        packagedAppDir,
-        missingFiles: missingMembers,
-        cause: new Error("WSL runtime archive is not a Linux CLI release archive"),
-      });
-    }
-    const bundleEntry = members.find((member) => member.endsWith("/bin.mjs"));
-    if (bundleEntry !== undefined) {
-      return yield* invalidWslRuntime(
-        new Error(`WSL runtime archive contains a server bundle entry ${bundleEntry}`),
       );
     }
   }
@@ -3765,7 +3778,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (hostPlatform === "win32" && options.platform === "win") {
     yield* preflightWindowsDesktopBuild({
       arch: options.arch,
-      bundlesWslRuntime: bundlesWslRuntime({
+      pinsWslRuntime: pinsWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
@@ -4072,7 +4085,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       options.signed,
       publishConfig,
       macSigning,
-      bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
+      pinsWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
     ),
     dependencies: stageDependencies,
@@ -4135,14 +4148,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ),
     path.join(stageProdResourcesDir, "cursor-sdk"),
   );
+  // resolveBuildOptions already rejects universal Windows builds.
   if (
     options.wslRuntime !== undefined &&
-    bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
+    options.arch !== "universal" &&
+    pinsWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
   ) {
-    yield* stageWslRuntimeArchive({
+    yield* stageWslRuntimeManifest({
       sourceArchivePath: options.wslRuntime,
-      archivePath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from),
-      hashPath: path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from),
+      manifestPath: path.join(stageAppDir, WSL_RUNTIME_MANIFEST_EXTRA_RESOURCE.from),
+      version: appVersion,
+      arch: options.arch,
     });
   }
 
@@ -4238,7 +4254,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
       targetArch: options.arch,
       appVersion,
-      expectWslRuntime: bundlesWslRuntime({
+      expectWslRuntime: pinsWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
@@ -4386,7 +4402,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   wslRuntime: Flag.String("wsl-runtime").pipe(
     Flag.withDescription(
-      "Path to the Linux CLI release archive (t3-<version>-linux-x64.tar.gz) to embed as the WSL runtime of a Windows build (env: T3CODE_DESKTOP_WSL_RUNTIME).",
+      "Path to the Linux CLI release archive (t3-<version>-linux-<arch>.tar.gz) whose SHA-256 a Windows build pins for its on-demand WSL runtime (env: T3CODE_DESKTOP_WSL_RUNTIME).",
     ),
     Flag.optional,
   ),

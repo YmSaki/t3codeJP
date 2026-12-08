@@ -22,6 +22,7 @@ import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import * as DesktopWslRuntimeArchive from "../wsl/DesktopWslRuntimeArchive.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
 
 const layerShellEnvironment = (prepared = true) =>
@@ -33,10 +34,14 @@ const layerShellEnvironment = (prepared = true) =>
     updates: Stream.empty,
   });
 
-const layerBackendConfiguration = (prepared = true) =>
+const layerBackendConfiguration = (
+  prepared = true,
+  pinnedRuntime: Option.Option<DesktopWslRuntimeArchive.PinnedWslRuntime> = Option.none(),
+) =>
   DesktopBackendConfiguration.layer.pipe(
     Layer.provide(layerShellEnvironment(prepared)),
     Layer.provide(DesktopState.layer),
+    Layer.provide(DesktopWslRuntimeArchive.layerTest(pinnedRuntime)),
   );
 
 const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
@@ -133,7 +138,6 @@ const withHarness = <A, E, R>(
 interface PackagedWslHarnessContext {
   readonly baseDir: string;
   readonly archivePath: string;
-  readonly hashPath: string;
   readonly archiveHash: string;
   readonly mountedAppRoot: string;
   readonly mountedEntryPath: string;
@@ -142,6 +146,11 @@ interface PackagedWslHarnessContext {
 const withPackagedWslHarness = <A, E, R>(
   input: {
     readonly archiveHash: string;
+    // Replaces the default acquisition, which yields `archivePath`.
+    readonly acquire?: Effect.Effect<
+      string,
+      DesktopWslRuntimeArchive.DesktopWslRuntimeArchiveError
+    >;
     readonly wsl: (
       context: PackagedWslHarnessContext,
     ) => DesktopWslEnvironment.DesktopWslEnvironmentTestStub;
@@ -163,19 +172,15 @@ const withPackagedWslHarness = <A, E, R>(
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-backend-config-test-",
     });
-    const archivePath = path.join(baseDir, "wsl-runtime.tar.gz");
-    const hashPath = `${archivePath}.sha256`;
+    const archivePath = path.join(baseDir, "wsl-runtime", "t3-1.2.3-linux-x64.tar.gz");
     const mountedAppRoot = "/mnt/c/app.asar.unpacked";
     const mountedEntryPath = path.join(baseDir, "app.asar.unpacked/apps/server/dist/bin.mjs");
     yield* fileSystem.makeDirectory(path.dirname(mountedEntryPath), { recursive: true });
     yield* fileSystem.writeFileString(mountedEntryPath, "");
-    yield* fileSystem.writeFileString(archivePath, "archive");
-    yield* fileSystem.writeFileString(hashPath, `${input.archiveHash}\n`);
 
     const context = {
       baseDir,
       archivePath,
-      hashPath,
       archiveHash: input.archiveHash,
       mountedAppRoot,
       mountedEntryPath,
@@ -195,9 +200,16 @@ const withPackagedWslHarness = <A, E, R>(
           cleanupLegacy: input.cleanupLegacy ?? Effect.void,
         });
 
+    const pinnedRuntime = Option.some({
+      runtimeId: `sha256-${input.archiveHash}`,
+      sha256: input.archiveHash,
+      arch: "x64",
+      acquire: input.acquire ?? Effect.succeed(archivePath),
+    } satisfies DesktopWslRuntimeArchive.PinnedWslRuntime);
+
     return yield* effect(context).pipe(
       Effect.provide(
-        layerBackendConfiguration().pipe(
+        layerBackendConfiguration(true, pinnedRuntime).pipe(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(layerServerTree),
@@ -417,7 +429,7 @@ describe("DesktopBackendConfiguration", () => {
           },
           probeRuntime: () => {
             probeCount += 1;
-            return { ok: true, resolvedPath, t3Home };
+            return { ok: true, resolvedPath, t3Home, arch: "x64" };
           },
           ensureNodePty: () => {
             throw new Error("the staged runtime must not probe for node-pty");
@@ -465,47 +477,98 @@ describe("DesktopBackendConfiguration", () => {
     );
   });
 
-  it.effect("resolveWsl changes the cache id when the packaged archive changes", () => {
-    const firstHash = "a".repeat(64);
-    const secondHash = "b".repeat(64);
-    const observedRuntimeIds: string[] = [];
+  it.effect("resolveWsl reuses a ready distro cache without acquiring an archive", () => {
+    // A runtime installed from a bundled-era archive has the same digest-named cache.
+    const archiveHash = "d".repeat(64);
+    const cachedRoot = `/home/test/.t3codejp/wsl-runtime/sha256-${archiveHash}`;
+    const observedLookups: string[] = [];
     return withPackagedWslHarness(
       {
-        archiveHash: firstHash,
+        archiveHash,
+        acquire: Effect.die("a ready cache must not download the archive"),
+        forbidFallback: "a ready cache must not extract the Windows fallback",
         wsl: () => ({
-          prepareRuntime: (_distro, archive) => {
-            observedRuntimeIds.push(archive.runtimeId);
-            return { ok: true, linuxAppRoot: `/runtime/${archive.runtimeId}` };
+          findRuntime: (_distro, runtimeId) => {
+            observedLookups.push(runtimeId);
+            return { _tag: "Ready", linuxAppRoot: cachedRoot };
           },
-          ensureNodePty: () => ({
-            ok: true,
-            nodePath: "/usr/bin/node",
-            resolvedPath: "/usr/bin:/bin",
-            t3Home: null,
-          }),
+          prepareRuntime: () => {
+            throw new Error("a ready cache must not be reinstalled");
+          },
         }),
       },
-      ({ hashPath, mountedAppRoot }) =>
+      () =>
         Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-          const first = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-          yield* fileSystem.writeFileString(hashPath, secondHash);
-          const second = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-          yield* fileSystem.writeFileString(hashPath, "not-a-sha256");
-          const invalidIdentity = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+          const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
 
-          assert.deepEqual(observedRuntimeIds, [`sha256-${firstHash}`, `sha256-${secondHash}`]);
-          assert.equal(first.wslRuntimeId, observedRuntimeIds[0]);
-          assert.include(first.args, `/runtime/sha256-${firstHash}/t3`);
-          assert.equal(second.wslRuntimeId, observedRuntimeIds[1]);
-          assert.include(second.args, `/runtime/sha256-${secondHash}/t3`);
-          assert.isUndefined(invalidIdentity.wslRuntimeId);
-          assert.include(invalidIdentity.args, "/usr/bin/node");
-          assert.include(invalidIdentity.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
+          assert.deepEqual(observedLookups, [`sha256-${archiveHash}`]);
+          assert.include(config.args, `${cachedRoot}/t3`);
+          assert.equal(config.wslRuntimeId, `sha256-${archiveHash}`);
+          assert.isTrue(Option.isNone(config.preflightFailure));
         }),
     );
   });
+
+  it.effect("resolveWsl never downloads or installs a runtime it cannot use", () =>
+    Effect.gen(function* () {
+      const cases = [
+        {
+          name: "distro of another architecture",
+          probeArch: "arm64" as const,
+          acquire: Effect.die("another architecture must not download the archive"),
+          expected: "installs the x64 Linux runtime, but the WSL distro runs on arm64",
+        },
+        {
+          name: "failed download",
+          probeArch: "x64" as const,
+          acquire: Effect.fail(
+            new DesktopWslRuntimeArchive.DesktopWslRuntimeArchiveError({
+              reason: "download-failed",
+              fileName: "t3-1.2.3-linux-x64.tar.gz",
+              version: "1.2.3",
+              cacheDirectory: "C:\\Users\\test\\.t3codejp\\wsl-runtime",
+            }),
+          ),
+          expected: "To install it offline",
+        },
+      ];
+      for (const testCase of cases) {
+        yield* withPackagedWslHarness(
+          {
+            archiveHash: "e".repeat(64),
+            acquire: testCase.acquire,
+            wsl: () => ({
+              probeRuntime: () => ({
+                ok: true,
+                resolvedPath: "/usr/bin:/bin",
+                t3Home: null,
+                arch: testCase.probeArch,
+              }),
+              prepareRuntime: () => {
+                throw new Error(`${testCase.name} must not install a runtime`);
+              },
+              ensureNodePty: () => ({
+                ok: false,
+                reason: "the packaged Linux node-pty binary was not included",
+                fatal: true,
+              }),
+            }),
+          },
+          () =>
+            Effect.gen(function* () {
+              const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+              const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+              const failure = Option.getOrThrow(config.preflightFailure);
+
+              assert.include(failure.reason, testCase.expected, testCase.name);
+              assert.isTrue(failure.fatal, testCase.name);
+              assert.isUndefined(config.wslRuntimeId, testCase.name);
+            }),
+        );
+      }
+    }),
+  );
 
   it.effect("resolveWsl falls back to the mounted runtime when archive staging fails", () => {
     const observedNodePtyRoots: string[] = [];
