@@ -241,12 +241,20 @@ export function jobRuns(
   values: Readonly<Record<string, string>>,
 ): boolean {
   const job = jobOf(workflow, jobId);
-  const results = [job.needs ?? []]
-    .flat()
-    .map((needed) => resolveExpression(`\${{ needs.${needed}.result }}`, values));
+  const needs = [job.needs ?? []].flat();
+  // A job sees only the jobs it needs directly; reading another one fails.
+  const visible = Object.fromEntries(
+    Object.entries(values).filter(([name]) => {
+      const needed = /^needs\.([\w-]+)\./.exec(name)?.[1];
+      return needed === undefined || needs.includes(needed);
+    }),
+  );
+  const results = needs.map((needed) =>
+    resolveExpression(`\${{ needs.${needed}.result }}`, visible),
+  );
   return condition(
     String(job.if ?? "success()"),
-    values,
+    visible,
     {},
     {
       success: results.every((result) => result === "success"),
@@ -416,7 +424,7 @@ function crashOf(result: NodeChildProcess.SpawnSyncReturns<string>) {
 const STEP_OUTPUTS = /steps\.([\w-]+)\.outputs\.([\w-]+)/g;
 
 /**
- * Output references, in any job, to a step the job does not define or a job it does not need.
+ * Output and result references, in any job, to a step it does not define or a job it does not need.
  * GitHub reads them as empty, so a typo silently drops the value.
  */
 export function undefinedReferences(workflow: Workflow): ReadonlyArray<string> {
@@ -428,7 +436,9 @@ export function undefinedReferences(workflow: Workflow): ReadonlyArray<string> {
       if (!steps.has(step)) undefinedReferences.add(`${reference} (${jobId} has no ${step} step)`);
     }
     const needs = [job.needs ?? []].flat();
-    for (const [reference, needed] of text.matchAll(/needs\.([\w-]+)\.outputs\.[\w-]+/g)) {
+    for (const [reference, needed] of text.matchAll(
+      /needs\.([\w-]+)\.(?:outputs\.[\w-]+|result)/g,
+    )) {
       if (!needs.includes(needed!)) {
         undefinedReferences.add(`${reference} (${jobId} does not need ${needed})`);
       }
