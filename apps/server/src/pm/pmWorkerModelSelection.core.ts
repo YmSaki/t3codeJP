@@ -27,10 +27,13 @@ export const decidePmWorkerModelSelection = (input: {
     : { type: "needs-project-default", instanceId, pmInstanceId: pmSelection.instanceId };
 };
 
-/** Never substitutes the PM's model: only a default on the requested provider is adopted. */
+/**
+ * Never substitutes the PM's model: only a default on the requested provider is adopted.
+ * `undefined` is a linked environment too old to report the default, which is refused.
+ */
 export const adoptPmWorkerProjectDefault = (
   request: NeedsProjectDefault,
-  projectDefault: ModelSelection | null,
+  projectDefault: ModelSelection | null | undefined,
 ): Selected | { readonly type: "rejected"; readonly reason: string } => {
   const { instanceId } = request;
   if (projectDefault?.instanceId === instanceId) {
@@ -40,9 +43,11 @@ export const adoptPmWorkerProjectDefault = (
     type: "rejected",
     reason: [
       `Worker provider ${instanceId} differs from the PM thread's ${request.pmInstanceId}, and no model was given.`,
-      projectDefault === null
-        ? "The target project has no default model."
-        : `The target project's default model is on ${projectDefault.instanceId}.`,
+      projectDefault === undefined
+        ? "The linked environment does not report the target project's default model."
+        : projectDefault === null
+          ? "The target project has no default model."
+          : `The target project's default model is on ${projectDefault.instanceId}.`,
       `Pass a model for ${instanceId}, or set the target project's default model to a ${instanceId} model.`,
     ].join(" "),
   };

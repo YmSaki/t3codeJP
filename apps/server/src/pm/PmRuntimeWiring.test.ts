@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import type * as PeerForwarding from "../peer/PeerForwarding.ts";
 import type * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
@@ -109,6 +110,9 @@ const makeHarness = () => {
   > = [];
   const cancelled: Array<{ readonly taskId: NodeId; readonly reason: string | undefined }> = [];
   const projectDefaults = new Map<ProjectId, ModelSelection>();
+  // What t3_project_read returns there; an environment on an older version omits the field.
+  let remoteProjectRead: { effectiveDefaultModelSelection?: ModelSelection | null } = {};
+  const forwarded: Array<{ tool: string; environmentId: EnvironmentId; params: unknown }> = [];
   let launchOverride:
     | ((
         input: ThreadLaunch.ThreadLaunchInput,
@@ -200,10 +204,26 @@ const makeHarness = () => {
       getProviders: Effect.succeed([claudeProvider]),
       refreshWorkspaceSnapshot: () => Effect.succeed([claudeProvider]),
     } as unknown as ProviderRegistry.ProviderRegistry["Service"],
+    forwarding: {
+      call: ((
+        _scope: unknown,
+        tool: { name: string },
+        environmentId: EnvironmentId,
+        params: unknown,
+      ) =>
+        Effect.sync(() => {
+          forwarded.push({ tool: tool.name, environmentId, params });
+          return { id: apiProject, workspaceRoot: "/home/user/api", ...remoteProjectRead };
+        })) as unknown as PeerForwarding.PeerForwarding["Service"]["call"],
+    },
   };
   return {
     deps,
     launches,
+    forwarded,
+    setRemoteProjectRead: (read: { effectiveDefaultModelSelection?: ModelSelection | null }) => {
+      remoteProjectRead = read;
+    },
     dispatched,
     delegated,
     delegateScopes,
@@ -339,6 +359,62 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
     expect(harness.cancelled).toEqual([{ taskId: remoteTaskId, reason: "Emergency stop" }]);
     expect(harness.dispatched).toEqual([]);
   }),
+);
+
+it.effect(
+  "adopts a linked project's default only when it reports one on the requested provider",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      const options = makePmRuntimeOptions(harness.deps);
+      const request = launchRequest({
+        environmentId: there,
+        projectId: apiProject,
+        useWorktree: false,
+        providerInstanceId: claude,
+      });
+
+      const refusals = [
+        [{}, "The linked environment does not report the target project's default model."],
+        [{ effectiveDefaultModelSelection: null }, "The target project has no default model."],
+        [
+          { effectiveDefaultModelSelection: pmThread.modelSelection },
+          "The target project's default model is on codex.",
+        ],
+      ] as const;
+      for (const [read, explanation] of refusals) {
+        harness.setRemoteProjectRead(read);
+        const refused = yield* options.launchWorker!(request).pipe(pmScope, Effect.flip);
+        expect(refused.message).toContain(explanation);
+      }
+      expect(harness.delegated).toEqual([]);
+      expect(harness.forwarded).toEqual(
+        refusals.map(() => ({
+          tool: "t3_project_read",
+          environmentId: there,
+          params: { projectId: apiProject },
+        })),
+      );
+
+      const claudeDefault = {
+        instanceId: claude,
+        model: "claude-sonnet-4-5",
+        options: [{ id: "effort", value: "max" }],
+      };
+      harness.setRemoteProjectRead({ effectiveDefaultModelSelection: claudeDefault });
+      yield* options.launchWorker!(request).pipe(pmScope);
+      expect(harness.delegated).toMatchObject([
+        {
+          target: {
+            environmentId: there,
+            projectId: apiProject,
+            providerInstanceId: claude,
+            model: "claude-sonnet-4-5",
+            options: [{ id: "effort", value: "max" }],
+          },
+        },
+      ]);
+    }),
 );
 
 it.effect("resolves a deleted meta-project as none", () =>

@@ -61,6 +61,7 @@ describe("adoptPmWorkerProjectDefault", () => {
     const cases = [
       [null, "The target project has no default model."],
       [pmSelection, "The target project's default model is on codex."],
+      [undefined, "The linked environment does not report the target project's default model."],
     ] as const;
     for (const [projectDefault, explanation] of cases) {
       const decision = adoptPmWorkerProjectDefault(needsClaudeDefault, projectDefault);

@@ -187,23 +187,29 @@ const access = Effect.gen(function* () {
 });
 
 /** Settings, not the project record, hold the default model and actions that new threads use. */
-const withSavedProjectSettings = Effect.gen(function* () {
-  const settings = yield* ServerSettings.ServerSettingsService.pipe(
-    Effect.flatMap((service) => service.getSettings),
-    Effect.mapError(unavailable),
-  );
-  return (project: ProjectRecord) => {
-    const resolved = resolveProjectSettings(settings, project.id, project);
-    return {
-      ...project,
-      defaultModelSelection:
-        resolved.sources.defaultModelSelection === "project"
-          ? resolved.settings.defaultModelSelection
-          : null,
-      scripts: resolveProjectScripts(settings, project),
-    };
+const readSettings = ServerSettings.ServerSettingsService.pipe(
+  Effect.flatMap((service) => service.getSettings),
+  Effect.mapError(unavailable),
+);
+
+const savedProjectSettings = (
+  settings: Effect.Success<typeof readSettings>,
+  project: ProjectRecord,
+) => {
+  const resolved = resolveProjectSettings(settings, project.id, project);
+  return {
+    ...project,
+    defaultModelSelection:
+      resolved.sources.defaultModelSelection === "project"
+        ? resolved.settings.defaultModelSelection
+        : null,
+    scripts: resolveProjectScripts(settings, project),
   };
-});
+};
+
+const withSavedProjectSettings = readSettings.pipe(
+  Effect.map((settings) => (project: ProjectRecord) => savedProjectSettings(settings, project)),
+);
 
 // The project is already committed, so a failed Settings read must not report the create as failed.
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
@@ -487,7 +493,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message: "The project was not found.",
         });
-      return (yield* withSavedProjectSettings)(result.value);
+      const settings = yield* readSettings;
+      return {
+        ...savedProjectSettings(settings, result.value),
+        effectiveDefaultModelSelection: resolveProjectSettings(
+          settings,
+          result.value.id,
+          result.value,
+        ).settings.defaultModelSelection,
+      };
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(

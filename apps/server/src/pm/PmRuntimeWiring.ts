@@ -26,6 +26,8 @@ import * as OrchestrationMcp from "../mcp/OrchestratorMcpService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -51,6 +53,7 @@ export interface PmRuntimeDeps {
   readonly projects: ProjectService.ProjectService["Service"];
   readonly serverSettings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
   readonly providerRegistry: ProviderRegistry.ProviderRegistry["Service"];
+  readonly forwarding: Pick<PeerForwarding.PeerForwarding["Service"], "call">;
 }
 
 const dispatchError = (cause: unknown, clientKey?: string) =>
@@ -238,6 +241,37 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       ...scope,
       requestNamespace: `pm:${request.pmThreadId}`,
     };
+    const { thread: pm } = yield* pmRecords(request.pmThreadId, request.clientKey);
+    const initial = decidePmWorkerModelSelection({
+      pmSelection: pm.modelSelection,
+      providerInstanceId: request.providerInstanceId,
+      model: request.model,
+    });
+    // An explicit model or the PM's own provider goes as asked; that side checks and inherits it.
+    const adopted =
+      initial.type === "selected"
+        ? null
+        : adoptPmWorkerProjectDefault(
+            initial,
+            (yield* deps.forwarding
+              .call(pmScope, ProjectToolkit.tools.t3_project_read, request.environmentId, {
+                projectId: request.projectId,
+              })
+              .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey))))
+              .effectiveDefaultModelSelection,
+          );
+    if (adopted?.type === "rejected") return yield* failWith(adopted.reason, request.clientKey);
+    const model =
+      adopted === null
+        ? request.model === null
+          ? {}
+          : { model: request.model }
+        : {
+            model: adopted.modelSelection.model,
+            ...(adopted.modelSelection.options === undefined
+              ? {}
+              : { options: adopted.modelSelection.options }),
+          };
     const { taskId } = yield* remote
       .delegate(pmScope, {
         clientRequestId: request.commandId,
@@ -249,7 +283,7 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
           ...(request.providerInstanceId === null
             ? {}
             : { providerInstanceId: request.providerInstanceId }),
-          ...(request.model === null ? {} : { model: request.model }),
+          ...model,
         },
         ...(request.runtimeMode === undefined ? {} : { runtimeMode: request.runtimeMode }),
         mode: "async",
@@ -322,6 +356,7 @@ export const layer = Layer.unwrap(
       projects: yield* ProjectService.ProjectService,
       serverSettings: yield* ServerSettings.ServerSettingsService,
       providerRegistry: yield* ProviderRegistry.ProviderRegistry,
+      forwarding: yield* PeerForwarding.PeerForwarding,
     });
     return PmService.makeLayer(options);
   }),
