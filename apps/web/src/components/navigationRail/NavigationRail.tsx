@@ -90,7 +90,8 @@ function UsageGauge({ remainingPercent, color }: { remainingPercent: number; col
           fill="none"
           pathLength={100}
           r="10.5"
-          stroke={color}
+          // A style, not the stroke attribute, so a var() fallback colour resolves.
+          style={{ stroke: color }}
           strokeDasharray={`${remainingPercent} 100`}
           strokeLinecap="round"
           strokeWidth="2"
