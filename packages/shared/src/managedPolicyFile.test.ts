@@ -36,7 +36,7 @@ const PRODUCT = {
   subkey: "SOFTWARE\\Policies\\T3CodeJP",
   file: {
     darwin: "/Library/Application Support/T3CodeJP/policy.json",
-    win32: "C:\\Program Files\\T3CodeJP\\policy.json",
+    win32: "C:\\Program Files\\Common Files\\T3CodeJP\\policy.json",
     linux: "/etc/t3codejp/policy.json",
   },
 } as const;
@@ -516,6 +516,30 @@ describe("readManagedPolicy", () => {
           Effect.provide(machine({}, {}, { ...shared, ...policyKey([organizationOnly]) })),
         );
         assert.deepStrictEqual(unrestricted, { schemaVersion: 1, organization: "Product Corp" });
+        // And a product policy file stricter than the shared one is applied as is.
+        const strict = {
+          schemaVersion: 1,
+          organization: "Product Corp",
+          limits: { telemetry: false },
+        } as const;
+        const lenient = JSON.stringify({ schemaVersion: 1, organization: "Shared Corp" });
+        const touched: Array<string> = [];
+        const stricter = yield* readManagedPolicy("win32").pipe(
+          Effect.provide(
+            machine(
+              { [PRODUCT.file.win32]: JSON.stringify(strict), [SHARED.file.win32]: lenient },
+              {},
+              { [SHARED.subkey]: { values: [text("Policy", lenient)], subkeys: [] } },
+              touched,
+            ),
+          ),
+        );
+        assert.deepStrictEqual(stricter, {
+          origin: "product",
+          source: PRODUCT.file.win32,
+          document: strict,
+        });
+        assert.isFalse(sharedTouched(touched, "win32"));
       }),
   );
 

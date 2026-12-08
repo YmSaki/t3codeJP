@@ -46,11 +46,11 @@ Every user on the machine can read the policy, so do not put credentials in it.
 
 T3CodeJP reads its own location first:
 
-| OS      | Native policy                                                                                  | Policy file                                         |
-| ------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| macOS   | Configuration profile for `io.github.ymsaki.t3codejp`                                          | `/Library/Application Support/T3CodeJP/policy.json` |
-| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\T3CodeJP`) | `C:\Program Files\T3CodeJP\policy.json`             |
-| Linux   |                                                                                                | `/etc/t3codejp/policy.json`                         |
+| OS      | Native policy                                                                                  | Policy file                                          |
+| ------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| macOS   | Configuration profile for `io.github.ymsaki.t3codejp`                                          | `/Library/Application Support/T3CodeJP/policy.json`  |
+| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\T3CodeJP`) | `C:\Program Files\Common Files\T3CodeJP\policy.json` |
+| Linux   |                                                                                                | `/etc/t3codejp/policy.json`                          |
 
 Use one native policy or one file there. T3 Code does not merge sources: if one location has both,
 it refuses to start until you remove one.

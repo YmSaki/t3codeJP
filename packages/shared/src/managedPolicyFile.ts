@@ -76,7 +76,8 @@ export const MANAGED_POLICY_LOCATIONS: Readonly<
 > = {
   product: location(DESKTOP_APP_ID, `SOFTWARE\\Policies\\${PRODUCT_NAME}`, {
     darwin: PRODUCT_NAME,
-    win32: PRODUCT_NAME,
+    // Outside C:\Program Files\T3CodeJP, which a per-machine uninstall removes whole.
+    win32: `Common Files\\${PRODUCT_NAME}`,
     other: PRODUCT_SLUG,
   }),
   shared: location("com.t3tools.t3code", "SOFTWARE\\Policies\\T3Tools\\T3Code", {
