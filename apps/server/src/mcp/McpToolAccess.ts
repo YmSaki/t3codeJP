@@ -330,6 +330,29 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
     forwarded,
   );
 
+/**
+ * `declaration`, refusing a call bound for a linked environment when `refusal` names
+ * a reason: a peer that does not know a parameter would drop it and run without it.
+ */
+export const refusesLinkedWhen = <P, A, E, R>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  refusal: (params: P) => string | undefined,
+) => {
+  const remote = remoteCheckOf(declaration) as RemoteCheck<P> | undefined;
+  return declare(
+    checkedHandler(declaration),
+    remote === undefined
+      ? undefined
+      : (params: P) => {
+          const message = refusal(params);
+          return message === undefined
+            ? remote(params)
+            : Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }));
+        },
+    forwardedOf(declaration) as Forwarded<P, A, E, R> | undefined,
+  );
+};
+
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 const changesEnvironment = "change projects or environment settings";

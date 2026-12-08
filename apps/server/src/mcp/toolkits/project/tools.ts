@@ -1,6 +1,10 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
+  AgentProfileReference,
+  AgentProfileScope,
   clampedPositiveInt,
+  ProviderDriverKind,
+  ProviderInstanceId,
   NonNegativeInt,
   ModelSelection,
   TrimmedNonEmptyString,
@@ -22,6 +26,7 @@ import {
   SourceControlCloneRepositoryResult,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
+import * as AgentProfileService from "../../../agentProfile/AgentProfileService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -163,6 +168,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    agentProfile: Schema.optional(
+      AgentProfileReference.annotate({
+        description:
+          "Launch from a profile here (`t3_agent_profile_list`); `modelSelection` overrides its model. Snapshotted on the thread; its instructions are not yet added to prompts.",
+      }),
+    ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   }),
@@ -176,6 +187,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   }),
   dependencies: [
     ...shared.dependencies,
+    AgentProfileService.AgentProfileService,
     ThreadLaunchService.ThreadLaunchService,
     ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
@@ -190,8 +202,59 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const agentProfileProject = Schema.optional(
+  ProjectId.annotate({
+    description: "Default: yours. Outside a thread, omit for user profiles only.",
+  }),
+);
+const AgentProfileListTool = Tool.make("t3_agent_profile_list", {
+  ...shared,
+  description:
+    "List agent profiles: `<name>.md` in the user and project `directories`, with invalid files. Front matter: `version: 1`, optional `description`, and `model` with `providerInstanceId` or `driverKind`, plus optional `options`. Body: instructions. Edit the files directly.",
+  parameters: Schema.Struct({ projectId: agentProfileProject }),
+  success: Schema.Struct({
+    directories: Schema.Struct({ user: Schema.String, project: Schema.NullOr(Schema.String) }),
+    profiles: Schema.Array(
+      Schema.Struct({
+        name: AgentProfileReference.fields.name,
+        scope: AgentProfileScope,
+        description: Schema.optional(Schema.String),
+        providerInstanceId: Schema.optional(ProviderInstanceId),
+        driverKind: Schema.optional(ProviderDriverKind),
+        model: Schema.optional(Schema.String),
+      }),
+    ),
+    problems: Schema.Array(
+      Schema.Struct({ scope: AgentProfileScope, file: Schema.String, message: Schema.String }),
+    ),
+  }),
+  dependencies: [...shared.dependencies, AgentProfileService.AgentProfileService],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const AgentProfileValidateTool = Tool.make("t3_agent_profile_validate", {
+  ...shared,
+  description:
+    "Check that an agent profile resolves and its provider, model and options are usable here. Null `modelSelection`: the launcher's.",
+  parameters: Schema.Struct({ projectId: agentProfileProject, ...AgentProfileReference.fields }),
+  success: Schema.Struct({
+    name: AgentProfileReference.fields.name,
+    scope: AgentProfileScope,
+    modelSelection: Schema.NullOr(ModelSelection),
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    AgentProfileService.AgentProfileService,
+    ProviderRegistry.ProviderRegistry,
+  ],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
+  AgentProfileListTool,
+  AgentProfileValidateTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,
