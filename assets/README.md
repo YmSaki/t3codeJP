@@ -1,16 +1,21 @@
 # T3CodeJP icons
 
-`fork/icon.svg` is the source for this fork's desktop and web icons. Run
-`vp run icons:export` to generate PNG and ICO renditions for Stable, Nightly,
-and development, including the development web public assets. Run
+`fork/icon.svg` is the source for this fork's desktop, web, and mobile icons.
+Run `vp run icons:export` to generate PNG and ICO renditions for Stable,
+Nightly, and development, including the development web public assets. Run
 `vp run icons:check` to verify the generated files without modifying them.
-The macOS rendition uses a 1024px transparent canvas with an 824px icon body.
 These exports use Sharp and run on Windows, Linux, and macOS.
 
-## Upstream mobile artwork
+- macOS uses a 1024px transparent canvas with an 824px icon body.
+- iOS uses an opaque full-bleed square; iOS applies its own corner mask.
+- Android draws the glyph inside the adaptive-icon safe zone on a transparent
+  foreground, and the splash composes that glyph on the brand color so the
+  Android 12+ circular mask matches the launcher icon.
 
-The original Icon Composer projects below remain available for the upstream
-mobile assets. Fork mobile distribution is tracked in #50.
+## Upstream artwork
+
+The Icon Composer projects and Android layers below are upstream T3 Code
+artwork. Fork builds do not ship them.
 
 The three Icon Composer projects are the source of truth for full application icons:
 
