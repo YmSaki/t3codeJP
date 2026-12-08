@@ -8,6 +8,7 @@ import { useProjectRemoval } from "./useProjectRemoval";
 
 const state = vi.hoisted(() => ({
   archived: false,
+  commands: [] as unknown[],
   delayed: false,
   finish: (_value: null) => {},
   fileRead: Promise.resolve<null>(null),
@@ -43,7 +44,7 @@ vi.mock("../state/entities", () => {
 });
 vi.mock("../state/projects", () => ({
   defaultProjectFallbackReadyAtom: () => true,
-  projectEnvironment: {},
+  projectEnvironment: { delete: "project.delete" },
 }));
 vi.mock("../state/olderSettledShelf", () => ({
   readUnloadedThreadCount: () => 0,
@@ -61,7 +62,10 @@ vi.mock("../lib/composerDraftUploads", () => ({ releaseProjectDraftUploads: () =
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => null }));
 vi.mock("../state/metaProjects", () => ({ metaProjectEnvironment: {} }));
 vi.mock("../state/use-orchestration-command", () => ({
-  useOrchestrationCommand: () => async () => ({ _tag: "Success", value: undefined }),
+  useOrchestrationCommand: (command: unknown) => async (input: unknown) => {
+    state.commands.push([command, input]);
+    return { _tag: "Success", value: undefined };
+  },
 }));
 vi.mock("./useProjectGroupUpdate", () => ({
   checkProjectAccess: () => null,
@@ -81,6 +85,7 @@ const b = scopeProjectRef(EnvironmentId.make("environment-b"), ProjectId.make("p
 const manual = { environmentSelection: "manual" } as const;
 function setup() {
   state.archived = false;
+  state.commands = [];
   state.delayed = false;
   state.fileRead = new Promise((resolve) => {
     state.finish = resolve;
@@ -183,6 +188,9 @@ describe("manual new thread with composerDraftStore", () => {
       expect(store.getComposerDraft(folderId)).toEqual(composer);
       expect(composer?.prompt).toBe("folder text");
       expect(composer?.files).toHaveLength(1);
+      // Only A's removal is dispatched, and nothing is left to send from B.
+      expect(state.commands).toEqual([["project.delete", expect.anything()]]);
+      expect(store.getDraftSessionByProjectRef(b)).toBeNull();
     },
   );
 
@@ -262,7 +270,7 @@ describe("manual new thread with composerDraftStore", () => {
     },
   );
 
-  it.each(["same", "other", "other-open", "archived"])(
+  it.each(["same", "same-open", "other", "other-open", "archived"])(
     "settles a delayed open against the checkouts as they are now: %s",
     async (change) => {
       const { open, store, router } = setup();
@@ -270,28 +278,29 @@ describe("manual new thread with composerDraftStore", () => {
       state.delayed = true;
       const pending = open(a, manual);
       const racedId = DraftId.make("draft-raced");
+      const same = change.startsWith("same");
       if (change === "archived") state.archived = true;
       else {
-        store.setLogicalProjectDraftThreadId("same-repo", change === "same" ? a : b, racedId, {
+        store.setLogicalProjectDraftThreadId("same-repo", same ? a : b, racedId, {
           threadId: ThreadId.make("thread-raced"),
           branch: "keep-raced",
           worktreePath: "/worktrees/raced",
           envMode: "worktree",
         });
-        if (change === "other-open") router.state.location.href = `/draft/${racedId}`;
+        if (change.endsWith("-open")) router.state.location.href = `/draft/${racedId}`;
       }
       const before = store.getDraftSession(racedId);
       state.finish(null);
       const opened = await pending;
-      if (change === "archived" || change === "other-open") {
-        expect(opened).toBeNull();
+      if (change === "archived" || change.endsWith("-open")) {
+        expect(opened).toEqual(same ? { draftId: racedId, threadId: "thread-raced" } : null);
         expect(router.navigate).not.toHaveBeenCalled();
         expect(Object.keys(useComposerDraftStore.getState().draftThreadsByThreadKey)).toEqual(
           change === "archived" ? [] : [racedId],
         );
-      } else if (change === "same") expect(opened?.draftId).toBe(racedId);
+      } else if (same) expect(opened?.draftId).toBe(racedId);
       else expect(opened?.draftId).not.toBe(racedId);
-      if (change === "same")
+      if (same)
         expect(store.getDraftSession(racedId)).toMatchObject({
           ...before,
           logicalProjectKey: `${a.environmentId}:${a.projectId}`,

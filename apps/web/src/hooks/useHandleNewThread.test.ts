@@ -406,6 +406,7 @@ describe("useNewThreadHandler", () => {
       );
       testState.completeProjectFileRead(null);
       const opened = await pendingOpen;
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenCalledTimes(2);
       expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenLastCalledWith(
         { environmentId: "environment-ssh", projectId: "project-remote" },
         opened?.draftId,
