@@ -502,9 +502,10 @@ export const make = Effect.gen(function* () {
         .map((remark) => (replies.has(remark.id) ? { ...remark, reply: true } : remark))
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     },
+    // A page a later read can fetch is "unavailable"; null is a list that did not read complete.
     Effect.catch((error) =>
       Effect.logWarning("pull request watch comment pagination failed", { error }).pipe(
-        Effect.as(null),
+        Effect.as(transientFailure(Cause.fail(error)) ? ("unavailable" as const) : null),
       ),
     ),
     (effect, key) =>
@@ -512,7 +513,7 @@ export const make = Effect.gen(function* () {
         Effect.onExit((exit) =>
           Effect.sync(() => {
             // A retry must refresh every tail before advancing the shared remark watermark.
-            if (Exit.isFailure(exit) || exit.value === null) threadTails.delete(key);
+            if (Exit.isFailure(exit) || !Array.isArray(exit.value)) threadTails.delete(key);
           }),
         ),
       ),
@@ -781,10 +782,8 @@ export const make = Effect.gen(function* () {
     const activity = Exit.isSuccess(activityRead)
       ? activityRead.value
       : Option.none<PullRequestActivity>();
-    const commentsFailed = Exit.isFailure(activityRead) && transientFailure(activityRead.cause);
-
     // Never advance the remark watermark past comments an incomplete read could have missed.
-    const remarks = Option.isSome(activity)
+    const remarksRead = Option.isSome(activity)
       ? yield* readRemarks(
           group.key,
           reference,
@@ -793,6 +792,10 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
+    const remarks = remarksRead === "unavailable" ? null : remarksRead;
+    const commentsFailed =
+      remarksRead === "unavailable" ||
+      (Exit.isFailure(activityRead) && transientFailure(activityRead.cause));
     // A T3 tool's post can start, or name its remarks, after this pass loaded its watches, so
     // what the thread's posts say is taken again after the slow reads.
     const noted = new Map<string, Pick<ThreadPullRequestWatch, "ownRemarkIds" | "postsInFlight">>();

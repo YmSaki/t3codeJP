@@ -8396,6 +8396,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { ending: "closed", restart: false },
     { ending: "merged-snapshot", restart: false },
     { ending: "merged-truncated", restart: false },
+    // The comments read, but a later page of review replies fails for a while.
+    { ending: "merged-pages", restart: false },
     // The server restarts after the post named its remarks, before they were passed on.
     { ending: "merged", restart: true },
     { ending: "closed", restart: true },
@@ -8415,6 +8417,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let unreadable = false;
         let commentsUnreadable = false;
         let truncated = false;
+        let pagesUnreadable = false;
         const failure = (operation: string) =>
           new PullRequestOperationError({
             operation,
@@ -8469,9 +8472,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                     comments,
                     commentCount: comments.length,
                     commentsTruncated: truncated,
-                    reviewThreads: [],
+                    reviewThreads:
+                      ending === "merged-pages" && comments.length > 0
+                        ? [
+                            {
+                              id: "review-thread",
+                              path: "src/index.ts",
+                              line: 1,
+                              side: "right" as const,
+                              isResolved: false,
+                              isOutdated: false,
+                              comments: [],
+                              commentCount: 1,
+                              nextCommentsCursor: "page-2",
+                            },
+                          ]
+                        : [],
                     commits: [],
                   })),
+            threadComments: () =>
+              pagesUnreadable
+                ? Effect.fail(failure("threadComments"))
+                : Effect.succeed({
+                    comments: [remark("reply-1", "reviewer", "Thread reply.")],
+                    nextCursor: null,
+                  }),
             invalidate: () => Effect.void,
             changes: () =>
               Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
@@ -8545,6 +8570,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* Queue.takeAll(detailReads);
         // The first reads after the post fail to fetch its comments, or the merged pull request.
         if (ending === "merged-truncated") truncated = true;
+        else if (ending === "merged-pages") pagesUnreadable = true;
         else if (ending !== "merged-snapshot") commentsUnreadable = true;
         if (restart) yield* Scope.close(firstRun, Exit.void);
 
@@ -8578,6 +8604,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           // The host recovers, and the next read passes the held review on.
           unreadable = false;
           commentsUnreadable = false;
+          pagesUnreadable = false;
           yield* reactor.sweep;
         }
         yield* worker.drain();
@@ -8586,6 +8613,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const text = woken[0]!.text;
         assert.lengthOf(text.split("Please fix."), recovers ? 2 : 1);
         assert.notInclude(text, "Own review.");
+        assert.equal(text.includes("Thread reply."), ending === "merged-pages");
         const endings = text.split("so T3 Code stopped watching it").length - 1;
         assert.equal(endings, ending === "open" ? 0 : 1);
         // An ended watch does not tell the agent it wakes on the next change.
