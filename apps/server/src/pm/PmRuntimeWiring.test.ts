@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentId,
   MetaProjectError,
+  type ModelSelection,
   NodeId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
@@ -52,6 +53,7 @@ const launchRequest = (
   projectId,
   targetRepoRole: "frontend",
   providerInstanceId: null,
+  model: null,
   runtimeMode: undefined,
   useWorktree: true,
   brief: {
@@ -84,6 +86,8 @@ const makeHarness = () => {
     Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[0]
   > = [];
   const cancelled: Array<{ readonly taskId: NodeId; readonly reason: string | undefined }> = [];
+  const projectDefaultReads: Array<ProjectId> = [];
+  let projectDefault: ModelSelection | null = null;
   let launchOverride:
     | ((
         input: ThreadLaunch.ThreadLaunchInput,
@@ -134,10 +138,19 @@ const makeHarness = () => {
       get: () =>
         Effect.fail(new MetaProjectError({ reason: "not_found", message: "Missing meta project" })),
     },
+    projectDefaultModelSelection: (id) =>
+      Effect.sync(() => {
+        projectDefaultReads.push(id);
+        return projectDefault;
+      }),
   };
   return {
     deps,
     launches,
+    projectDefaultReads,
+    setProjectDefault: (selection: ModelSelection | null) => {
+      projectDefault = selection;
+    },
     dispatched,
     delegated,
     delegateScopes,
@@ -170,11 +183,25 @@ it.effect("launches a local worker through ThreadLaunchService with the PM threa
       initialMessage: { text: "WORKER PROMPT", attachments: [] },
     });
 
+    const claude = ProviderInstanceId.make("claude");
+    const apiProject = ProjectId.make("proj-api");
     const otherProvider = yield* options.launchWorker!(
-      launchRequest({ providerInstanceId: ProviderInstanceId.make("claude") }),
+      launchRequest({ providerInstanceId: claude, projectId: apiProject }),
     ).pipe(Effect.flip);
     expect(otherProvider).toBeInstanceOf(PmDispatchError);
+    expect(otherProvider.message).toContain("The target project has no default model.");
     expect(harness.launches).toHaveLength(1);
+    expect(harness.projectDefaultReads).toEqual([apiProject]);
+
+    const claudeDefault = { instanceId: claude, model: "claude-sonnet-4-5" };
+    harness.setProjectDefault(claudeDefault);
+    yield* options.launchWorker!(
+      launchRequest({ providerInstanceId: claude, projectId: apiProject }),
+    );
+    expect(harness.launches[1]).toMatchObject({
+      projectId: apiProject,
+      modelSelection: claudeDefault,
+    });
 
     yield* options.stopWorker!({
       pmThreadId,
@@ -206,14 +233,16 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
     expect(worktree).toBeInstanceOf(PmDispatchError);
     expect(harness.delegated).toEqual([]);
 
-    const launched = yield* options.launchWorker!(remoteRequest).pipe(pmScope);
+    const launched = yield* options.launchWorker!({ ...remoteRequest, model: "gpt-5-mini" }).pipe(
+      pmScope,
+    );
     expect(launched.workerThreadId).toBe(remoteWorker);
     expect(harness.delegateScopes[0]?.requestNamespace).toBe(`pm:${pmThreadId}`);
     expect(harness.delegated).toMatchObject([
       {
         clientRequestId: "pm-worker-launch",
         task: "WORKER PROMPT",
-        target: { environmentId: there, projectId },
+        target: { environmentId: there, projectId, model: "gpt-5-mini" },
         mode: "async",
       },
     ]);

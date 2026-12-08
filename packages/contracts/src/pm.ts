@@ -112,6 +112,7 @@ export const PmDispatchBatchItem = Schema.Struct({
   target: Schema.optional(PmTarget),
   brief: WorkerContextBrief,
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
   runtimeMode: Schema.optional(RuntimeMode),
   useWorktree: Schema.optional(Schema.Boolean),
 });
@@ -214,8 +215,10 @@ export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDi
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return this.clientKey === undefined
-      ? "PM dispatch failed."
-      : `PM dispatch failed for '${this.clientKey}'.`;
+    const failed =
+      this.clientKey === undefined
+        ? "PM dispatch failed"
+        : `PM dispatch failed for '${this.clientKey}'`;
+    return this.cause instanceof Error ? `${failed}: ${this.cause.message}` : `${failed}.`;
   }
 }
