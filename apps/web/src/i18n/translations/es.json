@@ -13179,5 +13179,8 @@
   "4cd23223fba652a3": "En otro PC de la misma red Tailscale, abre este enlace de un solo uso o pégalo en Añadir entorno para ver y controlar los hilos.",
   "880ae6fdaeccb857": "Reintentar la configuración",
   "a873207f8485c1f7": "Reiniciar y reintentar",
+  "d35b01ec4d5a5c1a": "Hacerse cargo de los dispositivos anteriores",
+  "277561a04ea76656": "Iniciar por separado",
+  "cdd46db2c086b4b0": "Descartar los dispositivos anteriores",
   "b1f0c247105f19b6": "La máquina seleccionada no puede resolver este espacio de trabajo de PM. Elige una máquina donde el espacio de trabajo tenga proyectos. Se ha conservado tu borrador."
 }

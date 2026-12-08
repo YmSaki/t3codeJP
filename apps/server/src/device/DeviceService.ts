@@ -16,6 +16,8 @@ import {
   type DeviceServiceState,
   type DeviceSession,
   type DeviceShutdownInput,
+  type DeviceResolveRegistrationsInput,
+  type SshRegistrationResolution,
   type DeviceSummary,
   type DeviceEasAccount,
   DeviceEasAccountError,
@@ -118,6 +120,7 @@ const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
 const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
   if (error.step === "probe") return sshProbeFailureMessage(error);
+  if (SshDeviceHost.isSshRegistrationError(error.cause)) return error.cause.message;
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
   return undefined;
@@ -208,6 +211,10 @@ export class DeviceService extends Context.Service<
     readonly updateTool: (tool: "hub" | "agent") => Effect.Effect<DeviceServiceState, DeviceError>;
     readonly inspect: Effect.Effect<DeviceServiceState>;
     readonly retryHost: (hostId: DeviceHostId) => Effect.Effect<DeviceServiceState, DeviceError>;
+    /** Settles an SSH host's earlier devices that blocked its start, then retries the host. */
+    readonly resolveRegistrations: (
+      input: DeviceResolveRegistrationsInput,
+    ) => Effect.Effect<DeviceServiceState, DeviceError>;
     readonly open: (
       input: DeviceOpenInput,
       context?: DeviceHost.DeviceOpenContext,
@@ -412,38 +419,43 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     hostId: DeviceHostId,
     status: DeviceServiceState["hostStatuses"][string],
   ) =>
-    Effect.suspend(() =>
-      !hosts.has(hostId)
+    Effect.suspend(() => {
+      const host = hosts.get(hostId);
+      return !host
         ? SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state))
-        : publish((state) => {
-            const previous = state.hostStatuses[hostId];
-            const detail =
-              status.detail ??
-              (status.status === "ready" &&
-              (previous?.incompletePlatforms || previous?.androidDiscoveryIncomplete)
-                ? discoveryDetails.get(hostId)
-                : undefined);
-            return {
-              ...state,
-              ...(hostId === LOCAL_DEVICE_HOST_ID
-                ? { hostStatus: status.status, hostStatusDetail: detail }
-                : {}),
-              hostStatuses: {
-                ...state.hostStatuses,
-                [hostId]: {
-                  ...(previous?.androidDiscoveryIncomplete
-                    ? { androidDiscoveryIncomplete: true }
-                    : {}),
-                  ...(previous?.incompletePlatforms
-                    ? { incompletePlatforms: previous.incompletePlatforms }
-                    : {}),
-                  ...status,
-                  ...(detail ? { detail } : {}),
+        : // The summary carries why a host refused to start, which changes with its status.
+          Effect.flatMap(host.summary, (summary) =>
+            publish((state) => {
+              const previous = state.hostStatuses[hostId];
+              const detail =
+                status.detail ??
+                (status.status === "ready" &&
+                (previous?.incompletePlatforms || previous?.androidDiscoveryIncomplete)
+                  ? discoveryDetails.get(hostId)
+                  : undefined);
+              return {
+                ...state,
+                hosts: state.hosts.map((existing) => (existing.id === hostId ? summary : existing)),
+                ...(hostId === LOCAL_DEVICE_HOST_ID
+                  ? { hostStatus: status.status, hostStatusDetail: detail }
+                  : {}),
+                hostStatuses: {
+                  ...state.hostStatuses,
+                  [hostId]: {
+                    ...(previous?.androidDiscoveryIncomplete
+                      ? { androidDiscoveryIncomplete: true }
+                      : {}),
+                    ...(previous?.incompletePlatforms
+                      ? { incompletePlatforms: previous.incompletePlatforms }
+                      : {}),
+                    ...status,
+                    ...(detail ? { detail } : {}),
+                  },
                 },
-              },
-            };
-          }),
-    );
+              };
+            }),
+          );
+    });
 
   const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(
     function* (hostId) {
@@ -1125,6 +1137,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       retryHost,
       inspect,
+      resolveRegistrations: Effect.fn("DeviceService.resolveRegistrations")(function (input) {
+        return Effect.fail(
+          new DeviceHostUnavailableError({
+            hostId: input.hostId,
+            reason: "Only SSH device hosts record earlier devices.",
+          }),
+        );
+      }),
       easAccount: Effect.fn("DeviceService.easAccount")(function () {
         return Effect.fail(
           new DeviceEasAccountError({
@@ -1410,11 +1430,12 @@ export const make = Effect.gen(function* () {
           error._tag === "DeviceHostError" &&
           (isSshCommandError(error.cause) ||
             SshDeviceHost.isSshConnectError(error.cause) ||
-            SshDeviceHost.isSshWindowsHostError(error.cause))
+            SshDeviceHost.isSshWindowsHostError(error.cause) ||
+            SshDeviceHost.isSshRegistrationError(error.cause))
             ? new DeviceHostUnavailableError({
                 hostId: host.id,
                 hostLabel: host.label,
-                reason: sshProbeFailureMessage(error),
+                reason: actionableHostFailure(error) ?? sshProbeFailureMessage(error),
                 cause: error,
               })
             : new DeviceOperationError({
@@ -1465,7 +1486,16 @@ export const make = Effect.gen(function* () {
     Effect.provideService(Path.Path, path),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
   );
-  const configured = new Map<string, { config: DeviceHostConfig; scope: Scope.Closeable }>();
+  const configured = new Map<
+    string,
+    {
+      config: DeviceHostConfig;
+      scope: Scope.Closeable;
+      resolveRegistrations?: (
+        resolution: SshRegistrationResolution,
+      ) => Effect.Effect<void, DeviceHost.DeviceHostError>;
+    }
+  >();
   const unchanged = (current: DeviceHostConfig, previous: DeviceHostConfig) =>
     current.kind === "ssh" && previous.kind === "ssh"
       ? current.label === previous.label &&
@@ -1481,12 +1511,17 @@ export const make = Effect.gen(function* () {
     );
     const removed = yield* service.withLifecycleLock(
       Effect.gen(function* () {
-        const removed: Array<{ id: string; scope: Scope.Closeable }> = [];
+        const removed: Array<{ id: string; scope: Scope.Closeable; forget: boolean }> = [];
         for (const [id, previous] of configured) {
           if (next.some((host) => host.id === id && unchanged(host, previous.config))) continue;
           hosts.delete(id);
           configured.delete(id);
-          removed.push({ id, scope: previous.scope });
+          removed.push({
+            id,
+            scope: previous.scope,
+            // An edited host keeps its id and record; only a deleted one may drop it.
+            forget: previous.config.kind === "ssh" && !next.some((host) => host.id === id),
+          });
         }
         if (removed.length > 0) yield* service.refreshHosts;
         return removed;
@@ -1495,10 +1530,20 @@ export const make = Effect.gen(function* () {
     // Stop old writers before deleting config files or publishing replacements, without blocking healthy hosts.
     yield* Effect.forEach(
       removed,
-      ({ id, scope }) =>
+      ({ id, scope, forget }) =>
         Effect.gen(function* () {
           yield* Scope.close(scope, Exit.void);
           yield* fs.remove(yield* configPath(id), { force: true }).pipe(Effect.ignore);
+          if (forget)
+            yield* SshDeviceHost.forgetRegistrations(id).pipe(
+              Effect.provide(hostContext),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not drop a removed SSH device host's record", {
+                  hostId: id,
+                  cause,
+                }),
+              ),
+            );
         }),
       { concurrency: 4, discard: true },
     );
@@ -1560,7 +1605,11 @@ export const make = Effect.gen(function* () {
                 .pipe(Effect.asVoid),
           ).pipe(Effect.provideService(Scope.Scope, hostScope), Effect.provide(hostContext));
           hosts.set(host.id, instance);
-          configured.set(host.id, { config: host, scope: hostScope });
+          configured.set(host.id, {
+            config: host,
+            scope: hostScope,
+            resolveRegistrations: instance.resolveRegistrations,
+          });
         }
         // Refresh again after removed scopes closed so a late status write from an old host cannot linger.
         if (added || removed.length > 0) yield* service.refreshHosts;
@@ -1684,8 +1733,28 @@ export const make = Effect.gen(function* () {
     Effect.provide(simlockContext),
   );
 
+  const resolveRegistrations: DeviceService["Service"]["resolveRegistrations"] = Effect.fn(
+    "DeviceService.resolveRegistrations",
+  )(function* (input) {
+    const entry = configured.get(input.hostId);
+    if (!entry?.resolveRegistrations) return yield* service.resolveRegistrations(input);
+    yield* entry.resolveRegistrations(input.resolution).pipe(
+      Effect.mapError(
+        (error) =>
+          new DeviceHostUnavailableError({
+            hostId: input.hostId,
+            hostLabel: entry.config.label,
+            reason: actionableHostFailure(error) ?? error.message,
+            cause: error,
+          }),
+      ),
+    );
+    return yield* service.retryHost(input.hostId);
+  });
+
   return {
     ...service,
+    resolveRegistrations,
     easAccount,
     simlockIdentity,
   };

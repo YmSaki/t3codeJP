@@ -765,6 +765,11 @@ it.effect.each([
   },
 ])("Test connection preserves $name guidance across the wire", ({ exitCode, stderr, reason }) =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(
+      (yield* ServerConfig.ServerConfig).environmentIdPath,
+      "environment-fixture",
+    );
     const { host } = yield* fixture();
     const service = yield* DeviceService.make.pipe(
       Effect.provideService(DeviceHost.DeviceHost, host),
@@ -1855,7 +1860,8 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
     const removed = yield* update([]);
     expect(removed.hosts.map((entry) => entry.id)).toEqual([LOCAL_DEVICE_HOST_ID]);
     expect(removed.hostStatuses[host.id]).toBeUndefined();
-    expect(removedFiles).toHaveLength(1);
+    expect(removedFiles).toHaveLength(2);
+    expect(removedFiles).toContainEqual(expect.stringMatching(/device[\\/]ssh[\\/]remote\.json$/));
   }).pipe(
     Effect.scoped,
     Effect.provide(

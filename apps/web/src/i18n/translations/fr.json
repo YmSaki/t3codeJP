@@ -13184,5 +13184,8 @@
   "4cd23223fba652a3": "Sur un autre PC du même réseau Tailscale, ouvrez ce lien à usage unique ou collez-le dans Ajouter un environnement pour consulter et gérer les fils.",
   "880ae6fdaeccb857": "Réessayer la configuration",
   "a873207f8485c1f7": "Redémarrer et réessayer",
+  "d35b01ec4d5a5c1a": "Reprendre les appareils précédents",
+  "277561a04ea76656": "Démarrer séparément",
+  "cdd46db2c086b4b0": "Abandonner les appareils précédents",
   "b1f0c247105f19b6": "La machine sélectionnée ne peut pas résoudre cet espace de travail PM. Choisissez une machine où cet espace contient des projets. Votre brouillon a été conservé."
 }

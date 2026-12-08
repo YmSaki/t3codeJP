@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
 import * as Deferred from "effect/Deferred";
@@ -12,16 +12,210 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - runs the generated script with real Node.
+import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - the expected owner is computed independently of Effect's Digest.
+import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
 import * as DeviceHost from "./DeviceHost.ts";
+import { SSH_DEVICE_ROOT } from "./sshDeviceScript.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
+
+const writeEnvironmentId = (home: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const server = yield* ServerConfig.ServerConfig;
+    yield* fs.writeFileString(server.environmentIdPath, "environment-fixture");
+    return server;
+  }).pipe(Effect.provide(ServerConfig.layerTest(home, home)));
+
+const scriptOf = (command: ChildProcess.Command) =>
+  Effect.gen(function* () {
+    const stdin = command._tag === "StandardCommand" ? command.options.stdin : undefined;
+    if (
+      !stdin ||
+      typeof stdin !== "object" ||
+      !("stream" in stdin) ||
+      !Stream.isStream(stdin.stream)
+    )
+      return yield* Effect.die("Missing script");
+    return yield* stdin.stream.pipe(
+      Stream.decodeText(),
+      Stream.runFold(
+        () => "",
+        (a, b) => a + b,
+      ),
+    );
+  });
+
+it.effect("names the remote owner from the environment id, state directory, and host id", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const ownerFor = SshDeviceHost.ownerFor("host-1").pipe(
+      Effect.provide(ServerConfig.layerTest(home, home)),
+    );
+    // Falling back to another value would move this environment's registrations silently.
+    expect(yield* Effect.flip(ownerFor)).toMatchObject({
+      _tag: "DeviceHostError",
+      cause: { _tag: "SshRegistrationError", reason: "environment_id_unreadable" },
+    });
+    const server = yield* writeEnvironmentId(home);
+    expect(yield* ownerFor).toBe(
+      NodeCrypto.createHash("sha256")
+        .update(`environment-fixture\0${server.stateDir}\0host-1`)
+        .digest("hex")
+        .slice(0, 24),
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+  ),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "starts only after earlier registrations on the host are stopped or discarded",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const remote = yield* fs.makeTempDirectoryScoped();
+      const server = yield* writeEnvironmentId(home);
+      yield* fs.makeDirectory(`${remote}/bin`);
+      yield* fs.writeFileString(`${remote}/bin/npm`, "#!/bin/sh\necho 10.0.0\n");
+      yield* fs.chmod(`${remote}/bin/npm`, 0o755);
+      const previousState = `${remote}/${SSH_DEVICE_ROOT}/hosts/previous-owner`;
+      yield* fs.makeDirectory(previousState, { recursive: true });
+      // This test process stands in for a daemon whose recorded CLI cannot be trusted.
+      yield* fs.writeFileString(
+        `${previousState}/daemon.json`,
+        JSON.stringify({ pid: process.pid }),
+      );
+      yield* fs.writeFileString(
+        `${previousState}/agent.json`,
+        JSON.stringify({ entryPath: `${remote}/elsewhere.mjs` }),
+      );
+      const ledgerPath = `${server.stateDir}/device/ssh/test.json`;
+      const recorded = (owner: string) => ({
+        target: "test.example",
+        port: null,
+        root: SSH_DEVICE_ROOT,
+        owner,
+        stateDir: server.stateDir,
+        status: "active",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      });
+      const ledger = Effect.map(
+        fs.readFileString(ledgerPath),
+        (text) =>
+          (JSON.parse(text) as { registrations: Array<{ owner: string; status: string }> })
+            .registrations,
+      );
+      const modes: string[] = [];
+      // Runs each bootstrap with real Node in the temporary remote HOME instead of over SSH.
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const script = yield* scriptOf(command);
+          modes.push(/const mode = "([^"]+)"/.exec(script)?.[1] ?? "");
+          const result = NodeChildProcess.spawnSync(process.execPath, [], {
+            input: script,
+            env: { HOME: remote, PATH: `${remote}/bin` },
+            encoding: "utf8",
+          });
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(123),
+            stdout: Stream.make(new TextEncoder().encode(result.stdout)),
+            stderr: Stream.make(new TextEncoder().encode(result.stderr)),
+            all: Stream.empty,
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.status ?? 1)),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          });
+        }),
+      );
+      const host = yield* SshDeviceHost.make({
+        kind: "ssh",
+        id: "test",
+        label: "Test",
+        target: "test.example",
+      }).pipe(
+        Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("No HTTP expected")),
+        ),
+      );
+      const current = yield* SshDeviceHost.ownerFor("test").pipe(
+        Effect.provide(ServerConfig.layerTest(home, home)),
+      );
+      const ensureReady = Effect.flip(host.ensureReady(() => Effect.void));
+
+      yield* fs.makeDirectory(`${server.stateDir}/device/ssh`, { recursive: true });
+      yield* fs.writeFileString(ledgerPath, "not json");
+      expect((yield* ensureReady).cause).toMatchObject({ reason: "ledger_unreadable" });
+      expect(modes).toEqual(["probe"]);
+
+      yield* fs.writeFileString(
+        ledgerPath,
+        JSON.stringify({
+          registrations: [recorded("never-started-owner"), recorded("previous-owner")],
+        }),
+      );
+      modes.length = 0;
+      expect((yield* ensureReady).cause).toMatchObject({
+        _tag: "SshRegistrationError",
+        reason: "untrusted_executable",
+      });
+      expect(modes).toEqual(["probe", "stop", "stop"]);
+      expect((yield* host.summary).registrationBlock).toBe("untrusted_executable");
+      expect((yield* ledger).map(({ owner, status }) => [owner, status])).toEqual([
+        ["never-started-owner", "stopped"],
+        ["previous-owner", "active"],
+      ]);
+      expect(yield* fs.readDirectory(`${remote}/${SSH_DEVICE_ROOT}/hosts`)).toEqual([
+        "previous-owner",
+      ]);
+
+      yield* host.resolveRegistrations("discard");
+      expect((yield* host.summary).registrationBlock).toBeUndefined();
+      modes.length = 0;
+      const started = yield* ensureReady;
+      expect(modes).toEqual(["probe", "start"]);
+      expect(started.cause).toMatchObject({ stderr: expect.stringContaining("Android SDK") });
+      expect((yield* ledger).map(({ owner, status }) => [owner, status])).toEqual([
+        ["never-started-owner", "stopped"],
+        ["previous-owner", "discarded"],
+        [current, "active"],
+      ]);
+      // Discarding forgets the registration without stopping it.
+      yield* fs.access(`${previousState}/daemon.json`);
+
+      yield* host.stop;
+      expect((yield* ledger).at(-1)).toMatchObject({ owner: current, status: "stopped" });
+      yield* SshDeviceHost.forgetRegistrations("test").pipe(
+        Effect.provide(ServerConfig.layerTest(home, home)),
+      );
+      expect(yield* fs.exists(ledgerPath)).toBe(false);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+    ),
+);
 
 it.effect("preserves installed status after probes and cleans failed agent activation", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
+    yield* writeEnvironmentId(home);
     const modes: string[] = [];
     const owners: string[] = [];
     const tunnelArgs: string[][] = [];
@@ -198,13 +392,17 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     }
     yield* host.stop;
     expect(forwards).toBe(0);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+  ),
 );
 
 it.effect("releases the forward of a bootstrap interrupted before its hub answered", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
+    yield* writeEnvironmentId(home);
     const probing = yield* Deferred.make<void>();
     let holdReadiness = true;
     let forwards = 0;
@@ -289,13 +487,17 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
     expect(forwards).toBe(1);
     yield* host.stop;
     expect(forwards).toBe(0);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+  ),
 );
 
 it.effect("lists Android devices without probing the host again once it reports Android", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
+    yield* writeEnvironmentId(home);
     const modes: string[] = [];
     let androidInstalled = false;
     const spawner = ChildProcessSpawner.make((command) =>
@@ -404,7 +606,10 @@ it.effect("lists Android devices without probing the host again once it reports 
     expect(yield* androidNames).toEqual(["Pixel_8"]);
     expect(modes.splice(0)).toEqual([""]);
     yield* host.stop;
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+  ),
 );
 
 it.effect(
@@ -413,6 +618,7 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped();
+      yield* writeEnvironmentId(home);
       let forwardSpawns = 0;
       let hubAnswers = true;
       const spawner = ChildProcessSpawner.make((command) =>
@@ -479,7 +685,9 @@ it.effect(
       yield* host.stop;
     }).pipe(
       Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, TestClock.layer())),
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer, TestClock.layer()),
+      ),
     ),
 );
 
@@ -609,6 +817,7 @@ it.effect.each([
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped();
+      yield* writeEnvironmentId(home);
       const shellChecks: string[] = [];
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
@@ -663,5 +872,8 @@ it.effect.each([
       );
       // A transport failure has no remote shell to ask.
       if (exitCode === 255) expect(shellChecks).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+    ),
 );
