@@ -1,0 +1,209 @@
+import { useAtomValue } from "@effect/atom-react";
+import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { CalendarDaysIcon, GaugeIcon, HouseIcon, SettingsIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { environmentPresentations } from "../../state/presentation";
+import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { readIssueListPreferences } from "../issue/issueListPreferences";
+import { IssueGlyph } from "../issue/issuePresentation";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { providerClients } from "../settings/providerDriverMeta";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { cn } from "../../lib/utils";
+import { SidebarStageBackdrop, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
+import { lowestRemainingLimit, resolveAppNavRailSection } from "./AppNavRail.logic";
+
+function RailItem({
+  active,
+  icon,
+  label,
+  tooltip = label,
+  onClick,
+}: {
+  readonly active: boolean;
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly tooltip?: ReactNode;
+  readonly onClick: () => void;
+}) {
+  return (
+    <SidebarMenuItem>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <SidebarMenuButton
+              aria-current={active ? "page" : undefined}
+              aria-label={label}
+              isActive={active}
+              onClick={onClick}
+              size="icon"
+            >
+              {icon}
+            </SidebarMenuButton>
+          }
+        />
+        <TooltipPopup side="right">{tooltip}</TooltipPopup>
+      </Tooltip>
+    </SidebarMenuItem>
+  );
+}
+
+function RemainingRing({ percent }: { readonly percent: number }) {
+  const radius = 13;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <span aria-hidden className="relative flex size-7 items-center justify-center">
+      <svg className="absolute inset-0 size-7 -rotate-90" viewBox="0 0 32 32">
+        <circle
+          cx="16"
+          cy="16"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.2}
+          strokeWidth="3"
+        />
+        <circle
+          cx="16"
+          cy="16"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - percent / 100)}
+          strokeLinecap="round"
+          strokeWidth="3"
+        />
+      </svg>
+      <span className="text-3xs font-semibold tabular-nums">{percent}</span>
+    </span>
+  );
+}
+
+function UsageLimitsRailItem({ active }: { readonly active: boolean }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  // Fixed at mount like the Usage page, so the rail never repaints on a timer.
+  const [now] = useState(() => Date.now());
+  const lowest = lowestRemainingLimit(collectLimitPools(collectLimitAccounts(presentations), now));
+  const label = gt("Usage limits");
+  const provider = lowest
+    ? (providerClients.get(lowest.driver)?.label ?? String(lowest.driver))
+    : null;
+  return (
+    <RailItem
+      active={active}
+      icon={lowest ? <RemainingRing percent={lowest.percent} /> : <GaugeIcon />}
+      label={
+        lowest && provider
+          ? gt("Usage limits: {percent}% left on {provider}", {
+              percent: lowest.percent,
+              provider,
+            })
+          : label
+      }
+      tooltip={
+        lowest && provider ? (
+          <span className="flex flex-col">
+            <span className="font-medium">{label}</span>
+            <span>
+              {gt("{percent}% left on {provider}", { percent: lowest.percent, provider })}
+            </span>
+          </span>
+        ) : (
+          label
+        )
+      }
+      onClick={() => {
+        saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
+        void navigate({ to: "/usage" });
+      }}
+    />
+  );
+}
+
+/** The stage backdrop spanning the rail and the thread list on wide layouts. */
+export function AppNavRailBackdrop() {
+  const variant = useSidebarStageBackdropVariant(useEnvironmentIdentificationMode());
+  return variant ? (
+    <div className="hidden md:contents">
+      <SidebarStageBackdrop variant={variant} />
+    </div>
+  ) : null;
+}
+
+/** Switches between the app's top-level pages, left of the thread list on wide layouts. */
+export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const section = useLocation({
+    select: (location) => resolveAppNavRailSection(location.pathname),
+  });
+  const pullRequestsSupported = usePullRequestsSupported();
+  const issuesSupported = useIssuesSupported();
+
+  return (
+    <nav
+      aria-label={gt("App navigation")}
+      className="relative z-10 hidden w-(--app-nav-rail-width) shrink-0 flex-col items-center border-r border-sidebar-border pb-2 md:flex"
+      data-app-nav-rail=""
+    >
+      {/* Keeps the sidebar toggle above the rail and the titlebar draggable. */}
+      <div
+        className={cn(
+          "h-[var(--workspace-topbar-height)] w-full shrink-0",
+          isElectron && "drag-region",
+        )}
+      />
+      <SidebarMenu className="flex-1 items-center">
+        <RailItem
+          active={section === "home"}
+          icon={<HouseIcon />}
+          label={gt("Home")}
+          onClick={() => void navigate({ to: "/" })}
+        />
+        <RailItem
+          active={section === "worklog"}
+          icon={<CalendarDaysIcon />}
+          label={gt("Worklog")}
+          onClick={() => void navigate({ to: "/worklog" })}
+        />
+        {issuesSupported ? (
+          <RailItem
+            active={section === "issues"}
+            icon={<IssueGlyph.issue />}
+            label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+            onClick={() => void navigate({ to: "/issues", search: readIssueListPreferences() })}
+          />
+        ) : null}
+        {pullRequestsSupported ? (
+          <RailItem
+            active={section === "pullRequests"}
+            icon={<PullRequestGlyph.pullRequest />}
+            label={gt("Pull requests")}
+            onClick={() =>
+              void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() })
+            }
+          />
+        ) : null}
+      </SidebarMenu>
+      <SidebarMenu className="items-center">
+        <UsageLimitsRailItem active={section === "usage"} />
+        <RailItem
+          active={section === "settings"}
+          icon={<SettingsIcon />}
+          label={gt("Settings")}
+          onClick={() => void navigate({ to: "/settings" })}
+        />
+      </SidebarMenu>
+    </nav>
+  );
+}
