@@ -30,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { layerDelegationIsolation } from "../pm/PmService.testkit.ts";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -598,7 +599,9 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(NodeCrypto.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
-    Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+    Layer.provide(
+      Layer.merge(layerDelegationIsolation(), Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+    ),
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -695,6 +698,8 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  /** Threads here that are PMs, with their worktree policy. */
+  pmThreads?: ReadonlyMap<ThreadId, { readonly requireWorktreeIsolation: boolean }>,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -720,6 +725,7 @@ const makeLaptop = (
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provide(layerDelegationIsolation(pmThreads)),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
@@ -1398,9 +1404,64 @@ it.effect("isolates a task there in a worktree from the box's own default branch
         type: "worktree",
         baseRef: boxDefaultBranchCommit,
         startFromOrigin: false,
+        pinned: true,
       });
       // A box without this change decodes the request with the stored strategy and refuses it.
       expect(Exit.isFailure(decodeStoredWorkspaceStrategy({ type: "worktree" }))).toBe(true);
+
+      // An ordinary thread that names no isolation still shares that project's checkout.
+      const shared = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId },
+        clientRequestId: "shared",
+      });
+      expect(shared.isError).toBe(false);
+      expect(yield* Ref.get(thread.launchedWorkspace)).toEqual({ type: "root" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("holds a PM thread's delegate_task there to its worktree policy", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(
+        database,
+        offers,
+        undefined,
+        undefined,
+        new Map([[parentThreadId, { requireWorktreeIsolation: true }]]),
+      );
+      yield* linkTo(a.links, b, "auto");
+      yield* seedParent(a);
+
+      const shared = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId },
+        isolation: "shared",
+        clientRequestId: "pm-shared",
+      });
+      expect(shared.isError).toBe(true);
+      expect(JSON.stringify(shared.content)).toContain("requires each worker in a worktree");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+
+      const omitted = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId },
+        clientRequestId: "pm-omitted",
+      });
+      expect(omitted.isError).toBe(false);
+      expect(yield* Ref.get(thread.launchedWorkspace)).toEqual({
+        type: "worktree",
+        baseRef: boxDefaultBranchCommit,
+        startFromOrigin: false,
+        pinned: true,
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

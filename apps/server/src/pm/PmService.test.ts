@@ -142,6 +142,39 @@ it.layer(
       }),
   );
 
+  it.effect("holds a PM thread's delegate_task isolation to its own policy", () =>
+    Effect.gen(function* () {
+      yield* migrate107;
+      yield* migrate112;
+      const service = yield* PmService.PmService;
+      const isolationPm = ThreadId.make("pm-isolation");
+      const sharedPm = ThreadId.make("pm-isolation-shared");
+      yield* service.setThreadRole({
+        threadId: isolationPm,
+        role: "pm",
+        metaProjectId: "meta-t3",
+        policy,
+      });
+      yield* service.setThreadRole({
+        threadId: sharedPm,
+        role: "pm",
+        metaProjectId: "meta-t3",
+        policy: { ...policy, requireWorktreeIsolation: false },
+      });
+      const resolve = (threadId: ThreadId, isolation: "shared" | "worktree" | undefined) =>
+        service.resolveDelegationIsolation({ threadId, isolation });
+
+      expect(yield* resolve(isolationPm, undefined)).toEqual({ ok: true, value: "worktree" });
+      expect(yield* resolve(isolationPm, "shared")).toMatchObject({
+        ok: false,
+        reason: "worktree_required",
+      });
+      expect(yield* resolve(sharedPm, undefined)).toEqual({ ok: true, value: "shared" });
+      expect(yield* resolve(standardThreadId, undefined)).toEqual({ ok: true, value: undefined });
+      expect(yield* resolve(standardThreadId, "shared")).toEqual({ ok: true, value: "shared" });
+    }),
+  );
+
   it.effect(
     "serializes retries while allowing the same client key in a new batch or another PM",
     () =>

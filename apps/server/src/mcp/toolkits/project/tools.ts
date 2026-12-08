@@ -129,12 +129,13 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
   .annotate(Tool.OpenWorld, true);
 const [rootStrategy, existingWorktreeStrategy, worktreeStrategy] =
   OrchestrationV2ThreadLaunchWorkspaceStrategy.members;
+const { pinned: _pinnedByLaunchOnly, ...worktreeFields } = worktreeStrategy.fields;
 // A worktree with no `baseRef` starts at the default branch's commit, fixed at launch. The stored
 // strategy keeps `baseRef` required, so an environment without this refuses rather than ignores it.
 const LaunchWorkspaceStrategy = Schema.Union([
   rootStrategy,
   existingWorktreeStrategy,
-  Schema.Struct({ ...worktreeStrategy.fields, baseRef: Schema.optional(TrimmedNonEmptyString) }),
+  Schema.Struct({ ...worktreeFields, baseRef: Schema.optional(TrimmedNonEmptyString) }),
 ]);
 
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {

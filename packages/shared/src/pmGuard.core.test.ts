@@ -7,6 +7,7 @@ import {
   evaluateDelegationDepth,
   evaluateDispatchBatch,
   evaluateKillSwitch,
+  resolvePmWorkerIsolation,
   type PmGuardPolicy,
   type PmGuardRepoMember,
   resolveDispatchTarget,
@@ -208,6 +209,26 @@ describe("evaluateDispatchBatch", () => {
       ["over-cap", "concurrency_limit"],
     ]);
   });
+
+  it.each([
+    { role: "pm", requireWorktree: true, requested: undefined, expected: true },
+    { role: "pm", requireWorktree: true, requested: true, expected: true },
+    { role: "pm", requireWorktree: true, requested: false, expected: "worktree_required" },
+    { role: "pm", requireWorktree: false, requested: undefined, expected: false },
+    { role: "pm", requireWorktree: false, requested: false, expected: false },
+    { role: "standard", requireWorktree: true, requested: undefined, expected: undefined },
+    { role: "standard", requireWorktree: true, requested: false, expected: false },
+    { role: "worker", requireWorktree: true, requested: false, expected: false },
+  ] as const)(
+    "decides isolation for a $role thread requiring worktree=$requireWorktree asking $requested",
+    ({ role, requireWorktree, requested, expected }) => {
+      const result = resolvePmWorkerIsolation(
+        { role, requireWorktreeIsolation: requireWorktree },
+        requested,
+      );
+      expect(result.ok ? result.value : result.reason).toBe(expected);
+    },
+  );
 
   it("stops when the delegated turn ceiling is reached before concurrency", () => {
     const decision = evaluateDispatchBatch({

@@ -391,6 +391,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                         })
                         .pipe(Effect.mapError(rejectWorktree(requestedStrategy)))).commitSha,
                   startFromOrigin: false,
+                  pinned: true,
                 }
               : // An omitted startFromOrigin follows the new-worktree setting, as the composer and
                 // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.

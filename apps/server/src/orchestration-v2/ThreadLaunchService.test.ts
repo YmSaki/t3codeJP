@@ -1688,6 +1688,43 @@ it.effect.each([
   ),
 );
 
+it.effect("fails the run instead of re-basing when a base fixed at launch is gone", () => {
+  // hasCommit stays false: the fixed commit no longer resolves when preparation starts.
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:pinned-gone",
+        thread: "thread:launch:pinned-gone",
+        message: "Build the feature",
+        workspace: {
+          type: "worktree",
+          baseRef: "3333333333333333333333333333333333333333",
+          startFromOrigin: false,
+          pinned: true,
+        },
+      }),
+    );
+    yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+      Stream.filter(
+        (stored) => stored.event.type === "run.updated" && stored.event.payload.status === "failed",
+      ),
+      Stream.runHead,
+    );
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    assert.equal(projection.runs[0]?.status, "failed");
+    assert.equal(projection.thread.worktreePath, null);
+    assert.include(
+      projection.turnItems.find((item) => item.type === "error")?.failure.message ?? "",
+      "3333333333333333333333333333333333333333",
+    );
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+    assert.equal(harness.runSetup.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("refuses a default-branch worktree for a folder of several repositories", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
