@@ -1,0 +1,209 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { AnyRouter } from "@tanstack/react-router";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { createNewThreadHandler } from "./useHandleNewThread";
+
+const state = vi.hoisted(() => ({
+  archived: false,
+  delayed: false,
+  finish: (_value: null) => {},
+  fileRead: Promise.resolve<null>(null),
+}));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: {
+    get: (atom: unknown) => (atom === "connected" ? ["environment-a", "environment-b"] : new Map()),
+  },
+}));
+vi.mock("../state/server", () => ({ environmentServerConfigsAtom: {} }));
+vi.mock("../state/presentation", () => ({
+  environmentSummaries: { connectedEnvironmentIdsAtom: "connected" },
+}));
+vi.mock("../state/entities", () => {
+  const projects = ["a", "b"].map((suffix) => ({
+    id: `project-${suffix}`,
+    environmentId: `environment-${suffix}`,
+    workspaceRoot: `/repo-${suffix}`,
+    archivedAt: null,
+  }));
+  return {
+    readProjects: () => projects,
+    readProject: (ref: { environmentId: string }) => {
+      const project = projects.find((project) => project.environmentId === ref.environmentId);
+      return project
+        ? { ...project, archivedAt: state.archived ? "2026-12-02T00:00:00.000Z" : null }
+        : null;
+    },
+    readThreadShell: () => null,
+    readThreadShells: () => [],
+  };
+});
+vi.mock("../state/projects", () => ({ defaultProjectFallbackReadyAtom: () => true }));
+vi.mock("../state/olderSettledShelf", () => ({ readUnloadedThreadCount: () => 0 }));
+vi.mock("../lib/t3ProjectFileDefaults", () => ({
+  readT3ProjectFile: () => (state.delayed ? state.fileRead : Promise.resolve(null)),
+}));
+vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
+vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
+  deriveLogicalProjectKeyFromSettings: () => "same-repo",
+  selectProjectGroupingSettings: () => ({}),
+}));
+
+const a = scopeProjectRef(EnvironmentId.make("environment-a"), ProjectId.make("project-a"));
+const b = scopeProjectRef(EnvironmentId.make("environment-b"), ProjectId.make("project-b"));
+const manual = { environmentSelection: "manual" } as const;
+function setup() {
+  state.archived = false;
+  state.delayed = false;
+  state.fileRead = new Promise((resolve) => {
+    state.finish = resolve;
+  });
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    stickyModelSelectionByProvider: {},
+    stickyOptionsByModelByProvider: {},
+    stickyActiveProvider: null,
+  });
+  const router = {
+    state: { location: { href: "/" }, matches: [{ params: {} }] },
+    navigate: vi.fn(async ({ params }: { params: { draftId: string } }) => {
+      router.state.location.href = `/draft/${params.draftId}`;
+      router.state.matches = [{ params: {} }];
+    }),
+    buildLocation: ({ params }: { params: { draftId: string } }) => ({
+      href: `/draft/${params.draftId}`,
+    }),
+  };
+  return {
+    router,
+    open: createNewThreadHandler(router as unknown as AnyRouter),
+    store: useComposerDraftStore.getState(),
+  };
+}
+function invest(draftId: DraftId, text: string) {
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(draftId, text);
+  const file = new File([text], `${draftId}.txt`, { type: "text/plain" });
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: `${draftId}-file`,
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    },
+  ]);
+  store.setDraftThreadContext(draftId, {
+    branch: `branch-${draftId}`,
+    worktreePath: `/worktrees/${draftId}`,
+    envMode: "worktree",
+    startFromOrigin: true,
+  });
+}
+
+describe("manual new thread with composerDraftStore", () => {
+  it.each([false, true])(
+    "resumes each checkout's draft with its text and checkout after A to B to A (empty: %s)",
+    async (empty) => {
+      const { open, store } = setup();
+      const first = (await open(a, manual))!;
+      if (empty) {
+        store.setDraftThreadContext(first.draftId, {
+          branch: "branch-a",
+          worktreePath: "/worktrees/a",
+          envMode: "worktree",
+        });
+      } else invest(first.draftId, "A text");
+      const firstSession = store.getDraftSession(first.draftId);
+      const firstComposer = store.getComposerDraft(first.draftId);
+      const second = (await open(b, manual))!;
+      expect(second.draftId).not.toBe(first.draftId);
+      invest(second.draftId, "B text");
+      const secondSession = store.getDraftSession(second.draftId);
+      const secondComposer = store.getComposerDraft(second.draftId);
+      expect(await open(a, manual)).toEqual(first);
+      expect(await open(b, manual)).toEqual(second);
+      expect(store.getDraftSession(first.draftId)).toMatchObject({
+        ...firstSession!,
+        environmentId: a.environmentId,
+        projectId: a.projectId,
+        environmentSelection: "manual",
+      });
+      expect(store.getComposerDraft(first.draftId)).toEqual(firstComposer);
+      expect(store.getDraftSession(second.draftId)).toMatchObject({
+        ...secondSession!,
+        environmentId: b.environmentId,
+        projectId: b.projectId,
+        environmentSelection: "manual",
+      });
+      expect(store.getComposerDraft(second.draftId)).toEqual(secondComposer);
+    },
+  );
+
+  it.each([false, true])(
+    "leaves another checkout's empty draft where it is (current route: %s)",
+    async (current) => {
+      const { open, store, router } = setup();
+      const otherId = DraftId.make("draft-b");
+      store.setLogicalProjectDraftThreadId("same-repo", b, otherId, {
+        threadId: ThreadId.make("thread-b"),
+        branch: "keep-b",
+        worktreePath: "/worktrees/b",
+        envMode: "worktree",
+        startFromOrigin: true,
+      });
+      const before = store.getDraftSession(otherId);
+      if (current) {
+        router.state.location.href = `/draft/${otherId}`;
+        router.state.matches = [{ params: { draftId: otherId } } as never];
+      }
+      const opened = await open(a, manual);
+      expect(opened?.draftId).not.toBe(otherId);
+      expect(store.getDraftSession(otherId)).toEqual(before);
+      expect(store.getDraftSessionByProjectRef(b)?.draftId).toBe(otherId);
+    },
+  );
+
+  it.each(["same", "other", "other-open", "archived"])(
+    "settles a delayed open against the checkouts as they are now: %s",
+    async (change) => {
+      const { open, store, router } = setup();
+      router.state.location.href = "/workspace/release";
+      state.delayed = true;
+      const pending = open(a, manual);
+      const racedId = DraftId.make("draft-raced");
+      if (change === "archived") state.archived = true;
+      else {
+        store.setLogicalProjectDraftThreadId("same-repo", change === "same" ? a : b, racedId, {
+          threadId: ThreadId.make("thread-raced"),
+          branch: "keep-raced",
+          worktreePath: "/worktrees/raced",
+          envMode: "worktree",
+        });
+        if (change === "other-open") router.state.location.href = `/draft/${racedId}`;
+      }
+      const before = store.getDraftSession(racedId);
+      state.finish(null);
+      const opened = await pending;
+      if (change === "archived" || change === "other-open") {
+        expect(opened).toBeNull();
+        expect(router.navigate).not.toHaveBeenCalled();
+        expect(Object.keys(useComposerDraftStore.getState().draftThreadsByThreadKey)).toEqual(
+          change === "archived" ? [] : [racedId],
+        );
+      } else if (change === "same") expect(opened?.draftId).toBe(racedId);
+      else expect(opened?.draftId).not.toBe(racedId);
+      if (change === "same")
+        expect(store.getDraftSession(racedId)).toMatchObject({
+          ...before,
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        });
+      else expect(store.getDraftSession(racedId)).toEqual(before);
+    },
+  );
+});
