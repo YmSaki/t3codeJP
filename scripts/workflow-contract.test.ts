@@ -12,6 +12,7 @@ import { GATES, REQUIRED_JOBS } from "../.github/scripts/ci-check.cjs";
 import {
   copyJobCheckout,
   danglingReferences,
+  jobRuns,
   moduleReferences,
   parseWorkflow,
   readWorkflow,
@@ -292,6 +293,39 @@ describe("workflow contracts", () => {
     ]);
     assert.deepStrictEqual(quality, { ...commits, "quality CHECKOUT_REF": dispatched });
   });
+
+  // `collect` runs under always(), so only its own condition keeps a failed quality run unreleased.
+  it.each([
+    ["success", true],
+    ["failure", false],
+    ["cancelled", false],
+    ["skipped", false],
+  ] as const)(
+    "collects and publishes a release whose quality result is %s: %s",
+    (quality, releases) => {
+      const run = verify("fork-release.yml");
+      const values = {
+        ...Object.fromEntries(
+          Object.entries(run.jobOutputs ?? {}).map(([name, value]) => [
+            `needs.preflight.outputs.${name}`,
+            value,
+          ]),
+        ),
+        "github.repository": "YmSaki/t3codeJP",
+        "needs.preflight.result": "success",
+        "needs.build_bundle.result": "success",
+        "needs.desktop.result": "success",
+        "needs.cli.result": "success",
+        "needs.quality.result": quality,
+      };
+      const collects = jobRuns(run.workflow, "collect", values);
+      const publishes = jobRuns(run.workflow, "publish", {
+        ...values,
+        "needs.collect.result": collects ? "success" : "skipped",
+      });
+      assert.deepStrictEqual({ collects, publishes }, { collects: releases, publishes: releases });
+    },
+  );
 
   it("names only steps and needed jobs each job defines", () => {
     const workflows = NodeFS.readdirSync(

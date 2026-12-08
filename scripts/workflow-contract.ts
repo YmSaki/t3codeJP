@@ -19,6 +19,7 @@ interface Step {
 }
 
 interface Job {
+  readonly if?: string;
   readonly needs?: string | ReadonlyArray<string>;
   readonly env?: Mapping;
   readonly outputs?: Readonly<Record<string, string>>;
@@ -144,38 +145,114 @@ export function resolveExpression(
   });
 }
 
+const CONDITION_TOKEN = /'(?:[^']|'')*'|\|\||&&|==|!=|!|\(|\)|[\w.-]+/g;
+const STATUS_FUNCTIONS = ["always", "success", "failure", "cancelled"];
+
 /**
- * A step's `if:` built from `||`, `&&`, `==`, `!=`, literals, and what {@link resolveExpression} reads.
- * Anything else, such as a function call or parentheses, throws instead of guessing.
+ * An `if:` built from `||`, `&&`, `!`, `==`, `!=`, parentheses, literals, the status functions
+ * of an uncancelled run, and what {@link resolveExpression} reads. Anything else throws.
  */
 function condition(
   text: string,
   values: Readonly<Record<string, string>>,
   outputs: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  status: { readonly success: boolean; readonly failure: boolean },
 ): boolean {
   const expression = text.trim().replace(/^\$\{\{([\s\S]*)\}\}$/, "$1");
-  if (/[()]|!(?!=)|\$\{\{/.test(expression)) {
-    throw new Error(`Unsupported step condition: ${text}`);
+  const tokens = expression.match(CONDITION_TOKEN) ?? [];
+  if (tokens.join("").replace(/\s+/g, "") !== expression.replace(/\s+/g, "")) {
+    throw new Error(`Unsupported condition: ${text}`);
   }
-  const operand = (token: string): string | boolean => {
+  // Without a status function, GitHub runs only when everything before succeeded.
+  const explicit = tokens.some(
+    (token, index) => STATUS_FUNCTIONS.includes(token) && tokens[index + 1] === "(",
+  );
+  let position = 0;
+  const truthy = (value: string | boolean) => (typeof value === "boolean" ? value : value !== "");
+  const expect = (token: string) => {
+    if (tokens[position++] !== token) throw new Error(`Unsupported condition: ${text}`);
+  };
+  const primary = (): string | boolean => {
+    const token = tokens[position++];
+    if (token === undefined) throw new Error(`Unsupported condition: ${text}`);
+    if (token === "(") {
+      const value = or();
+      expect(")");
+      return value;
+    }
     const literal = /^'((?:[^']|'')*)'$/.exec(token);
     if (literal) return literal[1]!.replaceAll("''", "'");
     if (token === "true" || token === "false") return token === "true";
+    if (tokens[position] === "(") {
+      expect("(");
+      expect(")");
+      if (token === "always") return true;
+      if (token === "cancelled") return false;
+      if (token === "success") return status.success;
+      if (token === "failure") return status.failure;
+      throw new Error(`Unsupported function ${token}() in condition: ${text}`);
+    }
     return resolveExpression(`\${{ ${token} }}`, values, outputs);
   };
-  const term = (text: string): boolean => {
-    const comparison = /^(.*?)\s*(==|!=)\s*(.*)$/.exec(text.trim());
-    if (!comparison) {
-      const value = operand(text.trim());
-      return typeof value === "boolean" ? value : value !== "";
-    }
+  const comparison = (): string | boolean => {
+    const left = primary();
+    const operator = tokens[position];
+    if (operator !== "==" && operator !== "!=") return left;
+    position++;
     // GitHub compares strings case-insensitively.
-    const equal =
-      String(operand(comparison[1]!)).toLowerCase() ===
-      String(operand(comparison[3]!)).toLowerCase();
-    return comparison[2] === "==" ? equal : !equal;
+    const equal = String(left).toLowerCase() === String(primary()).toLowerCase();
+    return operator === "==" ? equal : !equal;
   };
-  return expression.split("||").some((any) => any.split("&&").every(term));
+  const not = (): string | boolean => {
+    if (tokens[position] !== "!") return comparison();
+    position++;
+    return !truthy(not());
+  };
+  const and = (): string | boolean => {
+    let value = not();
+    while (tokens[position] === "&&") {
+      position++;
+      const right = not();
+      if (truthy(value)) value = right;
+    }
+    return value;
+  };
+  const or = (): string | boolean => {
+    let value = and();
+    while (tokens[position] === "||") {
+      position++;
+      const right = and();
+      if (!truthy(value)) value = right;
+    }
+    return value;
+  };
+  const value = or();
+  if (position !== tokens.length) throw new Error(`Unsupported condition: ${text}`);
+  return truthy(value) && (explicit || status.success);
+}
+
+/**
+ * Whether GitHub starts the job, from its `if:` and `values`, which must give every
+ * `needs.<job>.result` and anything else the condition reads.
+ */
+export function jobRuns(
+  workflow: Workflow,
+  jobId: string,
+  values: Readonly<Record<string, string>>,
+): boolean {
+  const job = jobOf(workflow, jobId);
+  const results = [job.needs ?? []]
+    .flat()
+    .map((needed) => resolveExpression(`\${{ needs.${needed}.result }}`, values));
+  return condition(
+    String(job.if ?? "success()"),
+    values,
+    {},
+    {
+      success: results.every((result) => result === "success"),
+      failure: results.includes("failure"),
+    },
+  );
 }
 
 export type StepFailure = {
@@ -274,7 +351,9 @@ export function runJobSteps({
   for (const id of steps) {
     const step = job.steps?.find((candidate) => candidate.id === id);
     if (!step) throw new Error(`The ${jobId} job has no ${id} step.`);
-    if (step.if !== undefined && !condition(String(step.if), values, outputs)) {
+    // Every step before this one passed; a failure ends the run.
+    const status = { success: true, failure: false };
+    if (step.if !== undefined && !condition(String(step.if), values, outputs, status)) {
       skipped.push(id);
       continue;
     }
