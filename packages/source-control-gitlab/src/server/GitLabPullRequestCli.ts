@@ -76,6 +76,8 @@ import {
   decodeSourceBranchJson,
   decodeTriggerJobChecksJson,
   decodeViewerJson,
+  postedDiscussionNoteId,
+  postedNoteId,
   gitLabAwardName,
   MAINTAINER_EDITS_PERMISSION_GRAPHQL_QUERY,
   LABEL_PERMISSION_GRAPHQL_QUERY,
@@ -95,6 +97,7 @@ import {
   type GitLabProjectUsers,
 } from "./gitLabMergeRequestJson.ts";
 import type {
+  PostedRemarkIds,
   ProviderChangeRequestSummary,
   ProviderChangeRequestWatchFingerprint,
   ProviderFileStats,
@@ -619,7 +622,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly repository: string;
       readonly number: number;
       readonly body: string;
-    }) => Effect.Effect<void, GitLabPullRequestCliError>;
+    }) => Effect.Effect<PostedRemarkIds, GitLabPullRequestCliError>;
 
     readonly updateNote: (input: {
       readonly cwd: string;
@@ -645,7 +648,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
-    }) => Effect.Effect<void, GitLabPullRequestCliError>;
+    }) => Effect.Effect<PostedRemarkIds, GitLabPullRequestCliError>;
 
     readonly replyToDiscussion: (input: {
       readonly cwd: string;
@@ -654,7 +657,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly number: number;
       readonly discussionId: string;
       readonly body: string;
-    }) => Effect.Effect<void, GitLabPullRequestCliError>;
+    }) => Effect.Effect<PostedRemarkIds, GitLabPullRequestCliError>;
 
     readonly setDiscussionResolution: (input: {
       readonly cwd: string;
@@ -1053,6 +1056,9 @@ function actionArgs(
       throw new Error(`GitLab merge request action ${action} is unsupported`);
   }
 }
+
+const remarkIds = (id: string | undefined): PostedRemarkIds =>
+  id === undefined ? undefined : [id];
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -2924,7 +2930,7 @@ export const make = Effect.gen(function* () {
           method: "POST",
           // JSON avoids glab's coercion of numeric/boolean comment bodies.
           stdin: JSON.stringify({ body: input.body }),
-        }).pipe(Effect.asVoid);
+        }).pipe(Effect.map((result) => remarkIds(postedNoteId(result.stdout))));
       },
     ),
 
@@ -2953,6 +2959,8 @@ export const make = Effect.gen(function* () {
     submitReview: Effect.fn("GitLabPullRequestCli.submitReview")(function* (input) {
       const project = projectPath(input.repository);
       const mergeRequest = `projects/${project}/merge_requests/${input.number}`;
+      // Verdict mutations and approval leave only system notes, which the reader skips.
+      const postedIds: string[] = [];
       // GitLab has no pending review, so a review is replayed as separate requests and a failure
       // leaves earlier ones posted. Requesting changes (GitLab 18.9+) goes first so an older
       // server fails before any comment lands; approval goes last so a half-sent review never
@@ -3017,12 +3025,16 @@ export const make = Effect.gen(function* () {
                   }),
                 }),
               ),
+              Effect.map((result) => {
+                const id = postedDiscussionNoteId(result.stdout);
+                if (id !== undefined) postedIds.push(id);
+              }),
             ),
           { discard: true },
         );
       }
       if (input.body.trim().length > 0) {
-        yield* api({
+        const result = yield* api({
           cwd: input.cwd,
           host: input.host,
           path: `${mergeRequest}/notes`,
@@ -3030,6 +3042,8 @@ export const make = Effect.gen(function* () {
           // @effect-diagnostics-next-line globalJsonInEffect:off
           stdin: JSON.stringify({ body: input.body }),
         });
+        const id = postedNoteId(result.stdout);
+        if (id !== undefined) postedIds.push(id);
       }
       if (input.verdict === "approve") {
         yield* api({
@@ -3039,6 +3053,7 @@ export const make = Effect.gen(function* () {
           method: "POST",
         });
       }
+      return postedIds;
     }),
 
     replyToDiscussion: Effect.fn("GitLabPullRequestCli.replyToDiscussion")(function (input) {
@@ -3050,7 +3065,7 @@ export const make = Effect.gen(function* () {
         )}/notes`,
         method: "POST",
         stdin: JSON.stringify({ body: input.body }),
-      }).pipe(Effect.asVoid);
+      }).pipe(Effect.map((result) => remarkIds(postedNoteId(result.stdout))));
     }),
 
     setDiscussionResolution: Effect.fn("GitLabPullRequestCli.setDiscussionResolution")(

@@ -965,6 +965,22 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, passed, [reply, review]).changes, []);
   });
 
+  it("drops only the review this thread posted when another session reviews in the same second", () => {
+    const review = (id: string, reviewState: string): PullRequestComment => ({
+      ...remark("agent-user", "2026-10-02T12:05:00Z", "Review."),
+      id,
+      kind: "review",
+      reviewState,
+      path: null,
+    });
+    const own = review("own-review", "COMMENTED");
+    const other = review("other-review", "CHANGES_REQUESTED");
+    const posting = watch({ ownRemarkIds: [own.id] });
+    const report = evaluatePullRequestWatch(posting, detail(), [own, other]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [other] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [own, other]).changes, []);
+  });
+
   it("includes an own post in the initial watch second without older backfill", () => {
     const startedAt = "2026-10-02T12:04:01.400Z";
     const post = remark("agent-user", "2026-10-02T12:04:01Z");
@@ -1438,8 +1454,8 @@ describe("watchDeliversRemarkAt", () => {
   it.each([
     ["https://github.com/o/r/pull/7#issuecomment-1", "2026-10-02T12:00:01Z", true],
     ["https://github.com/o/r/pull/7", "2026-10-02T12:00:01Z", true],
-    // The watch reads only what came after it started, so the sender still owes these.
-    ["https://github.com/o/r/pull/7#issuecomment-1", STARTED, false],
+    ["https://github.com/o/r/pull/7#issuecomment-1", STARTED, true],
+    // The watch reads only what came from its start on, so the sender still owes this.
     ["https://github.com/o/r/pull/7#issuecomment-1", "2026-10-02T11:59:59Z", false],
     ["https://github.com/o/r/pull/70#issuecomment-1", "2026-10-02T12:00:01Z", false],
     ["https://github.com/o/r/pull/8#issuecomment-1", "2026-10-02T12:00:01Z", false],
@@ -1450,6 +1466,27 @@ describe("watchDeliversRemarkAt", () => {
     ];
     assert.equal(watchDeliversRemarkAt(links, remarkUrl, postedAt), delivered);
   });
+
+  it.each([
+    [STARTED, "2026-10-02T11:59:59Z"],
+    [STARTED, STARTED],
+    [STARTED, "2026-10-02T12:00:01Z"],
+    ["2026-10-02T12:00:00.500Z", "2026-10-02T12:00:00Z"],
+    ["2026-10-02T12:00:00.500Z", "2026-10-02T12:00:01Z"],
+  ] as const)(
+    "a comment made around a watch started at %s, at %s, arrives once",
+    (startedAt, createdAt) => {
+      // As the orchestrator starts a watch.
+      const started = watch({ startedAt, remarksThrough: startedAt });
+      const comment = remark("maintainer", createdAt);
+      const byWatch = evaluatePullRequestWatch(started, detail(), [comment]).changes.some(
+        (change) => change.kind === "remarks" && change.remarks.includes(comment),
+      );
+      const link = { url: "https://github.com/o/r/pull/1", watch: started };
+      const byMonitor = !watchDeliversRemarkAt([link], comment.url!, createdAt);
+      assert.equal(Number(byWatch) + Number(byMonitor), 1);
+    },
+  );
 });
 
 describe("pullRequestWatchEndMessage", () => {

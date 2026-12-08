@@ -2,7 +2,6 @@ import {
   CommandId,
   NonNegativeInt,
   type PullRequestActivity,
-  type PullRequestCommentKind,
   PullRequestListCursors,
   type PullRequestRef,
   type PullRequestReviewCommentDraft,
@@ -17,8 +16,8 @@ import {
   type ThreadPullRequestLink,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import type { PostedRemarkIds } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -37,10 +36,7 @@ import {
   ownPullRequestRepositories,
   pullRequestSyncKey,
 } from "../../../pullRequest/pullRequestSyncKey.ts";
-import {
-  postedRemarkKinds,
-  sourceControlDefinitions,
-} from "../../../sourceControl/sourceControlDefinitions.ts";
+import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
@@ -286,27 +282,21 @@ const make = Effect.gen(function* () {
     );
 
   // Posting matters more than telling the thread's watches about it.
-  const whilePosting = Effect.fn("PullRequestsToolkit.whilePosting")(function* <A, E, R>(
+  const postAsThread = Effect.fn("PullRequestsToolkit.postAsThread")(function* <E, R>(
     threadId: ThreadId,
     target: ResolvedTarget,
-    kinds: ReadonlyArray<PullRequestCommentKind>,
-    post: Effect.Effect<A, E, R>,
+    post: Effect.Effect<PostedRemarkIds, E, R>,
   ) {
-    const posting = {
-      pullRequest: { host: target.host, repository: target.repository, number: target.number },
-      kinds,
-      startedAt: yield* Clock.currentTimeMillis,
-    };
-    const note = (ended: boolean) =>
-      watches
-        .notePosting(threadId, posting, ended)
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("noting a pull request post for the thread's watches failed", error),
-          ),
-        );
-    yield* note(false);
-    return yield* post.pipe(Effect.ensuring(note(true)));
+    const posted = yield* post;
+    if (posted === undefined) return;
+    const pullRequest = { host: target.host, repository: target.repository, number: target.number };
+    yield* watches
+      .noteOwnRemarks(threadId, pullRequest, posted)
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("noting a pull request post for the thread's watches failed", error),
+        ),
+      );
   });
 
   const requireThread = Effect.fn("PullRequestsToolkit.requireThread")(function* (
@@ -1188,12 +1178,9 @@ const make = Effect.gen(function* () {
         const { thread, target, ref } = yield* locate(input);
         const reviewThreadId = input.reviewThreadId;
         if (input.body !== undefined) {
-          yield* whilePosting(
+          yield* postAsThread(
             thread.id,
             target,
-            reviewThreadId === undefined
-              ? ["issue-comment"]
-              : postedRemarkKinds(target.url).threadReply,
             reviewThreadId === undefined
               ? pullRequests.comment({ ...ref, body: input.body })
               : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body }),
@@ -1225,13 +1212,9 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { thread, target, ref } = yield* locate(input);
         const comments = yield* reviewComments(ref, input.comments ?? []);
-        yield* whilePosting(
+        yield* postAsThread(
           thread.id,
           target,
-          [
-            ...postedRemarkKinds(target.url).reviewBody,
-            ...(comments.length === 0 ? [] : ["review-comment" as const]),
-          ],
           pullRequests.submitReview({
             ...ref,
             verdict: input.verdict,

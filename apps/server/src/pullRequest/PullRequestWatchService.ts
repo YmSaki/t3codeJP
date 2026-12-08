@@ -3,7 +3,6 @@ import {
   pullRequestWatchMode,
   ThreadId,
   type OrchestrationV2ThreadShell,
-  type PullRequestCommentKind,
   type PullRequestUnavailableError,
   type PullRequestWatchHandoff,
   type PullRequestWatchUntil,
@@ -11,7 +10,6 @@ import {
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -20,7 +18,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { ownPostWindowAt, ownPostWindowOver } from "../orchestration-v2/pullRequestWatch.core.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
@@ -89,18 +86,11 @@ export class PullRequestWatchService extends Context.Service<
       | PullRequestTargetError
       | PullRequestUnavailableError
     >;
-    /**
-     * Call before the thread posts to a host and again once the post ends, with the same start,
-     * so its watches do not report the post back.
-     */
-    readonly notePosting: (
+    /** The remarks the thread posted, as the host reads them back, so its watches skip them. */
+    readonly noteOwnRemarks: (
       threadId: ThreadId,
-      post: {
-        readonly pullRequest: ThreadPullRequestKey;
-        readonly kinds: ReadonlyArray<PullRequestCommentKind>;
-        readonly startedAt: number;
-      },
-      ended: boolean,
+      pullRequest: ThreadPullRequestKey,
+      remarkIds: ReadonlyArray<string>,
     ) => Effect.Effect<void, PullRequestWatchFailedError>;
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
@@ -220,29 +210,23 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const notePosting = Effect.fn("PullRequestWatchService.notePosting")(function* (
+  const noteOwnRemarks = Effect.fn("PullRequestWatchService.noteOwnRemarks")(function* (
     threadId: ThreadId,
-    post: {
-      readonly pullRequest: ThreadPullRequestKey;
-      readonly kinds: ReadonlyArray<PullRequestCommentKind>;
-      readonly startedAt: number;
-    },
-    ended: boolean,
+    pullRequest: ThreadPullRequestKey,
+    remarkIds: ReadonlyArray<string>,
   ) {
+    if (remarkIds.length === 0) return;
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
-    const { host, repository, number } = post.pullRequest;
+    const { host, repository, number } = pullRequest;
     yield* engine
       .dispatch({
-        type: "thread.pull-request-watch.own-post",
-        commandId: CommandId.make(`server:pr-own-post:${threadId}:${uuid}`),
+        type: "thread.pull-request-watch.own-remarks",
+        commandId: CommandId.make(`server:pr-own-remarks:${threadId}:${uuid}`),
         threadId,
-        window: {
-          ...(ended
-            ? ownPostWindowOver(post.startedAt, yield* Clock.currentTimeMillis)
-            : ownPostWindowAt(post.startedAt)),
-          kinds: post.kinds,
-        },
-        pullRequest: { host, repository, number },
+        host,
+        repository,
+        number,
+        remarkIds,
       })
       .pipe(
         Effect.catchCause((cause) =>
@@ -253,7 +237,7 @@ const make = Effect.gen(function* () {
       );
   });
 
-  return PullRequestWatchService.of({ setWatching, notePosting });
+  return PullRequestWatchService.of({ setWatching, noteOwnRemarks });
 });
 
 export const layer = Layer.effect(PullRequestWatchService, make);

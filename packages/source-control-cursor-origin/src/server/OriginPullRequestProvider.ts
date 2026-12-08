@@ -959,7 +959,7 @@ export const make = Effect.gen(function* () {
     comment: (input) =>
       write(input, "comment", "POST", pullPath(input.repository, input.number, "/comments"), {
         body: input.body,
-      }).pipe(Effect.ensuring(forgetPull(input))),
+      }).pipe(Effect.as(undefined), Effect.ensuring(forgetPull(input))),
 
     updateComment: (input) =>
       write(
@@ -994,13 +994,13 @@ export const make = Effect.gen(function* () {
             inline: { path: comment.path, side, startLine: line, endLine: line },
           };
         }),
-      }).pipe(Effect.ensuring(forgetPull(input))),
+      }).pipe(Effect.as(undefined), Effect.ensuring(forgetPull(input))),
 
     replyToThread: (input) =>
       write(input, "replyToThread", "POST", pullPath(input.repository, input.number, "/comments"), {
         body: input.body,
         threadId: input.threadId,
-      }).pipe(Effect.ensuring(forgetPull(input))),
+      }).pipe(Effect.as(undefined), Effect.ensuring(forgetPull(input))),
 
     setThreadResolution: (input) =>
       write(

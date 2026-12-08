@@ -3915,6 +3915,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
       }),
     ),
   }),
+  /** The thread posted these remarks to this pull request through T3. */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.own-remarks"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    host: TrimmedNonEmptyString,
+    repository: TrimmedNonEmptyString,
+    number: PositiveInt,
+    remarkIds: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1)),
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),
     commandId: CommandId,

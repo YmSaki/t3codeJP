@@ -321,6 +321,7 @@ export function evaluatePullRequestWatch(
       ...(watch.until !== undefined && { until: watch.until }),
       ...(watch.handoff !== undefined && { handoff: watch.handoff }),
       ...(ownPostWindows !== undefined && { ownPostWindows }),
+      ...(watch.ownRemarkIds !== undefined && { ownRemarkIds: watch.ownRemarkIds }),
     },
     exhausted: startsTurns && commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };

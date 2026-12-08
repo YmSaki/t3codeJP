@@ -20,15 +20,16 @@ const remarkSecond = (at: string) => Math.floor(Date.parse(at) / 1000) * 1000;
 const OWN_POST_WINDOWS = 20;
 
 /**
- * A post is the thread's own only when the reading account made a remark of the kind the thread
- * was posting to this pull request, while it posted. Anything else from the same account is
- * someone else: a maintainer, or another thread.
+ * A post is the thread's own when T3 posted it for the thread, by ID, or when the reading account
+ * made a remark of the kind a CLI command of the thread was posting to this pull request, while it
+ * ran. Anything else from the same account is someone else: a maintainer, or another thread.
  */
 export function isThreadOwnPost(
-  watch: Pick<ThreadPullRequestWatch, "ownPostWindows">,
+  watch: Pick<ThreadPullRequestWatch, "ownPostWindows" | "ownRemarkIds">,
   detail: Pick<PullRequestDetail, "viewer" | "author">,
   remark: PullRequestComment,
 ): boolean {
+  if (watch.ownRemarkIds?.includes(remark.id) === true) return true;
   if (remark.author?.login.toLowerCase() !== ownPostLogin(detail)) return false;
   const at = Date.parse(remarkActiveAt(remark));
   return (watch.ownPostWindows ?? []).some(
@@ -60,8 +61,8 @@ export function liveOwnPostWindows(
 }
 
 /**
- * Whether a watch on one of these links passes on a remark posted at this URL and time. A watch
- * reads only remarks made after it started, so an older one is still the sender's to deliver.
+ * Whether a watch on one of these links passes on a remark posted at this URL and time. A watch's
+ * first read takes remarks from its start on, so an older one is still the sender's to deliver.
  */
 export const watchDeliversRemarkAt = (
   links: ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>,
@@ -73,7 +74,7 @@ export const watchDeliversRemarkAt = (
     (link) =>
       link.watch !== undefined &&
       link.url === page &&
-      Date.parse(postedAt) > Date.parse(link.watch.startedAt),
+      Date.parse(postedAt) >= Date.parse(link.watch.startedAt),
   );
 };
 

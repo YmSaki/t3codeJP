@@ -162,24 +162,20 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     commands,
     setWatching: (watching: boolean, target: PullRequestTarget) =>
       service.setWatching({ threadId: THREAD_ID, target, watching }),
-    notePosting: service.notePosting,
+    noteOwnRemarks: service.noteOwnRemarks,
   };
 });
 
 describe("PullRequestWatchService", () => {
-  it.effect("notes a post on the pull request it went to, as the kinds it posted", () =>
+  it.effect("notes the remarks a post made on the pull request it went to", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const pullRequest = { host: "github.com", repository: "t3tools/t3code", number: 9 };
-      const post = { pullRequest, kinds: ["review-comment" as const], startedAt: 0 };
-      yield* harness.notePosting(THREAD_ID, post, false);
-      yield* harness.notePosting(THREAD_ID, post, true);
-      const noted = {
-        type: "thread.pull-request-watch.own-post",
-        pullRequest,
-        window: { kinds: ["review-comment"] },
-      };
-      expect(yield* Ref.get(harness.commands)).toMatchObject([noted, noted]);
+      yield* harness.noteOwnRemarks(THREAD_ID, pullRequest, []);
+      yield* harness.noteOwnRemarks(THREAD_ID, pullRequest, ["reply-1"]);
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request-watch.own-remarks", ...pullRequest, remarkIds: ["reply-1"] },
+      ]);
     }),
   );
 

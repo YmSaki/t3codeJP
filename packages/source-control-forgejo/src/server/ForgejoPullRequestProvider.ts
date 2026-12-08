@@ -84,6 +84,13 @@ const reviewCommentId = (review: typeof ForgejoReview.Type) =>
   /#issuecomment-([1-9]\d*)$/.exec(review.html_url ?? "")?.[1];
 
 const decodePullRequest = decodeJsonResult(ForgejoPullRequest);
+const decodePostedId = decodeJsonResult(Schema.Struct({ id: Schema.Int }));
+
+/** The `id` of what a POST created, or undefined when the reply does not carry one. */
+function postedId(stdout: string): number | undefined {
+  const decoded = decodePostedId(stdout);
+  return Result.isSuccess(decoded) ? decoded.success.id : undefined;
+}
 
 /** Only the PATCH reply carries the pull request; merge and update reply with an empty body. */
 function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | undefined {
@@ -595,12 +602,17 @@ export const make = Effect.gen(function* () {
         },
       }),
     comment: (input) =>
-      write({
+      request({
         ...input,
         path: `${issuePath(input)}/comments`,
         method: "POST",
         body: { body: input.body },
-      }),
+      }).pipe(
+        Effect.map((result) => {
+          const id = postedId(result.stdout);
+          return id === undefined ? undefined : [String(id)];
+        }),
+      ),
     updateComment: (input) =>
       write({
         ...input,
@@ -610,7 +622,7 @@ export const make = Effect.gen(function* () {
       }),
     submitReview: Effect.fn("ForgejoPullRequestProvider.submitReview")(function* (input) {
       const pr = yield* getPull(input);
-      yield* write({
+      const posted = yield* request({
         ...input,
         path: `${pullPath(input)}/reviews`,
         method: "POST",
@@ -637,6 +649,18 @@ export const make = Effect.gen(function* () {
           }),
         },
       });
+      const reviewId = postedId(posted.stdout);
+      if (reviewId === undefined) return undefined;
+      // The reader lists a review's inline comments from this same endpoint; a failed read
+      // still leaves the review itself identified.
+      const inline =
+        input.comments.length === 0
+          ? []
+          : yield* readArray(
+              { ...input, path: `${pullPath(input)}/reviews/${reviewId}/comments` },
+              ForgejoReviewComment,
+            ).pipe(Effect.orElseSucceed(() => []));
+      return [`review:${reviewId}`, ...inline.map((comment) => String(comment.id))];
     }),
     listReviewerCandidates: Effect.fn("ForgejoPullRequestProvider.listReviewerCandidates")(
       function* (input) {

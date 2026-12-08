@@ -155,6 +155,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * of these are the thread's own; posts from that account at any other time are delivered.
    */
   ownPostWindows: Schema.optionalKey(Schema.Array(PullRequestOwnPostWindow)),
+  /** The remarks this thread posted through T3, as the host reads them back, newest last. */
+  ownRemarkIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

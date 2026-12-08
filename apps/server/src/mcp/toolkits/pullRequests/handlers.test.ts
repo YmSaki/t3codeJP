@@ -199,8 +199,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     });
   const layerDependencies = Layer.mergeAll(
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({
-      notePosting: (_threadId, { pullRequest, kinds }, ended) =>
-        Ref.update(posts, (recorded) => [...recorded, { pullRequest, kinds, ended }]),
+      noteOwnRemarks: (_threadId, pullRequest, remarkIds) =>
+        Ref.update(posts, (recorded) => [...recorded, { pullRequest, remarkIds }]),
     }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
@@ -1535,7 +1535,11 @@ describe("source control tools", () => {
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
-          replyToThread: (input) => Effect.sync(() => calls.push(`reply ${input.threadId}`)),
+          replyToThread: (input) =>
+            Effect.sync(() => {
+              calls.push(`reply ${input.threadId}`);
+              return [`reply-to-${input.threadId}`];
+            }),
           setThreadResolution: (input) =>
             input.threadId === "locked-thread"
               ? Effect.fail(
@@ -1554,11 +1558,9 @@ describe("source control tools", () => {
       });
       expect(result).toMatchObject({ replied: true, resolved: true });
       expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
-      // The reply is noted on this PR alone, as a reply, so a review elsewhere still arrives.
-      const noted = { pullRequest: { number: 42 }, kinds: ["review-comment"] };
+      // Only the reply the host made is the thread's own, so anything else posted then arrives.
       expect(yield* Ref.get(harness.posts)).toMatchObject([
-        { ...noted, ended: false },
-        { ...noted, ended: true },
+        { pullRequest: { number: 42 }, remarkIds: ["reply-to-open-thread"] },
       ]);
       const partial = yield* harness
         .call("pull_request_respond", {
@@ -1596,7 +1598,11 @@ describe("source control tools", () => {
         thread: branchThread,
         pullRequests: {
           diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
-          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+          submitReview: (input) =>
+            Effect.sync(() => {
+              reviews.push(input);
+              return ["review-1", "review-1-comment-1", "review-1-comment-2"];
+            }),
         },
       });
       yield* harness.call("pull_request_review", {
@@ -1622,10 +1628,11 @@ describe("source control tools", () => {
           ],
         },
       ]);
-      const noted = { pullRequest: { number: 42 }, kinds: ["review", "review-comment"] };
       expect(yield* Ref.get(harness.posts)).toMatchObject([
-        { ...noted, ended: false },
-        { ...noted, ended: true },
+        {
+          pullRequest: { number: 42 },
+          remarkIds: ["review-1", "review-1-comment-1", "review-1-comment-2"],
+        },
       ]);
 
       // A line the diff never shows fails before anything is posted.

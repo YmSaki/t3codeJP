@@ -4988,10 +4988,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     {
       name: "posted-first",
       status: "completed",
-      input: "gh pr comment 19 -b done && gh pr merge 19 --squash",
+      input:
+        "gh pr comment https://github.com/pingdotgg/t3code/pull/19 -b done && gh pr merge 19 --squash",
       wakes: ["#20: closed, stopped watching"],
-      // And is noted as a comment on #19 alone, so a review elsewhere still arrives.
-      posted: { kinds: ["issue-comment"], pullRequest: { number: 19 } },
+      // And is noted as a comment on that #19 alone, so a review elsewhere still arrives.
+      posted: {
+        kinds: ["issue-comment"],
+        pullRequest: { number: 19, host: "github.com", repository: "pingdotgg/t3code" },
+      },
     },
     // A merge command that failed ended nothing itself.
     {
@@ -8128,20 +8132,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { threadId, key } = yield* createWatchedThread("own-post-target");
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request.watch",
-        commandId: CommandId.make(`${threadId}-watch-8`),
-        threadId,
-        ...key,
-        number: 8,
-        watching: true,
-        link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
-      });
-      const windowsByNumber = Effect.map(orchestrator.getThreadShell(threadId), (thread) =>
+      const fork = { ...key, repository: "someone/t3code" };
+      for (const other of [{ ...key, number: 8 }, fork]) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-watch-${other.repository}-${other.number}`),
+          threadId,
+          ...other,
+          watching: true,
+          link: {
+            url: `https://github.com/${other.repository}/pull/${other.number}`,
+            source: "agent",
+          },
+        });
+      }
+      const watches = Effect.map(orchestrator.getThreadShell(threadId), (thread) =>
         Object.fromEntries(
-          (thread?.pullRequests ?? []).map((link) => [link.number, link.watch?.ownPostWindows]),
+          (thread?.pullRequests ?? []).map((link) => [
+            `${link.repository}#${link.number}`,
+            link.watch,
+          ]),
         ),
       );
+      const windowsByNumber = Effect.map(watches, (byKey) => ({
+        7: byKey["pingdotgg/t3code#7"]?.ownPostWindows,
+        8: byKey["pingdotgg/t3code#8"]?.ownPostWindows,
+      }));
+      const forkWindows = Effect.map(watches, (byKey) => byKey["someone/t3code#7"]?.ownPostWindows);
       const post = (
         id: string,
         window: { from: string; to: string },
@@ -8154,22 +8171,42 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           window,
           ...(pullRequest === undefined ? {} : { pullRequest }),
         });
+      // A command naming the pull request's URL leaves the same number elsewhere alone.
       const reply = {
         from: "2026-10-02T12:00:00.000Z",
         to: "2026-10-02T12:00:10.000Z",
         kinds: ["review-comment" as const],
       };
-      // A T3 tool names the pull request in full.
       yield* post("reply-7", reply, key);
       assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: undefined });
-      // A CLI command may name only its number.
+      assert.isUndefined(yield* forkWindows);
+      // `-R OWNER/REPO` names the repository but not the host.
+      const forked = { from: "2026-10-02T12:00:30.000Z", to: "2026-10-02T12:00:40.000Z" };
+      yield* post("fork-7", forked, { number: 7, repository: fork.repository });
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: undefined });
+      assert.deepEqual(yield* forkWindows, [forked]);
+      // One naming only its number may have gone to any repository's pull request of that number.
       const cli = { from: "2026-10-02T12:01:00.000Z", to: "2026-10-02T12:01:10.000Z" };
       yield* post("cli-8", cli, { number: 8 });
       assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: [cli] });
-      // One that names none, like a bare `gh pr comment`, may have gone to either.
+      assert.deepEqual(yield* forkWindows, [forked]);
+      // One that names none, like a bare `gh pr comment`, may have gone to any.
       const bare = { from: "2026-10-02T12:02:00.000Z", to: "2026-10-02T12:02:10.000Z" };
       yield* post("bare", bare);
       assert.deepEqual(yield* windowsByNumber, { 7: [reply, bare], 8: [cli, bare] });
+      assert.deepEqual(yield* forkWindows, [forked, bare]);
+      // A T3 tool's post is known by the remarks the host made, on that pull request alone.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.own-remarks",
+        commandId: CommandId.make(`${threadId}-remarks-7`),
+        threadId,
+        ...key,
+        remarkIds: ["review-1"],
+      });
+      const byKey = yield* watches;
+      assert.deepEqual(byKey["pingdotgg/t3code#7"]?.ownRemarkIds, ["review-1"]);
+      assert.isUndefined(byKey["pingdotgg/t3code#8"]?.ownRemarkIds);
+      assert.isUndefined(byKey["someone/t3code#7"]?.ownRemarkIds);
     }),
   );
 
@@ -8318,6 +8355,70 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* reactor.sweep;
       assert.equal(yield* readHead(21), "abc1234def");
       assert.equal(yield* readHead(22), "abc1234def");
+    }),
+  );
+
+  it.effect("knows the thread's own post noted while a read was under way", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key } = yield* createWatchedThread("noted-mid-read");
+      const remark = (id: string, login: string, body: string): PullRequestComment => ({
+        id,
+        kind: "review",
+        author: { login, name: null, avatarUrl: null },
+        body,
+        createdAt: "2999-01-01T00:00:00.000Z",
+        url: null,
+        path: null,
+        reviewState: "COMMENTED",
+      });
+      const comments = [
+        remark("own-1", "agent-user", "Own review."),
+        remark("other-1", "reviewer", "Please fix."),
+      ];
+      const host = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(PullRequestService.PullRequestService)({
+          watchFingerprint: () => Effect.succeed(null),
+          detail: (input) =>
+            Effect.succeed(
+              watchedPullRequestDetail({
+                projectId: ProjectId.make("pr-wake-noted-mid-read-project"),
+                number: input.number,
+                at: "2026-10-02T12:00:00.000Z",
+              }),
+            ),
+          // The host answered the thread's post while this read was on its way.
+          activity: () =>
+            orchestrator
+              .dispatch({
+                type: "thread.pull-request-watch.own-remarks",
+                commandId: CommandId.make(`${threadId}-noted`),
+                threadId,
+                ...key,
+                remarkIds: ["own-1"],
+              })
+              .pipe(
+                Effect.orDie,
+                Effect.as({
+                  comments,
+                  commentCount: comments.length,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+              ),
+        }),
+      );
+      const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+      yield* reactor.sweep;
+      const wakes = (yield* orchestrator.getThreadProjection(threadId)).messages.map(
+        (message) => message.text,
+      );
+      assert.lengthOf(wakes, 1);
+      assert.include(wakes[0], "Please fix.");
+      assert.notInclude(wakes[0], "Own review.");
     }),
   );
 

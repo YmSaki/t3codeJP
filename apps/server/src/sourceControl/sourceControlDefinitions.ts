@@ -49,24 +49,32 @@ export function changeRequestsClosedBy(command: string): ReadonlySet<number> | "
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       const target = changeRequestNamedAt(command, match.index);
       if (target === "any") return "any";
-      named.add(target);
+      named.add(target.number);
     }
   }
   return named.size === 0 ? "any" : named;
+}
+
+/** A change request a command names, with whatever of its host and repository it says. */
+export interface NamedChangeRequest {
+  readonly number: number;
+  readonly host?: string;
+  readonly repository?: string;
 }
 
 /**
  * What a host CLI command posts: the kinds of remark (absent: any) and the change request, when
  * it names just one. Undefined when it posts nothing.
  */
-export function changeRequestPostBy(
-  command: string,
-):
-  | { readonly kinds?: ReadonlyArray<PullRequestCommentKind>; readonly number?: number }
+export function changeRequestPostBy(command: string):
+  | {
+      readonly kinds?: ReadonlyArray<PullRequestCommentKind>;
+      readonly pullRequest?: NamedChangeRequest;
+    }
   | undefined {
   const kinds = new Set<PullRequestCommentKind>();
   let anyKind = false;
-  const named = new Set<number | "any">();
+  const named = new Map<string, NamedChangeRequest | "any">();
   for (const { changeRequestPostCommands: posts } of sourceControlDefinitions.definitions) {
     const claimed = new Set<number>();
     for (const { pattern, kinds: posted } of posts ?? []) {
@@ -75,37 +83,71 @@ export function changeRequestPostBy(
         claimed.add(match.index);
         if (posted === undefined) anyKind = true;
         for (const kind of posted ?? []) kinds.add(kind);
-        named.add(
-          match[1] === undefined ? changeRequestNamedAt(command, match.index) : Number(match[1]),
-        );
+        const { number, repository } = match.groups ?? {};
+        const target =
+          number === undefined
+            ? changeRequestNamedAt(command, match.index)
+            : {
+                number: Number(number),
+                // Placeholders such as `{owner}/{repo}` or `$REPO` name it only by number.
+                ...(repository === undefined || !PLAIN_REPOSITORY.test(repository)
+                  ? {}
+                  : { repository }),
+              };
+        named.set(JSON.stringify(target), target);
       }
     }
   }
   if (named.size === 0) return undefined;
-  const [only] = named;
+  const [only] = named.values();
   return {
     ...(anyKind ? {} : { kinds: [...kinds] }),
-    ...(named.size === 1 && only !== "any" && only !== undefined ? { number: only } : {}),
+    ...(named.size === 1 && only !== "any" && only !== undefined ? { pullRequest: only } : {}),
   };
 }
 
-/** The kinds a reply and a review's body on this change request read back as. */
-export const postedRemarkKinds = (changeRequestUrl: string) =>
-  sourceControlDefinitions.findByChangeRequestUrl(changeRequestUrl)?.postedRemarkKinds ?? {
-    threadReply: ["review-comment", "issue-comment"] as const,
-    reviewBody: ["review", "issue-comment"] as const,
-  };
-
 // Every host's merge, close and post takes one change request, so any later one is option text.
-function changeRequestNamedAt(command: string, index: number): number | "any" {
+function changeRequestNamedAt(command: string, index: number): NamedChangeRequest | "any" {
   // From the match's start, since Azure's match runs through `--id` to `--status`.
   const args = command.slice(index).split(/[;&|\n]/u, 1)[0] ?? "";
+  let named: NamedChangeRequest | undefined;
+  let repositoryFlag: string | undefined;
+  let flagNext = false;
   for (const [, double, single, bare] of args.matchAll(SHELL_WORD)) {
     // A comment ends the command.
     if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
-    const [, number, url] = NAMED_CHANGE_REQUEST.exec(double ?? single ?? bare ?? "") ?? [];
+    const word = double ?? single ?? bare ?? "";
+    if (flagNext) {
+      repositoryFlag = word;
+      flagNext = false;
+      continue;
+    }
+    const flag = /^(?:-R|--repo)(?:=(.+))?$/u.exec(word);
+    if (flag !== null) {
+      if (flag[1] === undefined) flagNext = true;
+      else repositoryFlag = flag[1];
+      continue;
+    }
+    if (named !== undefined) continue;
+    const link = /^https?:\/\//u.test(word)
+      ? sourceControlDefinitions.parseChangeRequestUrl(word)?.link
+      : undefined;
+    if (link !== undefined) {
+      named = { number: link.number, host: link.host, repository: link.repository };
+      continue;
+    }
+    const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
     const target = number ?? url;
-    if (target !== undefined) return Number(target);
+    if (target !== undefined) named = { number: Number(target) };
   }
-  return "any";
+  if (named === undefined) return "any";
+  // A host prefix, a nested group, a URL or a variable could name another repository than it
+  // reads as, so only a plain `OWNER/REPO` narrows the number.
+  return named.repository === undefined &&
+    repositoryFlag !== undefined &&
+    PLAIN_REPOSITORY.test(repositoryFlag)
+    ? { ...named, repository: repositoryFlag }
+    : named;
 }
+
+const PLAIN_REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;

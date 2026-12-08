@@ -692,6 +692,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-watch.checks-reopen":
     case "thread.limit-recovery.cancel":
     case "thread.pull-request-watch.own-post":
+    case "thread.pull-request-watch.own-remarks":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
     case "thread.project.adopt-folder":
@@ -933,7 +934,10 @@ function syncedPullRequestWatch(
   // flight keeps what the watch has now.
   const watch = withHandoff(
     withUntil(
-      withOwnPostWindows(command.watch, existing?.ownPostWindows),
+      withOwnRemarkIds(
+        withOwnPostWindows(command.watch, existing?.ownPostWindows),
+        existing?.ownRemarkIds,
+      ),
       existing?.until ?? "checks",
     ),
     existing?.handoff,
@@ -979,6 +983,18 @@ function withOwnPostWindows(
     watch.remarksThrough,
   );
   return live === undefined ? rest : { ...rest, ownPostWindows: live };
+}
+
+// Enough for every remark of the posts a read can still find.
+const OWN_REMARK_IDS = 100;
+
+function withOwnRemarkIds(
+  watch: ThreadPullRequestWatch,
+  added: ThreadPullRequestWatch["ownRemarkIds"],
+): ThreadPullRequestWatch {
+  if (added === undefined || added.length === 0) return watch;
+  const kept = (watch.ownRemarkIds ?? []).filter((id) => !added.includes(id));
+  return { ...watch, ownRemarkIds: [...kept, ...added].slice(-OWN_REMARK_IDS) };
 }
 
 const withoutChecksAnswer = ({
@@ -4456,6 +4472,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request-watch.checks-reopen"
           | "thread.limit-recovery.cancel"
           | "thread.pull-request-watch.own-post"
+          | "thread.pull-request-watch.own-remarks"
           | "thread.pull-request.sync"
           | "thread.title.regeneration.complete"
           | "thread.runtime-mode.set"
@@ -5417,15 +5434,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A post may name no pull request, as a bare `gh pr comment` does, so every watch gets it.
         case "thread.pull-request-watch.own-post": {
           const target = command.pullRequest;
-          const postedTo = (link: ThreadPullRequestLink) =>
-            target === undefined ||
-            (target.host === undefined || target.repository === undefined
-              ? link.number === target.number
-              : threadPullRequestKeysEqual(link, {
-                  host: target.host,
-                  repository: target.repository,
-                  number: target.number,
-                }));
+          // A CLI command can name a pull request by number alone; it matches whatever it names.
+          const postedTo = (link: ThreadPullRequestLink) => {
+            if (target === undefined) return true;
+            const linkKey = normalizeThreadPullRequestKey(link);
+            return threadPullRequestKeysEqual(linkKey, {
+              host: target.host ?? linkKey.host,
+              repository: target.repository ?? linkKey.repository,
+              number: target.number,
+            });
+          };
           const linked = threadPullRequestsOf(thread);
           if (!linked.some((link) => link.watch !== undefined && postedTo(link))) return thread;
           return {
@@ -5434,6 +5452,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               link.watch === undefined || !postedTo(link)
                 ? link
                 : { ...link, watch: withOwnPostWindows(link.watch, [command.window]) },
+            ),
+          };
+        }
+        case "thread.pull-request-watch.own-remarks": {
+          const linked = threadPullRequestsOf(thread);
+          const postedTo = (link: ThreadPullRequestLink) =>
+            link.watch !== undefined && threadPullRequestKeysEqual(link, command);
+          if (!linked.some(postedTo)) return thread;
+          return {
+            ...thread,
+            pullRequests: linked.map((link) =>
+              link.watch === undefined || !postedTo(link)
+                ? link
+                : { ...link, watch: withOwnRemarkIds(link.watch, command.remarkIds) },
             ),
           };
         }
@@ -5638,7 +5670,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.limit-recovery.cancel" && updatedThread === thread) return;
     if (
       command.type === "thread.pull-request-watch.checks-reopen" ||
-      command.type === "thread.pull-request-watch.own-post"
+      command.type === "thread.pull-request-watch.own-post" ||
+      command.type === "thread.pull-request-watch.own-remarks"
     ) {
       if (updatedThread === thread) return;
       yield* emit(
@@ -16018,6 +16051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request-watch.checks-reopen":
       case "thread.limit-recovery.cancel":
       case "thread.pull-request-watch.own-post":
+      case "thread.pull-request-watch.own-remarks":
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.pull-request-watch.sync":
@@ -16406,6 +16440,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.limit-recovery.cancel" ||
           // A thread with no watch has nothing whose posts to tell apart.
           command.type === "thread.pull-request-watch.own-post" ||
+          command.type === "thread.pull-request-watch.own-remarks" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           command.type === "subagent.stop" ||

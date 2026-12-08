@@ -754,8 +754,25 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
+    // A T3 tool's post notes its remarks once the host answers, which can be after this pass
+    // loaded its watches, so they are taken again after the slow reads.
+    const noted = new Map<string, ReadonlyArray<string>>();
+    if (remarks !== null && remarks.length > 0) {
+      for (const threadId of new Set(group.targets.map((target) => target.thread.id))) {
+        for (const thread of yield* projections.getThreadsWithPullRequests(threadId)) {
+          for (const link of thread.pullRequests ?? []) {
+            const ids = link.watch?.ownRemarkIds;
+            if (ids !== undefined) noted.set(`${thread.id} ${threadPullRequestKeyOf(link)}`, ids);
+          }
+        }
+      }
+    }
+    const watchOf = (target: WatchTarget) => {
+      const ownRemarkIds = noted.get(`${target.thread.id} ${threadPullRequestKeyOf(target.link)}`);
+      return ownRemarkIds === undefined ? target.watch : { ...target.watch, ownRemarkIds };
+    };
     const needsSettings = group.targets.some((target) =>
-      requiresOwnPostsSettings(target.watch, detail, remarks),
+      requiresOwnPostsSettings(watchOf(target), detail, remarks),
     );
     const settings = needsSettings
       ? yield* settingsService.getTrustedSettings.pipe(Effect.orElseSucceed(() => null))
@@ -789,10 +806,10 @@ export const make = Effect.gen(function* () {
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const deferred =
-        settingsUnavailable && requiresOwnPostsSettings(target.watch, detail, remarks);
+      const watch = watchOf(target);
+      const deferred = settingsUnavailable && requiresOwnPostsSettings(watch, detail, remarks);
       const report = evaluatePullRequestWatch(
-        target.watch,
+        watch,
         detail,
         deferred ? null : remarks,
         now,
@@ -998,7 +1015,7 @@ export const make = Effect.gen(function* () {
             commandId: CommandId.make(`server:pr-own-post:${threadId}:${uuid}`),
             threadId,
             window,
-            ...(posted.number === undefined ? {} : { pullRequest: { number: posted.number } }),
+            ...(posted.pullRequest === undefined ? {} : { pullRequest: posted.pullRequest }),
           });
         }).pipe(Effect.catchCause(logFailure("noting a pull request post failed", { threadId }))),
       );
