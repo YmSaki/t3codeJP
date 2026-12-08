@@ -8108,6 +8108,55 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("notes a post only on the watched pull request it went to", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key } = yield* createWatchedThread("own-post-target");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-watch-8`),
+        threadId,
+        ...key,
+        number: 8,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
+      });
+      const windowsByNumber = Effect.map(orchestrator.getThreadShell(threadId), (thread) =>
+        Object.fromEntries(
+          (thread?.pullRequests ?? []).map((link) => [link.number, link.watch?.ownPostWindows]),
+        ),
+      );
+      const post = (
+        id: string,
+        window: { from: string; to: string },
+        pullRequest?: { number: number; host?: string; repository?: string },
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          window,
+          ...(pullRequest === undefined ? {} : { pullRequest }),
+        });
+      const reply = {
+        from: "2026-10-02T12:00:00.000Z",
+        to: "2026-10-02T12:00:10.000Z",
+        kinds: ["review-comment" as const],
+      };
+      // A T3 tool names the pull request in full.
+      yield* post("reply-7", reply, key);
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: undefined });
+      // A CLI command may name only its number.
+      const cli = { from: "2026-10-02T12:01:00.000Z", to: "2026-10-02T12:01:10.000Z" };
+      yield* post("cli-8", cli, { number: 8 });
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: [cli] });
+      // One that names none, like a bare `gh pr comment`, may have gone to either.
+      const bare = { from: "2026-10-02T12:02:00.000Z", to: "2026-10-02T12:02:10.000Z" };
+      yield* post("bare", bare);
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply, bare], 8: [cli, bare] });
+    }),
+  );
+
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(
     "revalidates a pull-request wake before idle dispatch: %s",
     (mode) =>

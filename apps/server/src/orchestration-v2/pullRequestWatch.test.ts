@@ -944,19 +944,21 @@ describe("evaluatePullRequestWatch", () => {
 
   // A maintainer's COMMENTED review can come from the account the agent reads with.
   it("delivers a review from the reading account that this thread did not post", () => {
+    const reply = remark("agent-user", "2026-10-02T12:05:00Z", "Done.");
+    // Made while the thread was replying, so only its kind tells it apart.
     const review: PullRequestComment = {
-      ...remark("agent-user", "2026-10-02T12:06:00Z", "Fix this before merging."),
+      ...remark("agent-user", reply.createdAt, "Fix this before merging."),
+      id: "review-1",
       kind: "review",
-      reviewState: "COMMENTED",
+      reviewState: "CHANGES_REQUESTED",
       path: null,
     };
-    const reply = remark("agent-user", "2026-10-02T12:05:00Z", "Done.");
     const passed = detail({ checks: [check("lint", "success")] });
     const posting = watch({
       headSha: "aaaaaaaaaa",
       passed: true,
       passedChecks: ["lint"],
-      ownPostWindows: [postedAround(reply.createdAt)],
+      ownPostWindows: [{ ...postedAround(reply.createdAt), kinds: ["review-comment"] }],
     });
     const report = evaluatePullRequestWatch(posting, passed, [reply, review]);
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [review] }]);
@@ -1434,16 +1436,19 @@ describe("evaluatePullRequestWatch", () => {
 
 describe("watchDeliversRemarkAt", () => {
   it.each([
-    ["https://github.com/o/r/pull/7#issuecomment-1", true],
-    ["https://github.com/o/r/pull/7", true],
-    ["https://github.com/o/r/pull/70#issuecomment-1", false],
-    ["https://github.com/o/r/pull/8#issuecomment-1", false],
-  ] as const)("%s → %s", (remarkUrl, delivered) => {
+    ["https://github.com/o/r/pull/7#issuecomment-1", "2026-10-02T12:00:01Z", true],
+    ["https://github.com/o/r/pull/7", "2026-10-02T12:00:01Z", true],
+    // The watch reads only what came after it started, so the sender still owes these.
+    ["https://github.com/o/r/pull/7#issuecomment-1", STARTED, false],
+    ["https://github.com/o/r/pull/7#issuecomment-1", "2026-10-02T11:59:59Z", false],
+    ["https://github.com/o/r/pull/70#issuecomment-1", "2026-10-02T12:00:01Z", false],
+    ["https://github.com/o/r/pull/8#issuecomment-1", "2026-10-02T12:00:01Z", false],
+  ] as const)("%s at %s → %s", (remarkUrl, postedAt, delivered) => {
     const links = [
       { url: "https://github.com/o/r/pull/7", watch: watch() },
       { url: "https://github.com/o/r/pull/8" },
     ];
-    assert.equal(watchDeliversRemarkAt(links, remarkUrl), delivered);
+    assert.equal(watchDeliversRemarkAt(links, remarkUrl, postedAt), delivered);
   });
 });
 

@@ -3,9 +3,11 @@ import {
   pullRequestWatchMode,
   ThreadId,
   type OrchestrationV2ThreadShell,
+  type PullRequestCommentKind,
   type PullRequestUnavailableError,
   type PullRequestWatchHandoff,
   type PullRequestWatchUntil,
+  type ThreadPullRequestKey,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -93,7 +95,11 @@ export class PullRequestWatchService extends Context.Service<
      */
     readonly notePosting: (
       threadId: ThreadId,
-      startedAt: number,
+      post: {
+        readonly pullRequest: ThreadPullRequestKey;
+        readonly kinds: ReadonlyArray<PullRequestCommentKind>;
+        readonly startedAt: number;
+      },
       ended: boolean,
     ) => Effect.Effect<void, PullRequestWatchFailedError>;
   }
@@ -216,18 +222,27 @@ const make = Effect.gen(function* () {
 
   const notePosting = Effect.fn("PullRequestWatchService.notePosting")(function* (
     threadId: ThreadId,
-    startedAt: number,
+    post: {
+      readonly pullRequest: ThreadPullRequestKey;
+      readonly kinds: ReadonlyArray<PullRequestCommentKind>;
+      readonly startedAt: number;
+    },
     ended: boolean,
   ) {
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+    const { host, repository, number } = post.pullRequest;
     yield* engine
       .dispatch({
         type: "thread.pull-request-watch.own-post",
         commandId: CommandId.make(`server:pr-own-post:${threadId}:${uuid}`),
         threadId,
-        window: ended
-          ? ownPostWindowOver(startedAt, yield* Clock.currentTimeMillis)
-          : ownPostWindowAt(startedAt),
+        window: {
+          ...(ended
+            ? ownPostWindowOver(post.startedAt, yield* Clock.currentTimeMillis)
+            : ownPostWindowAt(post.startedAt)),
+          kinds: post.kinds,
+        },
+        pullRequest: { host, repository, number },
       })
       .pipe(
         Effect.catchCause((cause) =>

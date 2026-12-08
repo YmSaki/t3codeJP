@@ -20,8 +20,9 @@ const remarkSecond = (at: string) => Math.floor(Date.parse(at) / 1000) * 1000;
 const OWN_POST_WINDOWS = 20;
 
 /**
- * A post is the thread's own only when the reading account made it while the thread was posting.
- * The same account posting at any other time is someone else: a maintainer, or another thread.
+ * A post is the thread's own only when the reading account made a remark of the kind the thread
+ * was posting to this pull request, while it posted. Anything else from the same account is
+ * someone else: a maintainer, or another thread.
  */
 export function isThreadOwnPost(
   watch: Pick<ThreadPullRequestWatch, "ownPostWindows">,
@@ -31,7 +32,10 @@ export function isThreadOwnPost(
   if (remark.author?.login.toLowerCase() !== ownPostLogin(detail)) return false;
   const at = Date.parse(remarkActiveAt(remark));
   return (watch.ownPostWindows ?? []).some(
-    (window) => remarkSecond(window.from) <= at && at <= Date.parse(window.to),
+    (window) =>
+      remarkSecond(window.from) <= at &&
+      at <= Date.parse(window.to) &&
+      (window.kinds === undefined || window.kinds.includes(remark.kind)),
   );
 }
 
@@ -55,13 +59,22 @@ export function liveOwnPostWindows(
   return live.length === 0 ? undefined : live.slice(-OWN_POST_WINDOWS);
 }
 
-/** Whether a watch on one of these links already passes on a remark posted at this URL. */
+/**
+ * Whether a watch on one of these links passes on a remark posted at this URL and time. A watch
+ * reads only remarks made after it started, so an older one is still the sender's to deliver.
+ */
 export const watchDeliversRemarkAt = (
   links: ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>,
   remarkUrl: string,
+  postedAt: string,
 ) => {
   const page = remarkUrl.split("#")[0];
-  return links.some((link) => link.watch !== undefined && link.url === page);
+  return links.some(
+    (link) =>
+      link.watch !== undefined &&
+      link.url === page &&
+      Date.parse(postedAt) > Date.parse(link.watch.startedAt),
+  );
 };
 
 export const initialOwnRemarksThrough = (watch: Pick<ThreadPullRequestWatch, "startedAt">) =>

@@ -11,6 +11,7 @@ import {
   type RepoMonitorRule,
   RepoMonitorRuleId,
   ThreadId,
+  type ThreadPullRequestLink,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -42,7 +43,7 @@ const makeHarness = () => {
     viewers: null as ReadonlyArray<string> | null,
     issues: [] as ReadonlyArray<RepoMonitorIssueSnapshot>,
     failLaunch: false,
-    watchedRemarkUrls: [] as ReadonlyArray<string>,
+    pullRequests: [] as ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>,
   };
   const dispatched: Array<{ kind: string; input: RepoMonitorActionDispatchInput }> = [];
   const ports: RepoMonitorRuntimeWiring.RepoMonitorDispatchPorts = {
@@ -54,8 +55,7 @@ const makeHarness = () => {
             Effect.as(LAUNCHED),
           ),
     sendToThread: (input) => Effect.sync(() => void dispatched.push({ kind: "send", input })),
-    watchDelivers: (_threadId, remarkUrl) =>
-      Effect.sync(() => state.watchedRemarkUrls.includes(remarkUrl)),
+    threadPullRequests: () => Effect.sync(() => state.pullRequests),
   };
   const source = RepoMonitorRuntimeWiring.makeSnapshotSource({
     workspaceRoot: (projectId) => Effect.succeed(projectId === PROJECT_ID ? "/work/repo" : null),
@@ -107,7 +107,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         notifyPm: () => Effect.sync(() => void calls.push("notify")),
         launchThread: () => Effect.sync(() => (calls.push("launch"), LAUNCHED)),
         sendToThread: (input) => Effect.sync(() => void calls.push(`send:${input.threadId}`)),
-        watchDelivers: () => Effect.succeed(true),
+        threadPullRequests: () => Effect.die("only a pull request comment asks"),
       });
       const rule: RepoMonitorRule = {
         ...pushRule,
@@ -321,8 +321,26 @@ describe("RepoMonitorRuntimeWiring", () => {
       });
       harness.state.viewers = ["t3-agent"];
       yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
-      harness.state.watchedRemarkUrls = ["https://github.com/o/r/pull/7#c1"];
-      const comment = (number: number, id: number) => {
+      // The thread started watching #7 at 11:30; it reads only remarks made after that.
+      const startedAt = "2026-11-22T11:30:00.000Z";
+      harness.state.pullRequests = [
+        {
+          url: "https://github.com/o/r/pull/7",
+          watch: {
+            startedAt,
+            headSha: null,
+            failedChecks: [],
+            passed: false,
+            passedChecks: [],
+            remarksThrough: startedAt,
+            remarkIds: [],
+            conflicting: false,
+            wakes: 0,
+          },
+        },
+        { url: "https://github.com/o/r/pull/8" },
+      ];
+      const comment = (number: number, id: number, createdAt = "2026-11-22T11:45:00Z") => {
         const body = JSON.stringify({
           action: "created",
           issue: { number, title: "Feature", html_url: "", labels: [], pull_request: {} },
@@ -331,7 +349,7 @@ describe("RepoMonitorRuntimeWiring", () => {
             body: "Please rename this.",
             html_url: `https://github.com/o/r/pull/${number}#c${id}`,
             user: { login: "bob" },
-            created_at: "2026-11-22T11:00:00Z",
+            created_at: createdAt,
           },
         });
         return RepoMonitorRuntimeWiring.handleRepoMonitorWebhook({
@@ -353,9 +371,13 @@ describe("RepoMonitorRuntimeWiring", () => {
 
       assert.deepStrictEqual(yield* comment(7, 1), [["skipped_dedupe", null]]);
       assert.deepStrictEqual(yield* comment(8, 2), [["triggered", "thread-watching"]]);
+      // Posted before the watch started, its webhook arriving after: only the monitor sends it.
+      assert.deepStrictEqual(yield* comment(7, 3, "2026-11-22T11:00:00Z"), [
+        ["triggered", "thread-watching"],
+      ]);
       assert.deepStrictEqual(
-        harness.dispatched.map(({ input }) => input.event.pullRequestNumber),
-        [8],
+        harness.dispatched.map(({ input }) => input.event.commentId),
+        ["2", "3"],
       );
     }).pipe(Effect.provide(harness.layer));
   });

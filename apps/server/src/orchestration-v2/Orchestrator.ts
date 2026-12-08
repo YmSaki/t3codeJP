@@ -5416,12 +5416,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         // A post may name no pull request, as a bare `gh pr comment` does, so every watch gets it.
         case "thread.pull-request-watch.own-post": {
+          const target = command.pullRequest;
+          const postedTo = (link: ThreadPullRequestLink) =>
+            target === undefined ||
+            (target.host === undefined || target.repository === undefined
+              ? link.number === target.number
+              : threadPullRequestKeysEqual(link, {
+                  host: target.host,
+                  repository: target.repository,
+                  number: target.number,
+                }));
           const linked = threadPullRequestsOf(thread);
-          if (!linked.some((link) => link.watch !== undefined)) return thread;
+          if (!linked.some((link) => link.watch !== undefined && postedTo(link))) return thread;
           return {
             ...thread,
             pullRequests: linked.map((link) =>
-              link.watch === undefined
+              link.watch === undefined || !postedTo(link)
                 ? link
                 : { ...link, watch: withOwnPostWindows(link.watch, [command.window]) },
             ),

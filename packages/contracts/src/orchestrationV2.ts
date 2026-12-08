@@ -3906,6 +3906,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     window: PullRequestOwnPostWindow,
+    /** The pull request posted to; absent for every watch. A CLI command may name only its number. */
+    pullRequest: Schema.optional(
+      Schema.Struct({
+        number: PositiveInt,
+        host: Schema.optional(TrimmedNonEmptyString),
+        repository: Schema.optional(TrimmedNonEmptyString),
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

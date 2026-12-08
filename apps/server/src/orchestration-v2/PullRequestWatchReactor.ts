@@ -14,9 +14,9 @@ import {
 } from "@t3tools/contracts";
 import { commandIndicatesFailure } from "@t3tools/shared/toolOutput";
 import {
+  changeRequestPostBy,
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
-  isChangeRequestPostCommand,
 } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -973,6 +973,7 @@ export const make = Effect.gen(function* () {
     const notePost = Effect.fn("PullRequestWatchReactor.notePost")(function* (
       threadId: ThreadId,
       itemId: string,
+      posted: NonNullable<ReturnType<typeof changeRequestPostBy>>,
       running: boolean,
     ) {
       const now = yield* Clock.currentTimeMillis;
@@ -980,7 +981,10 @@ export const make = Effect.gen(function* () {
       if (running && startedAt !== undefined) return;
       if (running) postsRunning.set(itemId, now);
       else postsRunning.delete(itemId);
-      const window = running ? ownPostWindowAt(now) : ownPostWindowOver(startedAt ?? now, now);
+      const window = {
+        ...(running ? ownPostWindowAt(now) : ownPostWindowOver(startedAt ?? now, now)),
+        ...(posted.kinds === undefined ? {} : { kinds: posted.kinds }),
+      };
       // Forked like the reads below, so the event stream never waits on its own dispatch.
       // One key per post, so its closing window lands after its opening one.
       yield* FiberMap.run(
@@ -994,6 +998,7 @@ export const make = Effect.gen(function* () {
             commandId: CommandId.make(`server:pr-own-post:${threadId}:${uuid}`),
             threadId,
             window,
+            ...(posted.number === undefined ? {} : { pullRequest: { number: posted.number } }),
           });
         }).pipe(Effect.catchCause(logFailure("noting a pull request post failed", { threadId }))),
       );
@@ -1013,10 +1018,12 @@ export const make = Effect.gen(function* () {
         if (event.type !== "turn-item.updated") return Effect.void;
         const item = event.payload;
         // A command can both post and merge, so a post still reaches the close check.
+        const posted =
+          item.type === "command_execution" ? changeRequestPostBy(item.input) : undefined;
         const posting =
-          item.type === "command_execution" && isChangeRequestPostCommand(item.input)
-            ? notePost(event.threadId, item.id, isOrchestrationV2WorkActive(item.status))
-            : Effect.void;
+          posted === undefined
+            ? Effect.void
+            : notePost(event.threadId, item.id, posted, isOrchestrationV2WorkActive(item.status));
         if (
           item.type !== "command_execution" ||
           finished.has(item.id) ||

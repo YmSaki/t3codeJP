@@ -383,8 +383,9 @@ elsewhere, by you or by another thread, are delivered. When the pull
 request merges or closes, watching ends, and the agent is woken once unless it merged or closed the
 pull request itself with the host's CLI. A reopened pull request needs a new watch. Watching also ends after 10 wakes in a row that bring only comments, after 8
 failed reads in a row, or when you press Stop on the thread. A rate limit only pauses watching.
-If a Repo Monitor rule would send a comment on a pull request to a thread that already watches it,
-the monitor skips it; its log shows a skipped duplicate.
+If a Repo Monitor rule would send a pull request comment to a thread that was already watching
+the pull request when the comment was posted, the monitor skips it; its log shows a skipped
+duplicate.
 Settling or archiving a thread also ends all its watches. Unsettle the thread before starting a new
 watch. Watching a pull request again does not repeat check or conflict news its last
 watch already reported; unlinking the pull request clears that. Subagents cannot watch pull requests; the thread that delegated to them does. To start or stop

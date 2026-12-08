@@ -6,6 +6,7 @@ import {
   type RepoMonitorEventKind,
   type RepoMonitorEventRecord,
   type ThreadId,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import type {
   RepoMonitorBranchSnapshot,
@@ -218,10 +219,9 @@ export interface RepoMonitorDispatchPorts {
   readonly sendToThread: (
     input: RepoMonitorActionDispatchInput & { readonly threadId: ThreadId },
   ) => Effect.Effect<void, RepoMonitorError>;
-  readonly watchDelivers: (
+  readonly threadPullRequests: (
     threadId: ThreadId,
-    remarkUrl: string,
-  ) => Effect.Effect<boolean, RepoMonitorError>;
+  ) => Effect.Effect<ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>, RepoMonitorError>;
 }
 
 export const makeActionDispatcher =
@@ -246,7 +246,15 @@ export const makeActionDispatcher =
         }
         const remarkUrl = input.event.kind === "pr_comment" ? input.event.url : null;
         return (
-          remarkUrl === null ? Effect.succeed(false) : ports.watchDelivers(threadId, remarkUrl)
+          remarkUrl === null
+            ? Effect.succeed(false)
+            : ports
+                .threadPullRequests(threadId)
+                .pipe(
+                  Effect.map((links) =>
+                    watchDeliversRemarkAt(links, remarkUrl, input.event.occurredAt),
+                  ),
+                )
         ).pipe(
           Effect.flatMap(
             (delivered): Effect.Effect<RepoMonitorActionDispatchResult, RepoMonitorError> =>
@@ -329,9 +337,9 @@ const dispatchPortsLive = Effect.gen(function* () {
           creationSource: "server",
         })
         .pipe(Effect.asVoid, Effect.mapError(toRepoMonitorError("Could not send to the thread."))),
-    watchDelivers: (threadId, remarkUrl) =>
+    threadPullRequests: (threadId) =>
       orchestrator.getThreadShell(threadId).pipe(
-        Effect.map((thread) => watchDeliversRemarkAt(thread?.pullRequests ?? [], remarkUrl)),
+        Effect.map((thread) => thread?.pullRequests ?? []),
         Effect.mapError(toRepoMonitorError("Could not read the thread.")),
       ),
   } satisfies RepoMonitorDispatchPorts;

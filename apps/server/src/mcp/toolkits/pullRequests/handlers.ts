@@ -2,6 +2,7 @@ import {
   CommandId,
   NonNegativeInt,
   type PullRequestActivity,
+  type PullRequestCommentKind,
   PullRequestListCursors,
   type PullRequestRef,
   type PullRequestReviewCommentDraft,
@@ -284,12 +285,18 @@ const make = Effect.gen(function* () {
   // Posting matters more than telling the thread's watches about it.
   const whilePosting = Effect.fn("PullRequestsToolkit.whilePosting")(function* <A, E, R>(
     threadId: ThreadId,
+    target: ResolvedTarget,
+    kinds: ReadonlyArray<PullRequestCommentKind>,
     post: Effect.Effect<A, E, R>,
   ) {
-    const startedAt = yield* Clock.currentTimeMillis;
+    const posting = {
+      pullRequest: { host: target.host, repository: target.repository, number: target.number },
+      kinds,
+      startedAt: yield* Clock.currentTimeMillis,
+    };
     const note = (ended: boolean) =>
       watches
-        .notePosting(threadId, startedAt, ended)
+        .notePosting(threadId, posting, ended)
         .pipe(
           Effect.catch((error) =>
             Effect.logWarning("noting a pull request post for the thread's watches failed", error),
@@ -345,10 +352,7 @@ const make = Effect.gen(function* () {
 
   // The domain service owns the registration span.
   const setWatching = Effect.fnUntraced(function* (
-    input: PullRequestTargetInput & {
-      readonly until?: PullRequestWatchUntil | undefined;
-      readonly stop?: boolean | undefined;
-    },
+    input: PullRequestTargetInput & { readonly until?: PullRequestWatchUntil | undefined },
     watching: boolean,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
@@ -360,7 +364,8 @@ const make = Effect.gen(function* () {
         target: input,
         watching,
         until: input.until,
-        handOff: !watching && input.stop !== true,
+        // An agent hands a PR back; ending the subscription is the user's, or an unlink.
+        handOff: !watching,
       })
       .pipe(
         Effect.map(({ handoff, ...result }) =>
@@ -1180,6 +1185,8 @@ const make = Effect.gen(function* () {
         if (input.body !== undefined) {
           yield* whilePosting(
             thread.id,
+            target,
+            [reviewThreadId === undefined ? "issue-comment" : "review-comment"],
             reviewThreadId === undefined
               ? pullRequests.comment({ ...ref, body: input.body })
               : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body }),
@@ -1213,6 +1220,8 @@ const make = Effect.gen(function* () {
         const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* whilePosting(
           thread.id,
+          target,
+          comments.length === 0 ? ["review"] : ["review", "review-comment"],
           pullRequests.submitReview({
             ...ref,
             verdict: input.verdict,

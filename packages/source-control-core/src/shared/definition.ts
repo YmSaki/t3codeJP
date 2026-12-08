@@ -1,5 +1,6 @@
 import {
   type PullRequestAction,
+  type PullRequestCommentKind,
   type PullRequestReviewVerdict,
   type RepositoryIdentity,
   secretSetting,
@@ -315,10 +316,14 @@ export interface SourceControlDefinition {
    */
   readonly changeRequestCloseCommand?: RegExp;
   /**
-   * Matches a shell command that posts or edits a comment or review on a change request with this
-   * host's CLI, so a watch can tell the thread's own posts apart. Absent where none is known.
+   * Shell commands that post or edit a comment or review on a change request with this host's
+   * CLI, with the kinds of remark each makes (absent: any kind), so a watch can tell the thread's
+   * own posts apart. Absent where none is known.
    */
-  readonly changeRequestPostCommand?: RegExp;
+  readonly changeRequestPostCommands?: ReadonlyArray<{
+    readonly pattern: RegExp;
+    readonly kinds?: ReadonlyArray<PullRequestCommentKind>;
+  }>;
   /**
    * Matches a shell command that opens a change request with this host's CLI and prints its URL
    * on a line of its own. Absent for a host with no such CLI.

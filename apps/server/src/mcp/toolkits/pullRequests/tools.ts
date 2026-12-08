@@ -396,7 +396,7 @@ const WatchPullRequestInput = Schema.Struct({
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        'How long this thread stays working. Omit to keep it; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until merge, close or unwatch, when you act on it yourself, such as merging after approval.',
     }),
   ),
 });
@@ -417,14 +417,8 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description:
-    "Hand a watched PR back to the user. New comments and reviews still reach this thread but wait for the user. It stays linked.",
-  parameters: Schema.Struct({
-    ...PullRequestTargetInput.fields,
-    stop: Schema.optional(
-      Schema.Boolean.annotate({ description: "Also stop sending its comments and reviews." }),
-    ),
-  }),
+  description: "Hand a PR back to the user; new comments then wait for them. It stays linked.",
+  parameters: PullRequestTargetInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
   dependencies: watchDependencies,

@@ -11,6 +11,7 @@ import {
 import {
   PullRequestActor,
   PullRequestChecksState,
+  PullRequestCommentKind,
   PullRequestMergeability,
   PullRequestReviewDecision,
   PullRequestState,
@@ -87,6 +88,8 @@ export type PullRequestWatchHandoff = typeof PullRequestWatchHandoff.Type;
 export const PullRequestOwnPostWindow = Schema.Struct({
   from: IsoDateTime,
   to: IsoDateTime,
+  /** The kinds of remark the post made; absent when unknown, which matches any. */
+  kinds: Schema.optional(Schema.Array(PullRequestCommentKind)),
 });
 export type PullRequestOwnPostWindow = typeof PullRequestOwnPostWindow.Type;
 

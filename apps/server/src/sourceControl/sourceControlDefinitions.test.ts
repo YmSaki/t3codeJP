@@ -2,8 +2,8 @@ import { expect, it } from "@effect/vitest";
 
 import {
   BUILT_IN_SOURCE_CONTROL_DRIVER_LIST,
+  changeRequestPostBy,
   changeRequestsClosedBy,
-  isChangeRequestPostCommand,
   sourceControlDefinitions,
 } from "./sourceControlDefinitions.ts";
 
@@ -79,26 +79,30 @@ it.each([
   expect(closed === "any" ? closed : [...closed]).toEqual(expected);
 });
 
+const comment = ["issue-comment"];
+const review = ["review"];
 it.each([
-  ['gh pr comment 19 --body "Fixed."', true],
-  ["gh pr review 19 --approve", true],
-  ['gh issue comment 19 --body "Fixed."', true],
-  ['/bin/zsh -lc "gh pr comment --edit-last -b done"', true],
-  ["gh api repos/o/r/pulls/19/comments -f body=Done", true],
-  ["gh api -X PATCH repos/o/r/issues/comments/5 --field body=x", true],
-  ["gh api --method=POST repos/o/r/pulls/19/reviews --input review.json", true],
+  ['gh pr comment 19 --body "Fixed."', { kinds: comment, number: 19 }],
+  ['gh pr comment --body "Fixes #20" 19', { kinds: comment, number: 19 }],
+  ["gh pr review 19 --approve", { kinds: review, number: 19 }],
+  ['gh issue comment 19 --body "Fixed."', { kinds: comment, number: 19 }],
+  ['/bin/zsh -lc "gh pr comment --edit-last -b done"', { kinds: comment }],
+  ["gh pr comment 19 -b done && gh pr review 20 --approve", { kinds: [...comment, ...review] }],
+  ["gh api repos/o/r/pulls/19/comments -f body=Done", {}],
+  ["gh api -X PATCH repos/o/r/issues/comments/5 --field body=x", {}],
+  ["gh api --method=POST repos/o/r/pulls/19/reviews --input review.json", {}],
   [
     "gh api graphql -f query='mutation { addPullRequestReview(input: {}) { clientMutationId } }'",
-    true,
+    {},
   ],
-  ['glab mr note 7 -m "Fixed."', true],
-  ["gh pr view 19 --comments", false],
-  ["gh api repos/o/r/pulls/19/comments", false],
-  ["gh api repos/o/r/pulls/19/comments --paginate; echo -f", false],
-  ["gh pr checks 19", false],
-  ["gh api graphql -f query='query { repository { pullRequest { reviewThreads } } }'", false],
-  ["gh api -X GET search/issues -f q=is:pr", false],
-  ["gh api --method GET repos/o/r/pulls -F per_page=100", false],
-] as const)("%s posts: %s", (command, posts) => {
-  expect(isChangeRequestPostCommand(command)).toBe(posts);
+  ['glab mr note 7 -m "Fixed."', { kinds: comment, number: 7 }],
+  ["gh pr view 19 --comments", undefined],
+  ["gh api repos/o/r/pulls/19/comments", undefined],
+  ["gh api repos/o/r/pulls/19/comments --paginate; echo -f", undefined],
+  ["gh pr checks 19", undefined],
+  ["gh api graphql -f query='query { repository { pullRequest { reviewThreads } } }'", undefined],
+  ["gh api -X GET search/issues -f q=is:pr", undefined],
+  ["gh api --method GET repos/o/r/pulls -F per_page=100", undefined],
+] as const)("%s posts %j", (command, posted) => {
+  expect(changeRequestPostBy(command)).toEqual(posted);
 });

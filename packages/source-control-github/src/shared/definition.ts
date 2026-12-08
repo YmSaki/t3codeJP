@@ -130,10 +130,16 @@ export const definition = defineSourceControl({
   ] as const),
   checkoutCommand: ({ number }) => `gh pr checkout ${number}`,
   changeRequestCloseCommand: /\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b/u,
-  // `gh api` writes when it names a method, sends fields, or runs a GraphQL mutation.
-  // Every GraphQL call is a POST, so only a mutation posts; REST fields post unless sent as GET.
-  changeRequestPostCommand:
-    /\bgh\s+(?:pr\s+(?:comment|review)\b|issue\s+comment\b|api\b(?:(?=[^\n;&|]*\bgraphql\b)(?=[^\n;&|]*\bmutation\b)|(?![^\n;&|]*\bgraphql\b)(?![^\n;&|]*?(?:-X|--method)[\s=]*GET\b)[^\n;&|]*?(?:\s(?:-X|--method)[\s=]*(?:POST|PATCH)\b|\s(?:-[fF]|--(?:raw-)?field)\s)))/u,
+  changeRequestPostCommands: [
+    { pattern: /\bgh\s+(?:pr|issue)\s+comment\b/u, kinds: ["issue-comment"] },
+    { pattern: /\bgh\s+pr\s+review\b/u, kinds: ["review"] },
+    // `gh api` writes when it names a method, sends fields, or runs a GraphQL mutation.
+    // Every GraphQL call is a POST, so only a mutation posts; REST fields post unless sent as GET.
+    {
+      pattern:
+        /\bgh\s+api\b(?:(?=[^\n;&|]*\bgraphql\b)(?=[^\n;&|]*\bmutation\b)|(?![^\n;&|]*\bgraphql\b)(?![^\n;&|]*?(?:-X|--method)[\s=]*GET\b)[^\n;&|]*?(?:\s(?:-X|--method)[\s=]*(?:POST|PATCH)\b|\s(?:-[fF]|--(?:raw-)?field)\s))/u,
+    },
+  ],
   // `new` is gh's alias for `create`.
   changeRequestCreateCommand: /\bgh\s+pr\s+(?:create|new)\b/u,
   authorProfileUrl: (login, repositoryUrl) =>

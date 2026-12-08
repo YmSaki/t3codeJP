@@ -1,3 +1,4 @@
+import type { PullRequestCommentKind } from "@t3tools/contracts";
 import * as AzureDevOpsDriver from "@t3tools/source-control-azure-devops/server/driver";
 import * as BitbucketDriver from "@t3tools/source-control-bitbucket/server/driver";
 import * as CursorOriginDriver from "@t3tools/source-control-cursor-origin/server/driver";
@@ -31,11 +32,6 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
-export const isChangeRequestPostCommand = (command: string) =>
-  sourceControlDefinitions.definitions.some(
-    (definition) => definition.changeRequestPostCommand?.test(command) === true,
-  );
-
 // A quoted or bare shell word. An unclosed quote, as Codex's `/bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end.
 const SHELL_WORD = /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\])+)/gu;
@@ -51,20 +47,53 @@ export function changeRequestsClosedBy(command: string): ReadonlySet<number> | "
   for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
-      // From the match's start, since Azure's match runs through `--id` to `--status`.
-      const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
-      // Every host's merge and close takes one change request, so any later one is option text.
-      let target: string | undefined;
-      for (const [, double, single, bare] of args.matchAll(SHELL_WORD)) {
-        // A comment ends the command.
-        if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
-        const [, number, url] = NAMED_CHANGE_REQUEST.exec(double ?? single ?? bare ?? "") ?? [];
-        target = number ?? url;
-        if (target !== undefined) break;
-      }
-      if (target === undefined) return "any";
-      named.add(Number(target));
+      const target = changeRequestNamedAt(command, match.index);
+      if (target === "any") return "any";
+      named.add(target);
     }
   }
   return named.size === 0 ? "any" : named;
+}
+
+/**
+ * What a host CLI command posts: the kinds of remark (absent: any) and the change request, when
+ * it names just one. Undefined when it posts nothing.
+ */
+export function changeRequestPostBy(
+  command: string,
+):
+  | { readonly kinds?: ReadonlyArray<PullRequestCommentKind>; readonly number?: number }
+  | undefined {
+  const kinds = new Set<PullRequestCommentKind>();
+  let anyKind = false;
+  const named = new Set<number | "any">();
+  for (const { changeRequestPostCommands: posts } of sourceControlDefinitions.definitions) {
+    for (const { pattern, kinds: posted } of posts ?? []) {
+      for (const match of command.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
+        if (posted === undefined) anyKind = true;
+        for (const kind of posted ?? []) kinds.add(kind);
+        named.add(changeRequestNamedAt(command, match.index));
+      }
+    }
+  }
+  if (named.size === 0) return undefined;
+  const [only] = named;
+  return {
+    ...(anyKind ? {} : { kinds: [...kinds] }),
+    ...(named.size === 1 && only !== "any" && only !== undefined ? { number: only } : {}),
+  };
+}
+
+// Every host's merge, close and post takes one change request, so any later one is option text.
+function changeRequestNamedAt(command: string, index: number): number | "any" {
+  // From the match's start, since Azure's match runs through `--id` to `--status`.
+  const args = command.slice(index).split(/[;&|\n]/u, 1)[0] ?? "";
+  for (const [, double, single, bare] of args.matchAll(SHELL_WORD)) {
+    // A comment ends the command.
+    if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
+    const [, number, url] = NAMED_CHANGE_REQUEST.exec(double ?? single ?? bare ?? "") ?? [];
+    const target = number ?? url;
+    if (target !== undefined) return Number(target);
+  }
+  return "any";
 }

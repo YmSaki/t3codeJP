@@ -182,6 +182,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const posts = yield* Ref.make<ReadonlyArray<unknown>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -198,7 +199,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     });
   const layerDependencies = Layer.mergeAll(
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({
-      notePosting: () => Effect.void,
+      notePosting: (_threadId, { pullRequest, kinds }, ended) =>
+        Ref.update(posts, (recorded) => [...recorded, { pullRequest, kinds, ended }]),
     }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
@@ -253,7 +255,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, posts, call };
 });
 
 describe("pull request toolkit handlers", () => {
@@ -1552,6 +1554,12 @@ describe("source control tools", () => {
       });
       expect(result).toMatchObject({ replied: true, resolved: true });
       expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
+      // The reply is noted on this PR alone, as a reply, so a review elsewhere still arrives.
+      const noted = { pullRequest: { number: 42 }, kinds: ["review-comment"] };
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        { ...noted, ended: false },
+        { ...noted, ended: true },
+      ]);
       const partial = yield* harness
         .call("pull_request_respond", {
           reviewThreadId: "locked-thread",
@@ -1613,6 +1621,10 @@ describe("source control tools", () => {
             { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
           ],
         },
+      ]);
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        { pullRequest: { number: 42 }, kinds: ["review", "review-comment"], ended: false },
+        { pullRequest: { number: 42 }, kinds: ["review", "review-comment"], ended: true },
       ]);
 
       // A line the diff never shows fails before anything is posted.

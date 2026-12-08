@@ -73,7 +73,9 @@ export const definition = defineSourceControl({
   // `accept` is glab's alias for `merge`.
   changeRequestCloseCommand: /\bglab\s+mr\s+(?:merge|accept|close)\b/u,
   // `comment` is glab's alias for `note`.
-  changeRequestPostCommand: /\bglab\s+mr\s+(?:note|comment)\b/u,
+  changeRequestPostCommands: [
+    { pattern: /\bglab\s+mr\s+(?:note|comment)\b/u, kinds: ["issue-comment"] },
+  ],
   // `new` is glab's alias for `create`.
   changeRequestCreateCommand: /\bglab\s+mr\s+(?:create|new)\b/u,
   // Bot users, unlike GitHub's, have real profile pages.
