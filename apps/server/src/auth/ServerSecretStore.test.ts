@@ -9,6 +9,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -546,6 +548,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
         "relay",
       );
       assert.isFalse(yield* fileSystem.exists(legacy));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerServerConfig(),
+          SecretStorePlatform.layerMemory(new Map<string, Uint8Array>()),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps plaintext secrets until the database has the new format on disk", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { dbPath, secretsDir } = yield* ServerConfig.ServerConfig;
+      yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+      yield* fileSystem.writeFile(yield* secretFile("cloud-relay-url.bin"), encode("relay"));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* sql`PRAGMA busy_timeout = 0`;
+
+        // A reader pinned before the last commit keeps a checkpoint from reaching that commit.
+        const unsynced = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const reader = yield* Effect.acquireRelease(
+              Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
+              (reader) => Effect.sync(() => reader.close()),
+            );
+            reader.exec("BEGIN");
+            reader.prepare("SELECT COUNT(*) FROM effect_sql_migrations").get();
+            yield* sql`CREATE TABLE after_reader (value INTEGER)`;
+            return yield* Effect.flip(ServerSecretStore.make);
+          }),
+        );
+        assert.equal(unsynced._tag, "SecretStoreFormatUnsyncedError");
+        assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), ["cloud-relay-url.bin"]);
+
+        const secretStore = yield* ServerSecretStore.make;
+        assert.equal(
+          new TextDecoder().decode(Option.getOrThrow(yield* secretStore.get("cloud-relay-url"))),
+          "relay",
+        );
+        assert.isFalse(yield* fileSystem.exists(yield* secretFile("cloud-relay-url.bin")));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

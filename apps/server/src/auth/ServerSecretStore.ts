@@ -11,9 +11,11 @@ import * as Predicate from "effect/Predicate";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import {
+  checkpointDatabase,
   isMigrationRecorded,
   SECRET_STORE_FORMAT_MIGRATION_ID,
 } from "../persistence/Migrations.ts";
@@ -179,6 +181,15 @@ export class SecretStoreFormatPendingError extends Schema.TaggedError<SecretStor
   }
 }
 
+export class SecretStoreFormatUnsyncedError extends Schema.TaggedError<SecretStoreFormatUnsyncedError>()(
+  "SecretStoreFormatUnsyncedError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "The database could not confirm that the encrypted secret format is saved to disk, so plaintext secrets were left as they are. Close other T3 Code processes using this data directory, then retry.";
+  }
+}
+
 export class SecretStoreReadOnlyError extends Schema.TaggedError<SecretStoreReadOnlyError>()(
   "SecretStoreReadOnlyError",
   { resource: Schema.String },
@@ -204,6 +215,7 @@ export const SecretStoreError = Schema.Union([
   SecretStoreKeyMissingError,
   SecretStoreKeyUnavailableError,
   SecretStoreFormatPendingError,
+  SecretStoreFormatUnsyncedError,
   SecretStoreReadOnlyError,
 ]);
 export type SecretStoreError = typeof SecretStoreError.Type;
@@ -257,7 +269,17 @@ const bytesEqual = (left: Uint8Array, right: Uint8Array) =>
  * `<name>.bin` files from older builds migrate when the store opens. Replay markers stay plaintext.
  * A read-only store never writes, so it reads an unmigrated `.bin` as it is.
  */
-const makeStore = Effect.fn("ServerSecretStore.open")(function* (readOnly: boolean) {
+const makeStore = Effect.fn("ServerSecretStore.open")(function* (
+  readOnly: boolean,
+  confirmFormatSynced: Effect.Effect<void, SecretStoreError>,
+) {
+  // Only success is remembered, so the next migration retries a failed confirmation.
+  let formatSynced = false;
+  const confirmFormat = Effect.suspend(() =>
+    formatSynced
+      ? Effect.void
+      : confirmFormatSynced.pipe(Effect.tap(() => Effect.sync(() => (formatSynced = true)))),
+  );
   const crypto = yield* SecureRandom.SecureRandom;
   const aead = yield* Aead.Aead;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -552,6 +574,7 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (readOnly: boole
     const resource = `secret ${name}`;
     const legacy = yield* readOptional(resource, legacyPath);
     if (Option.isNone(legacy)) return Option.none<Uint8Array>();
+    yield* confirmFormat;
     yield* encrypt(name, legacy.value).pipe(
       Effect.flatMap((envelope) => createAt(resource, encryptedPath, envelope)),
       Effect.catchIf(isSecretAlreadyExistsError, () => Effect.void),
@@ -582,7 +605,10 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (readOnly: boole
       if (!bytesEqual(plaintext, legacy.value)) {
         return yield* new SecretStoreMigrationError({ resource: `secret ${name}` });
       }
-      if (!readOnly) yield* removeIfPresent(`secret ${name}`, legacyPath);
+      if (!readOnly) {
+        yield* confirmFormat;
+        yield* removeIfPresent(`secret ${name}`, legacyPath);
+      }
     }
     return Option.some(plaintext);
   });
@@ -737,11 +763,24 @@ export const make = Effect.gen(function* () {
   if (!(yield* isMigrationRecorded(SECRET_STORE_FORMAT_MIGRATION_ID))) {
     return yield* new SecretStoreFormatPendingError();
   }
-  return yield* makeStore(false);
+  const sql = yield* SqlClient.SqlClient;
+  // Checked only before a plaintext file is replaced, so ordinary startups never wait on it.
+  const confirmFormatSynced = Effect.gen(function* () {
+    const synced = yield* checkpointDatabase().pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.mapError((cause) => new SecretStoreFormatUnsyncedError({ cause })),
+    );
+    if (!synced) {
+      return yield* new SecretStoreFormatUnsyncedError({
+        cause: "Another connection kept the database checkpoint from completing.",
+      });
+    }
+  });
+  return yield* makeStore(false, confirmFormatSynced);
 });
 
 /** For commands that only read and open no database: legacy files are read, never migrated. */
-export const makeReadOnly = makeStore(true);
+export const makeReadOnly = makeStore(true, Effect.void);
 
 export const layer = Layer.effect(ServerSecretStore, make);
 

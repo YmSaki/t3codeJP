@@ -108,7 +108,9 @@ jobs:
         if: inputs.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y patchelf libsecret-1-dev pkg-config build-essential openssh-server
+          # D-Bus and GNOME Keyring give the archive smoke the Secret Service a fresh server needs.
+          sudo apt-get install -y patchelf libsecret-1-dev pkg-config build-essential openssh-server \
+            dbus gnome-keyring
 
       - name: Build native resource monitor
         if: steps.archive_cache.outputs.cache-hit != 'true'
@@ -149,7 +151,15 @@ jobs:
                 --output-dir "proof-inputs/$version"
             fi
             archive="$(find "$PWD/proof-inputs/$version" -maxdepth 1 -type f -name 't3-*' -print -quit)"
-            node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$version"
+            if [[ "$TARGET_PLATFORM" == linux ]]; then
+              # An unlocked Secret Service on a private session bus, as a desktop login provides.
+              dbus-run-session -- sh -c '
+                printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+                  exec node scripts/smoke-cli-archive.ts --archive "$0" --expect-version "$1"
+              ' "$archive" "$version"
+            else
+              node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$version"
+            fi
             if [[ "$VALIDATE_UPDATE" == true ]]; then
               cp scripts/install.sh scripts/install.ps1 "proof-inputs/$version/"
               PROOF_VERSION="$version" node --input-type=module <<'NODE'

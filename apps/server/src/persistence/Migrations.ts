@@ -255,6 +255,20 @@ export const isMigrationRecorded = Effect.fn("isMigrationRecorded")(function* (i
   return rows.length > 0;
 });
 
+/**
+ * With `synchronous = NORMAL` a WAL commit can roll back on power loss. A complete checkpoint
+ * syncs the WAL and the database file, so what it reports as committed survives.
+ */
+export const checkpointDatabase = Effect.fn("checkpointDatabase")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [result] = yield* sql<{
+    readonly busy: number;
+    readonly log: number;
+    readonly checkpointed: number;
+  }>`PRAGMA wal_checkpoint(FULL)`;
+  return result !== undefined && result.busy === 0 && result.log === result.checkpointed;
+});
+
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
     Object.fromEntries(

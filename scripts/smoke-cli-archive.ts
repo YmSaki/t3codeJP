@@ -58,6 +58,31 @@ const runExecutable = Effect.fn("runExecutable")(function* (
   return { stdout, stderr, exitCode };
 });
 
+export const serveOptions = (
+  contentDir: string,
+  home: string,
+  scratch: string,
+  hostEnv: NodeJS.ProcessEnv,
+) => ({
+  cwd: contentDir,
+  env: {
+    PATH: "",
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: scratch,
+    TEMP: scratch,
+    T3CODE_HOME: home,
+    // The archive has a release channel built in, so its events would
+    // look like a real new install.
+    T3CODE_TELEMETRY_ENABLED: "false",
+    // A fresh server creates its secret store key through the Secret Service on this bus on Linux.
+    ...(hostEnv.DBUS_SESSION_BUS_ADDRESS === undefined
+      ? {}
+      : { DBUS_SESSION_BUS_ADDRESS: hostEnv.DBUS_SESSION_BUS_ADDRESS }),
+  },
+  extendEnv: false,
+});
+
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   readonly archive: string;
   readonly expectVersion: string;
@@ -151,21 +176,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     ChildProcess.make(
       executable,
       ["serve", "--host", "127.0.0.1", "--port", String(port), "--no-browser"],
-      {
-        cwd: contentDir,
-        env: {
-          PATH: "",
-          HOME: home,
-          USERPROFILE: home,
-          TMPDIR: scratch,
-          TEMP: scratch,
-          T3CODE_HOME: home,
-          // The archive has a release channel built in, so its events would
-          // look like a real new install.
-          T3CODE_TELEMETRY_ENABLED: "false",
-        },
-        extendEnv: false,
-      },
+      serveOptions(contentDir, home, scratch, process.env),
     ),
   );
   const output = yield* Effect.forkScoped(
