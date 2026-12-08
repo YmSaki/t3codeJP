@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
+import * as PayloadSigner from "./PayloadSigner.ts";
 
 export interface BootstrapGrant {
   readonly method: ServerAuthBootstrapMethod;
@@ -158,6 +159,17 @@ export class PairingCredentialRandomGenerationError extends Schema.TaggedError<P
   }
 }
 
+export class PairingCredentialKeyError extends Schema.TaggedError<PairingCredentialKeyError>()(
+  "PairingCredentialKeyError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to load the pairing credential key.";
+  }
+}
+
 export class BootstrapCredentialConsumeError extends Schema.TaggedError<BootstrapCredentialConsumeError>()(
   "BootstrapCredentialConsumeError",
   {
@@ -208,6 +220,7 @@ export const BootstrapCredentialInternalError = Schema.Union([
   PairingLinkRevokeError,
   PairingCredentialIssueError,
   PairingCredentialRandomGenerationError,
+  PairingCredentialKeyError,
   BootstrapCredentialConsumeError,
   BootstrapCredentialConsumeAvailableError,
   BootstrapCredentialLookupError,
@@ -351,7 +364,18 @@ const PAIRING_TOKEN_PATTERN = new RegExp(
   "i",
 );
 
-const make = Effect.gen(function* () {
+// Only issued code formats are case-insensitive. People type codes in groups such as XXXX-XXXX-XXXX.
+const normalizePairingCredential = (credential: string): string => {
+  const compact = credential.replace(/[\s-]/g, "");
+  return PAIRING_TOKEN_PATTERN.test(compact)
+    ? compact.toUpperCase()
+    : (parseMcpApprovalCode(credential)?.code ?? credential);
+};
+
+const CREDENTIAL_DIGEST_PREFIX = "hmac:v1:";
+
+/** @public */
+export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const config = yield* ServerConfig.ServerConfig;
   const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
@@ -381,6 +405,28 @@ const make = Effect.gen(function* () {
     }
     return credential;
   });
+
+  // The database keeps only keyed digests, so a copy of it holds no spendable code. Connect codes
+  // use their own key, so the digest key cannot recompute a waiting device's code.
+  const credentialDigests = yield* PayloadSigner.make("pairing-credential-digest-key");
+  const connectCodes = yield* PayloadSigner.make("pairing-connect-credential-key");
+  const digestCredential = (credential: string) =>
+    credentialDigests.sign(normalizePairingCredential(credential)).pipe(
+      Effect.map((tag) => `${CREDENTIAL_DIGEST_PREFIX}${tag}`),
+      Effect.mapError((cause) => new PairingCredentialKeyError({ cause })),
+    );
+  // Every retry of a waiting T3 Connect request must get the same code back, so it is derived
+  // from the row's immutable id. The alphabet has 32 letters, so `byte % 32` is unbiased.
+  const deriveConnectCredential = (pairingLinkId: string) =>
+    connectCodes.tag(pairingLinkId).pipe(
+      Effect.map((tag) =>
+        Array.from(
+          tag.subarray(0, PAIRING_CODE_LENGTH),
+          (byte) => PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length]!,
+        ).join(""),
+      ),
+      Effect.mapError((cause) => new PairingCredentialKeyError({ cause })),
+    );
 
   const seedGrant = (credential: string, grant: StoredBootstrapGrant) =>
     Ref.update(seededGrantsRef, (current) => {
@@ -466,9 +512,12 @@ const make = Effect.gen(function* () {
             new PairingCredentialRandomGenerationError({ operation: "generate-id", cause }),
         ),
       );
-    const token = yield* generatePairingToken;
+    const token = input?.requiresConnectApproval
+      ? yield* deriveConnectCredential(id)
+      : yield* generatePairingToken;
     const mcpApproval = input?.mcpApproval;
     const credential = mcpApproval ? mcpApprovalCode(mcpApproval, token) : token;
+    const credentialDigest = yield* digestCredential(credential);
     const isDevStartupToken = config.devUrl !== undefined && input?.purpose === "startup";
     const ttl =
       input?.ttl ??
@@ -488,7 +537,7 @@ const make = Effect.gen(function* () {
     yield* pairingLinks
       .create({
         id,
-        credential,
+        credentialDigest,
         method: "one-time-token",
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject,
@@ -636,17 +685,12 @@ const make = Effect.gen(function* () {
         return yield* seededResult.error;
       }
 
-      // Only credentials in the issued pairing-code formats are case-insensitive.
-      // People type codes in groups such as XXXX-XXXX-XXXX.
-      const compactCredential = credential.replace(/[\s-]/g, "");
-      const pairingCredential = PAIRING_TOKEN_PATTERN.test(compactCredential)
-        ? compactCredential.toUpperCase()
-        : (parseMcpApprovalCode(credential)?.code ?? credential);
+      const credentialDigest = yield* digestCredential(credential);
 
       // Check scopes in the UPDATE so rejected requests cannot spend one-time links.
       const consumed = yield* pairingLinks
         .consumeAvailable({
-          credential: pairingCredential,
+          credentialDigest,
           proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
           ...(input?.requestedScopes !== undefined
             ? { requestedScopes: input.requestedScopes }
@@ -675,7 +719,7 @@ const make = Effect.gen(function* () {
       }
 
       const matching = yield* pairingLinks
-        .getByCredential({ credential: pairingCredential })
+        .getByCredentialDigest({ credentialDigest })
         .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
       if (Option.isNone(matching)) {
         return yield* new UnknownBootstrapCredentialError({});
@@ -729,13 +773,23 @@ const make = Effect.gen(function* () {
     function* (proofKeyThumbprint) {
       const now = yield* DateTime.now;
       const row = yield* pairingLinks.findPendingConnect({ proofKeyThumbprint, now });
-      return Option.map(row, (link): IssuedBootstrapCredential => ({
+      if (Option.isNone(row)) return Option.none<IssuedBootstrapCredential>();
+      const link = row.value;
+      const credential = yield* deriveConnectCredential(link.id);
+      // A denial from before digests lost its code; restore it so retries still hit the denial.
+      if (link.credentialRetired === 1) {
+        yield* pairingLinks.restoreCredentialDigest({
+          id: link.id,
+          credentialDigest: yield* digestCredential(credential),
+        });
+      }
+      return Option.some<IssuedBootstrapCredential>({
         id: link.id,
-        credential: link.credential,
+        credential,
         ...(link.label ? { label: link.label } : {}),
         proofKeyThumbprint,
         expiresAt: link.expiresAt,
-      }));
+      });
     },
     Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })),
   );

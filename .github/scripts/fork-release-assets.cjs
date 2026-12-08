@@ -13,11 +13,16 @@ const { join } = require("node:path");
 const { cliArchiveKey, forkReleaseTargets } = require("./fork-release-targets.cjs");
 
 const METADATA_FILE = "t3code-release.json";
+const CHROME_EXTENSION_ARTIFACT = "chrome-extension";
 const INSTALL_SCRIPT_FILES = ["install.sh", "install.ps1"];
 const LINUX_X64_ARTIFACT_ARCH = { ".AppImage": "x86_64", ".deb": "amd64" };
 
 function cliArchiveName(version, target) {
   return "t3-" + version + "-" + cliArchiveKey(target);
+}
+
+function chromeExtensionArchiveName(version) {
+  return "T3CodeJP-chrome-extension-" + version + ".zip";
 }
 
 function forkReleaseCliAssets(version) {
@@ -171,6 +176,7 @@ async function stageForkReleaseAssets({
     const artifacts = new Set([
       ...selected.desktop.map((target) => "desktop-" + target.id),
       ...selected.cli.map((target) => "cli-" + target.id),
+      CHROME_EXTENSION_ARTIFACT,
     ]);
     for (const name of readdirSync(inputDir)) {
       if (!artifacts.has(name))
@@ -180,6 +186,7 @@ async function stageForkReleaseAssets({
 
   const files = new Map();
   const cliArchives = [];
+  const checksumTargets = [];
   const add = (artifact, name) => {
     if (files.has(name)) throw new Error("Conflicting release asset " + name + ".");
     files.set(name, join(inputDir, artifact, name));
@@ -199,6 +206,13 @@ async function stageForkReleaseAssets({
     add(artifact, name);
     cliArchives.push(name);
   }
+  const chromeArchive = chromeExtensionArchiveName(version);
+  const chromeFiles = artifactFiles(inputDir, CHROME_EXTENSION_ARTIFACT);
+  if (chromeFiles.length !== 1 || chromeFiles[0] !== chromeArchive) {
+    throw new Error(CHROME_EXTENSION_ARTIFACT + " must contain exactly " + chromeArchive + ".");
+  }
+  add(CHROME_EXTENSION_ARTIFACT, chromeArchive);
+  checksumTargets.push(chromeArchive);
 
   const installScripts = INSTALL_SCRIPT_FILES.map((name) => [
     name,
@@ -209,7 +223,12 @@ async function stageForkReleaseAssets({
   for (const [name, contents] of installScripts) writeFileSync(join(outputDir, name), contents);
   const metadata = { version, t3code: { databaseMigration } };
   writeFileSync(join(outputDir, METADATA_FILE), JSON.stringify(metadata, null, 2) + "\n");
-  await writeChecksums(outputDir, [...cliArchives, METADATA_FILE, ...INSTALL_SCRIPT_FILES]);
+  await writeChecksums(outputDir, [
+    ...cliArchives,
+    ...checksumTargets,
+    METADATA_FILE,
+    ...INSTALL_SCRIPT_FILES,
+  ]);
 }
 
 if (require.main === module) {

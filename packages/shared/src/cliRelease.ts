@@ -46,7 +46,23 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+export function chromeExtensionArchiveFileName(version: string): string {
+  return `T3CodeJP-chrome-extension-${version}.zip`;
+}
+
+/** Direct GitHub Release ZIP download for a release build, or the Releases index for local dev builds. */
+export function chromeExtensionReleaseDownloadUrl(
+  version: string,
+  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
+): string {
+  const trimmed = version.trim();
+  if (!/^[1-9]\d*\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(trimmed)) {
+    return CLI_RELEASES_PAGE_URL;
+  }
+  return cliReleaseAssetUrl(trimmed, chromeExtensionArchiveFileName(trimmed), baseUrl);
+}
+
+export const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
 export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {

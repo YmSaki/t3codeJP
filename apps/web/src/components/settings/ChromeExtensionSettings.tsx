@@ -7,9 +7,13 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { chromeExtensionReleaseDownloadUrl } from "@t3tools/shared/cliRelease";
+import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
+import { DownloadIcon } from "lucide-react";
 import { useState } from "react";
 
+import { APP_VERSION } from "~/branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { authEnvironment } from "~/state/auth";
 import { useEnvironmentQuery } from "~/state/query";
@@ -20,9 +24,23 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+
+const CHROME_EXTENSIONS_URL = "chrome://extensions";
+
+function useChromeExtensionStatus() {
+  const environmentId = usePrimaryEnvironment()?.environmentId ?? null;
+  const statusQuery = useEnvironmentQuery(
+    environmentId === null
+      ? null
+      : serverEnvironment.chromeExtensionStatus({ environmentId, input: {} }),
+    useMessages(),
+  );
+  return { environmentId, status: statusQuery.data };
+}
 
 function useStatusLabel(status: ChromeExtensionStatus | null) {
   const gt = useGT();
@@ -58,19 +76,67 @@ function useStatusLabel(status: ChromeExtensionStatus | null) {
   }
 }
 
+function DownloadExtensionPopover({ updateNeeded = false }: { readonly updateNeeded?: boolean }) {
+  const gt = useGT();
+  const downloadUrl = chromeExtensionReleaseDownloadUrl(APP_VERSION);
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
+    onError: (error) => {
+      toastManager.add({ type: "error", title: gt("Could not copy"), description: error.message });
+    },
+  });
+
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button size="sm" variant="outline" />}>
+        <DownloadIcon className="size-3.5" />
+        {updateNeeded ? gt("Update extension") : gt("Download extension")}
+      </PopoverTrigger>
+      <PopoverPopup align="end" className="w-80">
+        <div className="flex flex-col gap-3">
+          <PopoverTitle>
+            {updateNeeded ? gt("Update Chrome extension") : gt("Install Chrome extension")}
+          </PopoverTitle>
+          <ol className="list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
+            <li>{gt("Download and unzip the extension archive from GitHub Releases.")}</li>
+            <li>
+              {gt("Open chrome://extensions in Chrome, Edge or Brave and turn on Developer mode.")}
+            </li>
+            <li>
+              {updateNeeded
+                ? gt("Replace the unpacked folder contents, then reload the extension.")
+                : gt("Choose Load unpacked and select the unzipped folder.")}
+            </li>
+          </ol>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="default"
+              render={<a href={downloadUrl} target="_blank" rel="noreferrer noopener" />}
+            >
+              <DownloadIcon className="size-3.5" />
+              {gt("Download ZIP")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => copyToClipboard(CHROME_EXTENSIONS_URL)}
+            >
+              {isCopied ? gt("Copied") : gt("Copy chrome://extensions")}
+            </Button>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 export function ChromeExtensionSetting() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const environmentId = usePrimaryEnvironment()?.environmentId ?? null;
-  const statusQuery = useEnvironmentQuery(
-    environmentId === null
-      ? null
-      : serverEnvironment.chromeExtensionStatus({ environmentId, input: {} }),
-    useMessages(),
-  );
-  const status = statusQuery.data;
+  const { environmentId, status } = useChromeExtensionStatus();
   const { badge, description } = useStatusLabel(status);
   const connectedAt = status?.state === "connected" ? status.connectedAt : null;
+  const updateNeeded = status?.state === "incompatible";
   return (
     <SettingsRow
       {...searchableSetting("chrome-extension")}
@@ -82,9 +148,44 @@ export function ChromeExtensionSetting() {
       }
       description={description}
       control={
-        environmentId ? (
-          <ConnectionCodeButton environmentId={environmentId} connectedAt={connectedAt} />
-        ) : null
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <DownloadExtensionPopover updateNeeded={updateNeeded} />
+          {environmentId ? (
+            <ConnectionCodeButton environmentId={environmentId} connectedAt={connectedAt} />
+          ) : null}
+        </div>
+      }
+    />
+  );
+}
+
+export function ChromeExtensionAboutRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const { status } = useChromeExtensionStatus();
+  const { badge } = useStatusLabel(status);
+  const updateNeeded = status?.state === "incompatible";
+  return (
+    <SettingsRow
+      {...searchableSetting("chrome-extension-about")}
+      title={
+        <span className="flex items-center gap-2">
+          {gt("Chrome extension")}
+          {badge ? <Badge variant="secondary">{badge}</Badge> : null}
+        </span>
+      }
+      description={
+        updateNeeded
+          ? gt("A newer extension archive is needed for this version of T3 Code.")
+          : gt("Install or update the browser extension so agents can use your signed-in Chrome.")
+      }
+      control={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <DownloadExtensionPopover updateNeeded={updateNeeded} />
+          <Button size="sm" variant="outline" render={<Link to="/settings/browser" />}>
+            {gt("Configure")}
+          </Button>
+        </div>
       }
     />
   );

@@ -116,7 +116,9 @@ function fixture(t, channel = "stable", distribution) {
     put("cli-" + target, name);
     return name;
   });
-  return { options, archives, scripts, put };
+  const chromeArchive = "T3CodeJP-chrome-extension-" + options.version + ".zip";
+  put("chrome-extension", chromeArchive);
+  return { options, archives: [...archives, chromeArchive], scripts, put };
 }
 
 for (const [channel, distribution] of [

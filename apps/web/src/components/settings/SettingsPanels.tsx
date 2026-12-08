@@ -40,6 +40,7 @@ import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { ChromeExtensionAboutRow } from "./ChromeExtensionSettings";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
   canCheckForUpdate,
@@ -105,9 +106,8 @@ import {
   hasChangedBackgroundActivitySettings,
   isProjectGroupingEnabled,
   projectGroupingModeFromToggle,
-  readLastEnabledProjectGroupingMode,
-  rememberEnabledProjectGroupingMode,
   syncAutoSettleDaysField,
+  telemetryOverrideNotes,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -132,6 +132,25 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+
+const LAST_ENABLED_PROJECT_GROUPING_MODE_KEY = "t3code:last-enabled-project-grouping-mode";
+
+function readLastEnabledProjectGroupingMode(): SidebarProjectGroupingMode {
+  try {
+    return localStorage.getItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY) === "repository_path"
+      ? "repository_path"
+      : "repository";
+  } catch {
+    return "repository";
+  }
+}
+
+function rememberEnabledProjectGroupingMode(mode: SidebarProjectGroupingMode): void {
+  if (mode === "separate") return;
+  try {
+    localStorage.setItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY, mode);
+  } catch {}
+}
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -843,6 +862,21 @@ export function GeneralSettingsPanel() {
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
+  const scope = useSettingsScope();
+  // Project scopes list one target per checkout; telemetry is decided per environment.
+  const telemetryTargets = new Map(scope.targets.map((target) => [target.environmentId, target]));
+  const telemetryNotes = telemetryOverrideNotes(
+    [...telemetryTargets.values()].map((target) => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      savedEnabled: target.settings.telemetryEnabled,
+      config:
+        scope.connectedEnvironments.find(
+          (environment) => environment.environmentId === target.environmentId,
+        )?.serverConfig ?? undefined,
+    })),
+    m,
+  );
 
   return (
     <SettingsPageContainer>
@@ -1265,6 +1299,15 @@ export function GeneralSettingsPanel() {
               Share anonymous product usage events (such as provider, model, and feature usage
               counts) to help improve T3 Code. No prompts, code, or file contents are collected.
             </T>
+          }
+          status={
+            telemetryNotes.length > 0
+              ? telemetryNotes.map((note) => (
+                  <p key={note.environmentId} className="text-warning-foreground">
+                    {note.text}
+                  </p>
+                ))
+              : null
           }
           resetAction={
             settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
@@ -2630,6 +2673,7 @@ export function AboutSettingsPanel() {
           </>
         )}
         <MobileAppSettingsRow />
+        <ChromeExtensionAboutRow />
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}

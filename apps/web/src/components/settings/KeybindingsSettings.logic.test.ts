@@ -18,6 +18,8 @@ import {
   whenAstToExpression,
 } from "./KeybindingsSettings.logic";
 
+const LINUX = "Linux x86_64";
+
 describe("KeybindingsSettings.logic", () => {
   it("keeps sibling row identities when a saved binding moves to the end", () => {
     const bindings = compileResolvedKeybindingsConfig([
@@ -25,11 +27,14 @@ describe("KeybindingsSettings.logic", () => {
       { command: "terminal.toggle", key: "mod+j" },
       { command: "terminal.toggle", key: "mod+k", when: "terminalFocus" },
     ]);
-    const before = buildKeybindingRows(bindings);
-    const after = buildKeybindingRows([
-      ...bindings.slice(1),
-      ...compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+shift+n" }]),
-    ]);
+    const before = buildKeybindingRows(bindings, LINUX);
+    const after = buildKeybindingRows(
+      [
+        ...bindings.slice(1),
+        ...compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+shift+n" }]),
+      ],
+      LINUX,
+    );
 
     expect(after.filter((row) => row.command === "terminal.toggle").map((row) => row.id)).toEqual(
       before.filter((row) => row.command === "terminal.toggle").map((row) => row.id),
@@ -47,7 +52,7 @@ describe("KeybindingsSettings.logic", () => {
       { command: "terminal.toggle", key: "mod+j", when: "terminalFocus" },
       { command: "chat.new", key: "mod+esc", when: "terminalFocus" },
     ]);
-    const rows = buildKeybindingRows(bindings);
+    const rows = buildKeybindingRows(bindings, LINUX);
     expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
       { command: "chat.new", key: "mod+esc", when: "terminalFocus" },
       { command: "terminal.toggle", key: "mod+esc", when: "terminalFocus" },
@@ -56,7 +61,7 @@ describe("KeybindingsSettings.logic", () => {
     ]);
     expect(new Set(rows.map((row) => row.id)).size).toBe(4);
     expect(rows.find((row) => row.command === "chat.new")?.conflicts).toEqual(["Terminal: Toggle"]);
-    expect(buildKeybindingRows(bindings.slice(1)).map((row) => row.id)).toEqual(
+    expect(buildKeybindingRows(bindings.slice(1), LINUX).map((row) => row.id)).toEqual(
       rows.map((row) => row.id),
     );
   });
@@ -311,53 +316,60 @@ describe("KeybindingsSettings.logic", () => {
   });
 
   it("reports conflicting shortcuts that share an active when context", () => {
-    const rows = buildKeybindingRows([
-      {
-        command: "chat.new",
-        shortcut: {
-          key: "n",
-          modKey: true,
-          metaKey: false,
-          ctrlKey: false,
-          altKey: false,
-          shiftKey: false,
+    const rows = buildKeybindingRows(
+      [
+        {
+          command: "chat.new",
+          shortcut: {
+            key: "n",
+            modKey: true,
+            metaKey: false,
+            ctrlKey: false,
+            altKey: false,
+            shiftKey: false,
+          },
+          whenAst: {
+            type: "not",
+            node: { type: "identifier", name: "terminalFocus" },
+          },
         },
-        whenAst: {
-          type: "not",
-          node: { type: "identifier", name: "terminalFocus" },
+        {
+          command: "chat.newLocal",
+          shortcut: {
+            key: "n",
+            modKey: true,
+            metaKey: false,
+            ctrlKey: false,
+            altKey: false,
+            shiftKey: false,
+          },
+          whenAst: {
+            type: "not",
+            node: { type: "identifier", name: "terminalFocus" },
+          },
         },
-      },
-      {
-        command: "chat.newLocal",
-        shortcut: {
-          key: "n",
-          modKey: true,
-          metaKey: false,
-          ctrlKey: false,
-          altKey: false,
-          shiftKey: false,
-        },
-        whenAst: {
-          type: "not",
-          node: { type: "identifier", name: "terminalFocus" },
-        },
-      },
-    ] satisfies ResolvedKeybindingsConfig);
+      ] satisfies ResolvedKeybindingsConfig,
+      LINUX,
+    );
 
     expect(rows[0]?.conflicts).toEqual(["Chat: New Local"]);
-    const disabledRows = buildKeybindingRows([
-      rows[0]!.binding,
-      { ...rows[1]!.binding, whenAst: { type: "identifier", name: "false" } },
-    ]);
+    const disabledRows = buildKeybindingRows(
+      [rows[0]!.binding, { ...rows[1]!.binding, whenAst: { type: "identifier", name: "false" } }],
+      LINUX,
+    );
     expect(disabledRows.find((row) => row.when === "false")?.previewLabels).toEqual([]);
     expect(disabledRows.map((row) => row.conflicts)).toEqual([[], []]);
 
     expect(
-      keybindingConflictLabels(rows, {
-        rowId: rows[0]?.id ?? "",
-        key: "mod+n",
-        when: "",
-      }),
+      keybindingConflictLabels(
+        rows,
+        {
+          rowId: rows[0]?.id ?? "",
+          key: "mod+n",
+          when: "",
+        },
+        LINUX,
+      ),
     ).toEqual(["Chat: New Local"]);
   });
 
@@ -389,7 +401,7 @@ describe("KeybindingsSettings.logic", () => {
         { command: "chat.new", key: "mod+k", when: "!terminalFocus" },
         { command: "chat.newLocal", key: "ctrl+k", when: "terminalFocus" },
       ]),
-      "Linux x86_64",
+      LINUX,
     );
 
     expect(rows.map((row) => row.conflicts)).toEqual([[], []]);

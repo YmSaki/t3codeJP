@@ -995,6 +995,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
   },
   {
+    id: "chrome-extension-about",
+    title: msg("Chrome extension"),
+    to: "/settings/about",
+    searchTerms: [msg("chrome edge brave extension browser zip download release install update")],
+  },
+  {
     id: "welcome-page",
     title: msg("Welcome page"),
     to: "/settings/about",
