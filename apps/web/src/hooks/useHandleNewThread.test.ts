@@ -332,6 +332,25 @@ describe.each([
     );
   });
 
+  it("pins a chosen checkout's draft to its machine before the draft shows", async () => {
+    testState.reset(draft);
+    const pendingOpen = useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { environmentSelection: "manual" },
+    );
+    testState.completeProjectFileRead(null);
+    await pendingOpen;
+
+    const remap = testState.draftStore.setLogicalProjectDraftThreadId.mock;
+    expect(remap.lastCall?.[3]).toMatchObject({
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    expect(remap.invocationCallOrder.at(-1)).toBeLessThan(
+      testState.router.navigate.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
   it("abandons a delayed draft open when the project is removed meanwhile", async () => {
     testState.reset(draft);
     const pendingOpen = useNewThreadHandler()(

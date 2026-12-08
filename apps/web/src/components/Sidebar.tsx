@@ -1101,7 +1101,7 @@ function SidebarHubSection(props: {
   readonly onNavigate: () => void;
   readonly onSelectThread: (threadRef: ScopedThreadRef) => void;
   /** Filters the thread list to the projects that hold these checkouts. */
-  readonly onScopeToCheckouts: (checkouts: readonly MetaProjectRepositoryRef[]) => void;
+  readonly onScopeToCheckouts: (checkouts: readonly MetaProjectRepositoryRef[]) => boolean;
   readonly onNewThread: NewThreadHandler;
 }) {
   const router = useRouter();
@@ -1226,15 +1226,14 @@ function SidebarHubSection(props: {
       metaProjectMemberAvailability(ref, { projects, connectedEnvironmentIds }),
     start: (ref) => {
       props.onNavigate();
-      void props.onNewThread(scopeProjectRef(ref.environmentId, ref.projectId)).then((created) => {
-        // A chosen checkout is the target; automatic routing must not move it to another machine.
-        if (created === null) return;
-        useComposerDraftStore.getState().setDraftThreadContext(created.draftId, {
-          environmentSelection: "manual",
-          loadBalancedEnvironmentId: null,
-        });
+      void props.onNewThread(scopeProjectRef(ref.environmentId, ref.projectId), {
+        environmentSelection: "manual",
       });
     },
+  };
+  const openDashboard = (metaProjectId: MetaProjectId) => {
+    props.onNavigate();
+    void router.navigate({ to: "/workspace/$metaProjectId", params: { metaProjectId } });
   };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);
   const removeMember = useAtomCommand(metaProjectEnvironment.removeMember);
@@ -1346,12 +1345,11 @@ function SidebarHubSection(props: {
             const workspace = treeQuery.data?.metaProjects.find(
               (candidate) => candidate.metaProjectId === metaProjectId,
             );
-            if (workspace !== undefined) props.onScopeToCheckouts(workspace.repositories);
+            // With no project to list, the dashboard is where members get added.
+            if (workspace !== undefined && props.onScopeToCheckouts(workspace.repositories)) return;
+            openDashboard(metaProjectId);
           }}
-          onManageMetaProject={(metaProjectId) => {
-            props.onNavigate();
-            void router.navigate({ to: "/workspace/$metaProjectId", params: { metaProjectId } });
-          }}
+          onManageMetaProject={openDashboard}
           newThread={newThread}
           onSelectThread={({ environmentId, threadId }) =>
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
@@ -3924,13 +3922,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             onSelectThread={(threadRef) => void navigateToThread(threadRef)}
             onScopeToCheckouts={(checkouts) => {
               const keys = metaProjectScopeKeys(checkouts, scopeGroups);
-              if (keys.length === 0) return;
+              if (keys.length === 0) return false;
               setProjectScopeKeys(keys);
               for (const group of scopeGroups) {
                 if (keys.includes(group.projectKey)) {
                   setProjectExpanded(sidebarFolderExpansionKeys(group), true);
                 }
               }
+              return true;
             }}
             onNewThread={handleNewThread}
           />

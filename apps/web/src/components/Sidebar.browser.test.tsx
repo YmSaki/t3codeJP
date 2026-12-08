@@ -782,8 +782,7 @@ it("opens a workspace's conversations and starts a thread on its only checkout",
     isSuccess: true,
     refresh: () => {},
   });
-  const draftId = DraftId.make("release-draft");
-  const startThread = vi.fn().mockResolvedValue({ draftId, threadId: ThreadId.make("draft") });
+  const startThread = vi.fn().mockResolvedValue(null);
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null,
     activeThread: null,
@@ -793,7 +792,6 @@ it("opens a workspace's conversations and starts a thread on its only checkout",
     routeDraftId: null,
     routeThreadRef: null,
   });
-  using setContext = vi.spyOn(useComposerDraftStore.getState(), "setDraftThreadContext");
   await using screen = await render(
     <SidebarProvider>
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -808,12 +806,7 @@ it("opens a workspace's conversations and starts a thread on its only checkout",
   await userEvent.click(screen.getByRole("button", { name: "New thread in Release workspace" }));
   expect(startThread).toHaveBeenCalledExactlyOnceWith(
     scopeProjectRef(atlas.environmentId, atlas.id),
-  );
-  await vi.waitFor(() =>
-    expect(setContext).toHaveBeenCalledWith(draftId, {
-      environmentSelection: "manual",
-      loadBalancedEnvironmentId: null,
-    }),
+    { environmentSelection: "manual" },
   );
 });
 
