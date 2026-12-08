@@ -56,8 +56,12 @@ export interface PmRuntimeDeps {
   readonly forwarding: Pick<PeerForwarding.PeerForwarding["Service"], "call">;
 }
 
-const dispatchError = (cause: unknown, clientKey?: string) =>
-  new PmDispatchError({ ...(clientKey === undefined ? {} : { clientKey }), cause });
+const dispatchError = (cause: unknown, clientKey?: string, detail?: string) =>
+  new PmDispatchError({
+    ...(clientKey === undefined ? {} : { clientKey }),
+    ...(detail === undefined ? {} : { detail }),
+    cause,
+  });
 
 const failWith = (detail: string, clientKey?: string) =>
   Effect.fail(
@@ -257,8 +261,15 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
               .call(pmScope, ProjectToolkit.tools.t3_project_read, request.environmentId, {
                 projectId: request.projectId,
               })
-              .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey))))
-              .effectiveDefaultModelSelection,
+              .pipe(
+                Effect.mapError((cause) =>
+                  dispatchError(
+                    cause,
+                    request.clientKey,
+                    `Could not read project ${request.projectId} in ${request.environmentId} to find its default model. Pass a model for ${initial.instanceId}.`,
+                  ),
+                ),
+              )).effectiveDefaultModelSelection,
           );
     if (adopted?.type === "rejected") return yield* failWith(adopted.reason, request.clientKey);
     const model =

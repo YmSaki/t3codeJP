@@ -6,6 +6,7 @@ import {
   MetaProjectError,
   type ModelSelection,
   NodeId,
+  OrchestratorMcpFailure,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
   PmDispatchError,
@@ -95,6 +96,10 @@ const pmScope = Effect.provideService(McpInvocationContext.McpInvocationContext,
   issuedAt: 0,
 });
 
+type RemoteProjectRead =
+  | { readonly effectiveDefaultModelSelection?: ModelSelection | null }
+  | "unreachable";
+
 const makeHarness = () => {
   const launches: Array<ThreadLaunch.ThreadLaunchInput> = [];
   // Accepted launches by command id, as the receipt store keeps them; a retry replays its thread.
@@ -111,7 +116,7 @@ const makeHarness = () => {
   const cancelled: Array<{ readonly taskId: NodeId; readonly reason: string | undefined }> = [];
   const projectDefaults = new Map<ProjectId, ModelSelection>();
   // What t3_project_read returns there; an environment on an older version omits the field.
-  let remoteProjectRead: { effectiveDefaultModelSelection?: ModelSelection | null } = {};
+  let remoteProjectRead: RemoteProjectRead = {};
   const forwarded: Array<{ tool: string; environmentId: EnvironmentId; params: unknown }> = [];
   let launchOverride:
     | ((
@@ -211,9 +216,20 @@ const makeHarness = () => {
         environmentId: EnvironmentId,
         params: unknown,
       ) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           forwarded.push({ tool: tool.name, environmentId, params });
-          return { id: apiProject, workspaceRoot: "/home/user/api", ...remoteProjectRead };
+          return remoteProjectRead === "unreachable"
+            ? Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "The linked environment did not answer.",
+                }),
+              )
+            : Effect.succeed({
+                id: apiProject,
+                workspaceRoot: "/home/user/api",
+                ...remoteProjectRead,
+              });
         })) as unknown as PeerForwarding.PeerForwarding["Service"]["call"],
     },
   };
@@ -221,7 +237,7 @@ const makeHarness = () => {
     deps,
     launches,
     forwarded,
-    setRemoteProjectRead: (read: { effectiveDefaultModelSelection?: ModelSelection | null }) => {
+    setRemoteProjectRead: (read: RemoteProjectRead) => {
       remoteProjectRead = read;
     },
     dispatched,
@@ -336,6 +352,8 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
       pmScope,
     );
     expect(launched.workerThreadId).toBe(remoteWorker);
+    // A named model goes as asked, so an older or unreachable environment still takes it.
+    expect(harness.forwarded).toEqual([]);
     expect(harness.delegateScopes[0]?.requestNamespace).toBe(`pm:${pmThreadId}`);
     expect(harness.delegated).toMatchObject([
       {
@@ -380,6 +398,10 @@ it.effect(
         [
           { effectiveDefaultModelSelection: pmThread.modelSelection },
           "The target project's default model is on codex.",
+        ],
+        [
+          "unreachable",
+          `Could not read project ${apiProject} in ${there} to find its default model. Pass a model for claude.`,
         ],
       ] as const;
       for (const [read, explanation] of refusals) {
