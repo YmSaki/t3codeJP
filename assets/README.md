@@ -11,6 +11,8 @@ These exports use Sharp and run on Windows, Linux, and macOS.
 - Android draws the glyph inside the adaptive-icon safe zone on a transparent
   foreground, and the splash composes that glyph on the brand color so the
   Android 12+ circular mask matches the launcher icon.
+- `fork/widget-mark.svg` is the glyph alone on a 3:2 canvas. iOS widgets and
+  Live Activities tint it as a template image and stretch it into a 3:2 frame.
 
 ## Upstream artwork
 

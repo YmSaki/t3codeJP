@@ -55,6 +55,7 @@ export const FORK_MOBILE_ICON_PATHS = {
   foreground: "assets/fork/android-foreground-1024.png",
   monochrome: "assets/fork/android-monochrome-1024.png",
   notification: "assets/fork/android-notification-96.png",
+  widgetMark: "assets/fork/widget-mark.svg",
 } as const;
 
 export const WEB_ASSET_CHANNELS = ["latest", "nightly"] as const;

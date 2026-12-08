@@ -114,6 +114,14 @@ const exportIcons = Effect.fn("forkIcons.export")(function* (check: boolean) {
     FORK_MOBILE_ICON_PATHS.notification,
     yield* centered(FORK_MOBILE_ICON_PATHS.notification, 96, 76, silhouette, "#00000000"),
   );
+  // iOS widgets tint this template image and stretch it into a 3:2 frame.
+  const widgetMark = glyphSource
+    .replace(
+      'width="128" height="128" viewBox="0 0 128 128"',
+      'width="117" height="78" viewBox="8 20 117 78"',
+    )
+    .replace(/fill="#[0-9a-f]{6}"/g, 'fill="#000000"');
+  yield* write(FORK_MOBILE_ICON_PATHS.widgetMark, Buffer.from(widgetMark));
   for (const override of resolveWebIconOverrides("development", "apps/web/public")) {
     yield* write(
       override.targetRelativePath,
