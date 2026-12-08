@@ -1607,6 +1607,7 @@ function registerCheckoutDraft(
     holderId === undefined ||
     holderId === draftId ||
     holder === undefined ||
+    isDraftThreadPromoting(holder) ||
     (holder.branch === null && holder.worktreePath === null)
   ) {
     return;
