@@ -519,12 +519,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /**
-   * A recorded worktree strategy can outlive the ref it names: tasks saved before
-   * the base followed the repo's default branch kept `"main"`, and a base branch
-   * can be deleted after it was recorded. Re-base on the remote's default branch,
-   * then on the checked-out commit, instead of failing every launch.
-   */
   /** The remote's recorded default branch, freshly fetched; null when the remote records none. */
   const fetchRemoteDefaultBranch = Effect.fn("ThreadLaunchService.fetchRemoteDefaultBranch")(
     function* (cwd: string, remoteName: string) {
@@ -582,18 +576,26 @@ const make = Effect.gen(function* () {
         ),
       );
       if (remoteDefault === null)
-        return yield* refuse(`it records no default branch for remote "${remoteName}"`);
+        return yield* refuse(
+          `it records no default branch for remote "${remoteName}"; \`git remote set-head ${remoteName} --auto\` there records it`,
+        );
       const branch = `${remoteName}/${remoteDefault.defaultBranch}`;
       // A stale tracking ref is not the default branch, so a failed fetch refuses instead.
       if (Result.isFailure(remoteDefault.fetched))
         return yield* refuse(
-          `Could not fetch ${branch} (${remoteDefault.fetched.failure.message})`,
+          `could not fetch ${branch} (${remoteDefault.fetched.failure.message})`,
         );
       if (remoteDefault.fetched.success === null)
         return yield* refuse(`${branch} no longer exists on its remote`);
       return { commitSha: remoteDefault.fetched.success.commitSha };
     });
 
+  /**
+   * A recorded worktree strategy can outlive the ref it names: tasks saved before
+   * the base followed the repo's default branch kept `"main"`, and a base branch
+   * can be deleted after it was recorded. Re-base on the remote's default branch,
+   * then on the checked-out commit, instead of failing every launch.
+   */
   const worktreeFallbackBase = Effect.fn("ThreadLaunchService.worktreeFallbackBase")(function* (
     cwd: string,
     remoteName: string | null,

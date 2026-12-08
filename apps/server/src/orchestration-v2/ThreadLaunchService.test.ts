@@ -1659,7 +1659,7 @@ it.effect.each([
       ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"],
       ["remote", "set-url", "origin", `${remote}-missing`],
     ],
-    reason: "Could not fetch origin/beta",
+    reason: "could not fetch origin/beta",
   },
   {
     name: "records no default branch for its remote",

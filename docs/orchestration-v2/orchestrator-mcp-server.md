@@ -343,8 +343,9 @@ without a prompt remain idle. `create_threads` is local-only: `target.environmen
 ### `t3_thread_launch`
 
 Launches one ordinary top-level thread through the app's launch service. Use an
-explicit `workspaceStrategy` to create a new worktree (`worktree` with `baseRef`),
-attach an existing checkout (`existing_worktree` with `worktreePath`), or use the
+explicit `workspaceStrategy` to create a new worktree (`worktree` with `baseRef`;
+without one, the default branch is fetched and fixed to its commit at launch, or
+the launch is refused), attach an existing checkout (`existing_worktree` with `worktreePath`), or use the
 project root (`root`, also the default). The thread is bound to that workspace
 before the agent starts. Creating a worktree in the task prompt does not update
 this binding.
