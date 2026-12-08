@@ -140,12 +140,12 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       ).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, deps.providerRegistry),
         Effect.provideService(ProjectService.ProjectService, deps.projects),
-        // Only the model check's own reason is shown; other failures keep it in `cause`.
+        // The check's own wording, with its model hints, stays in `cause`.
         Effect.mapError((error) =>
           error.code === "model_unavailable"
             ? new PmDispatchError({
                 clientKey: request.clientKey,
-                detail: error.message,
+                detail: `Model ${initial.modelSelection.model} is not available on provider ${initial.modelSelection.instanceId} in the target project. orchestrator_capabilities lists its models.`,
                 cause: error,
               })
             : dispatchError(error, request.clientKey),

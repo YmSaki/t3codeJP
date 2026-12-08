@@ -212,7 +212,7 @@ export class PmDispatchRejectedError extends Schema.TaggedError<PmDispatchReject
 
 export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDispatchError", {
   clientKey: Schema.optional(TrimmedNonEmptyString),
-  /** What the caller can fix, written by the PM dispatch itself; never copied from `cause`. */
+  /** What the caller can fix, written by the PM dispatch from its own values, never copied from `cause`. */
   detail: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {

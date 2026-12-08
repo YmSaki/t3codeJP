@@ -274,6 +274,14 @@ it.effect("launches a local worker through ThreadLaunchService with the PM threa
       model: "claude-opus-4-1",
     });
 
+    // A retry whose accepted thread sits in another project is refused, not relaunched.
+    const moved = yield* options.launchWorker!({
+      ...claudeLaunch("claude-explicit", "claude-opus-4-1"),
+      projectId,
+    }).pipe(Effect.flip);
+    expect(moved.message).toContain(`was launched in project ${apiProject}, not ${projectId}.`);
+    expect(harness.launches).toHaveLength(3);
+
     yield* options.stopWorker!({
       pmThreadId,
       workerThreadId: launched.workerThreadId,
@@ -409,7 +417,7 @@ it.layer(pmLayer)("PM dispatch through the launch wiring", (it) => {
         )
         .pipe(Effect.flip);
       expect(failure.message).toContain(
-        "Model claude-sonet-4-5 is not advertised by provider claude.",
+        "Model claude-sonet-4-5 is not available on provider claude in the target project.",
       );
       expect(harness.launches).toEqual([]);
       expect((yield* service.getBoardSnapshot(pmThreadId)).workers).toEqual([]);
