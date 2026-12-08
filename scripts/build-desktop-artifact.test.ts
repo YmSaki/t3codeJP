@@ -1569,9 +1569,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         fromYaml(
           Schema.Struct({
             jobs: Schema.Struct({
+              preflight: Schema.Struct({
+                steps: Schema.Array(
+                  Schema.Struct({
+                    name: Schema.optional(Schema.String),
+                    if: Schema.optional(Schema.String),
+                    env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+                  }),
+                ),
+              }),
               desktop: Schema.Struct({
                 uses: Schema.String,
                 secrets: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+                with: Schema.Record(Schema.String, Schema.Unknown),
               }),
             }),
           }),
@@ -1602,11 +1612,21 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             const platform = apple.includes(name) ? "mac" : "win";
             return [
               name,
-              `\${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == '${platform}' && secrets.${name} || '' }}`,
+              `\${{ matrix.require_signing && matrix.platform == '${platform}' && secrets.${name} || '' }}`,
             ];
           }),
         ),
       );
+      assert.include(jobs.desktop.with, {
+        require_signing: "${{ matrix.require_signing }}",
+        skip_windows_signing_tools: "${{ !matrix.require_signing }}",
+      });
+      // The preflight gate must read the same plan output the desktop matrix was built from.
+      const gate = jobs.preflight.steps.find(
+        (step) => step.name === "Require fork release signing configuration",
+      );
+      assert.equal(gate?.if, "steps.plan.outputs.signing_platforms != ''");
+      assert.equal(gate?.env?.SIGNING_PLATFORMS, "${{ steps.plan.outputs.signing_platforms }}");
     }),
   );
 

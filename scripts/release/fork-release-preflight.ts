@@ -61,7 +61,7 @@ export async function run({
     has_update_feed: plan.hasUpdateFeed,
     manifest_platforms: plan.manifestPlatforms,
     publish: plan.publish,
-    require_signing: plan.requireSigning,
+    signing_platforms: plan.signingPlatforms.join(","),
     distribution: plan.distribution,
     desktop_matrix: JSON.stringify({ include: plan.desktopTargets }),
     cli_matrix: JSON.stringify({ include: plan.cliTargets }),

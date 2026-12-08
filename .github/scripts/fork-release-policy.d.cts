@@ -13,7 +13,7 @@ export type ForkReleasePlan =
       readonly name: string;
       readonly draft: boolean;
       readonly publish: boolean;
-      readonly requireSigning: boolean;
+      readonly signingPlatforms: ReadonlyArray<"mac" | "win">;
       readonly isPrerelease: boolean;
       readonly makeLatest: boolean;
       readonly hasUpdateFeed: boolean;
@@ -37,5 +37,5 @@ export function planForkRelease(options: {
 
 export function assertForkReleaseSigningConfiguration(
   env: Environment,
-  options?: { readonly distribution?: string },
+  platforms: ReadonlyArray<string>,
 ): void;
