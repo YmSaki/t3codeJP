@@ -1,4 +1,8 @@
-import { AuthStandardClientScopes } from "@t3tools/contracts";
+import {
+  AuthStandardClientScopes,
+  PAIRING_CODE_ALPHABET,
+  PAIRING_CODE_LENGTH,
+} from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -6,6 +10,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,6 +24,7 @@ import * as ServerConfig from "../config.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 const layerServerConfig = (
   overrides?: Partial<
@@ -43,7 +50,8 @@ const layerPairingGrantStore = (
   >,
 ) =>
   PairingGrantStore.layer.pipe(
-    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(layerServerConfig(overrides)),
   );
 
@@ -84,6 +92,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
 
       expect(consumed.method).toBe("one-time-token");
       expect(spaced.method).toBe("one-time-token");
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("stores pairing credentials only as keyed digests", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const sql = yield* SqlClient.SqlClient;
+      const plain = yield* grants.issueOneTimeToken();
+      const approval = yield* grants.issueOneTimeToken({ mcpApproval: "auto" });
+      const connect = yield* grants.issueOneTimeToken({
+        proofKeyThumbprint: "connect-device-key",
+        requiresConnectApproval: true,
+      });
+      const revoked = yield* grants.issueOneTimeToken();
+      yield* grants.revoke(revoked.id);
+      yield* grants.consume(approval.credential.toLowerCase(), {
+        allowedSubject: `${MCP_APPROVAL_SUBJECT_PREFIX}auto`,
+      });
+
+      // A waiting device's retries get its code back although only the digest is stored.
+      expect(connect.credential).toMatch(
+        new RegExp(`^[${PAIRING_CODE_ALPHABET}]{${PAIRING_CODE_LENGTH}}$`),
+      );
+      const pending = yield* grants.findPendingConnect("connect-device-key");
+      expect(Option.map(pending, (link) => link.credential)).toEqual(
+        Option.some(connect.credential),
+      );
+
+      const rows = yield* sql<{ readonly credential: string }>`
+        SELECT credential FROM auth_pairing_links
+      `;
+      expect(rows).toHaveLength(4);
+      const stored = JSON.stringify(rows);
+      for (const issued of [plain, approval, connect, revoked]) {
+        expect(stored).not.toContain(issued.credential.slice(-PAIRING_CODE_LENGTH));
+      }
+      for (const { credential } of rows) {
+        expect(credential).toMatch(/^hmac:v1:[\w-]{43}$/);
+        const presented = yield* Effect.flip(
+          grants.consume(credential, { proofKeyThumbprint: "connect-device-key" }),
+        );
+        expect(presented._tag).toBe("UnknownBootstrapCredentialError");
+      }
+      expect((yield* grants.consume(plain.credential)).method).toBe("one-time-token");
     }).pipe(Effect.provide(layerPairingGrantStore())),
   );
 
