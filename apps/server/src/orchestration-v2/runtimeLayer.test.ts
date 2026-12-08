@@ -8397,6 +8397,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const { threadId, key } = yield* createWatchedThread(`posting-${ending}`);
         let state: PullRequestDetail["state"] = "open";
         let unreadable = false;
+        let commentsUnreadable = false;
+        const failure = (operation: string) =>
+          new PullRequestOperationError({
+            operation,
+            detail: "host unreadable",
+            cause: new PullRequestProviderError({
+              provider: SourceControlProviderKind.make("github"),
+              operation,
+              reason: "failed",
+              detail: "host unreadable",
+            }),
+          });
         const remark = (id: string, login: string, body: string): PullRequestComment => ({
           id,
           kind: "review",
@@ -8423,22 +8435,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               })),
             detail: (input) =>
               Queue.offer(detailReads, undefined).pipe(
-                Effect.andThen(
-                  unreadable
-                    ? Effect.fail(
-                        new PullRequestOperationError({
-                          operation: "detail",
-                          detail: "host unreadable",
-                          cause: new PullRequestProviderError({
-                            provider: SourceControlProviderKind.make("github"),
-                            operation: "detail",
-                            reason: "failed",
-                            detail: "host unreadable",
-                          }),
-                        }),
-                      )
-                    : Effect.void,
-                ),
+                Effect.andThen(unreadable ? Effect.fail(failure("detail")) : Effect.void),
                 Effect.as({
                   ...watchedPullRequestDetail({
                     projectId: ProjectId.make(`pr-wake-posting-${ending}-project`),
@@ -8449,13 +8446,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 }),
               ),
             activity: () =>
-              Effect.sync(() => ({
-                comments,
-                commentCount: comments.length,
-                commentsTruncated: false,
-                reviewThreads: [],
-                commits: [],
-              })),
+              commentsUnreadable
+                ? Effect.fail(failure("activity"))
+                : Effect.sync(() => ({
+                    comments,
+                    commentCount: comments.length,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  })),
             invalidate: () => Effect.void,
             changes: () =>
               Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
@@ -8524,7 +8523,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         }
         // The sweep read too; only a read the post's end starts may answer the next take.
         yield* Queue.takeAll(detailReads);
-        unreadable = false;
+        // The first reads after the post fail to fetch its comments, or the merged pull request.
+        if (ending !== "merged-snapshot") commentsUnreadable = true;
 
         // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
         yield* orchestrator.dispatch({
@@ -8536,6 +8536,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           remarkIds: ["own-1"],
         });
         yield* Queue.take(detailReads);
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, 0);
+        assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+
+        // The host recovers, and the next read passes the held review on.
+        unreadable = false;
+        commentsUnreadable = false;
         yield* reactor.sweep;
         yield* worker.drain();
         const woken = yield* wakes;

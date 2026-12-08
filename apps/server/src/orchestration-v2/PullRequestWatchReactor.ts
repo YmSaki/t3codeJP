@@ -266,6 +266,8 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
+  // Watches whose remarks a read held for a post; none ends before a complete read passes them on.
+  const remarksOwed = new Set<string>();
 
   const lifeOf = (target: WatchTarget): WatchLife => {
     const existing = lives.get(lifeKey(target));
@@ -296,6 +298,7 @@ export const make = Effect.gen(function* () {
     reason: WatchEndReason,
   ) {
     lives.delete(key);
+    remarksOwed.delete(key);
     const now = yield* Clock.currentTimeMillis;
     const quietMs = now - life.pushedAt;
     yield* Effect.logInfo("pull request watch ended", {
@@ -637,16 +640,19 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.map((landed) => landed.every(Boolean)));
 
   // A merged PR's watch holds its thread from settling, so it must not wait out the host, except
-  // for a post of the thread still running: the remarks held for it are read once it ends.
+  // for a post of the thread still running or the remarks held for one: a later read passes
+  // them on.
   const endMergedSnapshots = Effect.fn("PullRequestWatchReactor.endMergedSnapshots")(function* (
     group: WatchGroup,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const merged = group.targets.filter((target) => {
       if (target.link.snapshot?.state !== "merged") return false;
-      if (!postInFlight(target.watch, now)) return true;
-      awaitingPosts.add(threadPullRequestKeyOf(target.link));
-      return false;
+      if (postInFlight(target.watch, now)) {
+        awaitingPosts.add(threadPullRequestKeyOf(target.link));
+        return false;
+      }
+      return !remarksOwed.has(lifeKey(target));
     });
     yield* eachTarget({ ...group, targets: merged }, (target) =>
       target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
@@ -794,7 +800,10 @@ export const make = Effect.gen(function* () {
     };
     // Until a post names its remarks, none can be told apart from it, so all wait for it.
     const posting = group.targets.filter((target) => postInFlight(watchOf(target), now));
-    for (const target of posting) awaitingPosts.add(threadPullRequestKeyOf(target.link));
+    for (const target of posting) {
+      awaitingPosts.add(threadPullRequestKeyOf(target.link));
+      remarksOwed.add(lifeKey(target));
+    }
     const needsSettings = group.targets.some((target) =>
       requiresOwnPostsSettings(watchOf(target), detail, remarks),
     );
@@ -821,13 +830,15 @@ export const make = Effect.gen(function* () {
     if (detail.state !== "open") {
       lastReads.delete(group.key);
       // The remarks a closing read found still arrive, with the end. A post still running keeps
-      // its watch until it names its remarks, and the read its end starts ends the watch.
+      // its watch until it names its remarks, and the first complete read after it ends the watch.
       return yield* eachTarget(group, (target) => {
         if (posting.includes(target)) return Effect.void;
+        const targetRemarks = remarksFor(target);
+        if (targetRemarks === null && remarksOwed.has(lifeKey(target))) return Effect.void;
         const report = evaluatePullRequestWatch(
           watchOf(target),
           detail,
-          remarksFor(target),
+          targetRemarks,
           now,
           ownPostsSince,
         );
@@ -860,10 +871,12 @@ export const make = Effect.gen(function* () {
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
+      const targetRemarks = remarksFor(target);
+      if (targetRemarks !== null) remarksOwed.delete(lifeKey(target));
       const report = evaluatePullRequestWatch(
         watchOf(target),
         detail,
-        remarksFor(target),
+        targetRemarks,
         now,
         ownPostsSince,
       );
