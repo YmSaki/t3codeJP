@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
   RunId,
   ThreadId,
   WS_METHODS,
@@ -462,6 +463,44 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
   await expect.element(editor).toHaveTextContent("next draft");
   // With no text there is nothing to copy.
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+});
+
+it("a draft whose chosen checkout was removed keeps its text and sends nowhere", async () => {
+  using _environment = installFakeEnvironment([], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-removed-checkout");
+  // What removing the chosen checkout leaves: the draft still names it.
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(
+      scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("project-removed")),
+      draftId,
+      { threadId: ThreadId.make("thread-removed-checkout"), environmentSelection: "manual" },
+    );
+  useComposerDraftStore.getState().setPrompt(draftId, "ship it");
+  using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  // The shell snapshot has arrived, so the project is known to be gone rather than unloaded.
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeInTheDocument();
+
+  await expect.element(editor).toHaveTextContent("ship it");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByText("Choose a project", { exact: true })).toBeVisible();
+  await expect.element(editor).toHaveTextContent("ship it");
+  expect(launch.calls).toEqual([]);
+  expect(dispatchedCommands()).toEqual([]);
 });
 
 it.each(["new", "existing"] as const)(

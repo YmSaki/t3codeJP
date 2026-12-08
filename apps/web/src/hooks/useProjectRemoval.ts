@@ -105,6 +105,9 @@ export function useProjectRemoval() {
           memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
         );
         const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
+        // A draft pinned to this checkout must not reach one the user never chose: it keeps
+        // its text and the missing project stops its send until another is picked.
+        if (projectDraftThread?.environmentSelection === "manual") continue;
         if (projectDraftThread && remainingMember) {
           draftStore.setDraftThreadContext(projectDraftThread.draftId, {
             projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
