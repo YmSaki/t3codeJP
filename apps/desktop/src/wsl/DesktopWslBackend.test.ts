@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -171,24 +172,85 @@ describe("DesktopWslBackend", () => {
       yield* backend.reconcile;
       assert.equal(startCount, 3);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
-    }).pipe(
-      Effect.provide(
-        DesktopWslBackend.layer.pipe(
-          Layer.provideMerge(layerPool),
-          Layer.provideMerge(layerBackendConfiguration),
-          Layer.provideMerge(layerServerExposure),
-          Layer.provideMerge(layerNet),
-          Layer.provideMerge(
-            DesktopAppSettings.layerTest({
-              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              wslBackendEnabled: true,
-              wslDistro: "Ubuntu",
-              wslOnly: false,
-            }),
-          ),
-          Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+    }).pipe(Effect.provide(layerWslBackend(layerPool)));
+  });
+
+  it.effect("lets a settings change stop a WSL backend whose first start is still running", () => {
+    let registeredWsl: DesktopBackendPool.DesktopBackendInstance | undefined;
+    let stops = 0;
+    const primary = makeStubInstance({
+      id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
+      label: "Windows",
+      snapshot: primarySnapshot,
+    });
+    return Effect.gen(function* () {
+      const startEntered = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const startReturned = yield* Deferred.make<void>();
+      const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+        get: () => Effect.succeed(Option.none<DesktopBackendPool.DesktopBackendInstance>()),
+        list: Effect.sync(() =>
+          registeredWsl === undefined ? [primary] : [primary, registeredWsl],
         ),
-      ),
-    );
+        primary: Effect.succeed(primary),
+        register: (spec) =>
+          Effect.sync(() => {
+            // Like the manager, a start resolving its config (a runtime download) ends only on stop.
+            registeredWsl = {
+              ...makeStubInstance({ id: spec.id, label: "WSL", snapshot: idleSnapshot }),
+              start: Deferred.succeed(startEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(stopped)),
+                Effect.andThen(Deferred.succeed(startReturned, undefined)),
+                Effect.asVoid,
+              ),
+              stop: () =>
+                Effect.sync(() => {
+                  stops += 1;
+                }).pipe(Effect.andThen(Deferred.succeed(stopped, undefined)), Effect.asVoid),
+            };
+            return registeredWsl;
+          }),
+        unregister: () =>
+          Effect.suspend(() => registeredWsl?.stop() ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                registeredWsl = undefined;
+              }),
+            ),
+          ),
+      } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
+
+      yield* Effect.gen(function* () {
+        const backend = yield* DesktopWslBackend.DesktopWslBackend;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
+        yield* backend.reconcile;
+        yield* Deferred.await(startEntered);
+        yield* settings.setWslBackendEnabled(false);
+        yield* backend.reconcile;
+
+        yield* Deferred.await(startReturned);
+        assert.equal(stops, 1);
+        assert.isUndefined(registeredWsl);
+      }).pipe(Effect.provide(layerWslBackend(layerPool)));
+    });
   });
 });
+
+function layerWslBackend(layerPool: Layer.Layer<DesktopBackendPool.DesktopBackendPool>) {
+  return DesktopWslBackend.layer.pipe(
+    Layer.provideMerge(layerPool),
+    Layer.provideMerge(layerBackendConfiguration),
+    Layer.provideMerge(layerServerExposure),
+    Layer.provideMerge(layerNet),
+    Layer.provideMerge(
+      DesktopAppSettings.layerTest({
+        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+        wslBackendEnabled: true,
+        wslDistro: "Ubuntu",
+        wslOnly: false,
+      }),
+    ),
+    Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+  );
+}

@@ -348,6 +348,74 @@ describe("DesktopWslRuntimeArchive", () => {
     }),
   );
 
+  it.effect("keeps another version's archive when this version cannot be fetched", () =>
+    withArchiveService(
+      {
+        prepare: (harness) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            yield* fileSystem.makeDirectory(harness.cacheDir, { recursive: true });
+            yield* fileSystem.writeFileString(
+              `${harness.cacheDir}/t3-1.2.2-linux-x64.tar.gz`,
+              "pre-staged rollback archive",
+            );
+          }),
+        respond: (request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
+          ),
+      },
+      (harness) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const exit = yield* Effect.exit((yield* pinnedRuntime).acquire);
+
+          assert.isTrue(Exit.isFailure(exit));
+          assert.deepEqual(yield* fileSystem.readDirectory(harness.cacheDir), [
+            "t3-1.2.2-linux-x64.tar.gz",
+          ]);
+        }),
+    ),
+  );
+
+  it.effect("removes the partial download when acquisition is interrupted mid-transfer", () => {
+    let signalSecondPull: () => void = () => undefined;
+    const secondPull = new Promise<void>((resolve) => {
+      signalSecondPull = resolve;
+    });
+    let pulls = 0;
+    return withArchiveService(
+      {
+        respond: (request) =>
+          ok(
+            request,
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                pulls += 1;
+                if (pulls === 1) {
+                  controller.enqueue(ARCHIVE.slice(0, 4));
+                  return;
+                }
+                signalSecondPull();
+                return new Promise<void>(() => undefined);
+              },
+            }),
+          ),
+      },
+      (harness) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const fiber = yield* Effect.forkChild((yield* pinnedRuntime).acquire);
+          yield* Effect.promise(() => secondPull);
+          assert.isTrue(yield* fileSystem.exists(`${harness.archivePath}.partial`));
+
+          yield* Fiber.interrupt(fiber);
+
+          assert.deepEqual(yield* fileSystem.readDirectory(harness.cacheDir), []);
+        }),
+    );
+  });
+
   it.effect("serializes concurrent acquisitions into one download", () => {
     let requestStarted: Deferred.Deferred<void> | undefined;
     let releaseRequest: Deferred.Deferred<void> | undefined;

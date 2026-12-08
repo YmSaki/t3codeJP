@@ -127,7 +127,8 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // Only a verified download is renamed to the final name, so a crash or rejection leaves no archive.
+  // Only a verified download is renamed to the final name; failure, timeout or interruption
+  // removes just this attempt's partial file.
   const download = Effect.gen(function* () {
     // A malformed mirror must fail only the WSL install, not the app's startup.
     const url = yield* Effect.try({
@@ -169,10 +170,10 @@ const make = Effect.gen(function* () {
         const cached = yield* matchesPin(fileSystem.stream(archivePath)).pipe(
           Effect.orElseSucceed(() => false),
         );
-        if (cached) return archivePath;
-        yield* fileSystem.remove(archivePath, { force: true }).pipe(Effect.ignore);
+        // A rejected file stays until a verified download replaces it.
+        if (!cached) yield* download;
+        // Other versions may be a user's offline rollback copy: keep them until this one is verified.
         yield* removeStaleEntries.pipe(Effect.ignore);
-        yield* download;
         return archivePath;
       }),
     )
