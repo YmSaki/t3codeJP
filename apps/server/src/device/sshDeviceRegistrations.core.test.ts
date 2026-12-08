@@ -6,6 +6,7 @@ import {
   markRegistrationStopped,
   planLaunch,
   resolveRegistrations,
+  reportedFailure,
   retirementBlock,
   type SshRegistration,
   type SshRegistrationTarget,
@@ -137,6 +138,16 @@ describe("retirementBlock", () => {
     { report: { hub: "stopped", agent: "stop_failed" }, block: "stop_failed" },
   ] as const)("reads $report as $block", ({ report, block }) => {
     expect(retirementBlock(report)).toBe(block);
+  });
+});
+
+describe("reportedFailure", () => {
+  it.each([
+    { reasons: [], reported: undefined },
+    { reasons: ["untrusted_executable", "stop_failed"], reported: "untrusted_executable" },
+    { reasons: ["untrusted_executable", "locked"], reported: "locked" },
+  ] as const)("reports $reported for $reasons", ({ reasons, reported }) => {
+    expect(reportedFailure(reasons.map((reason) => ({ reason })))?.reason).toBe(reported);
   });
 });
 

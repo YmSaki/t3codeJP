@@ -80,6 +80,11 @@ export const retirementBlock = (report: SshStopReport): SshRegistrationBlockReas
   return null;
 };
 
+/** A held lock is reported first: it clears on retry, and a discard would forget a live helper. */
+export const reportedFailure = <Failure extends { readonly reason: SshRegistrationBlockReason }>(
+  failures: ReadonlyArray<Failure>,
+): Failure | undefined => failures.find((failure) => failure.reason === "locked") ?? failures[0];
+
 export const activateRegistration = (
   registrations: ReadonlyArray<SshRegistration>,
   target: SshRegistrationTarget,

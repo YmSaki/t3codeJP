@@ -186,6 +186,17 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         "previous-owner",
       ]);
 
+      // A stop that fails without a report still offers the way out.
+      yield* fs.writeFileString(`${previousState}/runtime.lock`, "not a lock");
+      modes.length = 0;
+      expect((yield* ensureReady).cause).toMatchObject({ reason: "stop_failed" });
+      expect(modes).toEqual(["probe", "stop"]);
+      expect((yield* host.summary).registrationBlock).toBe("stop_failed");
+      expect((yield* ledger).find(({ owner }) => owner === "previous-owner")?.status).toBe(
+        "active",
+      );
+      yield* fs.remove(`${previousState}/runtime.lock`);
+
       yield* host.resolveRegistrations("discard");
       expect((yield* host.summary).registrationBlock).toBeUndefined();
       modes.length = 0;

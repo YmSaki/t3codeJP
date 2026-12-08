@@ -37,6 +37,7 @@ import {
   markRegistrationStopped,
   planLaunch,
   resolveRegistrations,
+  reportedFailure,
   retirementBlock,
   type SshRegistration,
   SshRegistrationLedger,
@@ -502,10 +503,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     const plan = planLaunch(yield* provide(readLedger(config.id, config.target)), target);
     if (plan._tag === "Blocked") return yield* blocked(plan.reason, target);
     // Every registration gets its stop attempt, so a discard only forgets the ones that failed.
-    let failure: {
+    const failures: Array<{
       reason: SshRegistrationBlockReason;
       registration: SshRegistrationTarget;
-    } | null = null;
+    }> = [];
     for (const registration of plan.registrations) {
       const reason = yield* stopRegistration(registration).pipe(
         Effect.map(retirementBlock),
@@ -524,7 +525,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           owner: registration.owner,
           reason,
         });
-        failure ??= { reason, registration };
+        failures.push({ reason, registration });
         continue;
       }
       const now = yield* nowIso;
@@ -534,7 +535,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         ),
       );
     }
-    if (failure !== null) return yield* blocked(failure.reason, failure.registration);
+    const failure = reportedFailure(failures);
+    if (failure) return yield* blocked(failure.reason, failure.registration);
     const now = yield* nowIso;
     yield* provide(
       updateLedger(config.id, config.target, (registrations) =>

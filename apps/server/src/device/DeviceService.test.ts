@@ -7,6 +7,7 @@ import {
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
   ThreadId,
+  type DeviceServiceState,
   type DeviceSummary,
   type ServerSettings as Settings,
   type SshDeviceHostConfig,
@@ -1578,6 +1579,67 @@ it.effect.each([
         ).toBe(true);
       }
     }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+);
+
+it.effect("publishes why an SSH host refused to start with its status", () =>
+  Effect.gen(function* () {
+    let block: "untrusted_executable" | undefined = "untrusted_executable";
+    let localSummaryReads = 0;
+    const idle = {
+      platformAvailability: (platform: "ios" | "android") =>
+        Effect.succeed({ platform, available: false }),
+      ensureReady: () => Effect.die("Unexpected device launch"),
+      ensureAgentReady: () => Effect.die("Unexpected agent launch"),
+      current: Effect.succeed(null),
+      stop: Effect.void,
+      stopAgent: Effect.void,
+    };
+    const summaryOf = (id: string, kind: "local" | "ssh") => ({
+      id,
+      kind,
+      label: id,
+      platforms: [],
+      hubInstalled: false,
+      agentDeviceInstalled: false,
+    });
+    const ssh: DeviceHost.DeviceHost["Service"] = {
+      ...idle,
+      id: "ssh-fixture",
+      label: "Remote",
+      summary: Effect.sync(() => ({
+        ...summaryOf("ssh-fixture", "ssh"),
+        ...(block === undefined ? {} : { registrationBlock: block }),
+      })),
+    };
+    const local: DeviceHost.DeviceHost["Service"] = {
+      ...idle,
+      id: LOCAL_DEVICE_HOST_ID,
+      label: "This machine",
+      summary: Effect.sync(() => {
+        localSummaryReads += 1;
+        return summaryOf(LOCAL_DEVICE_HOST_ID, "local");
+      }),
+    };
+    const service = yield* DeviceService.makeWithHosts(
+      new Map([
+        [local.id, local],
+        [ssh.id, ssh],
+      ]),
+    ).pipe(Effect.provide(NodeCrypto.layer));
+    const remote = (state: DeviceServiceState) =>
+      state.hosts.find((entry) => entry.id === "ssh-fixture");
+
+    expect(remote(yield* service.setHostStatus(ssh.id, { status: "failed" }))).toMatchObject({
+      registrationBlock: "untrusted_executable",
+    });
+    block = undefined;
+    expect(remote(yield* service.setHostStatus(ssh.id, { status: "starting" }))).not.toHaveProperty(
+      "registrationBlock",
+    );
+    const reads = localSummaryReads;
+    yield* service.setHostStatus(local.id, { status: "ready" });
+    expect(localSummaryReads).toBe(reads);
+  }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
 );
 
 it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-fixture"])(
