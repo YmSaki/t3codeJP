@@ -211,12 +211,21 @@ export const IssueViewerPermissions = Schema.Struct({
 });
 export type IssueViewerPermissions = typeof IssueViewerPermissions.Type;
 
+/**
+ * Why an issue is read-only through this server: its scope is not one of the project's own, or
+ * the tracker could not be asked whether a renamed scope is.
+ */
+export const IssueReadOnlyReason = Schema.Literals(["outside-scope", "scope-unverified"]);
+export type IssueReadOnlyReason = typeof IssueReadOnlyReason.Type;
+
 export const IssueDetail = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   /** False for an issue outside every project's scope, which is read-only through this server. */
   writable: Schema.Boolean,
+  /** Present exactly when `writable` is false. Absent from servers that predate it. */
+  readOnlyReason: Schema.optional(IssueReadOnlyReason),
   capabilities: IssueCapabilities,
   viewerPermissions: IssueViewerPermissions,
   /**

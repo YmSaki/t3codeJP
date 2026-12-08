@@ -1,7 +1,7 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueRef } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
-import { ArrowUpIcon } from "lucide-react";
+import { ArrowUpIcon, ExternalLinkIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
@@ -11,6 +11,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
+import { InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 
@@ -19,11 +20,16 @@ export function IssueCommentComposer({
   environmentId,
   reference,
   blocked,
+  issueUrl,
+  providerName,
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
   /** Why the viewer cannot comment here; null when they can. */
   blocked: string | null;
+  /** Where a blocked viewer can still comment, on the tracker itself. */
+  issueUrl: string;
+  providerName: string;
 }) {
   const gt = useGT();
   const [body, setBody] = useState("");
@@ -94,6 +100,17 @@ export function IssueCommentComposer({
               }}
             />
             <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5">
+              {blocked !== null ? (
+                <span className="mr-auto pl-1">
+                  <InlineButton
+                    tone="muted"
+                    render={<a href={issueUrl} target="_blank" rel="noopener noreferrer" />}
+                  >
+                    {gt("Comment on {provider}", { provider: providerName })}
+                    <ExternalLinkIcon aria-hidden className="size-3" />
+                  </InlineButton>
+                </span>
+              ) : null}
               <TextFieldSpeechControls speech={speech} disabled={locked} />
               <button
                 type="submit"

@@ -74,6 +74,7 @@
   "1861f909464425a6": "ändrade status",
   "bd672d0adf5e6d9a": "Att skriva till den här ärendehanteraren kräver skrivomfånget för versionshantering.",
   "bfe81d615f5f8f75": "Det här ärendet ligger utanför alla projekts eget omfång, så det är skrivskyddat här.",
+  "0363a16da353ce23": "Det här ärendets repository kunde inte matchas mot sitt projekt, så det är skrivskyddat här. Uppdatera för att försöka igen.",
   "8b876f2953338661": "Det är ännu inte känt om den är länkad",
   "b8c2bbba2243b429": "Redan länkad",
   "4f1ab8a69f4a85e5": "Den här appen är inte ansluten till den",

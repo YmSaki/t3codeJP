@@ -62,9 +62,15 @@ export function issueWriteAccess(
 ) {
   const blocked = !canWrite
     ? resolve(msg("Writing to this tracker needs the source-control write scope."))
-    : !detail.writable
-      ? resolve(msg("This issue is outside every project's own scope, so it is read-only here."))
-      : null;
+    : detail.writable
+      ? null
+      : detail.readOnlyReason === "scope-unverified"
+        ? resolve(
+            msg(
+              "This issue's repository could not be matched to its project, so it is read-only here. Refresh to try again.",
+            ),
+          )
+        : resolve(msg("This issue is outside every project's own scope, so it is read-only here."));
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
   return {

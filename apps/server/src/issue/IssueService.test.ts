@@ -360,17 +360,57 @@ describe("IssueService", () => {
       });
       expect(writes).toEqual([]);
 
-      for (const scope of ["YmSaki/other", "YmSaki/unavailable"]) {
+      for (const [scope, readOnlyReason, detail] of [
+        ["YmSaki/other", "outside-scope", /outside the selected project/],
+        ["YmSaki/unavailable", "scope-unverified", /could not be matched/],
+      ] as const) {
         const reference = { ...current, scope };
         expect(yield* writer[WS_METHODS.issuesDetail](reference)).toMatchObject({
           writable: false,
+          readOnlyReason,
+          body: "",
         });
-        expect(
-          yield* writer[WS_METHODS.issuesComment]({ ...reference, body: "Denied" }).pipe(
-            Effect.flip,
-          ),
-        ).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+        const refused = yield* writer[WS_METHODS.issuesComment]({
+          ...reference,
+          body: "Denied",
+        }).pipe(Effect.flip);
+        expect(refused).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+        expect(refused).toHaveProperty("detail", expect.stringMatching(detail));
       }
+      expect(yield* writer[WS_METHODS.issuesDetail](current)).not.toHaveProperty("readOnlyReason");
+      // The issue's repository resolves, but the project's own could not be read to compare.
+      const unreadable = yield* makeService({
+        projects: [project({ id: "unreadable", repository: "YmSaki/unavailable" })],
+        trackers: [github],
+      });
+      expect(
+        yield* unreadable.detail({
+          ...current,
+          projectId: ProjectId.make("unreadable"),
+          scope: "YmSaki/other",
+        }),
+      ).toMatchObject({ writable: false, readOnlyReason: "scope-unverified" });
+      // One of the project's scopes cannot be read, but another one matches.
+      const partial = project({ id: "partial", repository: "YmSaki/unavailable" });
+      const partlyReadable = yield* makeService({
+        projects: [
+          {
+            ...partial,
+            repositoryIdentity: {
+              ...partial.repositoryIdentity!,
+              origin: {
+                canonicalKey: normalizeGitRemoteUrl(originUrl),
+                remoteUrl: originUrl,
+                displayName: "YmSaki/t3code",
+              },
+            },
+          },
+        ],
+        trackers: [github],
+      });
+      expect(
+        yield* partlyReadable.detail({ ...current, projectId: ProjectId.make("partial") }),
+      ).toMatchObject({ writable: true, scope: "YmSaki/t3codeJP" });
       yield* writer[WS_METHODS.issuesComment]({ ...current, body: "Allowed" });
       expect(writes).toEqual(["YmSaki/t3codeJP"]);
 
@@ -429,7 +469,12 @@ describe("IssueService", () => {
       expect((yield* service.detail(own)).writable).toBe(true);
       // The external issue is served by the project's checkout and credentials, read-only.
       const detail = yield* service.detail(external);
-      expect(detail).toMatchObject({ writable: false, scope: "other/backend", key: "7" });
+      expect(detail).toMatchObject({
+        writable: false,
+        readOnlyReason: "outside-scope",
+        scope: "other/backend",
+        key: "7",
+      });
 
       yield* service.comment({ ...own, body: "ok" });
       const refused = yield* service.comment({ ...external, body: "no" }).pipe(Effect.result);

@@ -883,6 +883,8 @@ export function IssueDetailPanel({
           environmentId={environmentId}
           reference={reference}
           blocked={canComment ? null : (blocked ?? gt("You cannot comment here."))}
+          issueUrl={detail.url}
+          providerName={tracker.providerName}
         />
       ) : null}
     </div>
