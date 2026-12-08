@@ -490,10 +490,12 @@ export class IssueOperationError extends Schema.TaggedError<IssueOperationError>
   {
     operation: Schema.String,
     detail: TrimmedNonEmptyString,
-    /** `forbidden`: the tracker refused the signed-in account; `read-only`: this server did. */
-    reason: Schema.optional(
-      Schema.Literals(["not-found", "read-only", "forbidden", "rate-limited"]),
-    ),
+    reason: Schema.optional(Schema.Literals(["not-found", "read-only", "rate-limited"])),
+    /**
+     * The tracker refused the signed-in account, where `read-only` is this server refusing. A
+     * field of its own, not a `reason`, so clients that predate it still decode the error.
+     */
+    forbidden: Schema.optional(Schema.Boolean),
     retryAt: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
   },

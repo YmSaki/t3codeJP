@@ -3,10 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as Schema from "effect/Schema";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
+  IssueOperationError,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
   SourceControlProviderKind,
@@ -33,6 +35,16 @@ import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
+
+/** `IssueOperationError` as clients released before its `forbidden` field decode it. */
+const LegacyIssueOperationError = Schema.TaggedStruct("IssueOperationError", {
+  operation: Schema.String,
+  detail: Schema.String,
+  reason: Schema.optional(Schema.Literals(["not-found", "read-only", "rate-limited"])),
+  retryAt: Schema.optional(Schema.Number),
+});
+const encodeOperationError = Schema.encodeEffect(IssueOperationError);
+const decodeLegacyOperationError = Schema.decodeEffect(LegacyIssueOperationError);
 const LINEAR = IssueTrackerKind.make("linear");
 
 /** A standalone tracker shaped like Linear: its own host, team keys for scopes, `ENG-1` keys. */
@@ -501,9 +513,21 @@ describe("IssueService", () => {
           }),
         ],
       });
-      expect(yield* refusing.comment({ ...own, body: "no" }).pipe(Effect.flip)).toMatchObject({
+      const forbidden = yield* refusing.comment({ ...own, body: "no" }).pipe(
+        Effect.flip,
+        Effect.filterOrFail(Schema.is(IssueOperationError), (error) => error),
+      );
+      expect(forbidden).toMatchObject({
         _tag: "IssueOperationError",
-        reason: "forbidden",
+        forbidden: true,
+        detail: "GitHub refused this for the signed-in account.",
+      });
+      // A client released before `forbidden` still reads it as the failed post it always was.
+      expect(
+        yield* encodeOperationError(forbidden).pipe(Effect.flatMap(decodeLegacyOperationError)),
+      ).toEqual({
+        _tag: "IssueOperationError",
+        operation: "comment",
         detail: "GitHub refused this for the signed-in account.",
       });
 

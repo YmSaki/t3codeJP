@@ -104,7 +104,7 @@ export function isIssueWriteForbidden(failure: unknown): boolean {
     failure !== null &&
     "_tag" in failure &&
     failure._tag === "IssueOperationError" &&
-    "reason" in failure &&
-    failure.reason === "forbidden"
+    "forbidden" in failure &&
+    failure.forbidden === true
   );
 }

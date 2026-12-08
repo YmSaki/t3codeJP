@@ -182,7 +182,7 @@ it("offers GitHub when the tracker refuses a comment the detail allowed", async 
     {
       failure: new IssueOperationError({
         operation: "comment",
-        reason: "forbidden",
+        forbidden: true,
         detail: "GitHub refused this for the signed-in account.",
       }),
     },

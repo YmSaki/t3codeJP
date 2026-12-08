@@ -98,9 +98,9 @@ describe("isIssueWriteForbidden", () => {
   it("recognises a write the tracker refused for this account", () => {
     expect(
       [
-        { _tag: "IssueOperationError", reason: "forbidden" },
+        { _tag: "IssueOperationError", forbidden: true },
         { _tag: "IssueOperationError", reason: "read-only" },
-        { _tag: "IssueOperationError" },
+        { _tag: "IssueOperationError", forbidden: false },
         new Error("offline"),
         null,
       ].map(isIssueWriteForbidden),
