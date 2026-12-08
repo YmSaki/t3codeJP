@@ -78,16 +78,8 @@ export function selectGitHubBaseRepository(input: {
     const [owner, name, ...rest] = mark[2]!.toLowerCase().split("/");
     return owner && name && rest.length === 0 ? { owner, name } : null;
   }
-  const origin = repositories.get("origin");
-  const upstream = repositories.get("upstream");
-  // Keep this product's ordinary PR lookup, base lookup, and creation on its fork.
-  // Explicit gh-resolved marks above and GH_REPO in the adapter retain precedence.
-  if (
-    origin !== undefined &&
-    upstream !== undefined &&
-    !allowsGitHubPullRequestCreation(input.remotes, { host, ...upstream })
-  )
-    return origin;
+  const fork = selectProductForkOrigin(input.remotes, host, repositories);
+  if (fork !== null) return fork;
   // gh ranks these names case-insensitively; a top-ranked tie has no defined winner.
   const score = (remoteName: string) =>
     ["origin", "github", "upstream"].indexOf(remoteName.toLowerCase()) + 1;
@@ -97,6 +89,20 @@ export function selectGitHubBaseRepository(input: {
   const [top, next] = ranked;
   return top !== undefined && (next === undefined || score(top[0]) > score(next[0]))
     ? top[1]
+    : null;
+}
+
+function selectProductForkOrigin(
+  remotes: string,
+  host: string,
+  repositories: ReadonlyMap<string, { readonly owner: string; readonly name: string }>,
+): { readonly owner: string; readonly name: string } | null {
+  const origin = repositories.get("origin");
+  const upstream = repositories.get("upstream");
+  return origin !== undefined &&
+    upstream !== undefined &&
+    !allowsGitHubPullRequestCreation(remotes, { host, ...upstream })
+    ? origin
     : null;
 }
 
@@ -122,7 +128,7 @@ export function resolveGitHubRepository(input: {
     host,
   });
   if (selected !== null) return { host, locator: { host, ...selected } };
-  // Match gh's host-filtered priority: upstream, github, origin, then the first remote.
+  // Apply the same fork default when mixed hosts prevent the initial selection.
   const rank = (name: string) => ["upstream", "github", "origin"].indexOf(name.toLowerCase());
   const candidates = fetchRemotes
     .filter(
@@ -135,11 +141,15 @@ export function resolveGitHubRepository(input: {
       const r = rank(right.name);
       return (l === -1 ? 99 : l) - (r === -1 ? 99 : r);
     });
+  const repositories = new Map<string, { readonly owner: string; readonly name: string }>();
   for (const remote of candidates) {
     const [owner, name, ...rest] = normalizeGitRemoteUrl(remote.url).split("/").slice(1);
-    if (owner && name && rest.length === 0) return { host, locator: { host, owner, name } };
+    if (owner && name && rest.length === 0) repositories.set(remote.name, { owner, name });
   }
-  return { host, locator: null };
+  const repository =
+    selectProductForkOrigin(input.remotes, host, repositories) ??
+    repositories.values().next().value;
+  return { host, locator: repository ? { host, ...repository } : null };
 }
 
 export function parseGitHubRepositorySelector(

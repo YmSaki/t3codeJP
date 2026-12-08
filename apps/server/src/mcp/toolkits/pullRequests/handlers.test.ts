@@ -1195,13 +1195,17 @@ describe("source control tools", () => {
   );
 
   it.live.each([
-    { origin: "YmSaki/t3codeJP", upstreamPr: false },
-    { origin: "YmSaki/t3code", upstreamPr: false },
-    { origin: "YmSaki/t3codeJP", upstreamPr: true },
-    { origin: "YmSaki/t3code", upstreamPr: true },
+    { origin: "YmSaki/t3codeJP", upstreamPr: false, mirror: false },
+    { origin: "YmSaki/t3code", upstreamPr: false, mirror: false },
+    { origin: "YmSaki/t3codeJP", upstreamPr: true, mirror: false },
+    { origin: "YmSaki/t3code", upstreamPr: true, mirror: false },
+    { origin: "YmSaki/t3codeJP", upstreamPr: false, mirror: true },
+    { origin: "YmSaki/t3code", upstreamPr: false, mirror: true },
+    { origin: "YmSaki/t3codeJP", upstreamPr: true, mirror: true },
+    { origin: "YmSaki/t3code", upstreamPr: true, mirror: true },
   ])(
-    "creates and links the default fork PR: $origin, upstream PR $upstreamPr",
-    ({ origin, upstreamPr }) => {
+    "creates and links the default fork PR: $origin, upstream PR $upstreamPr, mirror $mirror",
+    ({ origin, upstreamPr, mirror }) => {
       const requests: string[] = [];
       const lookups: string[] = [];
       const creations: unknown[] = [];
@@ -1292,7 +1296,7 @@ describe("source control tools", () => {
               Effect.succeed(
                 TestSourceControlHost.processOutput(
                   input.command === "git" && input.args[0] === "remote"
-                    ? `origin git@github.com:${origin}.git (fetch)\nupstream git@github.com:pingdotgg/t3code.git (fetch)`
+                    ? `origin git@github.com:${origin}.git (fetch)\nupstream git@github.com:pingdotgg/t3code.git (fetch)${mirror ? "\nmirror git@gitlab.com:example/t3code.git (fetch)" : ""}`
                     : "",
                 ),
               ),
