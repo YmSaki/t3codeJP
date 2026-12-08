@@ -79,19 +79,21 @@ function resolveSigningModes(value) {
   return modes;
 }
 
-function assertForkReleaseSigningConfiguration(env, platforms) {
+function assertForkReleaseSigningConfiguration(env, { platforms, macUpdateFeed = false } = {}) {
   if (
     !Array.isArray(platforms) ||
-    platforms.length === 0 ||
+    (platforms.length === 0 && !macUpdateFeed) ||
     !platforms.every((platform) => SIGNABLE_PLATFORMS.includes(platform))
   ) {
-    throw new Error(
-      `Fork release signing requires one or more of ${SIGNABLE_PLATFORMS.join(", ")}.`,
-    );
+    throw new Error("Fork release signing requires mac, win, or the macOS update feed.");
   }
   const missing = platforms
     .flatMap((platform) => REQUIRED_SIGNING_CONFIGURATION[platform])
     .filter((name) => !env[name]?.trim());
+  // scripts/sign-mac-update-manifests.ts signs every macOS update ZIP, signed app or not.
+  if (macUpdateFeed && !env.T3CODEJP_MAC_UPDATE_SIGNING_KEY?.trim()) {
+    missing.push("T3CODEJP_MAC_UPDATE_SIGNING_KEY");
+  }
   if (
     platforms.includes("mac") &&
     (env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || env.CLERK_PASSKEY_RP_DOMAINS?.trim()) &&
@@ -313,6 +315,7 @@ async function planForkRelease({
     );
   const mergeMac = shipsBothArchitectures("mac");
   const mergeWin = shipsBothArchitectures("win");
+  const hasUpdateFeed = channel !== "preview" && !cliOnly;
   const signsPublishedRelease = publish && !draft && !cliOnly;
   const signingPlatforms = shippedSignablePlatforms.filter(
     (platform) =>
@@ -334,7 +337,8 @@ async function planForkRelease({
     signingPlatforms,
     isPrerelease: channel !== "stable",
     makeLatest: channel === "stable" && !cliOnly,
-    hasUpdateFeed: channel !== "preview" && !cliOnly,
+    hasUpdateFeed,
+    macUpdateFeed: hasUpdateFeed && targets.desktop.some(({ platform }) => platform === "mac"),
     manifestPlatforms: mergeMac && mergeWin ? "all" : mergeMac ? "mac" : "win",
     // A desktop job also builds its CLI archive; CLI jobs build the archives no desktop job covers.
     desktopTargets: targets.desktop.map((target) => ({

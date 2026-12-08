@@ -42,9 +42,15 @@ platform; `unsigned` signs none. To decide per platform, list `mac:<mode>` and
 `win:<mode>` separated by commas, such as `mac:unsigned` to keep Windows signed while
 macOS ships unsigned. A platform left out of the list stays `required`, and any other
 value fails preflight. The run still publishes the release, its updater manifests, and the
-Nightly pointer, but skips the signing configuration gate and the signature checks for the
-unsigned platforms. `validate_signing` is rejected while a platform the run ships is
+Nightly pointer, but skips the Apple or Azure credential checks and the signature checks for
+the unsigned platforms. `validate_signing` is rejected while a platform the run ships is
 `unsigned`; to validate Windows signing alone, dispatch it with `distribution=windows`.
+
+`mac:unsigned` skips only Apple code signing and notarization. A Stable or Nightly run that
+ships any macOS app still signs its macOS update ZIPs, so preflight requires the
+`T3CODEJP_MAC_UPDATE_SIGNING_KEY` secret (see the updater notes below) and stops before any
+build when it is missing, even when Windows is the only platform being code-signed. A
+Windows-only release has no macOS update feed and does not need the key.
 
 - Windows: installs show a SmartScreen warning. Auto-update works and is checked against
   the SHA-512 in the updater manifest. An installation from a signed release only accepts
@@ -96,7 +102,8 @@ The app verifies that signature with its embedded public key, then checks the ex
 bundle's identifier, version, and architecture before quitting; any mismatch fails the
 install and keeps the running app. The updater restores the previous bundle if the move fails
 or LaunchServices rejects the new bundle. A release with macOS update manifests fails if the
-secret is missing or does not match the public key. Rotating the key ships a new public key,
+secret is missing (at preflight) or does not match the public key (when the assets are
+signed). Rotating the key ships a new public key,
 so installs older than the rotation must update once by DMG.
 
 User data lives outside the bundle and carries over, but macOS asks once per update for

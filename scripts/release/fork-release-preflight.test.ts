@@ -62,6 +62,7 @@ describe("fork release preflight", () => {
       has_update_feed: true,
       publish: true,
       signing_platforms: "mac,win",
+      mac_update_feed: true,
       distribution: "all",
       desktop_matrix: expect.stringContaining('"label":"macOS arm64"'),
       cli_matrix: JSON.stringify({ include: [] }),
@@ -88,6 +89,7 @@ describe("fork release preflight", () => {
       publish: true,
       has_update_feed: true,
       signing_platforms: "win",
+      mac_update_feed: false,
       has_cli_jobs: true,
       manifest_platforms: "win",
     });

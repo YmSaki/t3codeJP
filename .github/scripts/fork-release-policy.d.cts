@@ -17,6 +17,7 @@ export type ForkReleasePlan =
       readonly isPrerelease: boolean;
       readonly makeLatest: boolean;
       readonly hasUpdateFeed: boolean;
+      readonly macUpdateFeed: boolean;
       readonly manifestPlatforms: "all" | "mac" | "win";
       readonly desktopTargets: ReadonlyArray<MatrixTarget>;
       readonly cliTargets: ReadonlyArray<MatrixTarget>;
@@ -37,5 +38,5 @@ export function planForkRelease(options: {
 
 export function assertForkReleaseSigningConfiguration(
   env: Environment,
-  platforms: ReadonlyArray<string>,
+  options: { readonly platforms: ReadonlyArray<string>; readonly macUpdateFeed?: boolean },
 ): void;

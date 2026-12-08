@@ -122,6 +122,7 @@ test("plans a branch Preview as an unsigned draft with no update feed", async ()
   assert.equal(plan.makeLatest, false);
   assert.equal(plan.publish, true);
   assert.deepEqual(plan.signingPlatforms, []);
+  assert.equal(plan.macUpdateFeed, false);
   assert.equal(
     reads.some(([kind]) => kind === "compare"),
     false,
@@ -146,6 +147,7 @@ test("CLI-only publication keeps desktop feeds and signing validation separate",
   assert.equal(plan.publish, true);
   assert.deepEqual(plan.signingPlatforms, []);
   assert.equal(plan.hasUpdateFeed, false);
+  assert.equal(plan.macUpdateFeed, false);
   assert.equal(plan.makeLatest, false);
   assert.match(plan.name, /^T3CodeJP CLI /);
   assert.equal(plan.ref, candidate);
@@ -236,6 +238,7 @@ test("a Windows-only release is a desktop release on every trigger", async () =>
       assert.equal(plan.makeLatest, channel === "stable", label);
       assert.equal(plan.hasUpdateFeed, channel !== "preview", label);
       assert.deepEqual(plan.signingPlatforms, signingPlatforms, label);
+      assert.equal(plan.macUpdateFeed, false, label);
       assert.doesNotMatch(plan.name, /CLI/, label);
     }
   }
@@ -316,6 +319,8 @@ test("only an explicit unsigned signing mode publishes a desktop platform withou
       assert.equal(plan.publish, true);
       assert.equal(plan.draft, false);
       assert.equal(plan.hasUpdateFeed, true);
+      // A macOS update feed needs its Ed25519 key whether or not the app itself is signed.
+      assert.equal(plan.macUpdateFeed, true, label);
       assert.deepEqual(signedTargets(plan), expected, label);
       assert.deepEqual(
         plan.signingPlatforms,
@@ -382,28 +387,27 @@ test("the production signing gate rejects incomplete Apple and Azure configurati
       "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME",
     ].map((key) => [key, "fixture-value"]),
   );
+  const gate = (env, platforms, macUpdateFeed = false) =>
+    assertForkReleaseSigningConfiguration(env, { platforms, macUpdateFeed });
   const both = ["mac", "win"];
-  assert.doesNotThrow(() => assertForkReleaseSigningConfiguration(config, both));
+  assert.doesNotThrow(() => gate(config, both));
   for (const passkeys of [
     { T3CODE_CLERK_PUBLISHABLE_KEY: "fork-publishable-key" },
     { CLERK_PASSKEY_RP_DOMAINS: "clerk.fork.example.test" },
   ]) {
-    assert.throws(() => assertForkReleaseSigningConfiguration({ ...config, ...passkeys }, both), {
+    assert.throws(() => gate({ ...config, ...passkeys }, both), {
       message: /missing fork release signing configuration: MACOS_PROVISIONING_PROFILE/i,
     });
     assert.doesNotThrow(() =>
-      assertForkReleaseSigningConfiguration(
-        { ...config, ...passkeys, MACOS_PROVISIONING_PROFILE: "fixture-value" },
-        both,
-      ),
+      gate({ ...config, ...passkeys, MACOS_PROVISIONING_PROFILE: "fixture-value" }, both),
     );
   }
-  assert.throws(() => assertForkReleaseSigningConfiguration({}, both), {
+  assert.throws(() => gate({}, both), {
     message: `Missing fork release signing configuration: ${Object.keys(config).join(", ")}.`,
   });
 
   for (const key of Object.keys(config)) {
-    assert.throws(() => assertForkReleaseSigningConfiguration({ ...config, [key]: " " }, both), {
+    assert.throws(() => gate({ ...config, [key]: " " }, both), {
       message: new RegExp(`^.+: ${key}\\.$`),
     });
   }
@@ -413,24 +417,49 @@ test("the production signing gate rejects incomplete Apple and Azure configurati
     Object.entries(config).filter(([key]) => key.startsWith("AZURE_")),
   );
   assert.doesNotThrow(() =>
-    assertForkReleaseSigningConfiguration(
-      { ...azure, T3CODE_CLERK_PUBLISHABLE_KEY: "fork-publishable-key" },
-      ["win"],
-    ),
+    gate({ ...azure, T3CODE_CLERK_PUBLISHABLE_KEY: "fork-publishable-key" }, ["win"]),
   );
-  assert.throws(() => assertForkReleaseSigningConfiguration({}, ["win"]), {
+  assert.throws(() => gate({}, ["win"]), {
     message: `Missing fork release signing configuration: ${Object.keys(azure).join(", ")}.`,
   });
-  assert.throws(() => assertForkReleaseSigningConfiguration(azure, ["mac"]), {
+  assert.throws(() => gate(azure, ["mac"]), {
     message:
       /: CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_TEAM_ID\.$/,
   });
+
+  // An unsigned macOS app still ships an update feed signed with the Ed25519 key.
+  const updateKey = { T3CODEJP_MAC_UPDATE_SIGNING_KEY: "fixture-value" };
+  for (const [env, platforms] of [
+    [azure, ["win"]],
+    [{}, []],
+    [config, both],
+  ]) {
+    for (const blank of [{}, { T3CODEJP_MAC_UPDATE_SIGNING_KEY: " " }]) {
+      assert.throws(() => gate({ ...env, ...blank }, platforms, true), {
+        message: /: T3CODEJP_MAC_UPDATE_SIGNING_KEY\.$/,
+      });
+    }
+    assert.doesNotThrow(() => gate({ ...env, ...updateKey }, platforms, true));
+  }
+  assert.throws(() => gate({}, ["win"], true), {
+    message: `Missing fork release signing configuration: ${[...Object.keys(azure), "T3CODEJP_MAC_UPDATE_SIGNING_KEY"].join(", ")}.`,
+  });
+
   // The gate never passes by checking nothing.
-  for (const platforms of [undefined, [], [""], ["linux"], ["win", "Windows"]]) {
-    assert.throws(() => assertForkReleaseSigningConfiguration(config, platforms), {
-      message: "Fork release signing requires one or more of mac, win.",
+  for (const [platforms, macUpdateFeed] of [
+    [undefined, false],
+    [[], false],
+    [[""], true],
+    [["linux"], true],
+    [["win", "Windows"], false],
+  ]) {
+    assert.throws(() => gate({ ...config, ...updateKey }, platforms, macUpdateFeed), {
+      message: "Fork release signing requires mac, win, or the macOS update feed.",
     });
   }
+  assert.throws(() => assertForkReleaseSigningConfiguration(config), {
+    message: "Fork release signing requires mac, win, or the macOS update feed.",
+  });
 });
 
 test("rejects foreign repositories before inspecting release history", async () => {

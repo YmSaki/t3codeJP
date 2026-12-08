@@ -1625,8 +1625,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const gate = jobs.preflight.steps.find(
         (step) => step.name === "Require fork release signing configuration",
       );
-      assert.equal(gate?.if, "steps.plan.outputs.signing_platforms != ''");
-      assert.equal(gate?.env?.SIGNING_PLATFORMS, "${{ steps.plan.outputs.signing_platforms }}");
+      assert.equal(
+        gate?.if,
+        "steps.plan.outputs.signing_platforms != '' || steps.plan.outputs.mac_update_feed == 'true'",
+      );
+      assert.include(gate?.env, {
+        SIGNING_PLATFORMS: "${{ steps.plan.outputs.signing_platforms }}",
+        MAC_UPDATE_FEED: "${{ steps.plan.outputs.mac_update_feed }}",
+        T3CODEJP_MAC_UPDATE_SIGNING_KEY: "${{ secrets.T3CODEJP_MAC_UPDATE_SIGNING_KEY }}",
+      });
     }),
   );
 
