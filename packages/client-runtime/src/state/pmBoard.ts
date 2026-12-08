@@ -35,6 +35,11 @@ export function createPmBoardEnvironmentAtoms<R, E>(
     board,
     /** Alias for board query used by callers enumerating worker rows. */
     listWorkers: board,
+    /** A fresh read of one thread's PM record, for a caller about to act on it. */
+    readBoard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pm:read-board",
+      tag: WS_METHODS.pmGetBoard,
+    }),
     setRole: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pm:set-role",
       tag: WS_METHODS.pmSetRole,

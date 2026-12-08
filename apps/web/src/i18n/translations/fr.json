@@ -3076,7 +3076,7 @@
   "c646366e142ba05f": "L’état WSL de l’app desktop n’est pas disponible.",
   "228dcd284ea651b3": "Échec du chargement de l’état WSL.",
   "b08d105dd2553f8d": "Le projet n’est pas apparu dans l’app desktop.",
-  "7a4b3f3b83e121d7": "{organization} a désactivé les données d’utilisation anonymes.",
+  "65bb32493a692d20": "{organization} a désactivé les données d’utilisation anonymes. Contactez l’administrateur de votre organisation pour modifier cette politique.",
   "d85822b18e9475df": "Géré par {organization}.",
   "a6dd531d58080010": "Connectez-vous à ce serveur pour vérifier les versions.",
   "314cdccee9c14774": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
@@ -6731,6 +6731,9 @@
   "ff22baac6efeff10": "Session PM pour {workspace}",
   "f38f058ff0e74040": "Session PM",
   "aa283781f77af65c": "Démarre dans {project} sur {environment}",
+  "38354e641b059112": "Démarre dans {project} sur la machine choisie par la répartition automatique",
+  "d2a6c41dea8a0a5e": "Démarre une session PM par modèle dans {project} sur {environment}",
+  "5feda3f43e615954": "Démarre une session PM par modèle dans {project} sur la machine choisie par la répartition automatique",
   "32fe2ebd935fa02d": "Erreur réseau",
   "11657a3265f539e2": "Afficher dans le Finder",
   "a41d6c3a9ed7fde7": "Afficher dans l’Explorateur de fichiers",
@@ -10651,6 +10654,11 @@
   "bf17f93eb361d733": "Police du prompt",
   "8ab87e62970b7426": "Police du code",
   "2fd3e76456c4b881": "Police du terminal",
+  "c5fffdacc3032409": "T3CODE_TELEMETRY_ENABLED dans l’environnement de démarrage du serveur active les données d’utilisation. Modifiez-le à cet endroit et redémarrez le serveur.",
+  "54ad171488f7a916": "T3CODE_TELEMETRY_ENABLED dans l’environnement de démarrage du serveur désactive les données d’utilisation. Modifiez-le à cet endroit et redémarrez le serveur.",
+  "ef89cdc6a2a9eb1c": "Les données d’utilisation restent désactivées tant que T3CODE_POSTHOG_KEY et T3CODE_POSTHOG_HOST ne sont pas définis là où le serveur démarre.",
+  "040fbc91ba7105eb": "Les données d’utilisation restent désactivées tant que l’application de bureau n’a pas lu l’environnement de votre shell.",
+  "21cccc35740378d2": "{environment} : {reason}",
   "b050658dc576bfcd": "Fenêtre d’affichage du navigateur",
   "e7b8d8bae01bcc72": "Zoom du navigateur",
   "c03f08b4f73bc802": "Apparence du navigateur",
@@ -13161,5 +13169,6 @@
   "4cd23223fba652a3": "Sur un autre PC du même réseau Tailscale, ouvrez ce lien à usage unique ou collez-le dans Ajouter un environnement pour consulter et gérer les fils.",
   "880ae6fdaeccb857": "Réessayer la configuration",
   "a873207f8485c1f7": "Redémarrer et réessayer",
-  "2480f7a1bd24cd5e": "Les applications mobiles du fork ne sont pas encore distribuées. Ouvrez l’URL d’appairage de votre serveur dans le navigateur de votre téléphone ou tablette pour utiliser le client web inclus."
+  "2480f7a1bd24cd5e": "Les applications mobiles du fork ne sont pas encore distribuées. Ouvrez l’URL d’appairage de votre serveur dans le navigateur de votre téléphone ou tablette pour utiliser le client web inclus.",
+  "b1f0c247105f19b6": "La machine sélectionnée ne peut pas résoudre cet espace de travail PM. Choisissez une machine où cet espace contient des projets. Votre brouillon a été conservé."
 }

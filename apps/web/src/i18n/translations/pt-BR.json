@@ -3076,7 +3076,7 @@
   "c646366e142ba05f": "O estado do WSL do desktop não está disponível.",
   "228dcd284ea651b3": "Falha ao carregar o estado do WSL.",
   "b08d105dd2553f8d": "O projeto não apareceu no app para desktop.",
-  "7a4b3f3b83e121d7": "{organization} desativou os dados de uso anônimos.",
+  "65bb32493a692d20": "{organization} desativou os dados de uso anônimos. Entre em contato com o administrador da sua organização para alterar esta política.",
   "d85822b18e9475df": "Gerenciado por {organization}.",
   "a6dd531d58080010": "Conecte-se a este servidor para verificar as versões.",
   "314cdccee9c14774": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
@@ -6730,6 +6730,9 @@
   "ff22baac6efeff10": "Sessão de PM para {workspace}",
   "f38f058ff0e74040": "Sessão de PM",
   "aa283781f77af65c": "Inicia em {project} em {environment}",
+  "38354e641b059112": "Inicia em {project} na máquina escolhida pelo balanceamento automático",
+  "d2a6c41dea8a0a5e": "Inicia uma sessão de PM por modelo em {project} em {environment}",
+  "5feda3f43e615954": "Inicia uma sessão de PM por modelo em {project} na máquina escolhida pelo balanceamento automático",
   "32fe2ebd935fa02d": "Erro de rede",
   "11657a3265f539e2": "Mostrar no Finder",
   "a41d6c3a9ed7fde7": "Mostrar no Explorador de Arquivos",
@@ -10651,6 +10654,11 @@
   "bf17f93eb361d733": "Fonte do prompt",
   "8ab87e62970b7426": "Fonte do código",
   "2fd3e76456c4b881": "Fonte do terminal",
+  "c5fffdacc3032409": "T3CODE_TELEMETRY_ENABLED no ambiente onde o servidor inicia ativa os dados de uso. Altere-o lá e reinicie o servidor.",
+  "54ad171488f7a916": "T3CODE_TELEMETRY_ENABLED no ambiente onde o servidor inicia desativa os dados de uso. Altere-o lá e reinicie o servidor.",
+  "ef89cdc6a2a9eb1c": "Os dados de uso ficam desativados até que T3CODE_POSTHOG_KEY e T3CODE_POSTHOG_HOST sejam definidos onde o servidor inicia.",
+  "040fbc91ba7105eb": "Os dados de uso ficam desativados até que o app de desktop leia o ambiente do seu shell.",
+  "21cccc35740378d2": "{environment}: {reason}",
   "b050658dc576bfcd": "Viewport do navegador",
   "e7b8d8bae01bcc72": "Zoom do navegador",
   "c03f08b4f73bc802": "Aparência do navegador",
@@ -13161,5 +13169,6 @@
   "4cd23223fba652a3": "Em outro PC na mesma rede Tailscale, abra este link de uso único ou cole-o em Adicionar ambiente para ver e operar as conversas.",
   "880ae6fdaeccb857": "Tentar configurar novamente",
   "a873207f8485c1f7": "Reiniciar e tentar novamente",
-  "2480f7a1bd24cd5e": "Os aplicativos móveis do fork ainda não são distribuídos. Abra a URL de pareamento do seu servidor no navegador do celular ou tablet para usar o cliente web incluído."
+  "2480f7a1bd24cd5e": "Os aplicativos móveis do fork ainda não são distribuídos. Abra a URL de pareamento do seu servidor no navegador do celular ou tablet para usar o cliente web incluído.",
+  "b1f0c247105f19b6": "A máquina selecionada não consegue resolver este espaço de trabalho PM. Escolha uma máquina onde o espaço de trabalho tenha projetos. Seu rascunho foi mantido."
 }

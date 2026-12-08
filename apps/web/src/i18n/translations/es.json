@@ -3076,7 +3076,7 @@
   "c646366e142ba05f": "El estado de WSL del escritorio no está disponible.",
   "228dcd284ea651b3": "No se pudo cargar el estado de WSL.",
   "b08d105dd2553f8d": "El proyecto no apareció en la app de escritorio.",
-  "7a4b3f3b83e121d7": "{organization} desactivó los datos de uso anónimos.",
+  "65bb32493a692d20": "{organization} desactivó los datos de uso anónimos. Ponte en contacto con el administrador de tu organización para cambiar esta política.",
   "d85822b18e9475df": "Gestionado por {organization}.",
   "a6dd531d58080010": "Conéctate a este servidor para comprobar las versiones.",
   "314cdccee9c14774": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
@@ -6730,6 +6730,9 @@
   "ff22baac6efeff10": "Sesión de PM para {workspace}",
   "f38f058ff0e74040": "Sesión de PM",
   "aa283781f77af65c": "Se inicia en {project} en {environment}",
+  "38354e641b059112": "Se inicia en {project} en la máquina que elija el equilibrio automático",
+  "d2a6c41dea8a0a5e": "Inicia una sesión de PM por modelo en {project} en {environment}",
+  "5feda3f43e615954": "Inicia una sesión de PM por modelo en {project} en la máquina que elija el equilibrio automático",
   "32fe2ebd935fa02d": "Error de red",
   "11657a3265f539e2": "Mostrar en Finder",
   "a41d6c3a9ed7fde7": "Mostrar en el Explorador de archivos",
@@ -10649,6 +10652,11 @@
   "bf17f93eb361d733": "Fuente del prompt",
   "8ab87e62970b7426": "Fuente del código",
   "2fd3e76456c4b881": "Fuente de la terminal",
+  "c5fffdacc3032409": "T3CODE_TELEMETRY_ENABLED en el entorno donde se inicia el servidor activa los datos de uso. Cámbialo allí y reinicia el servidor.",
+  "54ad171488f7a916": "T3CODE_TELEMETRY_ENABLED en el entorno donde se inicia el servidor desactiva los datos de uso. Cámbialo allí y reinicia el servidor.",
+  "ef89cdc6a2a9eb1c": "Los datos de uso siguen desactivados hasta que T3CODE_POSTHOG_KEY y T3CODE_POSTHOG_HOST estén definidos donde se inicia el servidor.",
+  "040fbc91ba7105eb": "Los datos de uso siguen desactivados hasta que la aplicación de escritorio lea el entorno de tu shell.",
+  "21cccc35740378d2": "{environment}: {reason}",
   "b050658dc576bfcd": "Viewport del navegador",
   "e7b8d8bae01bcc72": "Zoom del navegador",
   "c03f08b4f73bc802": "Apariencia del navegador",
@@ -13156,5 +13164,6 @@
   "4cd23223fba652a3": "En otro PC de la misma red Tailscale, abre este enlace de un solo uso o pégalo en Añadir entorno para ver y controlar los hilos.",
   "880ae6fdaeccb857": "Reintentar la configuración",
   "a873207f8485c1f7": "Reiniciar y reintentar",
-  "2480f7a1bd24cd5e": "Las aplicaciones móviles del fork aún no se distribuyen. Abre la URL de emparejamiento de tu servidor en el navegador de tu teléfono o tableta para usar el cliente web incluido."
+  "2480f7a1bd24cd5e": "Las aplicaciones móviles del fork aún no se distribuyen. Abre la URL de emparejamiento de tu servidor en el navegador de tu teléfono o tableta para usar el cliente web incluido.",
+  "b1f0c247105f19b6": "La máquina seleccionada no puede resolver este espacio de trabajo de PM. Elige una máquina donde el espacio de trabajo tenga proyectos. Se ha conservado tu borrador."
 }
