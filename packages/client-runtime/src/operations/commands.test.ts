@@ -307,7 +307,7 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-it.effect("does not fall back to turnCount when checkpointId is unknown", () =>
+  it.effect("does not fall back to turnCount when checkpointId is unknown", () =>
     Effect.gen(function* () {
       const scopeId = CheckpointScopeId.make("checkpoint-scope-root");
       const checkpointId = CheckpointId.make("checkpoint-turn-1");
