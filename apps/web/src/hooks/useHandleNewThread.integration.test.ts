@@ -289,6 +289,47 @@ describe("manual new thread with composerDraftStore", () => {
     },
   );
 
+  it.each(["project picker", "environment switch"] as const)(
+    "a chosen draft moved from A to another machine by the %s stays there when that checkout is removed",
+    async (entry) => {
+      const { open, store } = setup();
+      const chosen = (await open(a, manual))!;
+      invest(chosen.draftId, "chosen text");
+      if (entry === "project picker") retargetDraftProject(chosen.draftId, b, "same-repo");
+      // What the composer's environment picker writes for a draft that moves machine.
+      else
+        store.setDraftThreadContext(chosen.draftId, {
+          projectRef: b,
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        });
+      const composer = store.getComposerDraft(chosen.draftId);
+
+      await useProjectRemoval().removeProjectMembers({
+        members: [{ environmentId: b.environmentId, id: b.projectId, title: "B" } as never],
+        scopeMemberCount: 1,
+        allMembers: [
+          { environmentId: b.environmentId, id: b.projectId, title: "B" } as never,
+          { environmentId: a.environmentId, id: a.projectId, title: "A" } as never,
+        ],
+        displayName: "Repo",
+      });
+
+      // Still B's, so its send stops at the missing project instead of reaching A.
+      expect(store.getDraftSession(chosen.draftId)).toMatchObject({
+        environmentId: b.environmentId,
+        projectId: b.projectId,
+        logicalProjectKey: `${b.environmentId}:${b.projectId}`,
+        environmentSelection: "manual",
+      });
+      expect(store.getComposerDraft(chosen.draftId)).toEqual(composer);
+      expect(composer?.prompt).toBe("chosen text");
+      expect(composer?.files).toHaveLength(1);
+      expect(store.getDraftSessionByProjectRef(a)).toBeNull();
+      expect(state.commands).toEqual([["project.delete", expect.anything()]]);
+    },
+  );
+
   it("opens a checkout's own draft before a folder draft on the same checkout", async () => {
     const { open, store } = setup();
     const folderId = DraftId.make("draft-folder");

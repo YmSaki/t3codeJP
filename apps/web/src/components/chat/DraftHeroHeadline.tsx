@@ -1,6 +1,7 @@
 import type { DraftId } from "~/composerDraftStore";
 import {
   composerDraftHasUserContent,
+  isCheckoutDraft,
   retargetDraftProject,
   useComposerDraftStore,
 } from "~/composerDraftStore";
@@ -181,7 +182,12 @@ export function DraftHeroHeadline({
     pendingScratchRef.current = null;
     const projectRef = scopeProjectRef(project.environmentId, project.id);
     if (!composerDraftHasUserContent(getComposerDraft(draftId))) {
-      void openProjectDraft(projectRef);
+      // A chosen checkout's empty draft opens the newly chosen checkout's own, so it stays chosen.
+      const current = useComposerDraftStore.getState().getDraftSession(draftId);
+      void openProjectDraft(
+        projectRef,
+        current && isCheckoutDraft(current) ? { environmentSelection: "manual" } : undefined,
+      );
       return;
     }
     retargetDraftProject(draftId, projectRef, logicalProjectKey);

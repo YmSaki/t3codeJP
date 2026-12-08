@@ -3075,6 +3075,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          const before = get().draftThreadsByThreadKey[threadKey];
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
             if (!existing) {
@@ -3185,6 +3186,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             };
           });
+          const after = get().draftThreadsByThreadKey[threadKey];
+          // A chosen checkout's draft moved to another checkout stays chosen, now for that one.
+          if (before && after && isCheckoutDraft(before) && !isCheckoutDraft(after)) {
+            get().setProjectDraftThreadId(
+              scopeProjectRef(after.environmentId, after.projectId),
+              DraftId.make(threadKey),
+            );
+          }
         },
         clearProjectDraftThreadId: (projectRef) => {
           set((state) => {

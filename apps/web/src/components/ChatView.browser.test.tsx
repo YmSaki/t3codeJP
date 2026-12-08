@@ -465,56 +465,76 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
 });
 
-it("a draft whose chosen checkout was removed keeps its text and sends nowhere", async () => {
-  using _environment = installFakeEnvironment([], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const draftId = DraftId.make("draft-removed-checkout");
-  // What removing the chosen checkout leaves: the draft still names it.
-  useComposerDraftStore
-    .getState()
-    .setProjectDraftThreadId(
-      scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("project-removed")),
-      draftId,
-      { threadId: ThreadId.make("thread-removed-checkout"), environmentSelection: "manual" },
+it.each(["ship it", ""])(
+  "a draft whose chosen checkout was removed keeps its text (%j), sends nowhere, and stays chosen when picked again",
+  async (prompt) => {
+    using _environment = installFakeEnvironment([], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make("draft-removed-checkout");
+    // What removing the chosen checkout leaves: the draft still names it.
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(
+        scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("project-removed")),
+        draftId,
+        { threadId: ThreadId.make("thread-removed-checkout"), environmentSelection: "manual" },
+      );
+    useComposerDraftStore.getState().setPrompt(draftId, prompt);
+    using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+    // An empty draft opens the chosen project's own, which first looks for its project file.
+    using _projectFile = answerRpc(
+      WS_METHODS.projectsReadFile,
+      (input: { readonly relativePath: string }) =>
+        Effect.succeed({
+          relativePath: input.relativePath,
+          contents: "",
+          byteLength: 0,
+          truncated: false,
+          exists: false,
+        }),
     );
-  useComposerDraftStore.getState().setPrompt(draftId, "ship it");
-  using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toBeVisible();
-  // The shell snapshot has arrived, so the project is known to be gone rather than unloaded.
-  await expect.element(page.getByText("render", { exact: true }).first()).toBeInTheDocument();
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    // The shell snapshot has arrived, so the project is known to be gone rather than unloaded.
+    await expect.element(page.getByText("render", { exact: true }).first()).toBeInTheDocument();
 
-  await expect.element(editor).toHaveTextContent("ship it");
-  await userEvent.click(editor);
-  await userEvent.keyboard("{Enter}");
+    await expect.element(editor).toHaveTextContent(prompt);
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
 
-  await expect.element(page.getByText("Choose a project", { exact: true })).toBeVisible();
-  await expect.element(editor).toHaveTextContent("ship it");
-  expect(launch.calls).toEqual([]);
-  expect(dispatchedCommands()).toEqual([]);
+    await expect.element(page.getByText("Choose a project", { exact: true })).toBeVisible();
+    await expect.element(editor).toHaveTextContent(prompt);
+    expect(launch.calls).toEqual([]);
+    expect(dispatchedCommands()).toEqual([]);
 
-  // Choosing again keeps it a chosen checkout's draft, so losing that one cannot move it either.
-  await userEvent.click(page.getByText("Choose a project", { exact: true }));
-  await userEvent.click(page.getByRole("option", { name: "render" }));
-  await vi.waitFor(() =>
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-      environmentId: ENVIRONMENT_ID,
-      projectId: PROJECT_ID,
-      logicalProjectKey: `${ENVIRONMENT_ID}:${PROJECT_ID}`,
-      environmentSelection: "manual",
-    }),
-  );
-  await expect.element(editor).toHaveTextContent("ship it");
-});
+    // Choosing again keeps the draft (or, when empty, the one it opens) a chosen checkout's, so
+    // losing that checkout cannot move it either.
+    await userEvent.click(page.getByText("Choose a project", { exact: true }));
+    await userEvent.click(page.getByRole("option", { name: "render" }));
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore
+          .getState()
+          .getDraftSessionByLogicalProjectKey(`${ENVIRONMENT_ID}:${PROJECT_ID}`),
+      ).toMatchObject({
+        ...(prompt ? { draftId } : {}),
+        environmentId: ENVIRONMENT_ID,
+        projectId: PROJECT_ID,
+        environmentSelection: "manual",
+      }),
+    );
+    if (prompt) await expect.element(editor).toHaveTextContent(prompt);
+  },
+);
 
 it.each(["new", "existing"] as const)(
   "Enter while an image compresses shows a cancellable banner, cancels on edit or Esc, and still sends after leaving a %s thread",
