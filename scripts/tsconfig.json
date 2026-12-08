@@ -3,8 +3,22 @@
   "compilerOptions": {
     "composite": true,
     "types": ["node"],
-    "lib": ["ESNext", "esnext.disposable"]
+    "lib": ["ESNext", "esnext.disposable"],
+    // .github/scripts has no declaration files: callers type against the implementation, and
+    // each module TypeScript imports opts into checking with `// @ts-check`.
+    "allowJs": true
   },
   // Release preflights import it by relative path because they run before dependencies install.
-  "include": ["**/*.ts", "../packages/shared/src/productConfig.ts"]
+  "include": [
+    "**/*.ts",
+    "../packages/shared/src/productConfig.ts",
+    "../.github/scripts/check-nightly-release.cjs",
+    "../.github/scripts/ci-changes.cjs",
+    "../.github/scripts/ci-check.cjs",
+    "../.github/scripts/fork-release-assets.cjs",
+    "../.github/scripts/fork-release-policy.cjs",
+    "../.github/scripts/fork-release-targets.cjs",
+    "../.github/scripts/fork-release-web.cjs",
+    "../.github/scripts/release-inputs.d.ts"
+  ]
 }

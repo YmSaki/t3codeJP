@@ -1,6 +1,8 @@
 import { planForkWebRelease } from "../../.github/scripts/fork-release-web.cjs";
 import type { ActionsCore, Environment } from "./githubScript.ts";
 
+type PlanOptions = Parameters<typeof planForkWebRelease>[0];
+
 /** Validates the published release and the fork product configuration it deploys hosted Web with. */
 export async function run({
   github,
@@ -8,8 +10,8 @@ export async function run({
   core,
   env,
 }: {
-  readonly github: unknown;
-  readonly context: unknown;
+  readonly github: PlanOptions["github"];
+  readonly context: PlanOptions["context"];
   readonly core: ActionsCore;
   readonly env: Environment;
 }): Promise<void> {

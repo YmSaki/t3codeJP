@@ -1,0 +1,404 @@
+// @effect-diagnostics nodeBuiltinImport:off - Runs workflow steps in child processes from copied checkouts.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import { parse } from "yaml";
+
+const repoRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
+
+type Mapping = Readonly<Record<string, unknown>>;
+
+interface Step {
+  readonly id?: string;
+  readonly uses?: string;
+  readonly run?: string;
+  readonly env?: Mapping;
+  readonly with?: Mapping;
+}
+
+interface Job {
+  readonly needs?: string | ReadonlyArray<string>;
+  readonly env?: Mapping;
+  readonly outputs?: Readonly<Record<string, string>>;
+  readonly steps?: ReadonlyArray<Step>;
+  readonly uses?: string;
+  readonly with?: Mapping;
+  readonly secrets?: Mapping | "inherit";
+}
+
+interface CallParameter {
+  readonly required?: boolean;
+  readonly default?: unknown;
+}
+
+export interface Workflow {
+  readonly on?: {
+    readonly workflow_call?: {
+      readonly inputs?: Readonly<Record<string, CallParameter>>;
+      readonly secrets?: Readonly<Record<string, CallParameter>>;
+    };
+  };
+  readonly jobs: Readonly<Record<string, Job>>;
+}
+
+export function parseWorkflow(text: string): Workflow {
+  const workflow = parse(text) as { readonly jobs?: unknown } | null;
+  if (typeof workflow?.jobs !== "object" || workflow.jobs === null) {
+    throw new Error("A workflow needs a jobs mapping.");
+  }
+  return workflow as Workflow;
+}
+
+export function readWorkflow(file: string): string {
+  return NodeFS.readFileSync(NodePath.join(repoRoot, ".github/workflows", file), "utf8");
+}
+
+function jobOf(workflow: Workflow, jobId: string): Job {
+  const job = workflow.jobs[jobId];
+  if (!job) throw new Error(`The workflow has no ${jobId} job.`);
+  return job;
+}
+
+// The job's own `git sparse-checkout set`, so a step runs against exactly the files it checks out.
+function checkoutFilter(job: Job): (path: string) => boolean {
+  const command = (job.steps ?? [])
+    .map((step) => /git sparse-checkout set (--cone|--no-cone) ([^\n]+)/.exec(step.run ?? ""))
+    .find((match) => match !== null);
+  if (!command) throw new Error("The job has no sparse checkout.");
+  const patterns = command[2]!
+    .trim()
+    .split(/\s+/)
+    .map((pattern) => pattern.replace(/^'|'$/g, ""));
+  if (command[1] === "--no-cone") {
+    if (
+      patterns[0] !== "/*" ||
+      !patterns.slice(1).every((pattern) => /^!\/[^*]+\/$/.test(pattern))
+    ) {
+      throw new Error(`Unsupported sparse checkout patterns: ${patterns.join(" ")}`);
+    }
+    const excluded = patterns.slice(1).map((pattern) => pattern.slice(2));
+    return (path) => !excluded.some((directory) => path.startsWith(directory));
+  }
+  // Cone mode: each directory recursively, plus the files directly inside each of its ancestors.
+  const ancestors = new Set(
+    patterns.flatMap((directory) =>
+      directory.split("/").map((_, index, parts) => parts.slice(0, index).join("/")),
+    ),
+  );
+  return (path) =>
+    patterns.some((directory) => path.startsWith(`${directory}/`)) ||
+    ancestors.has(NodePath.posix.dirname(path) === "." ? "" : NodePath.posix.dirname(path));
+}
+
+/** Rebuilds the job's checkout from tracked and untracked files, with no node_modules anywhere. */
+export function copyJobCheckout(workflow: Workflow, jobId: string, targetRoot: string): void {
+  const included = checkoutFilter(jobOf(workflow, jobId));
+  // Untracked files count too, so a run before commit checks what the commit would check out.
+  const files = NodeChildProcess.execFileSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  for (const path of files.split("\0")) {
+    const sourcePath = NodePath.resolve(repoRoot, path);
+    if (
+      !path ||
+      !included(path) ||
+      !NodeFS.statSync(sourcePath, { throwIfNoEntry: false })?.isFile()
+    ) {
+      continue;
+    }
+    const destinationPath = NodePath.resolve(targetRoot, path);
+    NodeFS.mkdirSync(NodePath.dirname(destinationPath), { recursive: true });
+    NodeFS.copyFileSync(sourcePath, destinationPath);
+  }
+  for (let directory = targetRoot; ; directory = NodePath.dirname(directory)) {
+    if (NodeFS.existsSync(NodePath.join(directory, "node_modules"))) {
+      throw new Error(`A pre-install checkout found node_modules above ${targetRoot}.`);
+    }
+    if (NodePath.dirname(directory) === directory) break;
+  }
+}
+
+const UNSET_CONTEXTS = /^(vars|secrets|inputs)\.[\w-]+$/;
+const STEP_OUTPUT = /^steps\.([\w-]+)\.outputs\.([\w-]+)$/;
+
+/**
+ * Resolves `${{ }}` the way the runner would for the given values. An unset variable, secret,
+ * or input is empty, as on GitHub. Any other expression must appear in `values`; this is not an
+ * expression evaluator.
+ */
+function resolve(
+  value: unknown,
+  values: Readonly<Record<string, string>>,
+  outputs: Readonly<Record<string, Readonly<Record<string, string>>>>,
+): string {
+  return String(value).replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression: string) => {
+    if (Object.hasOwn(values, expression)) return values[expression]!;
+    if (UNSET_CONTEXTS.test(expression)) return "";
+    const output = STEP_OUTPUT.exec(expression);
+    if (output) return outputs[output[1]!]?.[output[2]!] ?? "";
+    throw new Error(`Give \${{ ${expression} }} a fixture value; it cannot be evaluated here.`);
+  });
+}
+
+export type StepFailure = {
+  readonly step: string;
+  /** `rejected` is a specification Error; `broken` is anything else, such as a load failure. */
+  readonly kind: "rejected" | "broken";
+  readonly message: string;
+};
+
+export interface JobRun {
+  readonly outputs: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** Environment names a github-script step read that neither the job nor the step sets. */
+  readonly unmappedReads: ReadonlyArray<string>;
+  readonly failure?: StepFailure;
+}
+
+// Runs the step's own script the way actions/github-script does: an async function body with
+// `require` resolving from the workspace. Only the GitHub API and `context` are stubs.
+const GITHUB_SCRIPT_DRIVER = `
+const AsyncFunction = (async () => {}).constructor;
+const { github, context } = require(process.argv[2]);
+const outputs = {};
+const reads = new Set();
+const core = {
+  setOutput: (name, value) => { outputs[name] = typeof value === "string" ? value : JSON.stringify(value); },
+  notice: () => {},
+  info: () => {},
+};
+// Node's own reads, such as its module loader's, come from node: frames and are not the script's.
+// Frame 3 is the reader: 0 is the message, 1 fromNode, 2 the trap.
+const fromNode = () => /^\\s+at (?:.* \\()?node:/.test(new Error().stack.split("\\n")[3] ?? "");
+const env = process.env;
+process.env = new Proxy(env, {
+  get: (target, name) => {
+    if (typeof name === "string" && !fromNode()) reads.add(name);
+    return target[name];
+  },
+});
+const report = (error) => process.stdout.write(JSON.stringify({ outputs, reads: [...reads], error }));
+new AsyncFunction("require", "github", "context", "core", process.argv[1])(require, github, context, core).then(
+  () => report(undefined),
+  (error) => report({ name: error.name, code: error.code, message: error.message }),
+);`;
+
+// Node's report of an uncaught error, as a run step that calls `node -e` prints it.
+const NODE_ERROR = /^(\w*Error)(?: \[(\w+)\])?: (.*)$/m;
+
+function failure(
+  step: string,
+  error: { readonly name: string; readonly code?: unknown; readonly message: string },
+): StepFailure {
+  const rejected = error.name === "Error" && error.code === undefined;
+  return {
+    step,
+    kind: rejected ? "rejected" : "broken",
+    message: rejected ? error.message : `${error.name}: ${error.message}`,
+  };
+}
+
+/**
+ * Runs the named steps of a job, in order, from a checkout made by {@link copyJobCheckout}.
+ * github-script steps run their workflow script; run steps run under bash. Other steps, `if:`
+ * conditions, and job-level `uses:` are out of scope.
+ */
+export function runJobSteps({
+  workflow,
+  job: jobId,
+  steps,
+  checkoutRoot,
+  values,
+  githubStub,
+}: {
+  readonly workflow: Workflow;
+  readonly job: string;
+  readonly steps: ReadonlyArray<string>;
+  readonly checkoutRoot: string;
+  readonly values: Readonly<Record<string, string>>;
+  /** A CommonJS module exporting the `github` and `context` the script receives. */
+  readonly githubStub: string;
+}): JobRun {
+  const job = jobOf(workflow, jobId);
+  const outputs: Record<string, Record<string, string>> = {};
+  const unmappedReads = new Set<string>();
+  const ambient = { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "" };
+  for (const id of steps) {
+    const step = job.steps?.find((candidate) => candidate.id === id);
+    if (!step) throw new Error(`The ${jobId} job has no ${id} step.`);
+    const mapped = { ...job.env, ...step.env };
+    const env = Object.fromEntries(
+      Object.entries(mapped).map(([name, value]) => [name, resolve(value, values, outputs)]),
+    );
+    if (step.uses?.startsWith("actions/github-script@")) {
+      const result = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["-e", GITHUB_SCRIPT_DRIVER, String(step.with?.script ?? ""), githubStub],
+        { cwd: checkoutRoot, encoding: "utf8", env: { ...ambient, ...env } },
+      );
+      if (result.status !== 0) {
+        return {
+          outputs,
+          unmappedReads: [...unmappedReads],
+          failure: failure(id, crashOf(result)),
+        };
+      }
+      const report = JSON.parse(result.stdout) as {
+        readonly outputs: Record<string, string>;
+        readonly reads: ReadonlyArray<string>;
+        readonly error?: {
+          readonly name: string;
+          readonly code?: unknown;
+          readonly message: string;
+        };
+      };
+      outputs[id] = report.outputs;
+      for (const name of report.reads) {
+        if (!Object.hasOwn(mapped, name) && !Object.hasOwn(ambient, name)) unmappedReads.add(name);
+      }
+      if (report.error) {
+        return { outputs, unmappedReads: [...unmappedReads], failure: failure(id, report.error) };
+      }
+    } else if (step.run !== undefined) {
+      const result = NodeChildProcess.spawnSync(
+        "bash",
+        ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run],
+        { cwd: checkoutRoot, encoding: "utf8", env: { ...ambient, ...env } },
+      );
+      if (result.status !== 0) {
+        return {
+          outputs,
+          unmappedReads: [...unmappedReads],
+          failure: failure(id, crashOf(result)),
+        };
+      }
+      outputs[id] = {};
+    } else {
+      throw new Error(`The ${id} step is neither github-script nor a run step.`);
+    }
+  }
+  return { outputs, unmappedReads: [...unmappedReads].sort() };
+}
+
+function crashOf(result: NodeChildProcess.SpawnSyncReturns<string>) {
+  const reported = NODE_ERROR.exec(result.stderr);
+  return reported
+    ? { name: reported[1]!, code: reported[2], message: reported[3]! }
+    : { name: "ExitError", message: `exited with ${result.status}: ${result.stderr.trim()}` };
+}
+
+/**
+ * Every `steps.<id>.outputs.<name>` in the job for a step that ran, and every
+ * `needs.<job>.outputs.<name>` elsewhere in the workflow, that nothing produces.
+ */
+export function danglingReferences(
+  workflow: Workflow,
+  jobId: string,
+  outputs: Readonly<Record<string, Readonly<Record<string, string>>>>,
+): ReadonlyArray<string> {
+  const job = jobOf(workflow, jobId);
+  const dangling = new Set<string>();
+  for (const [, step, name] of JSON.stringify(job).matchAll(
+    /steps\.([\w-]+)\.outputs\.([\w-]+)/g,
+  )) {
+    const produced = outputs[step!];
+    if (produced && !Object.hasOwn(produced, name!)) dangling.add(`steps.${step}.outputs.${name}`);
+  }
+  for (const [otherId, other] of Object.entries(workflow.jobs)) {
+    if (otherId === jobId) continue;
+    for (const [, needed, name] of JSON.stringify(other).matchAll(
+      /needs\.([\w-]+)\.outputs\.([\w-]+)/g,
+    )) {
+      if (needed === jobId && !Object.hasOwn(job.outputs ?? {}, name!)) {
+        dangling.add(`needs.${jobId}.outputs.${name} (${otherId})`);
+      }
+    }
+  }
+  return [...dangling].sort();
+}
+
+export interface ModuleReference {
+  readonly path: string;
+  /** Exports the script reads from the module; empty when it only runs or loads the file. */
+  readonly members: ReadonlyArray<string>;
+}
+
+const REPOSITORY_SCRIPT = /^(?:\.github|apps|infra|packages|scripts)\/[\w./-]+$/;
+const names = (list: string, separator: RegExp) =>
+  list.split(",").map((name) => name.split(separator)[0]!.trim());
+
+/**
+ * Repository files a workflow or action loads through `require`, `import`, or `node <file>`, with
+ * the exports its inline scripts use. Dependencies under node_modules exist only after install.
+ */
+export function moduleReferences(text: string): ReadonlyArray<ModuleReference> {
+  const references: ModuleReference[] = [];
+  const add = (path: string, members: ReadonlyArray<string> = []) => {
+    if (!path.includes("node_modules/")) references.push({ path, members });
+  };
+  const required = /require\(["']\.\/([^"']+)["']\)/.source;
+  for (const [, list, path] of text.matchAll(
+    new RegExp(`const \\{([^}]+)\\} = ${required}`, "g"),
+  )) {
+    add(path!, names(list!, /:/));
+  }
+  for (const [, variable, path] of text.matchAll(new RegExp(`const (\\w+) = ${required}`, "g"))) {
+    add(
+      path!,
+      [...text.matchAll(new RegExp(`\\b${variable}\\.(\\w+)\\(`, "g"))].map((match) => match[1]!),
+    );
+  }
+  for (const [, path, member] of text.matchAll(new RegExp(`${required}\\.(\\w+)`, "g"))) {
+    add(path!, [member!]);
+  }
+  for (const [, list, path] of text.matchAll(/import \{([^}]+)\} from ["']\.\/([^"']+)["']/g)) {
+    add(path!, names(list!, / as /));
+  }
+  for (const [, path] of text.matchAll(/\bnode (?:-[-\w=]+ )*(\S+\.(?:cjs|mjs|js|ts))\b/g)) {
+    if (REPOSITORY_SCRIPT.test(path!)) add(path!);
+  }
+  return references;
+}
+
+/** Inputs and secrets a reusable-workflow call passes that its callee does not declare, or omits. */
+export function reusableCallMismatches(
+  workflows: Readonly<Record<string, Workflow>>,
+): ReadonlyArray<string> {
+  const mismatches: string[] = [];
+  for (const [file, workflow] of Object.entries(workflows)) {
+    for (const [jobId, job] of Object.entries(workflow.jobs)) {
+      const callee = /^\.\/\.github\/workflows\/(.+)$/.exec(job.uses ?? "")?.[1];
+      if (!callee) continue;
+      const declared = workflows[callee]?.on?.workflow_call;
+      if (!declared) {
+        mismatches.push(`${file} ${jobId} calls ${callee}, which is not a reusable workflow.`);
+        continue;
+      }
+      const given = { inputs: job.with ?? {}, secrets: job.secrets ?? {} };
+      for (const kind of ["inputs", "secrets"] as const) {
+        const parameters = declared[kind] ?? {};
+        if (kind === "secrets" && given.secrets === "inherit") continue;
+        const passed = given[kind] as Mapping;
+        for (const name of Object.keys(passed)) {
+          if (!Object.hasOwn(parameters, name)) {
+            mismatches.push(
+              `${file} ${jobId} passes ${kind} ${name}, which ${callee} does not declare.`,
+            );
+          }
+        }
+        for (const [name, parameter] of Object.entries(parameters)) {
+          if (
+            parameter.required &&
+            parameter.default === undefined &&
+            !Object.hasOwn(passed, name)
+          ) {
+            mismatches.push(`${file} ${jobId} omits required ${kind} ${name} of ${callee}.`);
+          }
+        }
+      }
+    }
+  }
+  return mismatches;
+}

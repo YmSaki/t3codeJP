@@ -22,7 +22,7 @@ Derive platform-specific settings (GitHub Releases, Electron builders, Expo/EAS 
 - Connect and hosted Web are independent. Only an operation that needs hosted Web requires it at its own boundary: a release that deploys hosted Web, the hosted Web deployment, and CLI sign-in.
 - Links separate generation from acceptance: `links.generate` is null without a hosted Web, and `links.accept` is the only place the upstream compatibility origins appear, so pasted upstream links still open. Provider-auth return targets use `links.authReturn`, which excludes them.
 - An unbuilt source tree resolves the empty configuration: no hosted Web, no Connect, upstream links accepted only.
-- Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. `scripts/release-smoke.ts` runs them from each workflow's sparse checkout.
+- Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. [Workflow verification](./workflow-verification.md) runs them from each workflow's sparse checkout.
 
 ### Runtime overrides
 

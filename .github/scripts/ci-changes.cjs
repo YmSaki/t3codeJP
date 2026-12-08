@@ -1,7 +1,11 @@
+// @ts-check
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Runs on the runner's Node before install.
 // Unknown paths run every job; recognized packages pull in their dependents.
 // scripts/check-changed.ts shares these decisions so local checks match CI.
 const fs = require("node:fs");
 const path = require("node:path");
+
+/** @typedef {{ name: string, dir: string, hasTest: boolean, deps: string[] }} WorkspacePackage */
 
 const root = path.resolve(__dirname, "../..");
 
@@ -19,6 +23,7 @@ const RUNS_EVERYTHING = [
 ];
 
 // Includes cross-package reads absent from package.json dependencies.
+/** @type {Array<[RegExp, string[]]>} */
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
   [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web", "t3"]],
@@ -52,6 +57,7 @@ const TEST_ONLY_DEPS = {
   ],
 };
 // The server bundles the web build without importing it.
+/** @type {Record<string, string[]>} */
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
 const MOBILE_NATIVE =
@@ -74,13 +80,15 @@ const DESKTOP_LAUNCH = [
 
 const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
 
+/** @returns {WorkspacePackage[]} */
 function readWorkspace() {
+  /** @type {string[]} */
   const patterns = [];
   let inPackages = false;
   for (const line of fs.readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8").split("\n")) {
     if (/^\S/.test(line)) inPackages = line.startsWith("packages:");
-    const entry = inPackages && line.match(/^\s+-\s+["']?([^"'\s]+)/);
-    if (entry) patterns.push(entry[1]);
+    const entry = inPackages ? /^\s+-\s+["']?([^"'\s]+)/.exec(line)?.[1] : undefined;
+    if (entry) patterns.push(entry);
   }
 
   const dirs = patterns.flatMap((pattern) => {
@@ -89,6 +97,7 @@ function readWorkspace() {
     return fs.readdirSync(path.join(root, parent)).map((name) => `${parent}/${name}`);
   });
 
+  /** @type {WorkspacePackage[]} */
   const packages = [];
   for (const dir of dirs) {
     const manifestPath = path.join(root, dir, "package.json");
@@ -113,7 +122,12 @@ function readWorkspace() {
   return packages;
 }
 
-// [] means inert; null means unknown and requires every job.
+/**
+ * [] means inert; null means unknown and requires every job.
+ * @param {string} file
+ * @param {ReadonlyArray<WorkspacePackage>} packages
+ * @returns {string[] | null}
+ */
 function ownersOf(file, packages) {
   const extra = EXTRA_OWNERS.flatMap(([pattern, names]) => (pattern.test(file) ? names : []));
   if (INERT.some((pattern) => pattern.test(file))) return extra;
@@ -130,9 +144,14 @@ function ownersOf(file, packages) {
   return extra.length > 0 ? extra : null;
 }
 
+/**
+ * @param {ReadonlyArray<string> | null} files Changed paths, or null when the change is unknown.
+ * @param {ReadonlyArray<WorkspacePackage>} packages
+ * @param {boolean} full
+ */
 function decide(files, packages, full) {
   const all = new Set(packages.map((pkg) => pkg.name));
-  let affected = new Set();
+  let affected = new Set(/** @type {string[]} */ ([]));
   let everything = full || files === null;
   let rust = false;
 
@@ -171,10 +190,10 @@ function decide(files, packages, full) {
   const tested = packages.filter(
     (pkg) => pkg.hasTest && !OWN_TEST_JOB.has(pkg.name) && affected.has(pkg.name),
   );
-  const has = (name) => affected.has(name);
+  const has = (/** @type {string} */ name) => affected.has(name);
   const desktopLaunch =
     everything ||
-    files.some(
+    (files ?? []).some(
       (file) => !/\.test\.tsx?$/.test(file) && DESKTOP_LAUNCH.some((pattern) => pattern.test(file)),
     );
 
@@ -199,13 +218,9 @@ function decide(files, packages, full) {
 function main() {
   const args = process.argv.slice(2);
   const pathsIndex = args.indexOf("--paths");
-  const files =
-    pathsIndex === -1
-      ? null
-      : fs
-          .readFileSync(args[pathsIndex + 1], "utf8")
-          .split("\n")
-          .filter(Boolean);
+  const pathsFile = pathsIndex === -1 ? undefined : args[pathsIndex + 1];
+  if (pathsIndex !== -1 && !pathsFile) throw new Error("--paths needs a file of changed paths.");
+  const files = pathsFile ? fs.readFileSync(pathsFile, "utf8").split("\n").filter(Boolean) : null;
   const { affected, outputs } = decide(files, readWorkspace(), args.includes("--full"));
 
   console.error(`Affected packages: ${affected.join(", ") || "none"}`);
