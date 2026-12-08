@@ -9,6 +9,7 @@ import { useProjectRemoval } from "./useProjectRemoval";
 const state = vi.hoisted(() => ({
   archived: false,
   commands: [] as unknown[],
+  deletedUploads: [] as string[],
   delayed: false,
   finish: (_value: null) => {},
   fileRead: Promise.resolve<null>(null),
@@ -23,16 +24,22 @@ vi.mock("../state/presentation", () => ({
   environmentSummaries: { connectedEnvironmentIdsAtom: "connected" },
 }));
 vi.mock("../state/entities", () => {
-  const projects = ["a", "b"].map((suffix) => ({
-    id: `project-${suffix}`,
-    environmentId: `environment-${suffix}`,
-    workspaceRoot: `/repo-${suffix}`,
+  const projects = [
+    ["a", "a"],
+    ["b", "b"],
+    ["c", "a"],
+  ].map(([project, environment]) => ({
+    id: `project-${project}`,
+    environmentId: `environment-${environment}`,
+    workspaceRoot: `/repo-${project}`,
     archivedAt: null,
   }));
   return {
     readProjects: () => projects,
-    readProject: (ref: { environmentId: string }) => {
-      const project = projects.find((project) => project.environmentId === ref.environmentId);
+    readProject: (ref: { environmentId: string; projectId: string }) => {
+      const project = projects.find(
+        (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
+      );
       return project
         ? { ...project, archivedAt: state.archived ? "2026-12-02T00:00:00.000Z" : null }
         : null;
@@ -58,7 +65,20 @@ vi.mock("gt-react", async (original) => ({
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: async () => true } }),
 }));
-vi.mock("../lib/composerDraftUploads", () => ({ releaseProjectDraftUploads: () => {} }));
+// Uploads are released for real; only the server's delete request is recorded.
+vi.mock("@t3tools/client-runtime/state/attachments", async (original) => ({
+  ...(await original<typeof import("@t3tools/client-runtime/state/attachments")>()),
+  deletePendingAttachmentUpload: ({ attachmentId }: { attachmentId: string }) => {
+    state.deletedUploads.push(attachmentId);
+  },
+}));
+vi.mock("../state/session", () => ({
+  readEnvironmentScope: () => true,
+  readPreparedConnection: () => null,
+}));
+vi.mock("../state/attachments", () => ({ attachmentEnvironment: { remove: {} } }));
+vi.mock("../state/assets", () => ({ assetEnvironment: {} }));
+vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => null }));
 vi.mock("../state/metaProjects", () => ({ metaProjectEnvironment: {} }));
 vi.mock("../state/use-orchestration-command", () => ({
@@ -82,10 +102,12 @@ vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
 
 const a = scopeProjectRef(EnvironmentId.make("environment-a"), ProjectId.make("project-a"));
 const b = scopeProjectRef(EnvironmentId.make("environment-b"), ProjectId.make("project-b"));
+const c = scopeProjectRef(EnvironmentId.make("environment-a"), ProjectId.make("project-c"));
 const manual = { environmentSelection: "manual" } as const;
 function setup() {
   state.archived = false;
   state.commands = [];
+  state.deletedUploads = [];
   state.delayed = false;
   state.fileRead = new Promise((resolve) => {
     state.finish = resolve;
@@ -191,6 +213,66 @@ describe("manual new thread with composerDraftStore", () => {
       // Only A's removal is dispatched, and nothing is left to send from B.
       expect(state.commands).toEqual([["project.delete", expect.anything()]]);
       expect(store.getDraftSessionByProjectRef(b)).toBeNull();
+    },
+  );
+
+  it.each([
+    ["no checkout remains", [], ["upload-folder"]],
+    ["the folder moves to a checkout on the same machine", [c], []],
+    ["the folder moves to another machine", [b], ["upload-folder"]],
+  ] as const)(
+    "removing a checkout keeps the uploads of a reloaded chosen draft when %s",
+    async (_label, remaining, deleted) => {
+      const { open, store } = setup();
+      const reloaded = (draftId: DraftId, uploadId: string) =>
+        store.addFiles(draftId, [
+          {
+            type: "file",
+            id: `${draftId}-file`,
+            name: `${uploadId}.txt`,
+            mimeType: "text/plain",
+            sizeBytes: 4,
+            file: null,
+            uploadedAttachmentId: uploadId,
+            uploadEnvironmentId: a.environmentId,
+          },
+        ]);
+      const chosenId = DraftId.make("draft-chosen");
+      store.setLogicalProjectDraftThreadId("same-repo", a, chosenId, {
+        threadId: ThreadId.make("thread-chosen"),
+      });
+      store.setPrompt(chosenId, "chosen text");
+      reloaded(chosenId, "upload-chosen");
+      expect((await open(a, manual))?.draftId).toBe(chosenId);
+      const folderId = DraftId.make("draft-folder");
+      store.setLogicalProjectDraftThreadId("same-repo", a, folderId, {
+        threadId: ThreadId.make("thread-folder"),
+      });
+      reloaded(folderId, "upload-folder");
+      const chosenFiles = store.getComposerDraft(chosenId)?.files;
+      const asMember = (ref: typeof a, title: string) =>
+        ({ environmentId: ref.environmentId, id: ref.projectId, title }) as never;
+
+      await useProjectRemoval().removeProjectMembers({
+        members: [asMember(a, "A")],
+        scopeMemberCount: 1,
+        allMembers: [asMember(a, "A"), ...remaining.map((ref) => asMember(ref, "other"))],
+        displayName: "Repo",
+      });
+
+      expect(state.deletedUploads).toEqual(deleted);
+      // Choosing another checkout on the same machine, as the draft's project picker does.
+      store.setLogicalProjectDraftThreadId("same-repo", c, chosenId);
+      expect(store.getDraftSession(chosenId)).toMatchObject({
+        environmentId: c.environmentId,
+        projectId: c.projectId,
+      });
+      expect(store.getComposerDraft(chosenId)?.files).toEqual(chosenFiles);
+      expect(chosenFiles?.[0]).toMatchObject({
+        file: null,
+        uploadedAttachmentId: "upload-chosen",
+        uploadEnvironmentId: a.environmentId,
+      });
     },
   );
 

@@ -100,25 +100,37 @@ export function useProjectRemoval() {
         removedAny = true;
         const projectRef = scopeProjectRef(member.environmentId, member.id);
         await waitForProjectRemoval(projectRef);
-        releaseProjectDraftUploads(
-          projectRef,
-          memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
-        );
         // A draft opened for this checkout must not reach one the user never chose: it keeps
-        // its text and the missing project stops its send until another is picked.
-        const movableDrafts = Object.entries(
+        // its text, attachments and uploads, and the missing project stops its send until
+        // another is picked.
+        const projectDrafts = Object.entries(
           useComposerDraftStore.getState().draftThreadsByThreadKey,
         ).filter(
           ([, draft]) =>
             draft.environmentId === projectRef.environmentId &&
-            draft.projectId === projectRef.projectId &&
-            !isCheckoutDraft(draft),
+            draft.projectId === projectRef.projectId,
         );
+        const movableDrafts = projectDrafts.filter(([, draft]) => !isCheckoutDraft(draft));
         const preferredDraftId = draftStore.getDraftThreadByProjectRef(projectRef)?.draftId;
-        const handedOverId = (movableDrafts.find(([draftId]) => draftId === preferredDraftId) ??
-          movableDrafts.find(([, draft]) => draft.promotedTo == null))?.[0];
+        const handedOverId = remainingMember
+          ? (movableDrafts.find(([draftId]) => draftId === preferredDraftId) ??
+              movableDrafts.find(([, draft]) => draft.promotedTo == null))?.[0]
+          : undefined;
+        // Uploads belong to an environment, so a draft handed to another one cannot use them.
+        const keepsUploads = (draftId: string, draft: (typeof projectDrafts)[number][1]) =>
+          isCheckoutDraft(draft) ||
+          (draftId === handedOverId && remainingMember?.environmentId === projectRef.environmentId);
+        releaseProjectDraftUploads(
+          projectRef,
+          memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+          new Set(
+            projectDrafts
+              .filter(([draftId, draft]) => keepsUploads(draftId, draft))
+              .map(([draftId]) => draftId),
+          ),
+        );
         for (const [draftId] of movableDrafts) {
-          if (remainingMember && draftId === handedOverId) {
+          if (draftId === handedOverId) {
             draftStore.setDraftThreadContext(DraftId.make(draftId), {
               projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
               environmentSelection: "manual",
