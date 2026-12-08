@@ -522,8 +522,15 @@ const make = Effect.gen(function* () {
       const scope = yield* Scope.fork(listenerScope);
       const bind = (port: number) =>
         NodeSocketServer.make({ port, host: "127.0.0.1" }).pipe(Scope.provide(scope));
-      const preferredPort = (yield* servedOverIpv6(remotePort)) ? 0 : remotePort;
-      const server = yield* bind(preferredPort).pipe(
+      // An IPv6-only server leaves 127.0.0.1:remotePort free, so the kernel could hand that very
+      // port to a port-0 bind. Hold it (if we can) until the bind has picked another.
+      const bindAwayFromRemotePort = NodeSocketServer.make({
+        port: remotePort,
+        host: "127.0.0.1",
+      }).pipe(Effect.ignore, Effect.andThen(bind(0)), Effect.scoped);
+      const server = yield* (
+        (yield* servedOverIpv6(remotePort)) ? bindAwayFromRemotePort : bind(remotePort)
+      ).pipe(
         // Taken here, or privileged: any free port still reaches the environment's.
         Effect.catch(() => bind(0)),
         Effect.onError(() => Scope.close(scope, Exit.void)),
