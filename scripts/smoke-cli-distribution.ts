@@ -24,6 +24,8 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 
+import { distributionEnv } from "./lib/cli-smoke-env.ts";
+
 const decodeDescriptor = Schema.decodeUnknownSync(
   Schema.toCodecJson(ExecutionEnvironmentDescriptor),
 );
@@ -196,39 +198,10 @@ const systemPath =
         NodePath.delimiter,
       )
     : "/usr/bin:/bin:/usr/sbin:/sbin";
-// Credentials, provider homes, NODE_OPTIONS, and all ambient T3 variables are deliberately absent.
-const env: NodeJS.ProcessEnv = {
-  PATH: `${binDir}${NodePath.delimiter}${systemPath}`,
-  HOME: home,
-  USERPROFILE: home,
-  APPDATA: NodePath.join(home, "AppData/Roaming"),
-  LOCALAPPDATA: NodePath.join(home, "AppData/Local"),
-  XDG_CONFIG_HOME: NodePath.join(home, ".config"),
-  XDG_DATA_HOME: NodePath.join(home, ".local/share"),
-  XDG_CACHE_HOME: NodePath.join(home, ".cache"),
-  XDG_STATE_HOME: NodePath.join(home, ".local/state"),
-  TMPDIR: tempDir,
-  TMP: tempDir,
-  TEMP: tempDir,
-  T3CODE_HOME: t3Home,
-  T3CODE_INSTALL_BIN_DIR: binDir,
-  T3CODE_TELEMETRY_ENABLED: "false",
-  T3CODE_DISABLE_AUTO_UPDATE: "true",
-  T3CODE_DEV_SEED: "0",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: NodePath.join(home, ".gitconfig"),
-  NO_COLOR: "1",
-  TERM: "dumb",
-  CI: "true",
-  ...(platform === "win32"
-    ? {
-        SystemRoot: systemRoot,
-        WINDIR: systemRoot,
-        PATHEXT: ".COM;.EXE;.BAT;.CMD",
-        PROCESSOR_ARCHITECTURE: arch === "arm64" ? "ARM64" : "AMD64",
-      }
-    : {}),
-};
+const env = distributionEnv(
+  { platform, arch, home, t3Home, binDir, tempDir, systemRoot, systemPath },
+  process.env,
+);
 
 function start(command: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
   cancellation.signal.throwIfAborted();

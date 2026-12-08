@@ -63,8 +63,8 @@ unencrypted secrets or a new key; instead they stop with one of these errors:
 - **Plaintext and encrypted files disagree.** An upgrade was interrupted after a secret changed.
   Unless you restored `secrets/<name>.bin` from a backup on purpose, it is the older one: remove it.
 - **The database could not confirm the encrypted format is saved to disk.** Another process kept
-  the database busy while plaintext secrets were about to be replaced. Close other T3 Code processes
-  using the same data directory, then start again.
+  the database busy while T3 Code was about to save its first encrypted secret. Close other T3 Code
+  processes using the same data directory, then start again.
 
 Where the key store comes from:
 

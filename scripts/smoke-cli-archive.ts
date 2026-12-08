@@ -16,6 +16,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { sessionBusEnv } from "./lib/cli-smoke-env.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -75,10 +76,7 @@ export const serveOptions = (
     // The archive has a release channel built in, so its events would
     // look like a real new install.
     T3CODE_TELEMETRY_ENABLED: "false",
-    // A fresh server creates its secret store key through the Secret Service on this bus on Linux.
-    ...(hostEnv.DBUS_SESSION_BUS_ADDRESS === undefined
-      ? {}
-      : { DBUS_SESSION_BUS_ADDRESS: hostEnv.DBUS_SESSION_BUS_ADDRESS }),
+    ...sessionBusEnv(hostEnv),
   },
   extendEnv: false,
 });

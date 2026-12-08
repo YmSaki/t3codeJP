@@ -273,7 +273,8 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
   readOnly: boolean,
   confirmFormatSynced: Effect.Effect<void, SecretStoreError>,
 ) {
-  // Only success is remembered, so the next migration retries a failed confirmation.
+  // Checked before the first encrypted write or plaintext removal. Only success is remembered,
+  // so the next write retries a failed confirmation.
   let formatSynced = false;
   const confirmFormat = Effect.suspend(() =>
     formatSynced
@@ -525,6 +526,7 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
     name: string,
     plaintext: Uint8Array,
   ) {
+    yield* confirmFormat;
     const key = yield* getMasterKey;
     const nonce = yield* randomBytes(`secret ${name}`, NONCE_BYTES);
     const sealed = yield* aead
@@ -574,7 +576,6 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
     const resource = `secret ${name}`;
     const legacy = yield* readOptional(resource, legacyPath);
     if (Option.isNone(legacy)) return Option.none<Uint8Array>();
-    yield* confirmFormat;
     yield* encrypt(name, legacy.value).pipe(
       Effect.flatMap((envelope) => createAt(resource, encryptedPath, envelope)),
       Effect.catchIf(isSecretAlreadyExistsError, () => Effect.void),
@@ -755,7 +756,7 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
 
 /**
  * Opens the store once the database has recorded the format migration, so an older build that
- * would not read `.enc` files is refused before any plaintext file is replaced.
+ * would not read `.enc` files is refused before any encrypted file is written.
  *
  * @public
  */
@@ -764,7 +765,7 @@ export const make = Effect.gen(function* () {
     return yield* new SecretStoreFormatPendingError();
   }
   const sql = yield* SqlClient.SqlClient;
-  // Checked only before a plaintext file is replaced, so ordinary startups never wait on it.
+  // Not run here: a startup that writes no encrypted file never waits on another connection.
   const confirmFormatSynced = Effect.gen(function* () {
     const synced = yield* checkpointDatabase().pipe(
       Effect.provideService(SqlClient.SqlClient, sql),

@@ -604,6 +604,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     ),
   );
 
+  it.effect("writes no encrypted secret until the database has the new format on disk", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { dbPath, secretsDir } = yield* ServerConfig.ServerConfig;
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: SECRET_STORE_FORMAT_MIGRATION_ID - 1 });
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* sql`PRAGMA busy_timeout = 0`;
+
+        const secretStore = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const reader = yield* Effect.acquireRelease(
+              Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
+              (reader) => Effect.sync(() => reader.close()),
+            );
+            // The reader still sees the database before the format migration committed.
+            reader.exec("BEGIN");
+            reader.prepare("SELECT COUNT(*) FROM effect_sql_migrations").get();
+            yield* runMigrations();
+            const secretStore = yield* ServerSecretStore.make;
+            const unsynced = yield* Effect.flip(
+              secretStore.getOrCreateRandom("session-signing-key", 32),
+            );
+            assert.equal(unsynced._tag, "SecretStoreFormatUnsyncedError");
+            assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), []);
+            return secretStore;
+          }),
+        );
+
+        yield* secretStore.getOrCreateRandom("session-signing-key", 32);
+        assert.isTrue(yield* fileSystem.exists(yield* secretFile("session-signing-key.enc")));
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerServerConfig(),
+          SecretStorePlatform.layerMemory(new Map<string, Uint8Array>()),
+        ),
+      ),
+    ),
+  );
+
   it.effect("reads plaintext secrets as they are and refuses changes when read-only", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

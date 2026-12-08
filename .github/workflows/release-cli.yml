@@ -216,9 +216,21 @@ jobs:
 
       - name: Prove fresh installation and CLI update
         if: inputs.validate_update
+        env:
+          TARGET_PLATFORM: ${{ inputs.platform }}
         run: |
-          node scripts/smoke-cli-distribution.ts --baseline-dir "$PWD/proof-inputs/1.0.0" \
-            --candidate-dir "$PWD/proof-inputs/1.0.1" --output-dir "$RUNNER_TEMP/cli-distribution-proof"
+          set -euo pipefail
+          if [[ "$TARGET_PLATFORM" == linux ]]; then
+            # An unlocked Secret Service on a private session bus, as a desktop login provides.
+            dbus-run-session -- sh -c '
+              printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+                exec node scripts/smoke-cli-distribution.ts --baseline-dir "$0/1.0.0" \
+                  --candidate-dir "$0/1.0.1" --output-dir "$1"
+            ' "$PWD/proof-inputs" "$RUNNER_TEMP/cli-distribution-proof"
+          else
+            node scripts/smoke-cli-distribution.ts --baseline-dir "$PWD/proof-inputs/1.0.0" \
+              --candidate-dir "$PWD/proof-inputs/1.0.1" --output-dir "$RUNNER_TEMP/cli-distribution-proof"
+          fi
 
       - name: Prove installation over a real SSH connection
         if: inputs.validate_update && inputs.platform == 'linux'
