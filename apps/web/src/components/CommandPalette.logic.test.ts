@@ -18,6 +18,8 @@ import {
   type CommandPaletteUiState,
 } from "./CommandPalette.logic";
 
+const TEST_NOW = Date.parse("2026-12-01T00:00:00.000Z");
+
 describe("linked pull request thread navigation", () => {
   it("keeps archived relations searchable and routes them through the PR environment", async () => {
     const environmentId = EnvironmentId.make("remote");
@@ -46,6 +48,7 @@ describe("linked pull request thread navigation", () => {
     expect(state.openIntent).toEqual({ kind: "search", query, linkedThreads });
     const items = buildLinkedThreadActionItems({ ...linkedThreads, query, icon: null, runThread });
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [],
       query,
       isInSubmenu: false,
@@ -205,6 +208,7 @@ describe("buildThreadActionItems", () => {
     });
 
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [],
       query: "project",
       isInSubmenu: false,
@@ -243,6 +247,7 @@ describe("buildThreadActionItems", () => {
     const rootGroups = [{ value: "actions", label: "Actions", items: [newThreadIn, addProject] }];
     const search = (query: string, isInSubmenu: boolean) =>
       filterCommandPaletteGroups({
+        now: TEST_NOW,
         activeGroups: isInSubmenu ? newThreadIn.groups : rootGroups,
         query,
         isInSubmenu,
@@ -283,6 +288,7 @@ describe("buildThreadActionItems", () => {
     });
     const filter = (threadMessageItems: typeof items) =>
       filterCommandPaletteGroups({
+        now: TEST_NOW,
         activeGroups: [],
         query: "convex",
         isInSubmenu: false,
@@ -360,6 +366,7 @@ describe("buildThreadActionItems", () => {
     });
     const labels = (query: string) =>
       filterCommandPaletteGroups({
+        now: TEST_NOW,
         activeGroups: [
           { value: "actions", label: "Actions", items: [action("action:upload", "Upload file")] },
         ],
@@ -373,6 +380,7 @@ describe("buildThreadActionItems", () => {
     expect(labels("upl")).toEqual(["Actions"]);
     // A short query still finds a command by a keyword it equals.
     const prGroups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [
         {
           value: "actions",
@@ -417,6 +425,7 @@ describe("buildThreadActionItems", () => {
       runThread: async () => undefined,
     });
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [
         {
           value: "actions",
@@ -461,6 +470,7 @@ describe("buildThreadActionItems", () => {
     ];
     const labels = (query: string) =>
       filterCommandPaletteGroups({
+        now: TEST_NOW,
         activeGroups: [],
         query,
         isInSubmenu: false,
@@ -486,6 +496,7 @@ describe("buildThreadActionItems", () => {
       runThread: async () => undefined,
     });
     const groups = filterCommandPaletteGroups({
+      now,
       activeGroups: [
         {
           value: "actions",
@@ -506,7 +517,6 @@ describe("buildThreadActionItems", () => {
       isInSubmenu: false,
       projectSearchItems: [],
       threadSearchItems,
-      now,
     });
     expect(groups.map((group) => group.label)).toEqual(["Actions", "Threads"]);
   });
@@ -532,6 +542,7 @@ describe("buildThreadActionItems", () => {
     ];
 
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [],
       query: "pairing remote",
       isInSubmenu: false,
@@ -550,6 +561,7 @@ describe("buildThreadActionItems", () => {
 
   it("searches a styled command title by its plain text", () => {
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [
         {
           value: "actions",
@@ -580,6 +592,7 @@ describe("buildThreadActionItems", () => {
 
   it("forgives a typo in a setting name when nothing matches exactly", () => {
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [],
       query: "keybindngs",
       isInSubmenu: false,
@@ -610,6 +623,7 @@ describe("buildThreadActionItems", () => {
       });
     try {
       const groups = filterCommandPaletteGroups({
+        now: TEST_NOW,
         activeGroups: [],
         query: "GIT",
         isInSubmenu: false,
@@ -653,6 +667,7 @@ describe("buildThreadActionItems", () => {
     });
 
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [],
       query: "  THREAD-ALPHA-1234  ",
       isInSubmenu: false,
@@ -733,6 +748,7 @@ describe("buildThreadActionItems", () => {
     });
 
     const groups = filterCommandPaletteGroups({
+      now: TEST_NOW,
       activeGroups: [],
       query: "auth",
       isInSubmenu: false,
@@ -769,12 +785,12 @@ describe("buildThreadActionItems", () => {
     });
 
     const groups = filterCommandPaletteGroups({
+      now: Date.parse("2026-03-20T00:00:00.000Z"),
       activeGroups: [],
       query: "auth",
       isInSubmenu: false,
       projectSearchItems: [],
       threadSearchItems: items,
-      now: Date.parse("2026-03-20T00:00:00.000Z"),
     });
 
     expect(groups[0]?.items.map((item) => item.value)).toEqual([
@@ -854,6 +870,7 @@ it.each([
     runThread: async () => undefined,
   });
   const groups = filterCommandPaletteGroups({
+    now: TEST_NOW,
     activeGroups: [],
     query,
     isInSubmenu: false,

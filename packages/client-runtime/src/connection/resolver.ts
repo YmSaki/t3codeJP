@@ -4,7 +4,7 @@ import type {
   AuthClientPresentationMetadata,
   ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+import { withEnvironmentRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -202,7 +202,7 @@ const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(f
       } satisfies PreparedConnection;
     },
     Effect.withSpan("clientRuntime.connection.broker.relay"),
-    withRelayClientTracing,
+    (effect, target) => withEnvironmentRelayClientTracing(target.environmentId)(effect),
   );
 });
 
