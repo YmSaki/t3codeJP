@@ -8,20 +8,25 @@ import { assert, describe, it } from "@effect/vitest";
 import { parse } from "yaml";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
-import { GATES } from "../.github/scripts/ci-check.cjs";
+import { GATES, REQUIRED_JOBS } from "../.github/scripts/ci-check.cjs";
 import {
   copyJobCheckout,
   danglingReferences,
   moduleReferences,
   parseWorkflow,
   readWorkflow,
+  resolveExpression,
   reusableCallMismatches,
   runJobSteps,
   undefinedReferences,
+  type Workflow,
 } from "./workflow-contract.ts";
 
 const githubStub = NodeURL.fileURLToPath(
   new URL("./fixtures/workflow-contract/github.cjs", import.meta.url),
+);
+const stablePromotionStub = NodeURL.fileURLToPath(
+  new URL("./fixtures/workflow-contract/github-stable-promotion.cjs", import.meta.url),
 );
 const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-workflow-contract-"));
 
@@ -148,9 +153,11 @@ function verify(
   {
     replace,
     values = {},
+    stub = githubStub,
   }: {
     readonly replace?: readonly [string, string];
     readonly values?: Readonly<Record<string, string>>;
+    readonly stub?: string;
   } = {},
 ) {
   let text = readWorkflow(file);
@@ -166,13 +173,48 @@ function verify(
     steps: contract.steps,
     checkoutRoot: checkoutOf(file),
     values: { ...contract.values, ...values },
-    githubStub,
+    githubStub: stub,
   });
   return {
     ...run,
+    workflow,
     unmappedReads: run.unmappedReads.filter((name) => !contract.unmapped.includes(name)),
     dangling: danglingReferences(workflow, contract.job, run.outputs),
   };
+}
+
+const COMMIT_INPUTS = ["CHECKOUT_REF", "RELEASE_REF", "EXPECTED_RELEASE_SHA", "ref", "sha"];
+
+/**
+ * Every commit a job checks out, builds, or publishes, keyed `<job> <name>` and resolved from
+ * `values`. A reusable-workflow call continues into its callee with the commits it passes.
+ */
+function commitsOf(
+  workflow: Workflow,
+  values: Readonly<Record<string, string>>,
+  prefix = "",
+): Record<string, string> {
+  const commits: Record<string, string> = {};
+  for (const [jobId, job] of Object.entries(workflow.jobs)) {
+    const passed = [
+      job.env,
+      job.with,
+      ...(job.steps ?? []).flatMap((step) => [step.env, step.with]),
+    ]
+      .flatMap((mapping) => Object.entries(mapping ?? {}))
+      .filter(([name]) => COMMIT_INPUTS.includes(name))
+      .map(([name, value]) => [name, resolveExpression(value, values)] as const);
+    for (const [name, commit] of passed) commits[`${prefix}${jobId} ${name}`] = commit;
+    const callee = /^\.\/\.github\/workflows\/(.+)$/.exec(job.uses ?? "")?.[1];
+    if (callee) {
+      const inputs = Object.fromEntries(passed.map(([name, commit]) => [`inputs.${name}`, commit]));
+      Object.assign(
+        commits,
+        commitsOf(parseWorkflow(readWorkflow(callee)), { ...values, ...inputs }, `${jobId} > `),
+      );
+    }
+  }
+  return commits;
 }
 
 describe("workflow contracts", () => {
@@ -205,6 +247,50 @@ describe("workflow contracts", () => {
       }).dangling,
       ["needs.prefligth.outputs.ref (build_bundle does not need prefligth)"],
     );
+  });
+
+  it("builds and publishes the promoted Nightly's commit, not the dispatched one", () => {
+    const dispatched = "a".repeat(40);
+    const planned = "b".repeat(40);
+    const promote = (replace?: readonly [string, string]) => {
+      const run = verify("fork-release.yml", {
+        ...(replace ? { replace } : {}),
+        values: { "inputs.channel": "stable" },
+        stub: stablePromotionStub,
+      });
+      assert.isUndefined(run.failure);
+      assert.strictEqual(run.jobOutputs?.ref, planned);
+      return commitsOf(run.workflow, {
+        "github.sha": dispatched,
+        ...Object.fromEntries(
+          Object.entries(run.jobOutputs ?? {}).map(([name, value]) => [
+            `needs.preflight.outputs.${name}`,
+            value,
+          ]),
+        ),
+      });
+    };
+    const commits = promote();
+    // The plan itself runs from the dispatched commit; everything it releases uses the plan's.
+    assert.deepStrictEqual(commits, {
+      "preflight CHECKOUT_REF": dispatched,
+      "build_bundle CHECKOUT_REF": planned,
+      "quality CHECKOUT_REF": planned,
+      "desktop ref": planned,
+      "desktop > build CHECKOUT_REF": planned,
+      "cli ref": planned,
+      "cli > build CHECKOUT_REF": planned,
+      "collect CHECKOUT_REF": planned,
+      "publish RELEASE_REF": planned,
+      "deploy_web sha": planned,
+      "deploy_web > deploy EXPECTED_RELEASE_SHA": planned,
+    });
+
+    const quality = promote([
+      '"8/8"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}',
+      '"8/8"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ github.sha }}',
+    ]);
+    assert.deepStrictEqual(quality, { ...commits, "quality CHECKOUT_REF": dispatched });
   });
 
   it("names only steps and needed jobs each job defines", () => {
@@ -430,12 +516,14 @@ describe("workflow module references", () => {
 describe("CI acceptance", () => {
   it("gates Check on every job with the gates the change detection reports", () => {
     const ci = parseWorkflow(readWorkflow("ci.yml"));
+    const needs = [ci.jobs.check?.needs ?? []].flat().sort();
     assert.deepStrictEqual(
-      [ci.jobs.check?.needs ?? []].flat().sort(),
+      needs,
       Object.keys(ci.jobs)
         .filter((job) => job !== "check")
         .sort(),
     );
+    assert.deepStrictEqual([...REQUIRED_JOBS].sort(), needs);
 
     // Check decides through ci-check.cjs, from its own checkout of it.
     const checkSteps = ci.jobs.check?.steps ?? [];

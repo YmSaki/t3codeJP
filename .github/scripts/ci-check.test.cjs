@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
 
-const { blockingJobs } = require("./ci-check.cjs");
+const { REQUIRED_JOBS, blockingJobs } = require("./ci-check.cjs");
 
 const gates = (overrides = {}) => ({
   result: "success",
@@ -17,32 +17,55 @@ const gates = (overrides = {}) => ({
   },
 });
 
+/** Every required job succeeded, `changes` reports no gate needed, then the overrides. */
+const results = (overrides = {}) => ({
+  ...Object.fromEntries(REQUIRED_JOBS.map((job) => [job, { result: "success" }])),
+  changes: gates(),
+  ...overrides,
+});
+
 test("passes only on success or a skip that every represented gate allowed", () => {
   for (const [needs, blocking] of [
-    [{ changes: gates(), lint: { result: "success" }, test: { result: "skipped" } }, []],
-    [{ changes: gates({ test: "true" }), test: { result: "skipped" } }, ["test: skipped"]],
-    [{ changes: gates(), test: { result: "failure" } }, ["test: failure"]],
-    [{ changes: gates(), test: { result: "cancelled" } }, ["test: cancelled"]],
+    [results(), []],
+    [results({ test: { result: "skipped" } }), []],
+    [results({ changes: gates({ test: "true" }), test: { result: "skipped" } }), ["test: skipped"]],
+    [results({ test: { result: "failure" } }), ["test: failure"]],
+    [results({ test: { result: "cancelled" } }), ["test: cancelled"]],
     // Build stands for three gates; one that still needs it blocks the skip.
-    [{ changes: gates(), build: { result: "skipped" } }, []],
+    [results({ build: { result: "skipped" } }), []],
     [
-      { changes: gates({ desktop_launch: "true" }), build: { result: "skipped" } },
+      results({ changes: gates({ desktop_launch: "true" }), build: { result: "skipped" } }),
       ["build: skipped"],
     ],
-    [{ changes: gates(), mobile_native_static_analysis: { result: "skipped" } }, []],
+    [results({ mobile_native_static_analysis: { result: "skipped" } }), []],
     // A job with no gate, or a gate `changes` did not report, cannot skip.
-    [{ changes: gates(), lint: { result: "skipped" } }, ["lint: skipped"]],
-    [{ changes: gates(), release_smoke: { result: "skipped" } }, ["release_smoke: skipped"]],
-    [{ changes: gates({ test: "" }), test: { result: "skipped" } }, ["test: skipped"]],
+    [results({ lint: { result: "skipped" } }), ["lint: skipped"]],
+    [results({ release_smoke: { result: "skipped" } }), ["release_smoke: skipped"]],
+    [results({ changes: gates({ test: "" }), test: { result: "skipped" } }), ["test: skipped"]],
     // Without a successful `changes`, nothing may skip.
     [
-      { changes: { result: "failure", outputs: gates().outputs }, test: { result: "skipped" } },
+      results({
+        changes: { result: "failure", outputs: gates().outputs },
+        test: { result: "skipped" },
+      }),
       ["changes: failure", "test: skipped"],
     ],
-    [{ test: { result: "skipped" } }, ["test: skipped"]],
   ]) {
     assert.deepEqual(blockingJobs(needs), blocking, JSON.stringify(needs));
   }
+});
+
+test("blocks every required job whose result is missing", () => {
+  assert.deepEqual(
+    blockingJobs({}),
+    REQUIRED_JOBS.map((job) => `${job}: missing`),
+  );
+  const { release_smoke: _, ...partial } = results();
+  assert.deepEqual(blockingJobs(partial), ["release_smoke: missing"]);
+  assert.deepEqual(
+    blockingJobs({ changes: gates() }),
+    REQUIRED_JOBS.filter((job) => job !== "changes").map((job) => `${job}: missing`),
+  );
 });
 
 test("fails the Check job when the results are missing or blocking", () => {
@@ -52,13 +75,16 @@ test("fails the Check job when the results are missing or blocking", () => {
       env: { PATH: process.env.PATH, ...env },
     });
   assert.equal(
-    check({ RESULTS: JSON.stringify({ changes: gates(), test: { result: "skipped" } }) }).status,
+    check({ RESULTS: JSON.stringify(results({ test: { result: "skipped" } })) }).status,
     0,
   );
-  const blocked = check({
-    RESULTS: JSON.stringify({ changes: gates(), test: { result: "failure" } }),
-  });
+  const blocked = check({ RESULTS: JSON.stringify(results({ test: { result: "failure" } })) });
   assert.equal(blocked.status, 1);
   assert.match(blocked.stderr, /Blocking test: failure/);
+  for (const needs of [{}, { changes: gates() }]) {
+    const missing = check({ RESULTS: JSON.stringify(needs) });
+    assert.equal(missing.status, 1, JSON.stringify(needs));
+    assert.match(missing.stderr, /Blocking lint: missing/);
+  }
   assert.notEqual(check({}).status, 0);
 });

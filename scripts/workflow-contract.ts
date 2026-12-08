@@ -130,10 +130,10 @@ const STEP_OUTPUT = /^steps\.([\w-]+)\.outputs\.([\w-]+)$/;
  * or input is empty, as on GitHub. Any other expression must appear in `values`; this is not an
  * expression evaluator.
  */
-function resolve(
+export function resolveExpression(
   value: unknown,
   values: Readonly<Record<string, string>>,
-  outputs: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  outputs: Readonly<Record<string, Readonly<Record<string, string>>>> = {},
 ): string {
   return String(value).replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression: string) => {
     if (Object.hasOwn(values, expression)) return values[expression]!;
@@ -145,7 +145,7 @@ function resolve(
 }
 
 /**
- * A step's `if:` built from `||`, `&&`, `==`, `!=`, literals, and what {@link resolve} reads.
+ * A step's `if:` built from `||`, `&&`, `==`, `!=`, literals, and what {@link resolveExpression} reads.
  * Anything else, such as a function call or parentheses, throws instead of guessing.
  */
 function condition(
@@ -161,7 +161,7 @@ function condition(
     const literal = /^'((?:[^']|'')*)'$/.exec(token);
     if (literal) return literal[1]!.replaceAll("''", "'");
     if (token === "true" || token === "false") return token === "true";
-    return resolve(`\${{ ${token} }}`, values, outputs);
+    return resolveExpression(`\${{ ${token} }}`, values, outputs);
   };
   const term = (text: string): boolean => {
     const comparison = /^(.*?)\s*(==|!=)\s*(.*)$/.exec(text.trim());
@@ -280,7 +280,10 @@ export function runJobSteps({
     }
     const mapped = { ...job.env, ...step.env };
     const env = Object.fromEntries(
-      Object.entries(mapped).map(([name, value]) => [name, resolve(value, values, outputs)]),
+      Object.entries(mapped).map(([name, value]) => [
+        name,
+        resolveExpression(value, values, outputs),
+      ]),
     );
     if (step.uses?.startsWith("actions/github-script@")) {
       const result = NodeChildProcess.spawnSync(
@@ -318,7 +321,7 @@ export function runJobSteps({
   const jobOutputs = Object.fromEntries(
     Object.entries(job.outputs ?? {}).map(([name, value]) => [
       name,
-      resolve(value, values, outputs),
+      resolveExpression(value, values, outputs),
     ]),
   );
   return { outputs, skipped, unmappedReads: [...unmappedReads].sort(), jobOutputs };

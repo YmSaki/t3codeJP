@@ -3,6 +3,19 @@
 // Decides whether CI passes from every job's result. A job may skip only when `changes` said
 // every gate it represents was not needed; anything else, including an unknown gate, fails.
 
+// The jobs the Check job needs in ci.yml; a missing result blocks like a failed one.
+const REQUIRED_JOBS = [
+  "changes",
+  "lint",
+  "build",
+  "test",
+  "test_web",
+  "test_server",
+  "rust",
+  "mobile_native_static_analysis",
+  "release_smoke",
+];
+
 // Gates are keyed by job name, except merged Build and the macOS lint.
 /** @type {Record<string, ReadonlyArray<string>>} */
 const GATES = {
@@ -16,16 +29,20 @@ const GATES = {
  */
 function blockingJobs(needs) {
   const gates = needs.changes?.result === "success" ? (needs.changes.outputs ?? {}) : {};
-  return Object.entries(needs)
-    .filter(
-      ([job, { result }]) =>
-        result !== "success" &&
-        !(result === "skipped" && (GATES[job] ?? [job]).every((gate) => gates[gate] === "false")),
-    )
-    .map(([job, { result }]) => `${job}: ${result}`);
+  const missing = REQUIRED_JOBS.filter((job) => !Object.hasOwn(needs, job));
+  return [
+    ...missing.map((job) => `${job}: missing`),
+    ...Object.entries(needs)
+      .filter(
+        ([job, { result }]) =>
+          result !== "success" &&
+          !(result === "skipped" && (GATES[job] ?? [job]).every((gate) => gates[gate] === "false")),
+      )
+      .map(([job, { result }]) => `${job}: ${result}`),
+  ];
 }
 
-module.exports = { GATES, blockingJobs };
+module.exports = { GATES, REQUIRED_JOBS, blockingJobs };
 
 if (require.main === module) {
   // Missing results throw rather than pass with no jobs.
