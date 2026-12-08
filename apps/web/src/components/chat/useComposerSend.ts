@@ -1405,7 +1405,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const read = await pmRecordRead;
       if (read._tag === "Failure") return read;
       if (source.environmentId !== environmentId && read.value.role === "pm") {
-        const target = await readMetaProjects({ environmentId, input: {} });
+        const target = await readMetaProjects({ environmentId, input: { includeArchived: true } });
         if (target._tag === "Failure") return target;
         const workspace = target.value.metaProjects.find(
           (item) => item.id === read.value.metaProjectId,

@@ -131,6 +131,7 @@ it.each([
   "manual-switch",
   "workspace-missing",
   "workspace-empty",
+  "workspace-archived",
   "auto-balance",
   "multi-model",
   "partial-retry",
@@ -177,6 +178,7 @@ it.each([
       "manual-switch",
       "workspace-missing",
       "workspace-empty",
+      "workspace-archived",
       "auto-balance",
     ].includes(sendRole);
     const multiModel = sendRole === "multi-model" || sendRole === "partial-retry";
@@ -249,28 +251,43 @@ it.each([
         );
       },
     );
-    using _workspaces = answerRpc(WS_METHODS.metaProjectsList, (_input, env) => {
-      if (env === remote) workspaceReads += 1;
-      return Effect.succeed({
-        metaProjects:
-          env === remote && sendRole === "workspace-missing"
-            ? []
-            : [
-                {
-                  id: "meta-platform",
-                  title: "Platform",
-                  instructionsMd: "",
-                  members:
-                    env === remote && sendRole === "workspace-empty"
-                      ? []
-                      : [{ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, role: "backend" }],
-                  threadLinks: [],
-                  createdAt: "2026-03-17T19:12:28.000Z",
-                  updatedAt: "2026-03-17T19:12:28.000Z",
-                },
-              ],
-      });
-    });
+    using _workspaces = answerRpc(
+      WS_METHODS.metaProjectsList,
+      (input: { readonly includeArchived?: boolean }, env) => {
+        if (env === remote) workspaceReads += 1;
+        return Effect.succeed({
+          metaProjects:
+            env === remote &&
+            (sendRole === "workspace-missing" ||
+              (sendRole === "workspace-archived" && !input.includeArchived))
+              ? []
+              : [
+                  {
+                    id: "meta-platform",
+                    title: "Platform",
+                    instructionsMd: "",
+                    archivedAt:
+                      env === remote && sendRole === "workspace-archived"
+                        ? "2026-03-17T19:12:28.000Z"
+                        : null,
+                    members:
+                      env === remote && sendRole === "workspace-empty"
+                        ? []
+                        : [
+                            {
+                              environmentId: ENVIRONMENT_ID,
+                              projectId: PROJECT_ID,
+                              role: "backend",
+                            },
+                          ],
+                    threadLinks: [],
+                    createdAt: "2026-03-17T19:12:28.000Z",
+                    updatedAt: "2026-03-17T19:12:28.000Z",
+                  },
+                ],
+        });
+      },
+    );
     using _resources = answerRpc(WS_METHODS.serverGetHostResources, (_input, env) =>
       Effect.succeed({
         sampledAt: 0,
