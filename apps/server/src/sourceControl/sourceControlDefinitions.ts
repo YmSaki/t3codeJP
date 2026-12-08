@@ -68,11 +68,16 @@ export function changeRequestPostBy(
   let anyKind = false;
   const named = new Set<number | "any">();
   for (const { changeRequestPostCommands: posts } of sourceControlDefinitions.definitions) {
+    const claimed = new Set<number>();
     for (const { pattern, kinds: posted } of posts ?? []) {
       for (const match of command.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
+        if (claimed.has(match.index)) continue;
+        claimed.add(match.index);
         if (posted === undefined) anyKind = true;
         for (const kind of posted ?? []) kinds.add(kind);
-        named.add(changeRequestNamedAt(command, match.index));
+        named.add(
+          match[1] === undefined ? changeRequestNamedAt(command, match.index) : Number(match[1]),
+        );
       }
     }
   }

@@ -316,9 +316,9 @@ export interface SourceControlDefinition {
    */
   readonly changeRequestCloseCommand?: RegExp;
   /**
-   * Shell commands that post or edit a comment or review on a change request with this host's
-   * CLI, with the kinds of remark each makes (absent: any kind), so a watch can tell the thread's
-   * own posts apart. Absent where none is known.
+   * CLI commands that post or edit a remark on a change request, with the kinds each makes
+   * (absent: any), so a watch can tell the thread's own posts apart. A first capture group is
+   * the change request number; the earliest listed pattern that matches a command wins.
    */
   readonly changeRequestPostCommands?: ReadonlyArray<{
     readonly pattern: RegExp;

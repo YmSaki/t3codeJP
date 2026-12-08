@@ -32,6 +32,16 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
+// `gh api` writes when it names a method, sends fields, or runs a GraphQL mutation.
+// Every GraphQL call is a POST, so only a mutation posts; REST fields post unless sent as GET.
+const GH_API_WRITE = String.raw`(?:(?=[^\n;&|]*\bgraphql\b)(?=[^\n;&|]*\bmutation\b)|(?![^\n;&|]*\bgraphql\b)(?![^\n;&|]*?(?:-X|--method)[\s=]*GET\b)[^\n;&|]*?(?:\s(?:-X|--method)[\s=]*(?:POST|PATCH)\b|\s(?:-[fF]|--(?:raw-)?field)\s))`;
+// A `gh api` write to `repos/<owner>/<repo>/<path>`, capturing the pull request number in it.
+const ghApiWriteTo = (path: string) =>
+  new RegExp(
+    String.raw`\bgh\s+api\b(?=[^\n;&|]*\brepos/[^/\s]+/[^/\s]+/${path})${GH_API_WRITE}`,
+    "u",
+  );
+
 function isGitHubHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
@@ -133,12 +143,14 @@ export const definition = defineSourceControl({
   changeRequestPostCommands: [
     { pattern: /\bgh\s+(?:pr|issue)\s+comment\b/u, kinds: ["issue-comment"] },
     { pattern: /\bgh\s+pr\s+review\b/u, kinds: ["review"] },
-    // `gh api` writes when it names a method, sends fields, or runs a GraphQL mutation.
-    // Every GraphQL call is a POST, so only a mutation posts; REST fields post unless sent as GET.
+    { pattern: ghApiWriteTo(String.raw`issues/(\d+)/comments\b`), kinds: ["issue-comment"] },
+    // Also a reply, `pulls/<n>/comments/<id>/replies`.
+    { pattern: ghApiWriteTo(String.raw`pulls/(\d+)/comments\b`), kinds: ["review-comment"] },
     {
-      pattern:
-        /\bgh\s+api\b(?:(?=[^\n;&|]*\bgraphql\b)(?=[^\n;&|]*\bmutation\b)|(?![^\n;&|]*\bgraphql\b)(?![^\n;&|]*?(?:-X|--method)[\s=]*GET\b)[^\n;&|]*?(?:\s(?:-X|--method)[\s=]*(?:POST|PATCH)\b|\s(?:-[fF]|--(?:raw-)?field)\s))/u,
+      pattern: ghApiWriteTo(String.raw`pulls/(\d+)/reviews\b`),
+      kinds: ["review", "review-comment"],
     },
+    { pattern: new RegExp(String.raw`\bgh\s+api\b${GH_API_WRITE}`, "u") },
   ],
   // `new` is gh's alias for `create`.
   changeRequestCreateCommand: /\bgh\s+pr\s+(?:create|new)\b/u,

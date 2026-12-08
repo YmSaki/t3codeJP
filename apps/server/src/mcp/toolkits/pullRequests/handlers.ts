@@ -352,7 +352,10 @@ const make = Effect.gen(function* () {
 
   // The domain service owns the registration span.
   const setWatching = Effect.fnUntraced(function* (
-    input: PullRequestTargetInput & { readonly until?: PullRequestWatchUntil | undefined },
+    input: PullRequestTargetInput & {
+      readonly until?: PullRequestWatchUntil | undefined;
+      readonly stop?: boolean | undefined;
+    },
     watching: boolean,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
@@ -364,8 +367,7 @@ const make = Effect.gen(function* () {
         target: input,
         watching,
         until: input.until,
-        // An agent hands a PR back; ending the subscription is the user's, or an unlink.
-        handOff: !watching,
+        handOff: !watching && input.stop !== true,
       })
       .pipe(
         Effect.map(({ handoff, ...result }) =>
@@ -1186,7 +1188,8 @@ const make = Effect.gen(function* () {
           yield* whilePosting(
             thread.id,
             target,
-            [reviewThreadId === undefined ? "issue-comment" : "review-comment"],
+            // Hosts other than GitHub can read a reply back as an issue comment.
+            reviewThreadId === undefined ? ["issue-comment"] : ["review-comment", "issue-comment"],
             reviewThreadId === undefined
               ? pullRequests.comment({ ...ref, body: input.body })
               : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body }),
@@ -1221,7 +1224,10 @@ const make = Effect.gen(function* () {
         yield* whilePosting(
           thread.id,
           target,
-          comments.length === 0 ? ["review"] : ["review", "review-comment"],
+          // GitLab and Bitbucket read a review's body back as an issue comment.
+          comments.length === 0
+            ? ["review", "issue-comment"]
+            : ["review", "review-comment", "issue-comment"],
           pullRequests.submitReview({
             ...ref,
             verdict: input.verdict,

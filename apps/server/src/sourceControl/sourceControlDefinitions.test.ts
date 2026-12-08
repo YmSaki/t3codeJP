@@ -81,6 +81,7 @@ it.each([
 
 const comment = ["issue-comment"];
 const review = ["review"];
+const inline = ["review-comment"];
 it.each([
   ['gh pr comment 19 --body "Fixed."', { kinds: comment, number: 19 }],
   ['gh pr comment --body "Fixes #20" 19', { kinds: comment, number: 19 }],
@@ -88,9 +89,14 @@ it.each([
   ['gh issue comment 19 --body "Fixed."', { kinds: comment, number: 19 }],
   ['/bin/zsh -lc "gh pr comment --edit-last -b done"', { kinds: comment }],
   ["gh pr comment 19 -b done && gh pr review 20 --approve", { kinds: [...comment, ...review] }],
-  ["gh api repos/o/r/pulls/19/comments -f body=Done", {}],
+  ["gh api repos/o/r/pulls/19/comments -f body=Done", { kinds: inline, number: 19 }],
+  ["gh api repos/o/r/pulls/19/comments/5/replies -f body=Done", { kinds: inline, number: 19 }],
+  ["gh api repos/{owner}/{repo}/issues/19/comments -f body=Done", { kinds: comment, number: 19 }],
+  [
+    "gh api --method=POST /repos/o/r/pulls/19/reviews --input review.json",
+    { kinds: [...review, ...inline], number: 19 },
+  ],
   ["gh api -X PATCH repos/o/r/issues/comments/5 --field body=x", {}],
-  ["gh api --method=POST repos/o/r/pulls/19/reviews --input review.json", {}],
   [
     "gh api graphql -f query='mutation { addPullRequestReview(input: {}) { clientMutationId } }'",
     {},

@@ -4989,6 +4989,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       status: "completed",
       input: "gh pr comment 19 -b done && gh pr merge 19 --squash",
       wakes: ["#20: closed, stopped watching"],
+      // And is noted as a comment on #19 alone, so a review elsewhere still arrives.
+      posted: { kinds: ["issue-comment"], pullRequest: { number: 19 } },
     },
     // A merge command that failed ended nothing itself.
     {
@@ -5010,7 +5012,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     },
   ] as const)(
     "ends a watch without a wake when the thread's own agent merged it ($name)",
-    ({ name: key, status: ended, wakes: expected, ...result }) =>
+    ({ name: key, status: ended, wakes: expected, posted, ...result }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const threadId = ThreadId.make(`runtime-pull-request-watch-own-merge-${key}`);
@@ -5057,6 +5059,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const agentRead = yield* Deferred.make<void>();
         // Each of the reactor's subscribers reads every event, as each event sink stream does.
         const agentEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>({ replay: 16 });
+        const ownPosts = yield* Queue.unbounded<unknown>();
         const host = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5091,6 +5094,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           Layer.succeed(Orchestrator.OrchestratorV2, {
             ...orchestrator,
             streamDomainEvents: Stream.fromPubSub(agentEvents),
+            dispatch: (command) =>
+              orchestrator.dispatch(command).pipe(
+                Effect.tap(() =>
+                  command.type === "thread.pull-request-watch.own-post"
+                    ? Queue.offer(ownPosts, {
+                        kinds: command.window.kinds,
+                        pullRequest: command.pullRequest,
+                      })
+                    : Effect.void,
+                ),
+              ),
           }),
           // Only the read at a command's end asks for one thread's watches.
           Layer.effect(
@@ -5149,6 +5163,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         states.set(20, "closed");
         // The command's end reads the thread's watches in full, after that sweep.
         yield* PubSub.publish(agentEvents, yield* command(ended));
+        if (posted !== undefined) assert.deepEqual(yield* Queue.take(ownPosts), posted);
         yield* Deferred.await(agentRead);
         yield* TestClock.adjust("1 second");
         yield* Queue.take(detailReads);
