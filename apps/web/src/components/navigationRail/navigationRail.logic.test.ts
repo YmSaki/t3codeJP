@@ -1,4 +1,5 @@
 import { ProviderDriverKind, type ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { LimitAccount } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -41,29 +42,46 @@ describe("resolveNavigationRailItem", () => {
 });
 
 describe("resolveLowestRemainingLimit", () => {
-  it("picks the window with the least quota left across accounts", () => {
-    const codex = ProviderDriverKind.make("codex");
-    const claude = ProviderDriverKind.make("claudeAgent");
-    const result = resolveLowestRemainingLimit([
-      {
-        driver: codex,
-        limits: { windows: [window("5h", "session", 10), window("week", "weekly", 40)] },
-      },
-      { driver: claude, limits: { windows: [window("claude-week", "weekly", 72.4)] } },
-    ]);
+  const now = Date.parse("2026-12-01T00:00:00.000Z");
+  const account = (
+    key: string,
+    driver: string,
+    windows: ReadonlyArray<ServerProviderUsageWindow>,
+  ): LimitAccount => ({
+    key,
+    driver: ProviderDriverKind.make(driver),
+    displayName: key,
+    email: undefined,
+    plan: undefined,
+    accentColor: undefined,
+    environments: [],
+    sourceLabel: null,
+    redeem: null,
+    limits: { checkedAt: "2026-12-01T00:00:00.000Z", windows },
+  });
+
+  it("shows the pooled window with the least quota left, as the Usage page pools it", () => {
+    const result = resolveLowestRemainingLimit(
+      [
+        // Two Codex accounts pool to half their weekly quota, not the drained account's 0%.
+        account("codex-a", "codex", [window("week", "weekly", 100)]),
+        account("codex-b", "codex", [window("week", "weekly", 0)]),
+        account("claude", "claudeAgent", [
+          window("5h", "session", 10),
+          window("claude-week", "weekly", 72.4),
+        ]),
+      ],
+      now,
+    );
     expect(result).toEqual({
-      driver: claude,
-      window: window("claude-week", "weekly", 72.4),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      label: "claude-week",
       remainingPercent: 28,
     });
   });
 
   it("returns null when no account reports a window", () => {
-    expect(resolveLowestRemainingLimit([])).toBeNull();
-    expect(
-      resolveLowestRemainingLimit([
-        { driver: ProviderDriverKind.make("codex"), limits: { windows: [] } },
-      ]),
-    ).toBeNull();
+    expect(resolveLowestRemainingLimit([], now)).toBeNull();
+    expect(resolveLowestRemainingLimit([account("codex", "codex", [])], now)).toBeNull();
   });
 });

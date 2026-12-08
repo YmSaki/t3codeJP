@@ -45,7 +45,7 @@ export function PluginsPage() {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1">
-      <aside className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-3 lg:flex">
+      <aside className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-3 md:flex">
         <h2 className="px-2 pb-1 text-sm font-semibold">{gt("Installed")}</h2>
         {[...installedProviders].map(([id, provider]) => {
           const selected = id === instanceId;

@@ -1,5 +1,9 @@
-import type { ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
-import { remainingPercent } from "@t3tools/shared/usageLimits";
+import type { ServerProvider } from "@t3tools/contracts";
+import {
+  collectLimitPools,
+  displayLimitWindows,
+  type LimitAccount,
+} from "@t3tools/shared/usageLimits";
 
 import { isAppModalPage } from "../sidebar/mainAppLocation";
 
@@ -29,25 +33,37 @@ export function resolveNavigationRailItem(pathname: string): NavigationRailItem 
 
 export interface LowestRemainingLimit {
   readonly driver: ServerProvider["driver"];
-  readonly window: ServerProviderUsageWindow;
+  readonly label: string;
   readonly remainingPercent: number;
 }
 
-/** The single window closest to running out, which is what the rail's gauge shows. */
+/** The Usage page's pooled window closest to running out, which the rail's gauge shows. */
 export function resolveLowestRemainingLimit(
-  accounts: ReadonlyArray<{
-    readonly driver: ServerProvider["driver"];
-    readonly limits: { readonly windows: ReadonlyArray<ServerProviderUsageWindow> };
-  }>,
+  accounts: readonly LimitAccount[],
+  now: number,
 ): LowestRemainingLimit | null {
   let lowest: LowestRemainingLimit | null = null;
-  for (const account of accounts) {
-    for (const window of account.limits.windows) {
-      const remaining = remainingPercent(window);
-      if (lowest === null || remaining < lowest.remainingPercent) {
-        lowest = { driver: account.driver, window, remainingPercent: remaining };
+  for (const pool of collectLimitPools(accounts, now)) {
+    for (const window of displayLimitWindows(pool)) {
+      if (lowest === null || window.remainingPercent < lowest.remainingPercent) {
+        lowest = {
+          driver: pool.driver,
+          label: window.label,
+          remainingPercent: window.remainingPercent,
+        };
       }
     }
   }
   return lowest;
+}
+
+export function isSameLowestRemainingLimit(
+  left: LowestRemainingLimit | null,
+  right: LowestRemainingLimit | null,
+): boolean {
+  return (
+    left?.driver === right?.driver &&
+    left?.label === right?.label &&
+    left?.remainingPercent === right?.remainingPercent
+  );
 }

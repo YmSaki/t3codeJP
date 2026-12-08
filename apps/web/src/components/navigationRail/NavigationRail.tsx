@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { CalendarDaysIcon, GaugeIcon, HouseIcon, PuzzleIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -19,10 +20,22 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { barColor } from "../usage/UsageLimits";
 import {
+  isSameLowestRemainingLimit,
   resolveLowestRemainingLimit,
   resolveNavigationRailItem,
   type NavigationRailItem,
 } from "./navigationRail.logic";
+
+// Provider pushes rebuild the presentations; the rail re-renders only when its gauge changes.
+const lowestRemainingLimitAtom = Atom.make((get) =>
+  resolveLowestRemainingLimit(
+    collectLimitAccounts(get(environmentPresentations.presentationsWithProvidersAtom)),
+    Date.now(),
+  ),
+).pipe(
+  Atom.withEquality(isSameLowestRemainingLimit),
+  Atom.withLabel("navigation-rail:lowest-remaining-limit"),
+);
 
 function RailItem({
   item,
@@ -106,17 +119,17 @@ export function NavigationRail({
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const lowestLimit = resolveLowestRemainingLimit(collectLimitAccounts(presentations));
+  const lowestLimit = useAtomValue(lowestRemainingLimitAtom);
   const usageLabel = gt("Usage");
   const usageDetail = lowestLimit
-    ? `${providerClients.get(lowestLimit.driver)?.label ?? lowestLimit.driver} · ${lowestLimit.window.label} · ${gt("{remaining}% left", { remaining: lowestLimit.remainingPercent })}`
+    ? `${providerClients.get(lowestLimit.driver)?.label ?? lowestLimit.driver} · ${lowestLimit.label} · ${gt("{remaining}% left", { remaining: lowestLimit.remainingPercent })}`
     : null;
 
   return (
     <nav
       aria-label={gt("Main navigation")}
       className="relative z-20 hidden h-dvh w-(--navigation-rail-width) shrink-0 flex-col items-center border-r border-sidebar-border bg-sidebar surface-grain pb-3 text-sidebar-foreground md:flex"
+      data-app-sidebar=""
       data-navigation-rail=""
       ref={observeWidth}
     >
