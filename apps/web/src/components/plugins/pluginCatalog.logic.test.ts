@@ -46,7 +46,7 @@ const provider = (
 const snapshot = (
   cwd: string,
   plugins?: ReadonlyArray<ServerProviderPlugin>,
-  pluginsStatus?: "unsupported" | "failed",
+  pluginsStatus?: "ready" | "unsupported" | "failed",
 ) => ({
   cwd,
   checkedAt: "2026-01-01T00:01:00.000Z",
@@ -123,27 +123,43 @@ describe("resolvePluginCatalogView", () => {
       { kind: "failed" },
     ],
     [
-      "read succeeded with nothing installed",
+      "an older server's empty list, which it also sent when the read failed",
       [codexWith(snapshot("/w", []))],
+      false,
+      { kind: "unsupported" },
+    ],
+    [
+      "read succeeded with nothing enabled",
+      [codexWith(snapshot("/w", [], "ready"))],
       false,
       { kind: "empty" },
     ],
-    ["plugins installed", [codexWith(snapshot("/w", [drive]))], false, list()],
+    ["plugins enabled", [codexWith(snapshot("/w", [drive], "ready"))], false, list()],
+    ["an older server that listed plugins", [codexWith(snapshot("/w", [drive]))], false, list()],
     [
       "one Codex instance listed plugins and another failed",
-      [codexWith(snapshot("/w", [drive])), codexWith(snapshot("/w", [], "failed"), "codex-work")],
+      [
+        codexWith(snapshot("/w", [drive], "ready")),
+        codexWith(snapshot("/w", [], "failed"), "codex-work"),
+      ],
       false,
       list("codex-work"),
     ],
     [
       "one Codex instance listed plugins and another gave up scanning",
-      [codexWith(snapshot("/w", [drive])), codexWith(snapshot("/other", []), "codex-work")],
+      [
+        codexWith(snapshot("/w", [drive], "ready")),
+        codexWith(snapshot("/other", []), "codex-work"),
+      ],
       false,
       list("codex-work"),
     ],
     [
       "one Codex instance listed plugins and another is still scanning",
-      [codexWith(snapshot("/w", [drive])), codexWith(snapshot("/other", []), "codex-work")],
+      [
+        codexWith(snapshot("/w", [drive], "ready")),
+        codexWith(snapshot("/other", []), "codex-work"),
+      ],
       true,
       list(),
     ],

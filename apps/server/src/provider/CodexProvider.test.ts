@@ -266,7 +266,7 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
     const timedOutInventory = yield* Fiber.join(timedOut);
     assert.deepStrictEqual(timedOutInventory.plugins, []);
     assert.strictEqual(timedOutInventory.pluginsStatus, "failed");
-    assert.strictEqual(Object.hasOwn(alpha, "pluginsStatus"), false);
+    assert.strictEqual(alpha.pluginsStatus, "ready");
 
     // Another home is another launch identity; the previous helper retires at once.
     assert.deepStrictEqual(yield* skillNames("/alpha", "/home-b"), ["skill-in-/alpha"]);

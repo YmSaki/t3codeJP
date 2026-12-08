@@ -37,7 +37,7 @@ const providerLabel = (provider: {
   readonly driver: ProviderDriverKind;
 }) => provider.displayName ?? providerClients.get(provider.driver)?.label ?? provider.driver;
 
-/** Plugins the providers installed for one workspace (project root). */
+/** Plugins the providers have installed and enabled for one workspace (project root). */
 export function PluginsPage() {
   const gt = useGT();
   const projects = useProjects();
@@ -120,14 +120,14 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
     return <PluginsEmpty title={gt("Couldn't load plugins for this workspace.")} />;
   }
   if (view.kind === "empty") {
-    return <PluginsEmpty title={gt("No plugins are installed for this workspace.")} />;
+    return <PluginsEmpty title={gt("No enabled plugins in this workspace.")} />;
   }
   const missingProviders = view.missing.map(providerLabel).join(", ");
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <aside className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-3 md:flex">
-        <h2 className="px-2 pb-1 text-sm font-semibold">{gt("Installed")}</h2>
+        <h2 className="px-2 pb-1 text-sm font-semibold">{gt("Enabled")}</h2>
         {catalog.entries.map((entry) => {
           const selected = entry.key === pluginKey;
           return (

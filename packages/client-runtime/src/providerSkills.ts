@@ -157,9 +157,10 @@ export function resolveProviderPluginsReadForCwd(
   if (!providerReportsPlugins(provider)) return "unsupported";
   const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
   if (!snapshot || isProviderWorkspaceSnapshotPending(snapshot)) return "pending";
+  if (snapshot.pluginsStatus === "ready") return "read";
   if (snapshot.pluginsStatus) return snapshot.pluginsStatus;
-  // Servers older than `pluginsStatus` send no `plugins` at all when they cannot list them.
-  return snapshot.plugins === undefined ? "unsupported" : "read";
+  // Servers before `pluginsStatus` also sent `[]` when the read failed, so only a non-empty list is known.
+  return snapshot.plugins?.length ? "read" : "unsupported";
 }
 
 export function searchComposerPlugins(
