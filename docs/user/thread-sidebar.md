@@ -167,11 +167,14 @@ from T3 Code…** removes one checkout's entry and its threads after you confirm
 files on disk are kept. When a project is on more than one environment, the menu names each one.
 
 Click a workspace in the sidebar to filter the thread list to its projects and open their
-folders. Choose **All projects** in the project filter to see everything again. The workspace's
-pen button starts a thread: a workspace with one project opens that project's draft, and
-otherwise you choose a project by its name and environment. A project whose environment is
-offline, or that is no longer in T3 Code, cannot be chosen. The gear button opens the
-workspace's handbook, members, pull requests, and issues.
+folders. Only the workspace's own checkouts are listed, even when a folder also groups the same
+repository on another environment. Choose **All projects** in the project filter to see everything
+again. The workspace's pen button starts a thread: a workspace with one project opens that
+project's draft, and otherwise you choose a project by its name and environment. A project whose
+environment is offline, or that is no longer in T3 Code, cannot be chosen. Each chosen project
+keeps its own draft, and the composer names its environment before the first send. If the project
+is removed before you send, the draft keeps its text and asks you to choose a project again. The
+gear button opens the workspace's handbook, members, pull requests, and issues.
 
 To add a project to a workspace, drag its folder heading onto the workspace in the sidebar.
 If the folder groups several checkouts, choose which checkout to add. To add a checkout on another machine,

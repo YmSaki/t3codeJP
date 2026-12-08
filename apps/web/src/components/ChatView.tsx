@@ -1290,6 +1290,11 @@ export default function ChatView(props: ChatViewProps) {
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
     canPickEnvironment: hasMultipleEnvironments,
+    chosenDraft:
+      draftId !== null &&
+      draftThread?.environmentSelection === "manual" &&
+      draftThread.promotedTo == null,
+    knownEnvironmentCount: environments.length,
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
