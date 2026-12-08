@@ -54,6 +54,7 @@ import {
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
+  type PullRequestWatchChange,
 } from "./pullRequestWatch.ts";
 
 import {
@@ -581,25 +582,33 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  /** Ends a watch on a pull request that closed, passing on the remarks its last read found. */
   const finished = (
     groupKey: string,
     target: WatchTarget,
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
+    remarks?: {
+      readonly changes: ReadonlyArray<PullRequestWatchChange>;
+      readonly headSha: string | null;
+    },
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
-    return endedByAgent(target)
-      ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
-      : hold({
-          groupKey,
-          target,
-          next: null,
-          wake: pullRequestWatchEndMessage({
-            number: target.link.number,
-            url: target.link.url,
-            detail,
-          }),
-          reason,
-        });
+    if (remarks === undefined && endedByAgent(target)) {
+      return record(target, null).pipe(Effect.tap(() => ended(target, reason)));
+    }
+    const end = pullRequestWatchEndMessage({
+      number: target.link.number,
+      url: target.link.url,
+      detail,
+      ...(remarks === undefined ? {} : { remarks }),
+    });
+    return hold({
+      groupKey,
+      target,
+      next: null,
+      wake: remarks === undefined ? end : { ...end, includesRemarks: true },
+      reason,
+    });
   };
 
   // A merged snapshot still gets one read, so the wake can name the merge commit.
@@ -627,15 +636,23 @@ export const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.map((landed) => landed.every(Boolean)));
 
-  // A merged PR's watch holds its thread from settling, so it must not wait out the host.
-  const endMergedSnapshots = (group: WatchGroup) => {
-    const merged = group.targets.filter((target) => target.link.snapshot?.state === "merged");
-    return eachTarget({ ...group, targets: merged }, (target) =>
+  // A merged PR's watch holds its thread from settling, so it must not wait out the host, except
+  // for a post of the thread still running: the remarks held for it are read once it ends.
+  const endMergedSnapshots = Effect.fn("PullRequestWatchReactor.endMergedSnapshots")(function* (
+    group: WatchGroup,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const merged = group.targets.filter((target) => {
+      if (target.link.snapshot?.state !== "merged") return false;
+      if (!postInFlight(target.watch, now)) return true;
+      awaitingPosts.add(threadPullRequestKeyOf(target.link));
+      return false;
+    });
+    yield* eachTarget({ ...group, targets: merged }, (target) =>
       target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
-    ).pipe(
-      Effect.as({ ...group, targets: group.targets.filter((target) => !merged.includes(target)) }),
     );
-  };
+    return { ...group, targets: group.targets.filter((target) => !merged.includes(target)) };
+  });
 
   const referenceOf = (group: WatchGroup) => {
     const first = group.targets[0]!;
@@ -728,11 +745,6 @@ export const make = Effect.gen(function* () {
           : {}),
       });
     }
-    if (detail.state !== "open") {
-      lastReads.delete(group.key);
-      return yield* eachTarget(group, (target) => finished(group.key, target, detail));
-    }
-
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
     // checks, head and conflicts from the detail still reach the evaluator.
     if (Exit.isFailure(activityRead)) {
@@ -799,6 +811,35 @@ export const make = Effect.gen(function* () {
         ? { everywhere: since.everywhere }
         : {}),
     };
+    const remarksFor = (target: WatchTarget) => {
+      const watch = watchOf(target);
+      return posting.includes(target) ||
+        (settingsUnavailable && requiresOwnPostsSettings(watch, detail, remarks))
+        ? null
+        : remarks;
+    };
+    if (detail.state !== "open") {
+      lastReads.delete(group.key);
+      // The remarks a closing read found still arrive, with the end. A post still running keeps
+      // its watch until it names its remarks, and the read its end starts ends the watch.
+      return yield* eachTarget(group, (target) => {
+        if (posting.includes(target)) return Effect.void;
+        const report = evaluatePullRequestWatch(
+          watchOf(target),
+          detail,
+          remarksFor(target),
+          now,
+          ownPostsSince,
+        );
+        const changes = report.changes.filter((change) => change.kind === "remarks");
+        return finished(
+          group.key,
+          target,
+          detail,
+          changes.length === 0 ? undefined : { changes, headSha: report.next.headSha },
+        );
+      });
+    }
     lastReads.set(group.key, {
       at:
         plan.activity || last === undefined
@@ -819,14 +860,10 @@ export const make = Effect.gen(function* () {
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const watch = watchOf(target);
-      const deferred =
-        posting.includes(target) ||
-        (settingsUnavailable && requiresOwnPostsSettings(watch, detail, remarks));
       const report = evaluatePullRequestWatch(
-        watch,
+        watchOf(target),
         detail,
-        deferred ? null : remarks,
+        remarksFor(target),
         now,
         ownPostsSince,
       );

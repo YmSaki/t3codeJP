@@ -546,8 +546,19 @@ export function pullRequestWatchEndMessage(input: {
   readonly number: number;
   readonly url: string;
   readonly detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">;
+  /** Comments the last read found, passed on with the end. */
+  readonly remarks?: {
+    readonly changes: ReadonlyArray<PullRequestWatchChange>;
+    readonly headSha: string | null;
+  };
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { detail } = input;
+  const changes = input.remarks?.changes ?? [];
+  const context = {
+    baseBranch: detail.baseBranch,
+    commit: "",
+    headSha: input.remarks?.headSha ?? null,
+  };
   const merged = detail.state === "merged";
   const how = merged
     ? [
@@ -558,13 +569,16 @@ export function pullRequestWatchEndMessage(input: {
     : "was closed without merging";
   return {
     text: [
-      `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
-      ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
-    ].join(" "),
+      [
+        `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
+        ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
+      ].join(" "),
+      ...changes.flatMap((change) => changeLines(change, context)),
+    ].join("\n"),
     notification: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",
-      summary: `#${input.number}: ${merged ? "merged" : "closed"}, stopped watching`,
+      summary: `#${input.number}: ${[...changes.map((change) => SUMMARY[change.kind]), merged ? "merged" : "closed"].join(", ")}, stopped watching`,
     },
   };
 }

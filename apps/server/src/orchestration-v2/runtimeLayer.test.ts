@@ -8388,103 +8388,129 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("holds remarks a read finds while the thread's post runs, then skips its own", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const { threadId, key } = yield* createWatchedThread("posting");
-      const remark = (id: string, login: string, body: string): PullRequestComment => ({
-        id,
-        kind: "review",
-        author: { login, name: null, avatarUrl: null },
-        body,
-        createdAt: "2999-01-01T00:00:00.000Z",
-        url: null,
-        path: null,
-        reviewState: "COMMENTED",
-      });
-      let comments: ReadonlyArray<PullRequestComment> = [];
-      let fingerprints = 0;
-      const detailReads = yield* Queue.unbounded<void>();
-      const events = yield* Queue.unbounded<void>();
-      const following = yield* Deferred.make<void>();
-      const host = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(PullRequestService.PullRequestService)({
-          watchFingerprint: () =>
-            Effect.sync(() => ({ status: String(++fingerprints), remarks: String(fingerprints) })),
-          detail: (input) =>
-            Queue.offer(detailReads, undefined).pipe(
-              Effect.as(
-                watchedPullRequestDetail({
-                  projectId: ProjectId.make("pr-wake-posting-project"),
-                  number: input.number,
-                  at: "2026-10-02T12:00:00.000Z",
+  it.effect.each(["open", "merged", "closed"] as const)(
+    "holds remarks a read finds while the thread's post runs, then skips its own (%s)",
+    (ending) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { threadId, key } = yield* createWatchedThread(`posting-${ending}`);
+        let state: PullRequestDetail["state"] = "open";
+        const remark = (id: string, login: string, body: string): PullRequestComment => ({
+          id,
+          kind: "review",
+          author: { login, name: null, avatarUrl: null },
+          body,
+          createdAt: "2999-01-01T00:00:00.000Z",
+          url: null,
+          path: null,
+          reviewState: "COMMENTED",
+        });
+        let comments: ReadonlyArray<PullRequestComment> = [];
+        let fingerprints = 0;
+        const detailReads = yield* Queue.unbounded<void>();
+        const events = yield* Queue.unbounded<void>();
+        const following = yield* Deferred.make<void>();
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            watchFingerprint: () =>
+              Effect.sync(() => ({
+                status: String(++fingerprints),
+                remarks: String(fingerprints),
+              })),
+            detail: (input) =>
+              Queue.offer(detailReads, undefined).pipe(
+                Effect.as({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`pr-wake-posting-${ending}-project`),
+                    number: input.number,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  state,
                 }),
               ),
-            ),
-          activity: () =>
-            Effect.sync(() => ({
-              comments,
-              commentCount: comments.length,
-              commentsTruncated: false,
-              reviewThreads: [],
-              commits: [],
-            })),
-          invalidate: () => Effect.void,
-          changes: () =>
-            Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
-              Stream.concat(Stream.fromQueue(events)),
-            ),
-        }),
-      );
-      const wakes = Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), (records) =>
-        records.messages.filter((message) => message.notification != null),
-      );
-      const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
-      yield* reactor.start();
-      yield* Deferred.await(following);
-      yield* Queue.take(detailReads);
+            activity: () =>
+              Effect.sync(() => ({
+                comments,
+                commentCount: comments.length,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              })),
+            invalidate: () => Effect.void,
+            changes: () =>
+              Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+                Stream.concat(Stream.fromQueue(events)),
+              ),
+          }),
+        );
+        const wakes = Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), (records) =>
+          records.messages.filter((message) => message.notification != null),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        yield* reactor.start();
+        yield* Deferred.await(following);
+        yield* Queue.take(detailReads);
 
-      // The thread starts a review; the host publishes it with another session's on the same login.
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request-watch.posting",
-        commandId: CommandId.make(`${threadId}-posting`),
-        threadId,
-        ...key,
-        postId: "post-1",
-      });
-      comments = [
-        remark("own-1", "agent-user", "Own review."),
-        remark("other-1", "agent-user", "Please fix."),
-      ];
-      // The host's event reads the review before the post has fetched its comment IDs.
-      yield* Queue.offer(events, undefined);
-      yield* Queue.take(detailReads);
-      yield* reactor.sweep;
-      yield* worker.drain();
-      assert.lengthOf(yield* wakes, 0);
-      // The sweep read too; only a read the post's end starts may answer the next take.
-      yield* Queue.takeAll(detailReads);
+        // The thread starts a review; the host publishes it with another session's on the same login.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.posting",
+          commandId: CommandId.make(`${threadId}-posting`),
+          threadId,
+          ...key,
+          postId: "post-1",
+        });
+        comments = [
+          remark("own-1", "agent-user", "Own review."),
+          remark("other-1", "agent-user", "Please fix."),
+        ];
+        // The host's event reads the review before the post has fetched its comment IDs.
+        yield* Queue.offer(events, undefined);
+        yield* Queue.take(detailReads);
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, 0);
+        if (ending !== "open") {
+          // The pull request ends before the post does, which must not drop what was held.
+          state = ending;
+          yield* Queue.offer(events, undefined);
+          yield* Queue.take(detailReads);
+          yield* reactor.sweep;
+          yield* worker.drain();
+          assert.lengthOf(yield* wakes, 0);
+          assert.isDefined(
+            (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+          );
+        }
+        // The sweep read too; only a read the post's end starts may answer the next take.
+        yield* Queue.takeAll(detailReads);
 
-      // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request-watch.own-remarks",
-        commandId: CommandId.make(`${threadId}-posted`),
-        threadId,
-        ...key,
-        postId: "post-1",
-        remarkIds: ["own-1"],
-      });
-      yield* Queue.take(detailReads);
-      yield* reactor.sweep;
-      yield* worker.drain();
-      const woken = yield* wakes;
-      assert.lengthOf(woken, 1);
-      assert.include(woken[0]!.text, "Please fix.");
-      assert.notInclude(woken[0]!.text, "Own review.");
-    }),
+        // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-remarks",
+          commandId: CommandId.make(`${threadId}-posted`),
+          threadId,
+          ...key,
+          postId: "post-1",
+          remarkIds: ["own-1"],
+        });
+        yield* Queue.take(detailReads);
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const woken = yield* wakes;
+        assert.lengthOf(woken, 1);
+        const text = woken[0]!.text;
+        assert.lengthOf(text.split("Please fix."), 2);
+        assert.notInclude(text, "Own review.");
+        const endings = text.split("so T3 Code stopped watching it").length - 1;
+        assert.equal(endings, ending === "open" ? 0 : 1);
+        // An ended watch does not tell the agent it wakes on the next change.
+        assert.equal(text.includes("wakes you on the next change"), ending === "open");
+        const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.equal(watch === undefined, ending !== "open");
+      }),
   );
 
   it.effect("persists rejected command receipts across retries", () =>
