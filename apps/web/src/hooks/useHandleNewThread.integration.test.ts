@@ -20,6 +20,10 @@ vi.mock("../rpc/atomRegistry", () => ({
   },
 }));
 vi.mock("../state/server", () => ({ environmentServerConfigsAtom: {} }));
+vi.mock("../previewStateStore", async (original) => ({
+  ...(await original<typeof import("../previewStateStore")>()),
+  readThreadPreviewState: () => ({ sessions: {} }),
+}));
 vi.mock("../state/presentation", () => ({
   environmentSummaries: { connectedEnvironmentIdsAtom: "connected" },
 }));
@@ -289,10 +293,25 @@ describe("manual new thread with composerDraftStore", () => {
     },
   );
 
-  it.each(["project picker", "environment switch"] as const)(
-    "a chosen draft moved from A to another machine by the %s stays there when that checkout is removed",
-    async (entry) => {
+  it.each([
+    ["project picker", false],
+    ["environment switch", false],
+    ["project picker", true],
+    ["environment switch", true],
+  ] as const)(
+    "a chosen draft moved from A to another machine by the %s stays there when that checkout is removed (B has a picked branch: %s)",
+    async (entry, bHasBranch) => {
       const { open, store } = setup();
+      // B's own draft with only a branch and worktree picked, which the move must not discard.
+      const bDraft = bHasBranch ? (await open(b, manual))! : null;
+      if (bDraft) {
+        store.setDraftThreadContext(bDraft.draftId, {
+          branch: "b-branch",
+          worktreePath: "/worktrees/b",
+          envMode: "worktree",
+        });
+      }
+      const bSession = bDraft ? store.getDraftSession(bDraft.draftId) : null;
       const chosen = (await open(a, manual))!;
       invest(chosen.draftId, "chosen text");
       if (entry === "project picker") retargetDraftProject(chosen.draftId, b, "same-repo");
@@ -304,6 +323,13 @@ describe("manual new thread with composerDraftStore", () => {
           loadBalancedEnvironmentId: null,
         });
       const composer = store.getComposerDraft(chosen.draftId);
+      if (bDraft) {
+        expect(store.getDraftSession(bDraft.draftId)).toEqual(bSession);
+        expect(bSession).toMatchObject({ branch: "b-branch", worktreePath: "/worktrees/b" });
+        // Opening B still finds its own draft with that branch and worktree.
+        expect((await open(b, manual))?.draftId).toBe(bDraft.draftId);
+        expect(store.getDraftSession(bDraft.draftId)).toEqual(bSession);
+      }
 
       await useProjectRemoval().removeProjectMembers({
         members: [{ environmentId: b.environmentId, id: b.projectId, title: "B" } as never],
