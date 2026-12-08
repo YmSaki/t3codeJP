@@ -560,6 +560,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const { secretsDir } = yield* ServerConfig.ServerConfig;
+      const freshStore = yield* ServerSecretStore.makeReadOnly;
+      assert.isTrue(Option.isNone(yield* freshStore.get("cloud-relay-url")));
+      assert.isFalse(yield* fileSystem.exists(secretsDir));
+
       yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
       yield* fileSystem.writeFile(yield* secretFile("cloud-relay-url.bin"), encode("relay"));
 
