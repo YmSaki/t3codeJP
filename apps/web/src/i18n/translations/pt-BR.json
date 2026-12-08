@@ -6730,6 +6730,9 @@
   "ff22baac6efeff10": "Sessão de PM para {workspace}",
   "f38f058ff0e74040": "Sessão de PM",
   "aa283781f77af65c": "Inicia em {project} em {environment}",
+  "38354e641b059112": "Inicia em {project} na máquina escolhida pelo balanceamento automático",
+  "d2a6c41dea8a0a5e": "Inicia uma sessão de PM por modelo em {project} em {environment}",
+  "5feda3f43e615954": "Inicia uma sessão de PM por modelo em {project} na máquina escolhida pelo balanceamento automático",
   "32fe2ebd935fa02d": "Erro de rede",
   "11657a3265f539e2": "Mostrar no Finder",
   "a41d6c3a9ed7fde7": "Mostrar no Explorador de Arquivos",
@@ -13169,5 +13172,6 @@
   "8adb9396563b5bf4": "Ativar HTTPS no Tailscale",
   "4cd23223fba652a3": "Em outro PC na mesma rede Tailscale, abra este link de uso único ou cole-o em Adicionar ambiente para ver e operar as conversas.",
   "880ae6fdaeccb857": "Tentar configurar novamente",
-  "a873207f8485c1f7": "Reiniciar e tentar novamente"
+  "a873207f8485c1f7": "Reiniciar e tentar novamente",
+  "b1f0c247105f19b6": "A máquina selecionada não consegue resolver este espaço de trabalho PM. Escolha uma máquina onde o espaço de trabalho tenha projetos. Seu rascunho foi mantido."
 }

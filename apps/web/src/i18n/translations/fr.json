@@ -6731,6 +6731,9 @@
   "ff22baac6efeff10": "Session PM pour {workspace}",
   "f38f058ff0e74040": "Session PM",
   "aa283781f77af65c": "Démarre dans {project} sur {environment}",
+  "38354e641b059112": "Démarre dans {project} sur la machine choisie par la répartition automatique",
+  "d2a6c41dea8a0a5e": "Démarre une session PM par modèle dans {project} sur {environment}",
+  "5feda3f43e615954": "Démarre une session PM par modèle dans {project} sur la machine choisie par la répartition automatique",
   "32fe2ebd935fa02d": "Erreur réseau",
   "11657a3265f539e2": "Afficher dans le Finder",
   "a41d6c3a9ed7fde7": "Afficher dans l’Explorateur de fichiers",
@@ -13169,5 +13172,6 @@
   "8adb9396563b5bf4": "Activer HTTPS dans Tailscale",
   "4cd23223fba652a3": "Sur un autre PC du même réseau Tailscale, ouvrez ce lien à usage unique ou collez-le dans Ajouter un environnement pour consulter et gérer les fils.",
   "880ae6fdaeccb857": "Réessayer la configuration",
-  "a873207f8485c1f7": "Redémarrer et réessayer"
+  "a873207f8485c1f7": "Redémarrer et réessayer",
+  "b1f0c247105f19b6": "La machine sélectionnée ne peut pas résoudre cet espace de travail PM. Choisissez une machine où cet espace contient des projets. Votre brouillon a été conservé."
 }
