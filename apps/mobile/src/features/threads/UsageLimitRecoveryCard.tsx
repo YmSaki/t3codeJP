@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   limitRecoveryOwnsSnooze,
+  limitRecoveryCancelledReason,
   limitRecoveryResumesAt,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -78,13 +79,15 @@ export function UsageLimitRecoveryCard({
       })
     : null;
   const resetText =
-    resetDate === null
-      ? null
-      : resumesUpcoming
-        ? gt("Resumes {date}.", { date: resetDate })
-        : resetPassed
-          ? gt("Reset {date}.", { date: resetDate })
-          : gt("Resets {date}.", { date: resetDate });
+    limitRecoveryCancelledReason({ runId, resetAt, recovery }) === "provider_changed"
+      ? gt("Auto-resume cancelled because the provider changed")
+      : resetDate === null
+        ? null
+        : resumesUpcoming
+          ? gt("Resumes {date}.", { date: resetDate })
+          : resetPassed
+            ? gt("Reset {date}.", { date: resetDate })
+            : gt("Resets {date}.", { date: resetDate });
   const snoozed =
     limitRecoveryOwnsSnooze({
       runId,

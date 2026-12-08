@@ -13773,6 +13773,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "stop",
     "stop-before-arm",
     "stop-before-arm-mismatched-recovery",
+    "provider-switch",
+    "arm-after-provider-switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -13948,6 +13950,41 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             autoResume: false,
             snooze: false,
           },
+        );
+        return;
+      }
+      if (scenario === "provider-switch" || scenario === "arm-after-provider-switch") {
+        const switchProvider = orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`recovery:switch:${scenario}`),
+          threadId,
+          modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+        });
+        const arm = orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:arm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        if (scenario === "provider-switch") {
+          yield* arm;
+          yield* switchProvider;
+        } else {
+          yield* switchProvider;
+          yield* arm;
+        }
+        const cancelled = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        assert.deepInclude(cancelled.limitRecovery, {
+          runId: run.id,
+          resetAt,
+          autoResume: false,
+          cancelledReason: "provider_changed",
+        });
+        yield* TestClock.adjust("1 minute");
+        assert.isNull(
+          limitRecoveryCommand(cancelled, true, DateTime.toEpochMillis(yield* DateTime.now)),
         );
         return;
       }

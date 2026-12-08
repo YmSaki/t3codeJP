@@ -4812,6 +4812,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
+    let limitRecoveryProviderChanged = false;
     if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -4850,6 +4851,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The provider limit changed before recovery could be configured.",
         });
       }
+      // The continuation must run on the provider that stopped; another one cannot resume it.
+      limitRecoveryProviderChanged = run.providerInstanceId !== thread.providerInstanceId;
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
     if (command.type === "thread.unsettle" && command.restoreUnsettledAt !== undefined) {
@@ -5104,6 +5107,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
               ? thread.limitRecovery
               : null;
+          const autoResume =
+            command.limitRecovery?.autoResume ?? previousRecovery?.autoResume ?? false;
           const limitRecovery =
             command.limitRecovery === undefined
               ? thread.limitRecovery
@@ -5111,10 +5116,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? null
                 : {
                     ...command.limitRecovery,
-                    autoResume:
-                      command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
+                    autoResume: autoResume && !limitRecoveryProviderChanged,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
+                    ...(autoResume && limitRecoveryProviderChanged
+                      ? { cancelledReason: "provider_changed" as const }
+                      : {}),
                   };
           return {
             ...thread,
@@ -5497,6 +5504,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
+            // A usage-limit continuation must run on the provider that stopped.
+            ...(thread.limitRecovery?.autoResume &&
+            command.modelSelection.instanceId !== thread.providerInstanceId
+              ? {
+                  limitRecovery: {
+                    ...thread.limitRecovery,
+                    autoResume: false,
+                    cancelledReason: "provider_changed" as const,
+                  },
+                }
+              : {}),
             updatedAt: now,
           };
       }

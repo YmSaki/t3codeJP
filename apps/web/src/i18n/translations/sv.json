@@ -12630,6 +12630,8 @@
   "50ea7a7766f66224": "Schemalagd",
   "c22c98b363411b81": "Återupptogs efter användningsgränsen",
   "82a6131f0df261d8": "Automatisk återupptagning misslyckades: {reason}",
+  "10344ce5e3f94ae5": "Automatisk återupptagning avbröts eftersom leverantören ändrades",
+  "9cad9ee49fa37943": "Öppna tråden och skicka ett meddelande för att fortsätta.",
   "37ffec8201f153c1": "Misslyckades",
   "984b361806ce8d25": "Väckt",
   "c6e8abc00ae470d2": "Klar",

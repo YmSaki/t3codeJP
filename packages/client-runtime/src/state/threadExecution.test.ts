@@ -904,8 +904,9 @@ describe("presentPendingBackgroundWork", () => {
 describe("deriveUsageLimitResumeState", () => {
   const limitedRunId = RunId.make("run-limited");
   const resetAt = "2026-07-28T11:00:00.000Z";
+  const startedAt = "2026-07-28T11:00:05.000Z";
   const limited = {
-    latestRun: { runId: limitedRunId, status: "failed" as const },
+    latestRun: { runId: limitedRunId, status: "failed" as const, startedAt },
     runtime: {
       status: "failed" as const,
       lastErrorClass: "usage_limit" as const,
@@ -917,9 +918,15 @@ describe("deriveUsageLimitResumeState", () => {
   const armed = { runId: limitedRunId, resetAt, autoResume: true };
   const continuation = (
     status: OrchestrationV2RunStatus,
+    started: string | null,
     lastErrorClass: "provider_error" | null = null,
   ) => ({
-    latestRun: { runId: RunId.make("run-continuation"), status, usageLimitContinuation: true },
+    latestRun: {
+      runId: RunId.make("run-continuation"),
+      status,
+      startedAt: started,
+      usageLimitContinuation: true,
+    },
     runtime: { status, lastErrorClass, usageLimitResetAt: null },
     limitRecovery: armed,
     snoozedUntil: null,
@@ -950,6 +957,27 @@ describe("deriveUsageLimitResumeState", () => {
         { kind: "waiting" },
       ],
       [
+        "auto-resume cancelled by a provider switch",
+        {
+          ...limited,
+          limitRecovery: { ...armed, autoResume: false, cancelledReason: "provider_changed" },
+        },
+        { kind: "cancelled", reason: "provider_changed" },
+      ],
+      [
+        "a provider-switch cancel for an earlier stop",
+        {
+          ...limited,
+          limitRecovery: {
+            ...armed,
+            runId: RunId.make("run-earlier"),
+            autoResume: false,
+            cancelledReason: "provider_changed",
+          },
+        },
+        { kind: "waiting" },
+      ],
+      [
         "armed for an earlier stop",
         { ...limited, limitRecovery: { ...armed, runId: RunId.make("run-earlier") } },
         { kind: "waiting" },
@@ -959,10 +987,20 @@ describe("deriveUsageLimitResumeState", () => {
         { ...limited, limitRecovery: { ...armed, resetAt: "2026-07-28T10:30:00.000Z" } },
         { kind: "waiting" },
       ],
-      ["continuation running", continuation("running"), { kind: "resumed" }],
-      ["continuation finished", continuation("completed"), { kind: "resumed" }],
-      ["continuation failed", continuation("failed", "provider_error"), { kind: "failed" }],
-      ["continuation stopped by the user", continuation("interrupted"), null],
+      ["continuation accepted, provider not started", continuation("starting", null), null],
+      ["continuation running", continuation("running", startedAt), { kind: "resumed" }],
+      ["continuation finished", continuation("completed", startedAt), { kind: "resumed" }],
+      [
+        "continuation failed after starting",
+        continuation("failed", startedAt, "provider_error"),
+        { kind: "failed" },
+      ],
+      [
+        "continuation failed to start",
+        continuation("failed", null, "provider_error"),
+        { kind: "failed" },
+      ],
+      ["continuation stopped by the user", continuation("interrupted", startedAt), null],
       [
         "continuation hit the limit again",
         { ...limited, latestRun: { ...limited.latestRun, usageLimitContinuation: true } },
@@ -971,8 +1009,8 @@ describe("deriveUsageLimitResumeState", () => {
       [
         "a manual message after the stop",
         {
-          ...continuation("running"),
-          latestRun: { runId: RunId.make("run-manual"), status: "running" as const },
+          ...continuation("running", startedAt),
+          latestRun: { runId: RunId.make("run-manual"), status: "running" as const, startedAt },
         },
         null,
       ],

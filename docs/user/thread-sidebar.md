@@ -284,8 +284,11 @@ The environment must be running when the reset arrives; it resumes overdue
 continuations after a restart. Stopping the thread, sending a new message,
 archiving, or settling it prevents a pending continuation from starting.
 The thread list marks a scheduled thread **Scheduled** and shows when it resumes.
-After it resumes, the thread shows **Resumed after usage limit**. If the
-continuation fails, the thread shows why; send a message to continue by hand.
+Once the provider starts the continuation, the thread shows **Resumed after usage
+limit**. If the continuation fails, the thread shows why; open it and send a
+message to continue by hand. A continuation can only run on the provider that
+stopped, so switching the thread to another provider cancels a scheduled resume
+and the thread says so. Switch back and choose **Resume at reset** to schedule it again.
 If it stops on a usage limit again, the same choices and settings apply to the new stop.
 
 Choose **Snooze until reset** to hide the thread until its allowance returns.

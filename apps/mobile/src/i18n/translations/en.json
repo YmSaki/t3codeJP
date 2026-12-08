@@ -4819,6 +4819,8 @@
   "50ea7a7766f66224": "Scheduled",
   "c22c98b363411b81": "Resumed after usage limit",
   "82a6131f0df261d8": "Auto-resume failed: {reason}",
+  "10344ce5e3f94ae5": "Auto-resume cancelled because the provider changed",
+  "9cad9ee49fa37943": "Open the thread and send a message to continue.",
   "6583fff72f2231e8": "Done",
   "bb58e9ed3a2d0e54": "Settle",
   "474876386e3b8977": "Delete",

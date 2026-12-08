@@ -604,18 +604,43 @@ export function limitRecoveryResumesAt(input: {
     : resetAt;
 }
 
+/** Why the server turned this limit stop's auto-resume off on its own, if it did. */
+export function limitRecoveryCancelledReason(input: {
+  readonly runId: RunId | null | undefined;
+  readonly resetAt: string | null | undefined;
+  readonly recovery: OrchestrationV2LimitRecovery | null | undefined;
+}): NonNullable<OrchestrationV2LimitRecovery["cancelledReason"]> | null {
+  const { runId, resetAt, recovery } = input;
+  return recovery?.cancelledReason !== undefined &&
+    recovery.autoResume === false &&
+    runId != null &&
+    recovery.runId === runId &&
+    resetAt != null &&
+    recovery.resetAt === resetAt
+    ? recovery.cancelledReason
+    : null;
+}
+
 export type UsageLimitResumeState =
   | { readonly kind: "waiting" }
   | { readonly kind: "scheduled"; readonly resumesAt: string }
+  | {
+      readonly kind: "cancelled";
+      readonly reason: NonNullable<OrchestrationV2LimitRecovery["cancelledReason"]>;
+    }
   | { readonly kind: "resumed" }
   | { readonly kind: "failed" };
 
 /**
- * Where a thread stands in usage-limit auto-resume. `failed` means the server's continuation run
- * failed; Stop, a newer message, or another limit stop end the resume without failing it.
+ * Where a thread stands in usage-limit auto-resume. `resumed` needs the provider to have started
+ * the continuation; `failed` means that run failed. Stop, a newer message, or another limit stop
+ * end the resume without failing it.
  */
 export function deriveUsageLimitResumeState(thread: {
-  readonly latestRun: Pick<ThreadRunSummary, "runId" | "status" | "usageLimitContinuation"> | null;
+  readonly latestRun: Pick<
+    ThreadRunSummary,
+    "runId" | "status" | "startedAt" | "usageLimitContinuation"
+  > | null;
   readonly runtime: Pick<
     ThreadRuntimeSummary,
     "status" | "lastErrorClass" | "usageLimitResetAt"
@@ -632,7 +657,13 @@ export function deriveUsageLimitResumeState(thread: {
       recovery: thread.limitRecovery,
       snoozedUntil: thread.snoozedUntil,
     });
-    return resumesAt === null ? { kind: "waiting" } : { kind: "scheduled", resumesAt };
+    if (resumesAt !== null) return { kind: "scheduled", resumesAt };
+    const reason = limitRecoveryCancelledReason({
+      runId: latestRun.runId,
+      resetAt: runtime.usageLimitResetAt,
+      recovery: thread.limitRecovery,
+    });
+    return reason === null ? { kind: "waiting" } : { kind: "cancelled", reason };
   }
   if (latestRun.usageLimitContinuation !== true) return null;
   switch (latestRun.status) {
@@ -643,7 +674,7 @@ export function deriveUsageLimitResumeState(thread: {
     case "rolled_back":
       return null;
     default:
-      return { kind: "resumed" };
+      return latestRun.startedAt === null ? null : { kind: "resumed" };
   }
 }
 

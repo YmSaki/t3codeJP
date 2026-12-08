@@ -9,6 +9,7 @@ import {
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import {
+  limitRecoveryCancelledReason,
   limitRecoveryOwnsSnooze,
   limitRecoveryResumesAt,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -102,14 +103,21 @@ export function usageLimitRecoveryBannerItem(
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
+  const cancelledReason = limitRecoveryCancelledReason({
+    runId,
+    resetAt,
+    recovery: props.recovery,
+  });
   const resetDescription =
-    formattedTime !== null
-      ? resumesUpcoming
-        ? resolve(msg("Resumes {time}", { time: formattedTime }))
-        : resetPassed
-          ? resolve(msg("Reset {time}", { time: formattedTime }))
-          : resolve(msg("Resets {time}", { time: formattedTime }))
-      : resolve(msg("Reset time unavailable; retry manually"));
+    cancelledReason === "provider_changed"
+      ? resolve(msg("Auto-resume cancelled because the provider changed"))
+      : formattedTime !== null
+        ? resumesUpcoming
+          ? resolve(msg("Resumes {time}", { time: formattedTime }))
+          : resetPassed
+            ? resolve(msg("Reset {time}", { time: formattedTime }))
+            : resolve(msg("Resets {time}", { time: formattedTime }))
+        : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,

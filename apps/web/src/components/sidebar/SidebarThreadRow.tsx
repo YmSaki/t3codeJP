@@ -407,6 +407,8 @@ function SidebarThreadTooltip({
             <div className="min-w-0 truncate">
               {limitResume?.kind === "scheduled" ? (
                 <UsageLimitResumesAt resumesAt={limitResume.resumesAt} />
+              ) : limitResume?.kind === "cancelled" ? (
+                gt("Auto-resume cancelled because the provider changed")
               ) : limitResume?.kind === "failed" ? (
                 gt("Auto-resume failed: {reason}", { reason: thread.runtime.lastError })
               ) : thread.runtime.lastErrorClass === "usage_limit" ? (
@@ -414,6 +416,14 @@ function SidebarThreadTooltip({
               ) : (
                 gt("Error occurred")
               )}
+            </div>
+          </div>
+        ) : null}
+        {limitResume?.kind === "failed" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <SquarePenIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt("Open the thread and send a message to continue.")}
             </div>
           </div>
         ) : null}

@@ -1519,7 +1519,32 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         </View>
       ) : null}
       <View className="mt-1 flex-row items-center gap-2" style={{ paddingLeft: titleTextInset }}>
-        {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+        {limitResume?.kind === "failed" ? (
+          <View className="min-w-0 flex-1">
+            <Text
+              className={cn(
+                "text-xs",
+                selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : "text-danger-foreground",
+              )}
+              numberOfLines={1}
+            >
+              {gt("Auto-resume failed: {reason}", { reason: thread.runtime?.lastError ?? "" })}
+            </Text>
+            <Text
+              className={cn(
+                "text-xs",
+                selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : rowAppearance.tertiaryForegroundClassName,
+              )}
+              numberOfLines={1}
+            >
+              {gt("Open the thread and send a message to continue.")}
+            </Text>
+          </View>
+        ) : (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
           <Text
             className={cn(
               "flex-1 text-xs",
@@ -1540,8 +1565,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     minute: "2-digit",
                   }),
                 })
-              : limitResume?.kind === "failed"
-                ? gt("Auto-resume failed: {reason}", { reason: thread.runtime.lastError })
+              : limitResume?.kind === "cancelled"
+                ? gt("Auto-resume cancelled because the provider changed")
                 : thread.runtime.lastError}
           </Text>
         ) : props.environmentLabel || limitResume?.kind === "resumed" ? (

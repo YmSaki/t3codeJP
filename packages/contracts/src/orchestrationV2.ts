@@ -429,6 +429,8 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  /** Why the server turned auto-resume off on its own. Absent from older servers. */
+  cancelledReason: Schema.optional(Schema.Literal("provider_changed")),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
