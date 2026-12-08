@@ -3,7 +3,7 @@ import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
-  type ProviderInstanceId,
+  ProviderInstanceId,
   type ServerProvider,
   type ServerProviderPlugin,
   type ServerProviderSkill,
@@ -442,4 +442,43 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
     target: ProviderWorkspaceSnapshotRefreshTarget,
   ): Atom.Atom<ProviderWorkspaceSnapshotRefreshState> =>
     family({ environmentId: target.environmentId, instanceId: target.instanceId, cwd: target.cwd });
+}
+
+/** Keeps several providers' scans of one cwd alive while mounted; true while any still scans. */
+export function createProviderWorkspaceSnapshotsScanningAtomFamily(
+  refresh: ReturnType<typeof createProviderWorkspaceSnapshotRefreshAtomFamily>,
+) {
+  // Ids are joined so the family key stays a struct of strings.
+  const family = Atom.family(
+    (target: {
+      readonly environmentId: EnvironmentId;
+      readonly cwd: string;
+      readonly instanceIds: string;
+    }) =>
+      Atom.make((get) =>
+        target.instanceIds
+          .split("\n")
+          .filter((instanceId) => instanceId !== "")
+          .map((instanceId) =>
+            get(
+              refresh({
+                environmentId: target.environmentId,
+                instanceId: ProviderInstanceId.make(instanceId),
+                cwd: target.cwd,
+              }),
+            ),
+          )
+          .some(isProviderWorkspaceSnapshotScanning),
+      ),
+  );
+  return (target: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+  }): Atom.Atom<boolean> =>
+    family({
+      environmentId: target.environmentId,
+      cwd: target.cwd,
+      instanceIds: target.instanceIds.join("\n"),
+    });
 }
