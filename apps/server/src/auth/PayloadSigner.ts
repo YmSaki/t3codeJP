@@ -7,29 +7,32 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 /** HMAC-SHA256 signatures over UTF-8 payloads, as unpadded base64url. */
 export interface PayloadSigner<E = never> {
+  /** The raw HMAC tag, for callers that encode it themselves. */
+  readonly tag: (payload: string) => Effect.Effect<Uint8Array, E>;
   readonly sign: (payload: string) => Effect.Effect<string, E>;
   readonly verify: (payload: string, signature: string) => Effect.Effect<boolean, E>;
 }
 
 const utf8 = (value: string) => new TextEncoder().encode(value);
 
-const fromKey = <E>(mac: Mac.Mac["Service"], key: Effect.Effect<Mac.Key, E>): PayloadSigner<E> => ({
-  sign: (payload) =>
-    key.pipe(
-      Effect.flatMap((loaded) => mac.sign(loaded, utf8(payload)).pipe(Effect.orDie)),
-      Effect.map(Base64Url.encode),
-    ),
-  verify: (payload, signature) => {
-    const tag = Base64Url.decode(signature);
-    return Result.isFailure(tag)
-      ? Effect.succeed(false)
-      : key.pipe(
-          Effect.flatMap((loaded) =>
-            mac.verify(loaded, tag.success, utf8(payload)).pipe(Effect.orDie),
-          ),
-        );
-  },
-});
+const fromKey = <E>(mac: Mac.Mac["Service"], key: Effect.Effect<Mac.Key, E>): PayloadSigner<E> => {
+  const tag = (payload: string) =>
+    key.pipe(Effect.flatMap((loaded) => mac.sign(loaded, utf8(payload)).pipe(Effect.orDie)));
+  return {
+    tag,
+    sign: (payload) => tag(payload).pipe(Effect.map(Base64Url.encode)),
+    verify: (payload, signature) => {
+      const decoded = Base64Url.decode(signature);
+      return Result.isFailure(decoded)
+        ? Effect.succeed(false)
+        : key.pipe(
+            Effect.flatMap((loaded) =>
+              mac.verify(loaded, decoded.success, utf8(payload)).pipe(Effect.orDie),
+            ),
+          );
+    },
+  };
+};
 
 /** A signer for secret bytes the caller already holds. */
 export const fromSecret = Effect.fn("PayloadSigner.fromSecret")(function* (secret: Uint8Array) {

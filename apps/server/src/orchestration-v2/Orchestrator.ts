@@ -694,6 +694,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request.watch":
     case "thread.pull-request-watch.sync":
     case "thread.pull-request-watch.checks-reopen":
+    case "thread.limit-recovery.cancel":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
     case "thread.project.adopt-folder":
@@ -4418,6 +4419,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request.watch"
           | "thread.pull-request-watch.sync"
           | "thread.pull-request-watch.checks-reopen"
+          | "thread.limit-recovery.cancel"
           | "thread.pull-request.sync"
           | "thread.title.regeneration.complete"
           | "thread.runtime-mode.set"
@@ -4822,6 +4824,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
+    let limitRecoveryProviderChanged = false;
     if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -4859,6 +4862,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: "The provider limit changed before recovery could be configured.",
         });
+      }
+      // The continuation must run on the provider that stopped; another one cannot resume it.
+      limitRecoveryProviderChanged = run.providerInstanceId !== thread.providerInstanceId;
+    }
+    // Applies only to the reservation the sweep read; a re-arm or switch back since keeps it.
+    let limitRecoveryCancelApplies = false;
+    if (
+      command.type === "thread.limit-recovery.cancel" &&
+      thread.limitRecovery?.autoResume === true &&
+      thread.limitRecovery.runId === command.runId &&
+      thread.limitRecovery.resetAt === command.resetAt &&
+      thread.limitRecovery.requestId === command.requestId
+    ) {
+      if (command.reason === "provider_changed") {
+        const { runs } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"])
+          .pipe(mapDispatchError(command));
+        const run = runs.find((candidate) => candidate.id === command.runId);
+        limitRecoveryCancelApplies =
+          run !== undefined && run.providerInstanceId !== thread.providerInstanceId;
+      } else {
+        limitRecoveryCancelApplies = true;
       }
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
@@ -5114,6 +5139,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
               ? thread.limitRecovery
               : null;
+          const autoResume =
+            command.limitRecovery?.autoResume ?? previousRecovery?.autoResume ?? false;
           const limitRecovery =
             command.limitRecovery === undefined
               ? thread.limitRecovery
@@ -5121,10 +5148,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? null
                 : {
                     ...command.limitRecovery,
-                    autoResume:
-                      command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
+                    autoResume: autoResume && !limitRecoveryProviderChanged,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
+                    ...(autoResume && limitRecoveryProviderChanged
+                      ? { cancelledReason: "provider_changed" as const }
+                      : // A snooze-only change leaves the auto-resume choice, and why it ended.
+                        command.limitRecovery.autoResume === undefined &&
+                          previousRecovery?.cancelledReason !== undefined
+                        ? { cancelledReason: previousRecovery.cancelledReason }
+                        : {}),
                   };
           return {
             ...thread,
@@ -5322,6 +5355,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.limit-recovery.cancel":
+          return limitRecoveryCancelApplies && thread.limitRecovery
+            ? {
+                ...thread,
+                limitRecovery: {
+                  ...thread.limitRecovery,
+                  autoResume: false,
+                  cancelledReason: command.reason,
+                },
+              }
+            : thread;
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
           if (!linked.some((link) => link.watch?.checksPending !== undefined)) return thread;
@@ -5507,10 +5551,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
+            // A usage-limit continuation must run on the provider that stopped.
+            ...(thread.limitRecovery?.autoResume &&
+            command.modelSelection.instanceId !== thread.providerInstanceId
+              ? {
+                  limitRecovery: {
+                    ...thread.limitRecovery,
+                    autoResume: false,
+                    cancelledReason: "provider_changed" as const,
+                  },
+                }
+              : {}),
             updatedAt: now,
           };
       }
     })();
+    if (command.type === "thread.limit-recovery.cancel" && updatedThread === thread) return;
     if (command.type === "thread.pull-request-watch.checks-reopen") {
       if (updatedThread === thread) return;
       yield* emit(
@@ -5576,6 +5632,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.marked-unread" as const;
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
+        case "thread.limit-recovery.cancel":
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
@@ -15890,6 +15947,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "thread.pull-request-watch.checks-reopen":
+      case "thread.limit-recovery.cancel":
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.pull-request-watch.sync":
@@ -16269,6 +16327,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
+          // Stop, a re-arm or a switch back can retire the reservation before the cancel lands.
+          command.type === "thread.limit-recovery.cancel" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           command.type === "subagent.stop" ||

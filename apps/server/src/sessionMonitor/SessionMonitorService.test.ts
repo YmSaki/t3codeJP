@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import Migration0113 from "../persistence/Migrations/113_SessionMonitors.ts";
+import Migration0114 from "../persistence/Migrations/114_SessionMonitors.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -180,7 +180,7 @@ describe("SessionMonitorService", () => {
   it.effect("classifies each record once and delivers a finding to the thread exactly once", () => {
     const harness = makeHarness({ failFirstDelivery: false });
     return Effect.gen(function* () {
-      yield* Migration0113;
+      yield* Migration0114;
       const monitor = yield* SessionMonitorService.SessionMonitorService;
       const store = yield* SessionMonitorStore.SessionMonitorStore;
 
@@ -216,7 +216,7 @@ describe("SessionMonitorService", () => {
   it.effect("sends an undelivered finding again on the next evaluation", () => {
     const harness = makeHarness({ failFirstDelivery: true });
     return Effect.gen(function* () {
-      yield* Migration0113;
+      yield* Migration0114;
       const monitor = yield* SessionMonitorService.SessionMonitorService;
       const store = yield* SessionMonitorStore.SessionMonitorStore;
 
@@ -235,7 +235,7 @@ describe("SessionMonitorService", () => {
   it.effect("holds a finding while the thread is idle and delivers it once a run is active", () => {
     const harness = makeHarness({});
     return Effect.gen(function* () {
-      yield* Migration0113;
+      yield* Migration0114;
       const monitor = yield* SessionMonitorService.SessionMonitorService;
       const store = yield* SessionMonitorStore.SessionMonitorStore;
 
@@ -268,7 +268,7 @@ describe("SessionMonitorService", () => {
       const harness = makeHarness({ gate });
       harness.addReview();
       yield* Effect.gen(function* () {
-        yield* Migration0113;
+        yield* Migration0114;
         const monitor = yield* SessionMonitorService.SessionMonitorService;
         const store = yield* SessionMonitorStore.SessionMonitorStore;
 
@@ -287,7 +287,7 @@ describe("SessionMonitorService", () => {
   it.effect("stopping removes the monitor and reports no monitor", () => {
     const harness = makeHarness({ failFirstDelivery: false });
     return Effect.gen(function* () {
-      yield* Migration0113;
+      yield* Migration0114;
       const monitor = yield* SessionMonitorService.SessionMonitorService;
       const store = yield* SessionMonitorStore.SessionMonitorStore;
 
