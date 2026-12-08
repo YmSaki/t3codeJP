@@ -374,9 +374,13 @@ describe("useNewThreadHandler", () => {
         { environmentSelection: "manual" },
       );
       expect(opened?.draftId).toBe(draft.draftId);
-      const pin = testState.draftStore.setDraftThreadContext.mock;
+      const pin = testState.draftStore.setProjectDraftThreadId.mock;
       expect(pin.calls).toEqual([
-        [draft.draftId, { environmentSelection: "manual", loadBalancedEnvironmentId: null }],
+        [
+          { environmentId: "environment-ssh", projectId: "project-remote" },
+          draft.draftId,
+          { environmentSelection: "manual", loadBalancedEnvironmentId: null },
+        ],
       ]);
       expect(pin.invocationCallOrder[0]).toBeLessThan(
         testState.router.navigate.mock.invocationCallOrder[0] ?? 0,
@@ -402,12 +406,8 @@ describe("useNewThreadHandler", () => {
       );
       testState.completeProjectFileRead(null);
       const opened = await pendingOpen;
-      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenCalledWith(
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenLastCalledWith(
         { environmentId: "environment-ssh", projectId: "project-remote" },
-        opened?.draftId,
-        expect.anything(),
-      );
-      expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledExactlyOnceWith(
         opened?.draftId,
         { environmentSelection: "manual", loadBalancedEnvironmentId: null },
       );

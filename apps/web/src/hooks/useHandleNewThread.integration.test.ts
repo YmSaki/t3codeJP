@@ -4,6 +4,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { createNewThreadHandler } from "./useHandleNewThread";
+import { useProjectRemoval } from "./useProjectRemoval";
 
 const state = vi.hoisted(() => ({
   archived: false,
@@ -37,10 +38,35 @@ vi.mock("../state/entities", () => {
     },
     readThreadShell: () => null,
     readThreadShells: () => [],
+    waitForProjectRemoval: async () => {},
   };
 });
-vi.mock("../state/projects", () => ({ defaultProjectFallbackReadyAtom: () => true }));
-vi.mock("../state/olderSettledShelf", () => ({ readUnloadedThreadCount: () => 0 }));
+vi.mock("../state/projects", () => ({
+  defaultProjectFallbackReadyAtom: () => true,
+  projectEnvironment: {},
+}));
+vi.mock("../state/olderSettledShelf", () => ({
+  readUnloadedThreadCount: () => 0,
+  readProjectThreadCount: () => 0,
+}));
+// Removal runs for real against the draft store; only its I/O is stubbed.
+vi.mock("gt-react", async (original) => ({
+  ...(await original<typeof import("gt-react")>()),
+  useGT: () => (text: string) => text,
+}));
+vi.mock("../localApi", () => ({
+  readLocalApi: () => ({ dialogs: { confirm: async () => true } }),
+}));
+vi.mock("../lib/composerDraftUploads", () => ({ releaseProjectDraftUploads: () => {} }));
+vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => null }));
+vi.mock("../state/metaProjects", () => ({ metaProjectEnvironment: {} }));
+vi.mock("../state/use-orchestration-command", () => ({
+  useOrchestrationCommand: () => async () => ({ _tag: "Success", value: undefined }),
+}));
+vi.mock("./useProjectGroupUpdate", () => ({
+  checkProjectAccess: () => null,
+  reportProjectFailure: () => {},
+}));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => (state.delayed ? state.fileRead : Promise.resolve(null)),
 }));
@@ -106,6 +132,74 @@ function invest(draftId: DraftId, text: string) {
 }
 
 describe("manual new thread with composerDraftStore", () => {
+  it.each(["stored", "raced"] as const)(
+    "a %s folder draft chosen for its checkout stays there with its text when that checkout is removed",
+    async (path) => {
+      const { open, store } = setup();
+      const folderId = DraftId.make("draft-folder");
+      const registerFolderDraft = () => {
+        store.setLogicalProjectDraftThreadId("same-repo", a, folderId, {
+          threadId: ThreadId.make("thread-folder"),
+        });
+        invest(folderId, "folder text");
+      };
+      let opened;
+      if (path === "stored") {
+        registerFolderDraft();
+        opened = await open(a, manual);
+      } else {
+        // Another opener registers the folder draft while this open waits for the project file.
+        state.delayed = true;
+        const pending = open(a, manual);
+        registerFolderDraft();
+        state.finish(null);
+        opened = await pending;
+      }
+      expect(opened?.draftId).toBe(folderId);
+      const composer = store.getComposerDraft(folderId);
+      expect(store.getDraftSession(folderId)).toMatchObject({
+        environmentId: a.environmentId,
+        projectId: a.projectId,
+        logicalProjectKey: `${a.environmentId}:${a.projectId}`,
+        branch: `branch-${folderId}`,
+        worktreePath: `/worktrees/${folderId}`,
+        environmentSelection: "manual",
+      });
+
+      await useProjectRemoval().removeProjectMembers({
+        members: [{ environmentId: a.environmentId, id: a.projectId, title: "A" } as never],
+        scopeMemberCount: 1,
+        allMembers: [
+          { environmentId: a.environmentId, id: a.projectId, title: "A" } as never,
+          { environmentId: b.environmentId, id: b.projectId, title: "B" } as never,
+        ],
+        displayName: "Repo",
+      });
+
+      expect(store.getDraftSession(folderId)).toMatchObject({
+        environmentId: a.environmentId,
+        projectId: a.projectId,
+      });
+      expect(store.getComposerDraft(folderId)).toEqual(composer);
+      expect(composer?.prompt).toBe("folder text");
+      expect(composer?.files).toHaveLength(1);
+    },
+  );
+
+  it("opens a checkout's own draft before a folder draft on the same checkout", async () => {
+    const { open, store } = setup();
+    const folderId = DraftId.make("draft-folder");
+    store.setLogicalProjectDraftThreadId("same-repo", a, folderId, {
+      threadId: ThreadId.make("thread-folder"),
+    });
+    const ownId = DraftId.make("draft-own");
+    store.setProjectDraftThreadId(a, ownId, { threadId: ThreadId.make("thread-own") });
+    invest(ownId, "A text");
+    const folder = store.getDraftSession(folderId);
+    expect((await open(a, manual))?.draftId).toBe(ownId);
+    expect(store.getDraftSession(folderId)).toEqual(folder);
+  });
+
   it.each([false, true])(
     "resumes each checkout's draft with its text and checkout after A to B to A (empty: %s)",
     async (empty) => {
@@ -200,6 +294,7 @@ describe("manual new thread with composerDraftStore", () => {
       if (change === "same")
         expect(store.getDraftSession(racedId)).toMatchObject({
           ...before,
+          logicalProjectKey: `${a.environmentId}:${a.projectId}`,
           environmentSelection: "manual",
           loadBalancedEnvironmentId: null,
         });
