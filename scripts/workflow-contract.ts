@@ -334,22 +334,29 @@ function crashOf(result: NodeChildProcess.SpawnSyncReturns<string>) {
 const STEP_OUTPUTS = /steps\.([\w-]+)\.outputs\.([\w-]+)/g;
 
 /**
- * `steps.<id>.outputs.<name>` references to a step its job does not define, in any job. GitHub
- * reads them as empty, so a typo silently drops the value.
+ * Output references, in any job, to a step the job does not define or a job it does not need.
+ * GitHub reads them as empty, so a typo silently drops the value.
  */
-export function undefinedStepReferences(workflow: Workflow): ReadonlyArray<string> {
+export function undefinedReferences(workflow: Workflow): ReadonlyArray<string> {
   const undefinedReferences = new Set<string>();
   for (const [jobId, job] of Object.entries(workflow.jobs)) {
-    const ids = new Set((job.steps ?? []).map((step) => step.id));
-    for (const [reference, step] of JSON.stringify(job).matchAll(STEP_OUTPUTS)) {
-      if (!ids.has(step)) undefinedReferences.add(`${reference} (${jobId} has no ${step} step)`);
+    const text = JSON.stringify(job);
+    const steps = new Set((job.steps ?? []).map((step) => step.id));
+    for (const [reference, step] of text.matchAll(STEP_OUTPUTS)) {
+      if (!steps.has(step)) undefinedReferences.add(`${reference} (${jobId} has no ${step} step)`);
+    }
+    const needs = [job.needs ?? []].flat();
+    for (const [reference, needed] of text.matchAll(/needs\.([\w-]+)\.outputs\.[\w-]+/g)) {
+      if (!needs.includes(needed!)) {
+        undefinedReferences.add(`${reference} (${jobId} does not need ${needed})`);
+      }
     }
   }
   return [...undefinedReferences].sort();
 }
 
 /**
- * {@link undefinedStepReferences}, every `steps.<id>.outputs.<name>` in the job for a step that
+ * {@link undefinedReferences}, every `steps.<id>.outputs.<name>` in the job for a step that
  * ran, and every `needs.<job>.outputs.<name>` elsewhere in the workflow, that nothing produces.
  * A defined step that did not run is not judged.
  */
@@ -359,7 +366,7 @@ export function danglingReferences(
   outputs: Readonly<Record<string, Readonly<Record<string, string>>>>,
 ): ReadonlyArray<string> {
   const job = jobOf(workflow, jobId);
-  const dangling = new Set(undefinedStepReferences(workflow));
+  const dangling = new Set(undefinedReferences(workflow));
   for (const [, step, name] of JSON.stringify(job).matchAll(STEP_OUTPUTS)) {
     const produced = outputs[step!];
     if (produced && !Object.hasOwn(produced, name!)) dangling.add(`steps.${step}.outputs.${name}`);

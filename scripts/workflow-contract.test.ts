@@ -17,7 +17,7 @@ import {
   readWorkflow,
   reusableCallMismatches,
   runJobSteps,
-  undefinedStepReferences,
+  undefinedReferences,
 } from "./workflow-contract.ts";
 
 const githubStub = NodeURL.fileURLToPath(
@@ -196,36 +196,63 @@ describe("workflow contracts", () => {
     });
     assert.strictEqual(typo.jobOutputs?.ref, "");
     assert.deepStrictEqual(typo.dangling, ["steps.plna.outputs.ref (preflight has no plna step)"]);
+    assert.deepStrictEqual(
+      verify("fork-release.yml", {
+        replace: [
+          "CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}",
+          "CHECKOUT_REF: ${{ needs.prefligth.outputs.ref }}",
+        ],
+      }).dangling,
+      ["needs.prefligth.outputs.ref (build_bundle does not need prefligth)"],
+    );
   });
 
-  it("names only steps each job defines", () => {
+  it("names only steps and needed jobs each job defines", () => {
     const workflows = NodeFS.readdirSync(
       NodeURL.fileURLToPath(new URL("../.github/workflows", import.meta.url)),
     ).filter((file) => file.endsWith(".yml"));
     for (const file of workflows) {
-      assert.deepStrictEqual(undefinedStepReferences(parseWorkflow(readWorkflow(file))), [], file);
+      assert.deepStrictEqual(undefinedReferences(parseWorkflow(readWorkflow(file))), [], file);
     }
   });
 
-  // The signing check's own `if:` decides; a release that ships signed artifacts must reach it.
+  // The signing check's own `if:` decides; each half of it must send a release there by itself.
   it.each([
-    ["a signed platform", { "inputs.channel": "nightly" }, true],
+    ["a signed platform and the macOS feed", { "inputs.channel": "nightly" }, "mac,win", "true"],
+    [
+      "only a signed platform",
+      {
+        "inputs.channel": "nightly",
+        "inputs.distribution": "windows",
+        "vars.T3CODEJP_WEB_PUBLISH": "false",
+      },
+      "win",
+      "false",
+    ],
     [
       "only the macOS update feed",
       { "inputs.channel": "nightly", "vars.T3CODEJP_RELEASE_SIGNING_MODE": "unsigned" },
-      true,
+      "",
+      "true",
     ],
     [
       "nothing to sign",
       { "inputs.channel": "preview", "vars.T3CODEJP_RELEASE_SIGNING_MODE": "unsigned" },
-      false,
+      "",
+      "false",
     ],
-  ] as const)("decides the signing check for a release with %s", (_, values, signs) => {
-    const run = verify("fork-release.yml", { values });
-    assert.isUndefined(run.failure);
-    assert.deepStrictEqual(Object.keys(run.outputs), signs ? ["plan", "signing"] : ["plan"]);
-    assert.deepStrictEqual(run.skipped, signs ? [] : ["signing"]);
-  });
+  ] as const)(
+    "decides the signing check for a release with %s",
+    (_, values, platforms, macUpdateFeed) => {
+      const run = verify("fork-release.yml", { values });
+      const signs = platforms !== "" || macUpdateFeed === "true";
+      assert.isUndefined(run.failure);
+      assert.strictEqual(run.outputs.plan?.signing_platforms, platforms);
+      assert.strictEqual(run.outputs.plan?.mac_update_feed, macUpdateFeed);
+      assert.deepStrictEqual(Object.keys(run.outputs), signs ? ["plan", "signing"] : ["plan"]);
+      assert.deepStrictEqual(run.skipped, signs ? [] : ["signing"]);
+    },
+  );
 
   it.each([
     [
