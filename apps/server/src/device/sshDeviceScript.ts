@@ -169,10 +169,11 @@ const stopDaemon = async () => {
   const daemon = read(daemonFile);
   if (!daemon) return 'absent';
   const agent = trustedAgent(read(agentFile)?.entryPath);
+  const gone = () => Number.isSafeInteger(daemon.pid) && daemon.pid > 0 && !alive(daemon.pid);
   if (agent.entry) {
-    if (run(process.execPath, [agent.entry, 'daemon', 'stop', '--state-dir', state], { timeout: 15000 }).status !== 0) return 'stop_failed';
+    if (run(process.execPath, [agent.entry, 'daemon', 'stop', '--state-dir', state], { timeout: 15000 }).status !== 0 && !gone()) return 'stop_failed';
     if (!await stopped(() => alive(daemon.pid))) return 'stop_failed';
-  } else if (!Number.isSafeInteger(daemon.pid) || daemon.pid <= 0 || alive(daemon.pid)) {
+  } else if (!gone()) {
     return agent.reason;
   }
   fs.rmSync(daemonFile, { force: true });

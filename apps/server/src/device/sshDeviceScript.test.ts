@@ -417,7 +417,12 @@ describe.skipIf(windowsHost)("stop mode", () => {
       const previous = await register("previous");
       expect(stop("previous")).toEqual({ hub: "stopped", agent: "stop_failed" });
       expect(running(previous.daemonPid)).toBe(true);
-      await NodeFSP.access(NodePath.join(previous.state, "daemon.json"));
+      const daemonFile = NodePath.join(previous.state, "daemon.json");
+      await NodeFSP.access(daemonFile);
+      // A record left by a daemon that already exited does not block for good.
+      const exited = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
+      await NodeFSP.writeFile(daemonFile, JSON.stringify({ pid: exited, httpPort: 1 }));
+      expect(stop("previous")).toEqual({ hub: "absent", agent: "stopped" });
     }),
   );
 

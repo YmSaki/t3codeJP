@@ -421,40 +421,56 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   ) =>
     Effect.suspend(() => {
       const host = hosts.get(hostId);
-      return !host
-        ? SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state))
-        : // The summary carries why a host refused to start, which changes with its status.
-          Effect.flatMap(host.summary, (summary) =>
-            publish((state) => {
-              const previous = state.hostStatuses[hostId];
-              const detail =
-                status.detail ??
-                (status.status === "ready" &&
-                (previous?.incompletePlatforms || previous?.androidDiscoveryIncomplete)
-                  ? discoveryDetails.get(hostId)
-                  : undefined);
-              return {
-                ...state,
-                hosts: state.hosts.map((existing) => (existing.id === hostId ? summary : existing)),
-                ...(hostId === LOCAL_DEVICE_HOST_ID
-                  ? { hostStatus: status.status, hostStatusDetail: detail }
-                  : {}),
-                hostStatuses: {
-                  ...state.hostStatuses,
-                  [hostId]: {
-                    ...(previous?.androidDiscoveryIncomplete
-                      ? { androidDiscoveryIncomplete: true }
-                      : {}),
-                    ...(previous?.incompletePlatforms
-                      ? { incompletePlatforms: previous.incompletePlatforms }
-                      : {}),
-                    ...status,
-                    ...(detail ? { detail } : {}),
-                  },
+      if (!host) return SynchronizedRef.get(stateRef).pipe(Effect.map(({ state }) => state));
+      return SynchronizedRef.get(stateRef).pipe(
+        // An SSH summary carries why the host refused to start, which changes with its status.
+        Effect.flatMap(({ state }) =>
+          state.hosts.some((entry) => entry.id === hostId && entry.kind === "ssh")
+            ? Effect.map(host.summary, (summary) =>
+                Option.some(summary.kind === "ssh" ? summary.registrationBlock : undefined),
+              )
+            : Effect.succeedNone,
+        ),
+        Effect.flatMap((block) =>
+          publish((state) => {
+            const previous = state.hostStatuses[hostId];
+            const detail =
+              status.detail ??
+              (status.status === "ready" &&
+              (previous?.incompletePlatforms || previous?.androidDiscoveryIncomplete)
+                ? discoveryDetails.get(hostId)
+                : undefined);
+            return {
+              ...state,
+              hosts: Option.match(block, {
+                onNone: () => state.hosts,
+                onSome: (registrationBlock) =>
+                  state.hosts.map((existing) => {
+                    if (existing.id !== hostId || existing.kind !== "ssh") return existing;
+                    const { registrationBlock: _previous, ...rest } = existing;
+                    return registrationBlock === undefined ? rest : { ...rest, registrationBlock };
+                  }),
+              }),
+              ...(hostId === LOCAL_DEVICE_HOST_ID
+                ? { hostStatus: status.status, hostStatusDetail: detail }
+                : {}),
+              hostStatuses: {
+                ...state.hostStatuses,
+                [hostId]: {
+                  ...(previous?.androidDiscoveryIncomplete
+                    ? { androidDiscoveryIncomplete: true }
+                    : {}),
+                  ...(previous?.incompletePlatforms
+                    ? { incompletePlatforms: previous.incompletePlatforms }
+                    : {}),
+                  ...status,
+                  ...(detail ? { detail } : {}),
                 },
-              };
-            }),
-          );
+              },
+            };
+          }),
+        ),
+      );
     });
 
   const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(

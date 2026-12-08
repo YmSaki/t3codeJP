@@ -461,7 +461,10 @@ export function DeviceSourcesSettings(props: {
         : [];
     });
     const moved = blocked.filter((entry) => entry.reason === "state_dir_changed");
-    const stuck = blocked.filter((entry) => entry.reason !== "state_dir_changed");
+    // A held lock clears on its own; Retry is the way out, not forgetting a live helper.
+    const stuck = blocked.filter(
+      (entry) => entry.reason !== "state_dir_changed" && entry.reason !== "locked",
+    );
     const settle = (entries: typeof blocked, resolution: SshRegistrationResolution) => {
       for (const entry of entries)
         void resolveRegistrations({

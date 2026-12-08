@@ -167,7 +167,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       yield* fs.writeFileString(
         ledgerPath,
         JSON.stringify({
-          registrations: [recorded("never-started-owner"), recorded("previous-owner")],
+          registrations: [recorded("previous-owner"), recorded("never-started-owner")],
         }),
       );
       modes.length = 0;
@@ -175,11 +175,12 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         _tag: "SshRegistrationError",
         reason: "untrusted_executable",
       });
+      // A failed stop does not skip the rest, so the discard below forgets only the failed one.
       expect(modes).toEqual(["probe", "stop", "stop"]);
       expect((yield* host.summary).registrationBlock).toBe("untrusted_executable");
       expect((yield* ledger).map(({ owner, status }) => [owner, status])).toEqual([
-        ["never-started-owner", "stopped"],
         ["previous-owner", "active"],
+        ["never-started-owner", "stopped"],
       ]);
       expect(yield* fs.readDirectory(`${remote}/${SSH_DEVICE_ROOT}/hosts`)).toEqual([
         "previous-owner",
@@ -192,8 +193,8 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       expect(modes).toEqual(["probe", "start"]);
       expect(started.cause).toMatchObject({ stderr: expect.stringContaining("Android SDK") });
       expect((yield* ledger).map(({ owner, status }) => [owner, status])).toEqual([
-        ["never-started-owner", "stopped"],
         ["previous-owner", "discarded"],
+        ["never-started-owner", "stopped"],
         [current, "active"],
       ]);
       // Discarding forgets the registration without stopping it.

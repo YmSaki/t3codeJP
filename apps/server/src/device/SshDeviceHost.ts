@@ -497,11 +497,26 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
    * still run: each is stopped and verified first, and any doubt refuses the launch.
    */
   const launchGate = Effect.fn("SshDeviceHost.launchGate")(function* () {
+    block = undefined;
     const target = yield* registrationTarget;
     const plan = planLaunch(yield* provide(readLedger(config.id, config.target)), target);
     if (plan._tag === "Blocked") return yield* blocked(plan.reason, target);
+    // Every registration gets its stop attempt, so a discard only forgets the ones that failed.
+    let failure: {
+      reason: SshRegistrationBlockReason;
+      registration: SshRegistrationTarget;
+    } | null = null;
     for (const registration of plan.registrations) {
-      const reason = retirementBlock(yield* stopRegistration(registration));
+      const reason = yield* stopRegistration(registration).pipe(
+        Effect.map(retirementBlock),
+        Effect.catchTags({
+          DeviceHostError: (error) =>
+            Effect.logWarning("Earlier SSH devices did not report a stop", {
+              hostId: config.id,
+              error,
+            }).pipe(Effect.as("stop_failed" as const)),
+        }),
+      );
       if (reason !== null) {
         yield* Effect.logWarning("Could not stop earlier SSH devices", {
           hostId: config.id,
@@ -509,7 +524,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           owner: registration.owner,
           reason,
         });
-        return yield* blocked(reason, registration);
+        failure ??= { reason, registration };
+        continue;
       }
       const now = yield* nowIso;
       yield* provide(
@@ -518,13 +534,13 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         ),
       );
     }
+    if (failure !== null) return yield* blocked(failure.reason, failure.registration);
     const now = yield* nowIso;
     yield* provide(
       updateLedger(config.id, config.target, (registrations) =>
         activateRegistration(registrations, target, now),
       ),
     );
-    block = undefined;
     return target;
   });
 
