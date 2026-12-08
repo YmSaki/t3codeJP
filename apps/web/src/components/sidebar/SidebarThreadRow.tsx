@@ -27,6 +27,7 @@ import {
   resolveThreadProviderStack,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
+import { deriveUsageLimitResumeState } from "@t3tools/client-runtime/state/thread-execution";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -53,6 +54,7 @@ import {
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
+  RotateCwIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -83,7 +85,12 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import {
+  formatRelativeTime,
+  formatUpcomingTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
+import { useClientSettings } from "../../hooks/useSettings";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -102,8 +109,8 @@ import {
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
-  setFileDragActive,
 } from "../Sidebar.logic";
+import { setFileDragActive } from "../Sidebar.drag";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   ThreadPullRequestBadgeControl,
@@ -297,6 +304,7 @@ function SidebarThreadTooltip({
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
+  const limitResume = deriveUsageLimitResumeState(thread);
   return (
     <ThreadHoverCardPopup side="right" align="start" sideOffset={4}>
       <ThreadHoverCard
@@ -381,6 +389,14 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
+        {limitResume?.kind === "resumed" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <RotateCwIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt("Resumed after usage limit")}
+            </div>
+          </div>
+        ) : null}
         {thread.runtime?.lastError ? (
           <div
             className={cn(
@@ -390,15 +406,44 @@ function SidebarThreadTooltip({
           >
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
-              {thread.runtime.lastErrorClass === "usage_limit"
-                ? gt("Usage limit reached")
-                : gt("Error occurred")}
+              {limitResume?.kind === "scheduled" ? (
+                <UsageLimitResumesAt resumesAt={limitResume.resumesAt} />
+              ) : limitResume?.kind === "cancelled" ? (
+                limitResume.reason === "provider_disabled" ? (
+                  gt("Auto-resume cancelled because the provider is turned off for this project")
+                ) : (
+                  gt("Auto-resume cancelled because the provider changed")
+                )
+              ) : limitResume?.kind === "failed" ? (
+                gt("Auto-resume failed: {reason}", { reason: thread.runtime.lastError })
+              ) : thread.runtime.lastErrorClass === "usage_limit" ? (
+                gt("Usage limit reached")
+              ) : (
+                gt("Error occurred")
+              )}
+            </div>
+          </div>
+        ) : null}
+        {limitResume?.kind === "failed" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <SquarePenIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt("Open the thread and send a message to continue.")}
             </div>
           </div>
         ) : null}
       </ThreadHoverCard>
     </ThreadHoverCardPopup>
   );
+}
+
+function UsageLimitResumesAt(props: { resumesAt: string }) {
+  const gt = useGT();
+  const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return gt("Resumes {time}", {
+    time: formatUpcomingTimestamp(props.resumesAt, timestampFormat, undefined, undefined, m),
+  });
 }
 
 function SnoozeMenuButton(props: {
@@ -582,6 +627,7 @@ export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; clas
 export function useSidebarTopStatus(input: {
   status: SidebarThreadStatus;
   goalActive: boolean;
+  usageLimitResumeScheduled: boolean;
   isWoke: boolean;
   isUnread: boolean;
 }): { label: string; icon: keyof typeof TOP_STATUS_ICONS; className: string } | null {
@@ -623,11 +669,19 @@ export function useSidebarTopStatus(input: {
                 className: "text-guest-foreground",
               }
             : status === "limited"
-              ? {
-                  label: gt("Limited", { $context: "thread status: usage limited" }),
-                  icon: "failed",
-                  className: "text-warning-foreground",
-                }
+              ? input.usageLimitResumeScheduled
+                ? {
+                    label: gt("Scheduled", {
+                      $context: "thread status: resumes automatically after a usage limit",
+                    }),
+                    icon: "waiting",
+                    className: "text-warning-foreground",
+                  }
+                : {
+                    label: gt("Limited", { $context: "thread status: usage limited" }),
+                    icon: "failed",
+                    className: "text-warning-foreground",
+                  }
               : status === "failed"
                 ? {
                     label: gt("Failed", { $context: "thread status" }),
@@ -864,6 +918,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const topStatus = useSidebarTopStatus({
     status,
     goalActive: thread.goal?.status === "active",
+    usageLimitResumeScheduled: deriveUsageLimitResumeState(thread)?.kind === "scheduled",
     isWoke,
     isUnread,
   });

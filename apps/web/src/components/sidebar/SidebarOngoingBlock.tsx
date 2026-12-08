@@ -29,6 +29,7 @@ const SidebarOngoingRow = memo(function SidebarOngoingRow(props: {
         ? status
         : "working",
     goalActive: thread.goal?.status === "active",
+    usageLimitResumeScheduled: false,
     isWoke: false,
     isUnread: false,
   });

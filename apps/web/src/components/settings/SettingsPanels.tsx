@@ -34,6 +34,7 @@ import {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -104,9 +105,8 @@ import {
   hasChangedBackgroundActivitySettings,
   isProjectGroupingEnabled,
   projectGroupingModeFromToggle,
-  readLastEnabledProjectGroupingMode,
-  rememberEnabledProjectGroupingMode,
   syncAutoSettleDaysField,
+  telemetryOverrideNotes,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -131,6 +131,25 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+
+const LAST_ENABLED_PROJECT_GROUPING_MODE_KEY = "t3code:last-enabled-project-grouping-mode";
+
+function readLastEnabledProjectGroupingMode(): SidebarProjectGroupingMode {
+  try {
+    return localStorage.getItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY) === "repository_path"
+      ? "repository_path"
+      : "repository";
+  } catch {
+    return "repository";
+  }
+}
+
+function rememberEnabledProjectGroupingMode(mode: SidebarProjectGroupingMode): void {
+  if (mode === "separate") return;
+  try {
+    localStorage.setItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY, mode);
+  } catch {}
+}
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -842,6 +861,21 @@ export function GeneralSettingsPanel() {
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
+  const scope = useSettingsScope();
+  // Project scopes list one target per checkout; telemetry is decided per environment.
+  const telemetryTargets = new Map(scope.targets.map((target) => [target.environmentId, target]));
+  const telemetryNotes = telemetryOverrideNotes(
+    [...telemetryTargets.values()].map((target) => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      savedEnabled: target.settings.telemetryEnabled,
+      config:
+        scope.connectedEnvironments.find(
+          (environment) => environment.environmentId === target.environmentId,
+        )?.serverConfig ?? undefined,
+    })),
+    m,
+  );
 
   return (
     <SettingsPageContainer>
@@ -1264,6 +1298,15 @@ export function GeneralSettingsPanel() {
               Share anonymous product usage events (such as provider, model, and feature usage
               counts) to help improve T3 Code. No prompts, code, or file contents are collected.
             </T>
+          }
+          status={
+            telemetryNotes.length > 0
+              ? telemetryNotes.map((note) => (
+                  <p key={note.environmentId} className="text-warning-foreground">
+                    {note.text}
+                  </p>
+                ))
+              : null
           }
           resetAction={
             settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
@@ -2647,8 +2690,13 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt("How we handle your data, including the anonymous usage data T3 Code collects.")
-              : gt("How we handle your data. {telemetryOff}", { telemetryOff })
+              ? gt("How {productName} handles optional usage telemetry.", {
+                  productName: PRODUCT_NAME,
+                })
+              : gt("How {productName} handles optional usage telemetry. {telemetryOff}", {
+                  productName: PRODUCT_NAME,
+                  telemetryOff,
+                })
           }
           control={
             <Button
