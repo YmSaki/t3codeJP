@@ -304,6 +304,7 @@ import * as WebPushService from "./push/WebPushService.ts";
 import * as MetaProjectService from "./metaProject/MetaProjectService.ts";
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmService from "./pm/PmService.ts";
+import * as SessionMonitorService from "./sessionMonitor/SessionMonitorService.ts";
 import * as ArtifactService from "./artifact/ArtifactService.ts";
 import * as RepoMonitorService from "./repoMonitor/RepoMonitorService.ts";
 import * as WorklogService from "./worklog/WorklogService.ts";
@@ -1601,6 +1602,7 @@ export const layerWsRpc = (
       const webPushService = yield* WebPushService.WebPushService;
       const metaProjectService = yield* MetaProjectService.MetaProjectService;
       const pmService = yield* PmService.PmService;
+      const sessionMonitor = yield* SessionMonitorService.SessionMonitorService;
       const threadHandoff = yield* ThreadHandoffService.ThreadHandoffService;
       const kanbanService = yield* GithiveKanbanService.GithiveKanbanService;
       const artifactService = yield* ArtifactService.ArtifactService;
@@ -3816,6 +3818,8 @@ export const layerWsRpc = (
           pmService.dispatchBatch(input).pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmStopAllWorkers]: (input) =>
           pmService.stopAllWorkers(input).pipe(Effect.mapError(toPmRpcError)),
+        [WS_METHODS.sessionMonitorSet]: (input) => sessionMonitor.set(input),
+        [WS_METHODS.sessionMonitorSubscribe]: (input) => sessionMonitor.subscribe(input.threadId),
         [WS_METHODS.threadHandoff]: (input) =>
           startup
             .enqueueCommand(
@@ -3931,6 +3935,7 @@ export const layer = Layer.unwrap(
     const webPushService = yield* WebPushService.WebPushService;
     const metaProjectService = yield* MetaProjectService.MetaProjectService;
     const pmService = yield* PmService.PmService;
+    const sessionMonitor = yield* SessionMonitorService.SessionMonitorService;
     const threadHandoff = yield* ThreadHandoffService.ThreadHandoffService;
     const kanbanService = yield* GithiveKanbanService.GithiveKanbanService;
     const artifactService = yield* ArtifactService.ArtifactService;
@@ -4052,6 +4057,9 @@ export const layer = Layer.unwrap(
                   Layer.succeed(MetaProjectService.MetaProjectService, metaProjectService),
                 ),
                 Layer.provide(Layer.succeed(PmService.PmService, pmService)),
+                Layer.provide(
+                  Layer.succeed(SessionMonitorService.SessionMonitorService, sessionMonitor),
+                ),
                 Layer.provide(
                   Layer.succeed(ThreadHandoffService.ThreadHandoffService, threadHandoff),
                 ),

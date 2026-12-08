@@ -336,6 +336,15 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
+export class OrchestratorNoticeNotSteerableError extends Schema.TaggedError<OrchestratorNoticeNotSteerableError>()(
+  "OrchestratorNoticeNotSteerableError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} has no running turn that can take this note now.`;
+  }
+}
+
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
@@ -402,6 +411,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorNoticeNotSteerableError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -7741,9 +7751,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
-    // Steer mailbox deliveries, delegated task questions, and command notices
-    // into an active goal under the thread lock: queued behind a long turn or a
-    // goal run, they are never seen. Never interrupt/restart a turn for one.
+    // Steer mailbox deliveries, delegated task questions, session monitor findings, and command
+    // notices into an active goal under the thread lock: queued behind a long turn or a goal
+    // run, they are never seen. Never interrupt/restart a turn for one.
     const noticeKind = command.notification?.source.kind;
     const commandNotice = noticeKind === "command" && command.creationSource === "server";
     if (
@@ -7755,7 +7765,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || commandNotice)
+        : noticeKind === "delegated_task" || noticeKind === "session_monitor" || commandNotice)
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -7786,6 +7796,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode = { type: "steer_active", targetRunId: active.id };
         }
       }
+    }
+    // A monitor finding is a note on running work; it never queues or starts a turn of its own.
+    if (noticeKind === "session_monitor" && dispatchMode.type !== "steer_active") {
+      return yield* new OrchestratorNoticeNotSteerableError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+      });
     }
     const notification =
       command.manualContinuationOfRunId === undefined
@@ -16270,7 +16287,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            // The note is sent again, with the same id, once a turn can take it.
+            cause._tag === "OrchestratorNoticeNotSteerableError"
           ) {
             return yield* cause;
           }

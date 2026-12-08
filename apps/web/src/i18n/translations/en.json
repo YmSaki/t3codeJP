@@ -13155,5 +13155,46 @@
   "32f5640d4605b627": "Show less",
   "a7133a04c11b724c": "All conversations in {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "No matching mentions."
+  "4532ebb7ce1d3257": "No matching mentions.",
+  "b151df26a16d5bd4": "Stop session monitor",
+  "0cc18bb558f81f82": "Monitor this session",
+  "23220fc3e2809655": "Could not start the session monitor",
+  "e50e2e9b4dbdfcaa": "Could not stop the session monitor",
+  "dfc4e89d44241fde": "Session monitor is watching this session",
+  "72ee01fe2ab43568": "{count, plural, one {Session monitor: {count} open finding} other {Session monitor: {count} open findings}}",
+  "f5f145b33e2a9380": "Stopping...",
+  "0977e47956799f3d": "Stop",
+  "0cc6e0e05bc68d3a": "The monitor could not read the latest activity.",
+  "b9296e46dc68b1f0": "Unverified",
+  "4fb1957cf85af2d2": "Resolved: head moved",
+  "cb123d6877f38f22": "Resolved: concern cleared",
+  "c27210c18e2bdf4a": "Resolved: check finished",
+  "200a4f8b8732bb65": "Check that the fix is pushed before the review goes on.",
+  "54351517a6700382": "Read the check's result before this work goes on.",
+  "704c9efcb1b4fb3c": [
+    "Review of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " started at",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " while a concern on that head is open."
+  ],
+  "c6c1f1e251168346": [
+    "Work on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " started before its check finished."
+  ],
+  "fee5a54e73b1e7ca": "{count, plural, one {{count} record could not be read, so work in it is unverified.} other {{count} records could not be read, so work in them is unverified.}}"
 }

@@ -9,7 +9,11 @@ import type {
 import type * as Effect from "effect/Effect";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
-import type { ThreadTitleForkSource } from "./textGenerationPrompts.ts";
+import type {
+  SessionMonitorClassificationOutput,
+  SessionMonitorRecord,
+  ThreadTitleForkSource,
+} from "./textGenerationPrompts.ts";
 
 export interface CommitMessageGenerationInput {
   cwd: string;
@@ -114,6 +118,15 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface SessionMonitorClassificationInput {
+  cwd: string;
+  records: ReadonlyArray<SessionMonitorRecord>;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+}
+
+export type SessionMonitorClassificationResult = typeof SessionMonitorClassificationOutput.Type;
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -138,4 +151,8 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
+
+  readonly classifySessionMonitorRecords: (
+    input: SessionMonitorClassificationInput,
+  ) => Effect.Effect<SessionMonitorClassificationResult, TextGenerationError>;
 }

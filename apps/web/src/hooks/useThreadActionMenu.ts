@@ -28,7 +28,9 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { sessionMonitorEnvironment } from "../state/sessionMonitors";
 import { threadEnvironment } from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
@@ -68,8 +70,12 @@ export function useThreadActionMenu(input: {
   readonly onStartRename: () => void;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
+  readonly sessionMonitor?: "on" | "off" | undefined;
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
+  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, sessionMonitor } = input;
+  const setSessionMonitor = useAtomCommand(sessionMonitorEnvironment.set, {
+    reportFailure: false,
+  });
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -154,6 +160,7 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canShareWithGuest,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        sessionMonitor,
       });
       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
       if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -269,6 +276,22 @@ export function useThreadActionMenu(input: {
         }
         case "mark-unread":
           markThreadUnread(threadRef);
+          return;
+        case "session-monitor:start":
+        case "session-monitor:stop":
+          await reportFailure(
+            action === "session-monitor:start"
+              ? m(msg("Could not start the session monitor"))
+              : m(msg("Could not stop the session monitor")),
+            () =>
+              setSessionMonitor({
+                environmentId: threadRef.environmentId,
+                input: {
+                  threadId: threadRef.threadId,
+                  active: action === "session-monitor:start",
+                },
+              }),
+          );
           return;
         case "share-guest":
           openGuestShareDialog(threadRef);

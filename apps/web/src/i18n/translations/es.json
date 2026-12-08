@@ -13141,5 +13141,45 @@
   "32f5640d4605b627": "Mostrar menos",
   "a7133a04c11b724c": "Todas las conversaciones de {project}",
   "8e96e844c031d3e0": "Complemento",
-  "4532ebb7ce1d3257": "No hay menciones coincidentes."
+  "4532ebb7ce1d3257": "No hay menciones coincidentes.",
+  "b151df26a16d5bd4": "Detener el monitor de sesión",
+  "0cc18bb558f81f82": "Monitorear esta sesión",
+  "23220fc3e2809655": "No se pudo iniciar el monitor de sesión",
+  "e50e2e9b4dbdfcaa": "No se pudo detener el monitor de sesión",
+  "dfc4e89d44241fde": "El monitor de sesión está observando esta sesión",
+  "72ee01fe2ab43568": "{count, plural, one {Monitor de sesión: {count} hallazgo abierto} other {Monitor de sesión: {count} hallazgos abiertos}}",
+  "f5f145b33e2a9380": "Deteniendo...",
+  "0977e47956799f3d": "Detener",
+  "0cc6e0e05bc68d3a": "El monitor no pudo leer la actividad más reciente.",
+  "b9296e46dc68b1f0": "Sin verificar",
+  "4fb1957cf85af2d2": "Resuelto: el head cambió",
+  "cb123d6877f38f22": "Resuelto: la inquietud se resolvió",
+  "c27210c18e2bdf4a": "Resuelto: la comprobación terminó",
+  "200a4f8b8732bb65": "Comprueba que la corrección esté publicada antes de que la revisión continúe.",
+  "54351517a6700382": "Lee el resultado de la comprobación antes de que este trabajo continúe.",
+  "704c9efcb1b4fb3c": [
+    "La revisión de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " comenzó en ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " mientras hay una inquietud abierta sobre ese head."
+  ],
+  "c6c1f1e251168346": [
+    "El trabajo en ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " comenzó antes de que terminara su comprobación."
+  ],
+  "fee5a54e73b1e7ca": "{count, plural, one {No se pudo leer {count} registro, así que el trabajo que contiene no está verificado.} other {No se pudieron leer {count} registros, así que el trabajo que contienen no está verificado.}}"
 }

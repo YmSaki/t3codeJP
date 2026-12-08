@@ -253,6 +253,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.metaProjectsGetRollup]: AuthOrchestrationReadScope,
   [WS_METHODS.kanbanListBoard]: AuthOrchestrationReadScope,
   [WS_METHODS.pmGetBoard]: AuthOrchestrationReadScope,
+  [WS_METHODS.sessionMonitorSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.artifactsList]: AuthOrchestrationReadScope,
   [WS_METHODS.artifactsGet]: AuthOrchestrationReadScope,
   [WS_METHODS.artifactsListVersions]: AuthOrchestrationReadScope,

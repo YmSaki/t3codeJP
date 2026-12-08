@@ -5544,5 +5544,15 @@
   "5b2b9f7296cddea8": "Block",
   "980ced59ef134a1a": "Inget agentarbete den här dagen.",
   "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
-  "8e96e844c031d3e0": "Insticksprogram"
+  "8e96e844c031d3e0": "Insticksprogram",
+  "e50e2e9b4dbdfcaa": "Det gick inte att stoppa sessionsövervakningen",
+  "dfc4e89d44241fde": "Sessionsövervakningen bevakar den här sessionen",
+  "72ee01fe2ab43568": "{count, plural, one {Sessionsövervakning: {count} öppet fynd} other {Sessionsövervakning: {count} öppna fynd}}",
+  "81a9043940605417": "Granskning av {target} startade på {head} medan en farhåga om det head är öppen.",
+  "66bd50e745e9b84f": "Arbete med {target} startade innan dess kontroll var klar.",
+  "b9296e46dc68b1f0": "Ej verifierat",
+  "5640296237277a89": "Löst",
+  "0977e47956799f3d": "Stoppa",
+  "b151df26a16d5bd4": "Stoppa sessionsövervakning",
+  "fee5a54e73b1e7ca": "{count, plural, one {{count} post kunde inte läsas, så arbetet i den är overifierat.} other {{count} poster kunde inte läsas, så arbetet i dem är overifierat.}}"
 }

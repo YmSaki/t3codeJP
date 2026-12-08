@@ -5538,5 +5538,15 @@
   "5b2b9f7296cddea8": "Blocs",
   "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
   "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "e50e2e9b4dbdfcaa": "Impossible d'arrêter le moniteur de session",
+  "dfc4e89d44241fde": "Le moniteur de session surveille cette session",
+  "72ee01fe2ab43568": "{count, plural, one {Moniteur de session : {count} constat ouvert} other {Moniteur de session : {count} constats ouverts}}",
+  "81a9043940605417": "La revue de {target} a démarré sur {head} alors qu'une préoccupation sur ce head est ouverte.",
+  "66bd50e745e9b84f": "Le travail sur {target} a démarré avant la fin de sa vérification.",
+  "b9296e46dc68b1f0": "Non vérifié",
+  "5640296237277a89": "Résolu",
+  "0977e47956799f3d": "Arrêter",
+  "b151df26a16d5bd4": "Arrêter le moniteur de session",
+  "fee5a54e73b1e7ca": "{count, plural, one {{count} enregistrement n’a pas pu être lu ; le travail qu’il contient n’est donc pas vérifié.} other {{count} enregistrements n’ont pas pu être lus ; le travail qu’ils contiennent n’est donc pas vérifié.}}"
 }

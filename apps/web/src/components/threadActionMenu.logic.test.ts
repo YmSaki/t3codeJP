@@ -35,6 +35,7 @@ describe("buildThreadActionMenuItems", () => {
         isPinned: reversed,
         isSettled: reversed,
         isSnoozed: reversed,
+        sessionMonitor: reversed ? "on" : "off",
       });
       const expected = reversed
         ? [
@@ -43,6 +44,7 @@ describe("buildThreadActionMenuItems", () => {
             "unsnooze",
             "rename",
             "regenerate-title",
+            "session-monitor:stop",
             "auto-settle",
             "archive",
             "delete",
@@ -53,6 +55,7 @@ describe("buildThreadActionMenuItems", () => {
             "snooze",
             "rename",
             "regenerate-title",
+            "session-monitor:start",
             "auto-settle",
             "archive",
             "delete",

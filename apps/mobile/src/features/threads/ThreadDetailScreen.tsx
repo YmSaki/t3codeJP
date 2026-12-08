@@ -172,6 +172,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { sessionMonitorEnvironment, useSessionMonitor } from "../../state/sessionMonitors";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import type {
@@ -580,6 +581,29 @@ function ThreadDetailBody(
     useAtomValue(orchestrationEnvironment.forceStopThread.permissionAtom(props.environmentId)) &&
     props.serverConfig?.environment.capabilities.threadForceStop === true;
   const [forceStoppingKey, setForceStoppingKey] = useState<string | null>(null);
+  const sessionMonitor = useSessionMonitor(
+    props.environmentId,
+    props.selectedThread.id,
+    props.serverConfig?.environment.capabilities.sessionMonitor === true,
+  );
+  const setSessionMonitor = useAtomCommand(sessionMonitorEnvironment.set, {
+    reportFailure: false,
+  });
+  const canSetSessionMonitor = useAtomValue(
+    sessionMonitorEnvironment.set.permissionAtom(props.environmentId),
+  );
+  const [sessionMonitorStopping, setSessionMonitorStopping] = useState(false);
+  const stopSessionMonitor = async () => {
+    setSessionMonitorStopping(true);
+    const result = await setSessionMonitor({
+      environmentId: props.environmentId,
+      input: { threadId: props.selectedThread.id, active: false },
+    });
+    setSessionMonitorStopping(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(gt("Could not stop the session monitor"));
+    }
+  };
   // The run that ignored Stop, so a confirmation left open cannot hit a newer run.
   const forceStop = async (runId: RunId | undefined) => {
     const threadKey = selectedThreadKey;
@@ -810,7 +834,65 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const sessionMonitorLine = ((): ThreadStatusLineModel | null => {
+    if (sessionMonitor === null || contentPresentationKind !== "ready") return null;
+    const open = sessionMonitor.findings.filter((finding) => finding.status === "open");
+    const label =
+      open.length === 0
+        ? gt("Session monitor is watching this session")
+        : gt(
+            "{count, plural, one {Session monitor: {count} open finding} other {Session monitor: {count} open findings}}",
+            { count: open.length },
+          );
+    return {
+      key: "session-monitor",
+      icon: "eye",
+      label,
+      onOpen: () =>
+        Dialog.alert(
+          label,
+          [
+            ...(sessionMonitor.missedRecords > 0
+              ? [
+                  gt(
+                    "{count, plural, one {{count} record could not be read, so work in it is unverified.} other {{count} records could not be read, so work in them is unverified.}}",
+                    { count: sessionMonitor.missedRecords },
+                  ),
+                ]
+              : []),
+            ...sessionMonitor.findings.map((finding) => {
+              const target = `${finding.target.repository ?? ""}#${finding.target.number}`;
+              return [
+                finding.kind === "review_at_concern_head"
+                  ? gt(
+                      "Review of {target} started at {head} while a concern on that head is open.",
+                      {
+                        target,
+                        head: finding.headSha?.slice(0, 10) ?? "?",
+                      },
+                    )
+                  : gt("Work on {target} started before its check finished.", { target }),
+                ...(finding.verification === "unverified" ? [gt("Unverified")] : []),
+                ...(finding.status === "resolved"
+                  ? [gt("Resolved", { $context: "session monitor finding" })]
+                  : []),
+              ].join(" · ");
+            }),
+          ].join("\n\n"),
+        ),
+      action: {
+        label: sessionMonitorStopping
+          ? gt("Stopping...")
+          : gt("Stop", { $context: "stop the session monitor" }),
+        accessibilityLabel: gt("Stop session monitor"),
+        disabled: !canSetSessionMonitor || sessionMonitorStopping,
+        onPress: () => void stopSessionMonitor(),
+      },
+    };
+  })();
+  const statusLines = [backgroundLine, lifecycleLine, sessionMonitorLine].filter(
+    (line) => line !== null,
+  );
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {

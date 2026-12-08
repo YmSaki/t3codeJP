@@ -280,6 +280,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pmSetKillSwitch]: "pm",
   [WS_METHODS.pmDispatchBatch]: "pm",
   [WS_METHODS.pmStopAllWorkers]: "pm",
+  [WS_METHODS.sessionMonitorSet]: "sessionMonitor",
+  [WS_METHODS.sessionMonitorSubscribe]: "sessionMonitor",
   [WS_METHODS.threadHandoff]: "orchestration",
   [WS_METHODS.artifactsList]: "artifacts",
   [WS_METHODS.artifactsGet]: "artifacts",

@@ -13146,5 +13146,45 @@
   "32f5640d4605b627": "Mostrar menos",
   "a7133a04c11b724c": "Todas as conversas em {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "Nenhuma menção correspondente."
+  "4532ebb7ce1d3257": "Nenhuma menção correspondente.",
+  "b151df26a16d5bd4": "Parar monitor de sessão",
+  "0cc18bb558f81f82": "Monitorar esta sessão",
+  "23220fc3e2809655": "Não foi possível iniciar o monitor de sessão",
+  "e50e2e9b4dbdfcaa": "Não foi possível parar o monitor de sessão",
+  "dfc4e89d44241fde": "O monitor de sessão está acompanhando esta sessão",
+  "72ee01fe2ab43568": "{count, plural, one {Monitor de sessão: {count} apontamento aberto} other {Monitor de sessão: {count} apontamentos abertos}}",
+  "f5f145b33e2a9380": "Parando...",
+  "0977e47956799f3d": "Parar",
+  "0cc6e0e05bc68d3a": "O monitor não conseguiu ler a atividade mais recente.",
+  "b9296e46dc68b1f0": "Não verificado",
+  "4fb1957cf85af2d2": "Resolvido: o head mudou",
+  "cb123d6877f38f22": "Resolvido: preocupação resolvida",
+  "c27210c18e2bdf4a": "Resolvido: verificação concluída",
+  "200a4f8b8732bb65": "Confira se a correção foi enviada antes de a revisão continuar.",
+  "54351517a6700382": "Leia o resultado da verificação antes de este trabalho continuar.",
+  "704c9efcb1b4fb3c": [
+    "A revisão de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " começou em ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " enquanto há uma preocupação aberta sobre esse head."
+  ],
+  "c6c1f1e251168346": [
+    "O trabalho em ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " começou antes de a verificação terminar."
+  ],
+  "fee5a54e73b1e7ca": "{count, plural, one {Não foi possível ler {count} registro, então o trabalho nele não foi verificado.} other {Não foi possível ler {count} registros, então o trabalho neles não foi verificado.}}"
 }

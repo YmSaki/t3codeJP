@@ -5538,5 +5538,15 @@
   "5b2b9f7296cddea8": "Blocos",
   "980ced59ef134a1a": "Nenhum trabalho de agentes neste dia.",
   "6e84ecf5a4e51f07": "{count, plural, one {Pelo menos {count} thread} other {Pelo menos {count} threads}}",
-  "8e96e844c031d3e0": "Plugin"
+  "8e96e844c031d3e0": "Plugin",
+  "e50e2e9b4dbdfcaa": "Não foi possível parar o monitor de sessão",
+  "dfc4e89d44241fde": "O monitor de sessão está acompanhando esta sessão",
+  "72ee01fe2ab43568": "{count, plural, one {Monitor de sessão: {count} apontamento aberto} other {Monitor de sessão: {count} apontamentos abertos}}",
+  "81a9043940605417": "A revisão de {target} começou em {head} enquanto há uma preocupação aberta sobre esse head.",
+  "66bd50e745e9b84f": "O trabalho em {target} começou antes de a verificação terminar.",
+  "b9296e46dc68b1f0": "Não verificado",
+  "5640296237277a89": "Resolvido",
+  "0977e47956799f3d": "Parar",
+  "b151df26a16d5bd4": "Parar monitor de sessão",
+  "fee5a54e73b1e7ca": "{count, plural, one {Não foi possível ler {count} registro, então o trabalho nele não foi verificado.} other {Não foi possível ler {count} registros, então o trabalho neles não foi verificado.}}"
 }

@@ -712,6 +712,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
 it.effect.each([
   { notice: "delegated task question", goal: null, steers: true },
   { notice: "delegated task question", goal: null, steers: false, summary: "/review is ready" },
+  { notice: "session monitor finding", goal: null, steers: true },
   { notice: "background command", goal: "active", steers: true },
   { notice: "background command", goal: null, steers: false },
 ] as const)(
@@ -765,11 +766,21 @@ it.effect.each([
                 outcome: "updated" as const,
                 summary: "summary" in row ? row.summary : "Delegated task has a question",
               }
-            : {
-                source: { kind: "command" as const },
-                outcome: "completed" as const,
-                summary: "Background command finished",
-              };
+            : notice === "session monitor finding"
+              ? {
+                  source: {
+                    kind: "session_monitor" as const,
+                    findingKey: "review_at_concern_head:pull_request:acme/app#182:4a598fab18",
+                  },
+                  outcome: "updated" as const,
+                  summary:
+                    "Review on pull request acme/app#182 started at a head with an open concern",
+                }
+              : {
+                  source: { kind: "command" as const },
+                  outcome: "completed" as const,
+                  summary: "Background command finished",
+                };
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("notice-wake"),
@@ -799,6 +810,50 @@ it.effect.each([
         assert.deepEqual(after.thread.modelSelection, composerSelection);
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect("a session monitor finding that no turn can take is refused, not queued", () =>
+  Effect.gen(function* () {
+    const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "session-monitor-unsteerable",
+      false,
+      false,
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const send = orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("session-monitor-notice"),
+          threadId,
+          messageId: MessageId.make("message:session-monitor-notice"),
+          text: "Session monitor (observes only): a review started at a head with an open concern.",
+          notification: {
+            source: { kind: "session_monitor", findingKey: "review_at_concern_head:x" },
+            outcome: "updated",
+            summary: "Review started at a head with an open concern",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(Effect.flip);
+      // Refused twice the same way: no rejection is recorded, so the monitor can send it later.
+      assert.equal((yield* send)._tag, "OrchestratorNoticeNotSteerableError");
+      assert.equal((yield* send)._tag, "OrchestratorNoticeNotSteerableError");
+      yield* worker.drain();
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(steered, []);
+      assert.lengthOf(started, 1);
+      assert.isFalse(after.runs.some((run) => run.status === "queued"));
+      assert.isFalse(
+        after.messages.some((message) => message.id === "message:session-monitor-notice"),
+      );
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 it.effect("sends a selected held message once and preserves the remaining queue order", () =>

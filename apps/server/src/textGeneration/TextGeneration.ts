@@ -47,7 +47,8 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing";
+  | "generateTranscriptionPostProcessing"
+  | "classifySessionMonitorRecords";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -217,6 +218,17 @@ export const make = Effect.gen(function* () {
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
     }),
+    classifySessionMonitorRecords: Effect.fn("TextGeneration.classifySessionMonitorRecords")(
+      function (input) {
+        return generate(
+          "classifySessionMonitorRecords",
+          input.modelSelection,
+          input.projectId,
+          (service, modelSelection) =>
+            service.classifySessionMonitorRecords({ ...input, modelSelection }),
+        );
+      },
+    ),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
       return generate(
         "generateThreadTitle",
