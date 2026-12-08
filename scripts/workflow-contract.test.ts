@@ -17,6 +17,7 @@ import {
   readWorkflow,
   reusableCallMismatches,
   runJobSteps,
+  undefinedStepReferences,
 } from "./workflow-contract.ts";
 
 const githubStub = NodeURL.fileURLToPath(
@@ -99,6 +100,7 @@ const CONTRACTS = {
     job: "deploy_relay",
     steps: ["fork"],
     values: {
+      "github.repository": "YmSaki/t3codeJP",
       ...connect,
       "vars.CLERK_JWT_AUDIENCE": "relay",
       "vars.RELAY_API_ZONE_NAME": "fork.example.test",
@@ -181,10 +183,49 @@ describe("workflow contracts", () => {
       const [step, name, value] = CONTRACTS[file].accepted;
       assert.isUndefined(run.failure);
       assert.strictEqual(run.outputs[step]?.[name], value);
+      assert.deepStrictEqual(run.skipped, []);
       assert.deepStrictEqual(run.unmappedReads, []);
       assert.deepStrictEqual(run.dangling, []);
     },
   );
+
+  it("passes the planned commit to the jobs that build and publish it", () => {
+    assert.strictEqual(verify("fork-release.yml").jobOutputs?.ref, "a".repeat(40));
+    const typo = verify("fork-release.yml", {
+      replace: ["ref: ${{ steps.plan.outputs.ref }}", "ref: ${{ steps.plna.outputs.ref }}"],
+    });
+    assert.strictEqual(typo.jobOutputs?.ref, "");
+    assert.deepStrictEqual(typo.dangling, ["steps.plna.outputs.ref (preflight has no plna step)"]);
+  });
+
+  it("names only steps each job defines", () => {
+    const workflows = NodeFS.readdirSync(
+      NodeURL.fileURLToPath(new URL("../.github/workflows", import.meta.url)),
+    ).filter((file) => file.endsWith(".yml"));
+    for (const file of workflows) {
+      assert.deepStrictEqual(undefinedStepReferences(parseWorkflow(readWorkflow(file))), [], file);
+    }
+  });
+
+  // The signing check's own `if:` decides; a release that ships signed artifacts must reach it.
+  it.each([
+    ["a signed platform", { "inputs.channel": "nightly" }, true],
+    [
+      "only the macOS update feed",
+      { "inputs.channel": "nightly", "vars.T3CODEJP_RELEASE_SIGNING_MODE": "unsigned" },
+      true,
+    ],
+    [
+      "nothing to sign",
+      { "inputs.channel": "preview", "vars.T3CODEJP_RELEASE_SIGNING_MODE": "unsigned" },
+      false,
+    ],
+  ] as const)("decides the signing check for a release with %s", (_, values, signs) => {
+    const run = verify("fork-release.yml", { values });
+    assert.isUndefined(run.failure);
+    assert.deepStrictEqual(Object.keys(run.outputs), signs ? ["plan", "signing"] : ["plan"]);
+    assert.deepStrictEqual(run.skipped, signs ? [] : ["signing"]);
+  });
 
   it.each([
     [
@@ -208,6 +249,15 @@ describe("workflow contracts", () => {
       { "secrets.AZURE_TENANT_ID": "" },
       "signing",
       "Missing fork release signing configuration: AZURE_TENANT_ID.",
+    ],
+    [
+      "fork-release.yml",
+      {
+        "vars.T3CODEJP_RELEASE_SIGNING_MODE": "unsigned",
+        "secrets.T3CODEJP_MAC_UPDATE_SIGNING_KEY": "",
+      },
+      "signing",
+      "Missing fork release signing configuration: T3CODEJP_MAC_UPDATE_SIGNING_KEY.",
     ],
     [
       "fork-hosted-web.yml",

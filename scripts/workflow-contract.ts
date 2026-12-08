@@ -11,6 +11,7 @@ type Mapping = Readonly<Record<string, unknown>>;
 
 interface Step {
   readonly id?: string;
+  readonly if?: string;
   readonly uses?: string;
   readonly run?: string;
   readonly env?: Mapping;
@@ -143,6 +144,40 @@ function resolve(
   });
 }
 
+/**
+ * A step's `if:` built from `||`, `&&`, `==`, `!=`, literals, and what {@link resolve} reads.
+ * Anything else, such as a function call or parentheses, throws instead of guessing.
+ */
+function condition(
+  text: string,
+  values: Readonly<Record<string, string>>,
+  outputs: Readonly<Record<string, Readonly<Record<string, string>>>>,
+): boolean {
+  const expression = text.trim().replace(/^\$\{\{([\s\S]*)\}\}$/, "$1");
+  if (/[()]|!(?!=)|\$\{\{/.test(expression)) {
+    throw new Error(`Unsupported step condition: ${text}`);
+  }
+  const operand = (token: string): string | boolean => {
+    const literal = /^'((?:[^']|'')*)'$/.exec(token);
+    if (literal) return literal[1]!.replaceAll("''", "'");
+    if (token === "true" || token === "false") return token === "true";
+    return resolve(`\${{ ${token} }}`, values, outputs);
+  };
+  const term = (text: string): boolean => {
+    const comparison = /^(.*?)\s*(==|!=)\s*(.*)$/.exec(text.trim());
+    if (!comparison) {
+      const value = operand(text.trim());
+      return typeof value === "boolean" ? value : value !== "";
+    }
+    // GitHub compares strings case-insensitively.
+    const equal =
+      String(operand(comparison[1]!)).toLowerCase() ===
+      String(operand(comparison[3]!)).toLowerCase();
+    return comparison[2] === "==" ? equal : !equal;
+  };
+  return expression.split("||").some((any) => any.split("&&").every(term));
+}
+
 export type StepFailure = {
   readonly step: string;
   /** `rejected` is a specification Error; `broken` is anything else, such as a load failure. */
@@ -152,8 +187,12 @@ export type StepFailure = {
 
 export interface JobRun {
   readonly outputs: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** Named steps whose `if:` was false. */
+  readonly skipped: ReadonlyArray<string>;
   /** Environment names a github-script step read that neither the job nor the step sets. */
   readonly unmappedReads: ReadonlyArray<string>;
+  /** The job's `outputs:` as later jobs read them, when every step passed. */
+  readonly jobOutputs?: Readonly<Record<string, string>>;
   readonly failure?: StepFailure;
 }
 
@@ -202,8 +241,8 @@ function failure(
 
 /**
  * Runs the named steps of a job, in order, from a checkout made by {@link copyJobCheckout}.
- * github-script steps run their workflow script; run steps run under bash. Other steps, `if:`
- * conditions, and job-level `uses:` are out of scope.
+ * github-script steps run their workflow script; run steps run under bash. A step whose `if:` is
+ * false is skipped. Other steps and job-level `uses:` are out of scope.
  */
 export function runJobSteps({
   workflow,
@@ -223,11 +262,22 @@ export function runJobSteps({
 }): JobRun {
   const job = jobOf(workflow, jobId);
   const outputs: Record<string, Record<string, string>> = {};
+  const skipped: string[] = [];
   const unmappedReads = new Set<string>();
   const ambient = { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "" };
+  const failed = (failure: StepFailure): JobRun => ({
+    outputs,
+    skipped,
+    unmappedReads: [...unmappedReads].sort(),
+    failure,
+  });
   for (const id of steps) {
     const step = job.steps?.find((candidate) => candidate.id === id);
     if (!step) throw new Error(`The ${jobId} job has no ${id} step.`);
+    if (step.if !== undefined && !condition(String(step.if), values, outputs)) {
+      skipped.push(id);
+      continue;
+    }
     const mapped = { ...job.env, ...step.env };
     const env = Object.fromEntries(
       Object.entries(mapped).map(([name, value]) => [name, resolve(value, values, outputs)]),
@@ -238,13 +288,7 @@ export function runJobSteps({
         ["-e", GITHUB_SCRIPT_DRIVER, String(step.with?.script ?? ""), githubStub],
         { cwd: checkoutRoot, encoding: "utf8", env: { ...ambient, ...env } },
       );
-      if (result.status !== 0) {
-        return {
-          outputs,
-          unmappedReads: [...unmappedReads],
-          failure: failure(id, crashOf(result)),
-        };
-      }
+      if (result.status !== 0) return failed(failure(id, crashOf(result)));
       const report = JSON.parse(result.stdout) as {
         readonly outputs: Record<string, string>;
         readonly reads: ReadonlyArray<string>;
@@ -258,28 +302,26 @@ export function runJobSteps({
       for (const name of report.reads) {
         if (!Object.hasOwn(mapped, name) && !Object.hasOwn(ambient, name)) unmappedReads.add(name);
       }
-      if (report.error) {
-        return { outputs, unmappedReads: [...unmappedReads], failure: failure(id, report.error) };
-      }
+      if (report.error) return failed(failure(id, report.error));
     } else if (step.run !== undefined) {
       const result = NodeChildProcess.spawnSync(
         "bash",
         ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run],
         { cwd: checkoutRoot, encoding: "utf8", env: { ...ambient, ...env } },
       );
-      if (result.status !== 0) {
-        return {
-          outputs,
-          unmappedReads: [...unmappedReads],
-          failure: failure(id, crashOf(result)),
-        };
-      }
+      if (result.status !== 0) return failed(failure(id, crashOf(result)));
       outputs[id] = {};
     } else {
       throw new Error(`The ${id} step is neither github-script nor a run step.`);
     }
   }
-  return { outputs, unmappedReads: [...unmappedReads].sort() };
+  const jobOutputs = Object.fromEntries(
+    Object.entries(job.outputs ?? {}).map(([name, value]) => [
+      name,
+      resolve(value, values, outputs),
+    ]),
+  );
+  return { outputs, skipped, unmappedReads: [...unmappedReads].sort(), jobOutputs };
 }
 
 function crashOf(result: NodeChildProcess.SpawnSyncReturns<string>) {
@@ -289,9 +331,27 @@ function crashOf(result: NodeChildProcess.SpawnSyncReturns<string>) {
     : { name: "ExitError", message: `exited with ${result.status}: ${result.stderr.trim()}` };
 }
 
+const STEP_OUTPUTS = /steps\.([\w-]+)\.outputs\.([\w-]+)/g;
+
 /**
- * Every `steps.<id>.outputs.<name>` in the job for a step that ran, and every
- * `needs.<job>.outputs.<name>` elsewhere in the workflow, that nothing produces.
+ * `steps.<id>.outputs.<name>` references to a step its job does not define, in any job. GitHub
+ * reads them as empty, so a typo silently drops the value.
+ */
+export function undefinedStepReferences(workflow: Workflow): ReadonlyArray<string> {
+  const undefinedReferences = new Set<string>();
+  for (const [jobId, job] of Object.entries(workflow.jobs)) {
+    const ids = new Set((job.steps ?? []).map((step) => step.id));
+    for (const [reference, step] of JSON.stringify(job).matchAll(STEP_OUTPUTS)) {
+      if (!ids.has(step)) undefinedReferences.add(`${reference} (${jobId} has no ${step} step)`);
+    }
+  }
+  return [...undefinedReferences].sort();
+}
+
+/**
+ * {@link undefinedStepReferences}, every `steps.<id>.outputs.<name>` in the job for a step that
+ * ran, and every `needs.<job>.outputs.<name>` elsewhere in the workflow, that nothing produces.
+ * A defined step that did not run is not judged.
  */
 export function danglingReferences(
   workflow: Workflow,
@@ -299,10 +359,8 @@ export function danglingReferences(
   outputs: Readonly<Record<string, Readonly<Record<string, string>>>>,
 ): ReadonlyArray<string> {
   const job = jobOf(workflow, jobId);
-  const dangling = new Set<string>();
-  for (const [, step, name] of JSON.stringify(job).matchAll(
-    /steps\.([\w-]+)\.outputs\.([\w-]+)/g,
-  )) {
+  const dangling = new Set(undefinedStepReferences(workflow));
+  for (const [, step, name] of JSON.stringify(job).matchAll(STEP_OUTPUTS)) {
     const produced = outputs[step!];
     if (produced && !Object.hasOwn(produced, name!)) dangling.add(`steps.${step}.outputs.${name}`);
   }
