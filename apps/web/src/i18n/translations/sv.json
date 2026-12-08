@@ -13184,5 +13184,9 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "38354e641b059112": "Startar i {project} på den dator som automatisk balansering väljer",
+  "d2a6c41dea8a0a5e": "Startar en PM-session per modell i {project} på {environment}",
+  "5feda3f43e615954": "Startar en PM-session per modell i {project} på den dator som automatisk balansering väljer",
+  "b1f0c247105f19b6": "Den valda datorn kan inte hitta den här PM-arbetsytan. Välj en dator där arbetsytan har projekt. Ditt utkast har sparats."
 }

@@ -13177,5 +13177,9 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "38354e641b059112": "Startet in {project} auf dem Rechner, den die automatische Verteilung wählt",
+  "d2a6c41dea8a0a5e": "Startet eine PM-Sitzung pro Modell in {project} auf {environment}",
+  "5feda3f43e615954": "Startet eine PM-Sitzung pro Modell in {project} auf dem Rechner, den die automatische Verteilung wählt",
+  "b1f0c247105f19b6": "Der ausgewählte Rechner kann diesen PM-Arbeitsbereich nicht auflösen. Wähle einen Rechner, auf dem der Arbeitsbereich Projekte enthält. Dein Entwurf wurde beibehalten."
 }

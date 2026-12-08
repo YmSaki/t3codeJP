@@ -13177,5 +13177,9 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "38354e641b059112": "Inicia em {project} na máquina escolhida pelo balanceamento automático",
+  "d2a6c41dea8a0a5e": "Inicia uma sessão de PM por modelo em {project} em {environment}",
+  "5feda3f43e615954": "Inicia uma sessão de PM por modelo em {project} na máquina escolhida pelo balanceamento automático",
+  "b1f0c247105f19b6": "A máquina selecionada não consegue resolver este espaço de trabalho PM. Escolha uma máquina onde o espaço de trabalho tenha projetos. Seu rascunho foi mantido."
 }

@@ -13172,5 +13172,9 @@
   "27d76249d09eb69f": "Guía de revisión lista",
   "faa3bb26abb39c93": "Falló la guía de revisión",
   "b7df38b7d8792d78": "Abrir guía",
-  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión"
+  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
+  "38354e641b059112": "Se inicia en {project} en la máquina que elija el equilibrio automático",
+  "d2a6c41dea8a0a5e": "Inicia una sesión de PM por modelo en {project} en {environment}",
+  "5feda3f43e615954": "Inicia una sesión de PM por modelo en {project} en la máquina que elija el equilibrio automático",
+  "b1f0c247105f19b6": "La máquina seleccionada no puede resolver este espacio de trabajo de PM. Elige una máquina donde el espacio de trabajo tenga proyectos. Se ha conservado tu borrador."
 }

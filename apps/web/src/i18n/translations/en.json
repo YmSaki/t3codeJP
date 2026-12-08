@@ -13186,5 +13186,9 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "38354e641b059112": "Starts in {project} on the machine auto balance picks",
+  "d2a6c41dea8a0a5e": "Starts one PM session per model in {project} on {environment}",
+  "5feda3f43e615954": "Starts one PM session per model in {project} on the machine auto balance picks",
+  "b1f0c247105f19b6": "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept."
 }

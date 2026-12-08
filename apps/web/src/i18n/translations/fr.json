@@ -13177,5 +13177,9 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "38354e641b059112": "Démarre dans {project} sur la machine choisie par la répartition automatique",
+  "d2a6c41dea8a0a5e": "Démarre une session PM par modèle dans {project} sur {environment}",
+  "5feda3f43e615954": "Démarre une session PM par modèle dans {project} sur la machine choisie par la répartition automatique",
+  "b1f0c247105f19b6": "La machine sélectionnée ne peut pas résoudre cet espace de travail PM. Choisissez une machine où cet espace contient des projets. Votre brouillon a été conservé."
 }
