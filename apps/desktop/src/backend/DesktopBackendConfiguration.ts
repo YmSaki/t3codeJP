@@ -341,11 +341,14 @@ const stagePinnedWslRuntime = Effect.fn("desktop.backendConfiguration.stagePinne
       }),
     );
     if (!archive.ok) return archive;
-    return yield* wslEnv.prepareRuntime(
+    const prepared = yield* wslEnv.prepareRuntime(
       distro,
       { windowsPath: archive.windowsPath, runtimeId: pinned.runtimeId, sha256: pinned.sha256 },
       probe.t3Home,
     );
+    // Older archives stay as an offline rollback until this version is deployed in WSL.
+    if (prepared.ok) yield* pinned.pruneOtherVersions;
+    return prepared;
   },
 );
 

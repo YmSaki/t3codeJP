@@ -11,6 +11,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -34,15 +35,23 @@ const layerShellEnvironment = (prepared = true) =>
     updates: Stream.empty,
   });
 
-const layerBackendConfiguration = (
+const layerBackendConfiguration = <EArchive = never, RArchive = never>(
   prepared = true,
-  pinnedRuntime: Option.Option<DesktopWslRuntimeArchive.PinnedWslRuntime> = Option.none(),
+  layerArchive: Layer.Layer<
+    DesktopWslRuntimeArchive.DesktopWslRuntimeArchive,
+    EArchive,
+    RArchive
+  > = DesktopWslRuntimeArchive.layerTest(),
 ) =>
   DesktopBackendConfiguration.layer.pipe(
     Layer.provide(layerShellEnvironment(prepared)),
     Layer.provide(DesktopState.layer),
-    Layer.provide(DesktopWslRuntimeArchive.layerTest(pinnedRuntime)),
+    Layer.provide(layerArchive),
   );
+
+// A pre-staged release archive the real archive service verifies against its manifest.
+const STAGED_ARCHIVE = "linux cli archive 1.2.3";
+const STAGED_ARCHIVE_SHA256 = "7fde894a47dc5dce40e36c6acc8724238cb45cbd96e951512745a04b8205ad2a";
 
 const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
   getState: Effect.die("unexpected getState"),
@@ -151,6 +160,8 @@ const withPackagedWslHarness = <A, E, R>(
       string,
       DesktopWslRuntimeArchive.DesktopWslRuntimeArchiveError
     >;
+    // Uses the real archive service over a manifest and a pre-staged `STAGED_ARCHIVE`.
+    readonly stagedArchive?: boolean;
     readonly wsl: (
       context: PackagedWslHarnessContext,
     ) => DesktopWslEnvironment.DesktopWslEnvironmentTestStub;
@@ -200,16 +211,42 @@ const withPackagedWslHarness = <A, E, R>(
           cleanupLegacy: input.cleanupLegacy ?? Effect.void,
         });
 
-    const pinnedRuntime = Option.some({
-      runtimeId: `sha256-${input.archiveHash}`,
-      sha256: input.archiveHash,
-      arch: "x64",
-      acquire: input.acquire ?? Effect.succeed(archivePath),
-    } satisfies DesktopWslRuntimeArchive.PinnedWslRuntime);
+    if (input.stagedArchive) {
+      yield* fileSystem.writeFileString(
+        path.join(baseDir, "wsl-runtime.json"),
+        JSON.stringify({
+          version: "1.2.3",
+          arch: "x64",
+          sha256: STAGED_ARCHIVE_SHA256,
+          size: STAGED_ARCHIVE.length,
+        }),
+      );
+      yield* fileSystem.makeDirectory(path.dirname(archivePath), { recursive: true });
+      yield* fileSystem.writeFileString(archivePath, STAGED_ARCHIVE);
+    }
+    const layerArchive = input.stagedArchive
+      ? DesktopWslRuntimeArchive.layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("a pre-staged archive must not be downloaded")),
+            ),
+          ),
+          Layer.provide(DesktopConfig.layerTest({})),
+        )
+      : DesktopWslRuntimeArchive.layerTest(
+          Option.some({
+            runtimeId: `sha256-${input.archiveHash}`,
+            sha256: input.archiveHash,
+            arch: "x64",
+            acquire: input.acquire ?? Effect.succeed(archivePath),
+            pruneOtherVersions: Effect.void,
+          }),
+        );
 
     return yield* effect(context).pipe(
       Effect.provide(
-        layerBackendConfiguration(true, pinnedRuntime).pipe(
+        layerBackendConfiguration(true, layerArchive).pipe(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(layerServerTree),
@@ -602,6 +639,46 @@ describe("DesktopBackendConfiguration", () => {
         }),
     );
   });
+
+  it.effect("resolveWsl keeps an older offline archive until the new runtime is deployed", () =>
+    Effect.gen(function* () {
+      for (const deployed of [false, true]) {
+        yield* withPackagedWslHarness(
+          {
+            archiveHash: STAGED_ARCHIVE_SHA256,
+            stagedArchive: true,
+            wsl: () => ({
+              prepareRuntime: () =>
+                deployed
+                  ? { ok: true, linuxAppRoot: "/home/test/.t3/wsl-runtime/new" }
+                  : { ok: false, reason: "No space left on device" },
+              ensureNodePty: () => ({ ok: false, reason: "no mounted fallback", fatal: true }),
+            }),
+          },
+          ({ archivePath }) =>
+            Effect.gen(function* () {
+              const fileSystem = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const rollbackPath = path.join(
+                path.dirname(archivePath),
+                "t3-1.2.2-linux-x64.tar.gz",
+              );
+              yield* fileSystem.writeFileString(rollbackPath, "pre-staged rollback archive");
+              const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+
+              yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+
+              assert.equal(
+                yield* fileSystem.exists(rollbackPath),
+                !deployed,
+                `deployed=${deployed}`,
+              );
+              assert.isTrue(yield* fileSystem.exists(archivePath), `deployed=${deployed}`);
+            }),
+        );
+      }
+    }),
+  );
 
   it.effect("resolveWsl does not stage a runtime when the login-shell probe fails", () => {
     const archiveHash = "c".repeat(64);

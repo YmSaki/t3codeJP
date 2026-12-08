@@ -56,6 +56,8 @@ export interface PinnedWslRuntime {
   readonly arch: "x64" | "arm64";
   // A Windows path to the pinned archive, verified against its digest.
   readonly acquire: Effect.Effect<string, DesktopWslRuntimeArchiveError>;
+  // Removes other versions' archives and leftover partials; call once this version is deployed.
+  readonly pruneOtherVersions: Effect.Effect<void>;
 }
 
 export class DesktopWslRuntimeArchive extends Context.Service<
@@ -172,12 +174,14 @@ const make = Effect.gen(function* () {
         );
         // A rejected file stays until a verified download replaces it.
         if (!cached) yield* download;
-        // Other versions may be a user's offline rollback copy: keep them until this one is verified.
-        yield* removeStaleEntries.pipe(Effect.ignore);
         return archivePath;
       }),
     )
     .pipe(Effect.withSpan("desktop.wsl.runtimeArchive.acquire"));
+  // Under the same permit, so it never removes the partial file of a running download.
+  const pruneOtherVersions = semaphore
+    .withPermits(1)(removeStaleEntries.pipe(Effect.ignore))
+    .pipe(Effect.withSpan("desktop.wsl.runtimeArchive.pruneOtherVersions"));
 
   return DesktopWslRuntimeArchive.of({
     pinned: Option.some({
@@ -185,6 +189,7 @@ const make = Effect.gen(function* () {
       sha256: manifest.sha256,
       arch: manifest.arch,
       acquire,
+      pruneOtherVersions,
     }),
   });
 });

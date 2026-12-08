@@ -228,7 +228,7 @@ describe("DesktopWslRuntimeArchive", () => {
     ),
   );
 
-  it.effect("replaces a tampered pre-staged archive and removes stale downloads", () =>
+  it.effect("replaces a tampered pre-staged archive, pruning others only when asked", () =>
     withArchiveService(
       {
         prepare: (harness) =>
@@ -238,7 +238,7 @@ describe("DesktopWslRuntimeArchive", () => {
             yield* fileSystem.writeFileString(harness.archivePath, "tampered");
             yield* fileSystem.writeFileString(`${harness.archivePath}.partial`, "interrupted");
             yield* fileSystem.writeFileString(
-              `${harness.cacheDir}/t3-1.2.2-linux-x64.tar.gz`,
+              `${harness.cacheDir}/${ROLLBACK_FILE_NAME}`,
               "previous version",
             );
           }),
@@ -247,11 +247,16 @@ describe("DesktopWslRuntimeArchive", () => {
       (harness) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
-          yield* (yield* pinnedRuntime).acquire;
+          const runtime = yield* pinnedRuntime;
+          yield* runtime.acquire;
 
           assert.deepEqual(yield* fileSystem.readFile(harness.archivePath), ARCHIVE);
-          assert.deepEqual(yield* fileSystem.readDirectory(harness.cacheDir), [FILE_NAME]);
           assert.equal((yield* Ref.get(harness.requests)).length, 1);
+          // Older archives stay until the caller has deployed this one.
+          assert.include(yield* fileSystem.readDirectory(harness.cacheDir), ROLLBACK_FILE_NAME);
+
+          yield* runtime.pruneOtherVersions;
+          assert.deepEqual(yield* fileSystem.readDirectory(harness.cacheDir), [FILE_NAME]);
         }),
     ),
   );

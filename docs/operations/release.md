@@ -537,11 +537,11 @@ downloads it from this fork's release for that version (or the
 `T3CODE_RELEASE_BASE_URL` mirror), never from upstream. A download is renamed to
 its final name only after its digest and size match; a failed, timed-out or
 cancelled download removes only its own `.partial` file, so an update that
-cannot fetch its archive leaves archives of other versions in place for an
-offline rollback. Once this version's archive is verified, archives of other
-versions are removed. WSL then extracts the verified archive into
+cannot fetch or deploy its archive leaves archives of other versions in place
+for an offline rollback. WSL extracts the verified archive into
 `~/.t3/wsl-runtime/sha256-<archive-digest>` inside the selected distro, which
-keeps that runtime and the newest previous one, so a rollback to the previous
+keeps that runtime and the newest previous one; only after that deployment
+succeeds are archives of other versions removed, so a rollback to the previous
 version in that distro needs no archive. Unpackaged builds and builds without
 the manifest never download a runtime.
 
