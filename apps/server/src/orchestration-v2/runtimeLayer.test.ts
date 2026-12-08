@@ -8195,16 +8195,46 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* post("bare", bare);
       assert.deepEqual(yield* windowsByNumber, { 7: [reply, bare], 8: [cli, bare] });
       assert.deepEqual(yield* forkWindows, [forked, bare]);
-      // A T3 tool's post is known by the remarks the host made, on that pull request alone.
+      // A T3 tool's post runs, then is known by the remarks the host made, on that pull request alone.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.posting",
+        commandId: CommandId.make(`${threadId}-posting-7`),
+        threadId,
+        ...key,
+        postId: "post-1",
+      });
+      const posting = yield* watches;
+      assert.deepEqual(
+        posting["pingdotgg/t3code#7"]?.postsInFlight?.map((post) => post.id),
+        ["post-1"],
+      );
+      assert.isUndefined(posting["pingdotgg/t3code#8"]?.postsInFlight);
+      assert.isUndefined(posting["someone/t3code#7"]?.postsInFlight);
+      // A read recorded while the post runs keeps it running.
+      const { postsInFlight: _running, ...read } = posting["pingdotgg/t3code#7"]!;
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make(`${threadId}-read-7`),
+        threadId,
+        ...key,
+        startedAt: read.startedAt,
+        watch: { ...read, wakes: read.wakes + 1 },
+      });
+      assert.deepEqual(
+        (yield* watches)["pingdotgg/t3code#7"]?.postsInFlight?.map((post) => post.id),
+        ["post-1"],
+      );
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.own-remarks",
         commandId: CommandId.make(`${threadId}-remarks-7`),
         threadId,
         ...key,
+        postId: "post-1",
         remarkIds: ["review-1"],
       });
       const byKey = yield* watches;
       assert.deepEqual(byKey["pingdotgg/t3code#7"]?.ownRemarkIds, ["review-1"]);
+      assert.isUndefined(byKey["pingdotgg/t3code#7"]?.postsInFlight);
       assert.isUndefined(byKey["pingdotgg/t3code#8"]?.ownRemarkIds);
       assert.isUndefined(byKey["someone/t3code#7"]?.ownRemarkIds);
     }),
@@ -8358,10 +8388,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("knows the thread's own post noted while a read was under way", () =>
+  it.effect("holds remarks a read finds while the thread's post runs, then skips its own", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const { threadId, key } = yield* createWatchedThread("noted-mid-read");
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { threadId, key } = yield* createWatchedThread("posting");
       const remark = (id: string, login: string, body: string): PullRequestComment => ({
         id,
         kind: "review",
@@ -8372,53 +8403,87 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         path: null,
         reviewState: "COMMENTED",
       });
-      const comments = [
-        remark("own-1", "agent-user", "Own review."),
-        remark("other-1", "reviewer", "Please fix."),
-      ];
+      let comments: ReadonlyArray<PullRequestComment> = [];
+      let fingerprints = 0;
+      const detailReads = yield* Queue.unbounded<void>();
+      const events = yield* Queue.unbounded<void>();
+      const following = yield* Deferred.make<void>();
       const host = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(PullRequestService.PullRequestService)({
-          watchFingerprint: () => Effect.succeed(null),
+          watchFingerprint: () =>
+            Effect.sync(() => ({ status: String(++fingerprints), remarks: String(fingerprints) })),
           detail: (input) =>
-            Effect.succeed(
-              watchedPullRequestDetail({
-                projectId: ProjectId.make("pr-wake-noted-mid-read-project"),
-                number: input.number,
-                at: "2026-10-02T12:00:00.000Z",
-              }),
-            ),
-          // The host answered the thread's post while this read was on its way.
-          activity: () =>
-            orchestrator
-              .dispatch({
-                type: "thread.pull-request-watch.own-remarks",
-                commandId: CommandId.make(`${threadId}-noted`),
-                threadId,
-                ...key,
-                remarkIds: ["own-1"],
-              })
-              .pipe(
-                Effect.orDie,
-                Effect.as({
-                  comments,
-                  commentCount: comments.length,
-                  commentsTruncated: false,
-                  reviewThreads: [],
-                  commits: [],
+            Queue.offer(detailReads, undefined).pipe(
+              Effect.as(
+                watchedPullRequestDetail({
+                  projectId: ProjectId.make("pr-wake-posting-project"),
+                  number: input.number,
+                  at: "2026-10-02T12:00:00.000Z",
                 }),
               ),
+            ),
+          activity: () =>
+            Effect.sync(() => ({
+              comments,
+              commentCount: comments.length,
+              commentsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            })),
+          invalidate: () => Effect.void,
+          changes: () =>
+            Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+              Stream.concat(Stream.fromQueue(events)),
+            ),
         }),
       );
-      const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
-      yield* reactor.sweep;
-      const wakes = (yield* orchestrator.getThreadProjection(threadId)).messages.map(
-        (message) => message.text,
+      const wakes = Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), (records) =>
+        records.messages.filter((message) => message.notification != null),
       );
-      assert.lengthOf(wakes, 1);
-      assert.include(wakes[0], "Please fix.");
-      assert.notInclude(wakes[0], "Own review.");
+      const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+      yield* reactor.start();
+      yield* Deferred.await(following);
+      yield* Queue.take(detailReads);
+
+      // The thread starts a review; the host publishes it with another session's on the same login.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.posting",
+        commandId: CommandId.make(`${threadId}-posting`),
+        threadId,
+        ...key,
+        postId: "post-1",
+      });
+      comments = [
+        remark("own-1", "agent-user", "Own review."),
+        remark("other-1", "agent-user", "Please fix."),
+      ];
+      // The host's event reads the review before the post has fetched its comment IDs.
+      yield* Queue.offer(events, undefined);
+      yield* Queue.take(detailReads);
+      yield* reactor.sweep;
+      yield* worker.drain();
+      assert.lengthOf(yield* wakes, 0);
+      // The sweep read too; only a read the post's end starts may answer the next take.
+      yield* Queue.takeAll(detailReads);
+
+      // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.own-remarks",
+        commandId: CommandId.make(`${threadId}-posted`),
+        threadId,
+        ...key,
+        postId: "post-1",
+        remarkIds: ["own-1"],
+      });
+      yield* Queue.take(detailReads);
+      yield* reactor.sweep;
+      yield* worker.drain();
+      const woken = yield* wakes;
+      assert.lengthOf(woken, 1);
+      assert.include(woken[0]!.text, "Please fix.");
+      assert.notInclude(woken[0]!.text, "Own review.");
     }),
   );
 

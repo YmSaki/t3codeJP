@@ -21,8 +21,9 @@ const OWN_POST_WINDOWS = 20;
 
 /**
  * A post is the thread's own when T3 posted it for the thread, by ID, or when the reading account
- * made a remark of the kind a CLI command of the thread was posting to this pull request, while it
- * ran. Anything else from the same account is someone else: a maintainer, or another thread.
+ * commented the way a CLI command of the thread was commenting on this pull request, while it ran.
+ * A review is never taken on time alone, since another session's request for changes looks the
+ * same. Anything else from the same account is someone else: a maintainer, or another thread.
  */
 export function isThreadOwnPost(
   watch: Pick<ThreadPullRequestWatch, "ownPostWindows" | "ownRemarkIds">,
@@ -30,6 +31,7 @@ export function isThreadOwnPost(
   remark: PullRequestComment,
 ): boolean {
   if (watch.ownRemarkIds?.includes(remark.id) === true) return true;
+  if (remark.kind === "review") return false;
   if (remark.author?.login.toLowerCase() !== ownPostLogin(detail)) return false;
   const at = Date.parse(remarkActiveAt(remark));
   return (watch.ownPostWindows ?? []).some(
@@ -50,6 +52,13 @@ export const ownPostWindowOver = (startedAt: number, endedAt: number) => ({
 });
 
 export const ownPostWindowAt = (now: number) => ownPostWindowOver(now, now + 2 * 60_000);
+
+// Longer than any post takes, so a post whose end was never noted stops holding remarks back.
+const POST_IN_FLIGHT_MS = 2 * 60_000;
+
+/** Whether the thread is posting through T3 now, so remarks wait until the host names its own. */
+export const postInFlight = (watch: Pick<ThreadPullRequestWatch, "postsInFlight">, now: number) =>
+  (watch.postsInFlight ?? []).some((post) => now - Date.parse(post.since) < POST_IN_FLIGHT_MS);
 
 export function liveOwnPostWindows(
   windows: ThreadPullRequestWatch["ownPostWindows"],

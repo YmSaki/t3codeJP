@@ -162,20 +162,30 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     commands,
     setWatching: (watching: boolean, target: PullRequestTarget) =>
       service.setWatching({ threadId: THREAD_ID, target, watching }),
-    noteOwnRemarks: service.noteOwnRemarks,
+    postAsThread: service.postAsThread,
   };
 });
 
 describe("PullRequestWatchService", () => {
-  it.effect("notes the remarks a post made on the pull request it went to", () =>
+  it.effect("says a post is running until it ends, with the remarks it made if it succeeded", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const pullRequest = { host: "github.com", repository: "t3tools/t3code", number: 9 };
-      yield* harness.noteOwnRemarks(THREAD_ID, pullRequest, []);
-      yield* harness.noteOwnRemarks(THREAD_ID, pullRequest, ["reply-1"]);
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
+      yield* harness.postAsThread(THREAD_ID, pullRequest, Effect.succeed(["reply-1"]));
+      const failure = yield* harness
+        .postAsThread(THREAD_ID, pullRequest, Effect.fail("refused"))
+        .pipe(Effect.flip);
+      expect(failure).toBe("refused");
+      const commands = yield* Ref.get(harness.commands);
+      expect(commands).toMatchObject([
+        { type: "thread.pull-request-watch.posting", ...pullRequest },
         { type: "thread.pull-request-watch.own-remarks", ...pullRequest, remarkIds: ["reply-1"] },
+        { type: "thread.pull-request-watch.posting", ...pullRequest },
+        { type: "thread.pull-request-watch.own-remarks", ...pullRequest, remarkIds: [] },
       ]);
+      const postIds = commands.map((command) => ("postId" in command ? command.postId : null));
+      expect(postIds[0]).toBe(postIds[1]);
+      expect(postIds[2]).toBe(postIds[3]);
     }),
   );
 

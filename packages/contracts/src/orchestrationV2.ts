@@ -3915,7 +3915,17 @@ const OrchestrationV2InternalCommand = Schema.Union([
       }),
     ),
   }),
-  /** The thread posted these remarks to this pull request through T3. */
+  /** The thread is posting to this pull request through T3. */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.posting"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    host: TrimmedNonEmptyString,
+    repository: TrimmedNonEmptyString,
+    number: PositiveInt,
+    postId: TrimmedNonEmptyString,
+  }),
+  /** A post through T3 ended, having made these remarks (none when it failed or the host can't say). */
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.own-remarks"),
     commandId: CommandId,
@@ -3923,7 +3933,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     host: TrimmedNonEmptyString,
     repository: TrimmedNonEmptyString,
     number: PositiveInt,
-    remarkIds: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1)),
+    postId: TrimmedNonEmptyString,
+    remarkIds: Schema.Array(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

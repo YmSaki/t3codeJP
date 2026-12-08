@@ -965,6 +965,24 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, passed, [reply, review]).changes, []);
   });
 
+  it("delivers a review made while the thread's CLI command was reviewing the same pull request", () => {
+    // `gh pr review` gives no ID, and another session's request for changes looks just the same.
+    const other: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", "Fix this before merging."),
+      id: "other-review",
+      kind: "review",
+      reviewState: "CHANGES_REQUESTED",
+      path: null,
+    };
+    const reply = remark("agent-user", other.createdAt, "Done.");
+    const reviewing = watch({
+      ownPostWindows: [{ ...postedAround(other.createdAt), kinds: ["review", "review-comment"] }],
+    });
+    const report = evaluatePullRequestWatch(reviewing, detail(), [other, reply]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [other] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [other, reply]).changes, []);
+  });
+
   it("drops only the review this thread posted when another session reviews in the same second", () => {
     const review = (id: string, reviewState: string): PullRequestComment => ({
       ...remark("agent-user", "2026-10-02T12:05:00Z", "Review."),

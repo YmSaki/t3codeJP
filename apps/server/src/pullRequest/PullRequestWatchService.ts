@@ -13,7 +13,9 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import type { PostedRemarkIds } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -86,12 +88,15 @@ export class PullRequestWatchService extends Context.Service<
       | PullRequestTargetError
       | PullRequestUnavailableError
     >;
-    /** The remarks the thread posted, as the host reads them back, so its watches skip them. */
-    readonly noteOwnRemarks: (
+    /**
+     * Posts for the thread, so its watches on that pull request hold remarks back while it runs
+     * and then skip the remarks it made. Noting fails only into the log, never the post.
+     */
+    readonly postAsThread: <E, R>(
       threadId: ThreadId,
       pullRequest: ThreadPullRequestKey,
-      remarkIds: ReadonlyArray<string>,
-    ) => Effect.Effect<void, PullRequestWatchFailedError>;
+      post: Effect.Effect<PostedRemarkIds, E, R>,
+    ) => Effect.Effect<void, E, R>;
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
 
@@ -210,34 +215,55 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const noteOwnRemarks = Effect.fn("PullRequestWatchService.noteOwnRemarks")(function* (
+  const postAsThread = Effect.fn("PullRequestWatchService.postAsThread")(function* <E, R>(
     threadId: ThreadId,
     pullRequest: ThreadPullRequestKey,
-    remarkIds: ReadonlyArray<string>,
+    post: Effect.Effect<PostedRemarkIds, E, R>,
   ) {
-    if (remarkIds.length === 0) return;
-    const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+    const postId = yield* random.uuidV4().pipe(Effect.orDie);
     const { host, repository, number } = pullRequest;
-    yield* engine
-      .dispatch({
-        type: "thread.pull-request-watch.own-remarks",
-        commandId: CommandId.make(`server:pr-own-remarks:${threadId}:${uuid}`),
-        threadId,
-        host,
-        repository,
-        number,
-        remarkIds,
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.failCause(cause as Cause.Cause<never>)
-            : Effect.fail(new PullRequestWatchFailedError({ cause })),
-        ),
-      );
+    const note = (
+      step: string,
+      command:
+        | { readonly type: "thread.pull-request-watch.posting" }
+        | {
+            readonly type: "thread.pull-request-watch.own-remarks";
+            remarkIds: ReadonlyArray<string>;
+          },
+    ) =>
+      engine
+        .dispatch({
+          ...command,
+          commandId: CommandId.make(`server:pr-${step}:${threadId}:${postId}`),
+          threadId,
+          host,
+          repository,
+          number,
+          postId,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause as Cause.Cause<never>)
+              : Effect.logWarning(
+                  "noting a pull request post for the thread's watches failed",
+                  cause,
+                ),
+          ),
+        );
+    yield* note("posting", { type: "thread.pull-request-watch.posting" });
+    yield* post.pipe(
+      // A failed or interrupted post still ends, so remarks are not held back for it.
+      Effect.onExit((exit) =>
+        note("posted", {
+          type: "thread.pull-request-watch.own-remarks",
+          remarkIds: Exit.isSuccess(exit) ? (exit.value ?? []) : [],
+        }),
+      ),
+    );
   });
 
-  return PullRequestWatchService.of({ setWatching, noteOwnRemarks });
+  return PullRequestWatchService.of({ setWatching, postAsThread });
 });
 
 export const layer = Layer.effect(PullRequestWatchService, make);

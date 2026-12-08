@@ -59,6 +59,7 @@ import {
 import {
   ownPostWindowAt,
   ownPostWindowOver,
+  postInFlight,
   remarkActiveAt,
   requiresOwnPostsSettings,
 } from "./pullRequestWatch.core.ts";
@@ -317,6 +318,8 @@ export const make = Effect.gen(function* () {
   // A pass reads watches and records new ones, so passes must not overlap.
   const passes = Semaphore.makeUnsafe(1);
   const lastReads = new Map<string, LastRead>();
+  // Pull requests whose remarks a read held back for a post of the thread still running.
+  const awaitingPosts = new Set<string>();
   /**
    * Each thread's merge and close commands, by item, with the pull requests each names. One counts
    * while it runs and, if it succeeded, until the read at its end is done.
@@ -754,23 +757,32 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
-    // A T3 tool's post notes its remarks once the host answers, which can be after this pass
-    // loaded its watches, so they are taken again after the slow reads.
-    const noted = new Map<string, ReadonlyArray<string>>();
+    // A T3 tool's post can start, or name its remarks, after this pass loaded its watches, so
+    // what the thread's posts say is taken again after the slow reads.
+    const noted = new Map<string, Pick<ThreadPullRequestWatch, "ownRemarkIds" | "postsInFlight">>();
     if (remarks !== null && remarks.length > 0) {
       for (const threadId of new Set(group.targets.map((target) => target.thread.id))) {
         for (const thread of yield* projections.getThreadsWithPullRequests(threadId)) {
           for (const link of thread.pullRequests ?? []) {
-            const ids = link.watch?.ownRemarkIds;
-            if (ids !== undefined) noted.set(`${thread.id} ${threadPullRequestKeyOf(link)}`, ids);
+            if (link.watch === undefined) continue;
+            const { ownRemarkIds, postsInFlight } = link.watch;
+            noted.set(`${thread.id} ${threadPullRequestKeyOf(link)}`, {
+              ...(ownRemarkIds !== undefined && { ownRemarkIds }),
+              ...(postsInFlight !== undefined && { postsInFlight }),
+            });
           }
         }
       }
     }
-    const watchOf = (target: WatchTarget) => {
-      const ownRemarkIds = noted.get(`${target.thread.id} ${threadPullRequestKeyOf(target.link)}`);
-      return ownRemarkIds === undefined ? target.watch : { ...target.watch, ownRemarkIds };
+    const watchOf = (target: WatchTarget): ThreadPullRequestWatch => {
+      const now = noted.get(`${target.thread.id} ${threadPullRequestKeyOf(target.link)}`);
+      if (now === undefined) return target.watch;
+      const { ownRemarkIds: _ids, postsInFlight: _posts, ...rest } = target.watch;
+      return { ...rest, ...now };
     };
+    // Until a post names its remarks, none can be told apart from it, so all wait for it.
+    const posting = group.targets.filter((target) => postInFlight(watchOf(target), now));
+    for (const target of posting) awaitingPosts.add(threadPullRequestKeyOf(target.link));
     const needsSettings = group.targets.some((target) =>
       requiresOwnPostsSettings(watchOf(target), detail, remarks),
     );
@@ -796,18 +808,21 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: settingsUnavailable
-        ? false
-        : plan.activity
-          ? remarks !== null
-          : (last?.remarksComplete ?? false),
+      remarksComplete:
+        settingsUnavailable || posting.length > 0
+          ? false
+          : plan.activity
+            ? remarks !== null
+            : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
       const watch = watchOf(target);
-      const deferred = settingsUnavailable && requiresOwnPostsSettings(watch, detail, remarks);
+      const deferred =
+        posting.includes(target) ||
+        (settingsUnavailable && requiresOwnPostsSettings(watch, detail, remarks));
       const report = evaluatePullRequestWatch(
         watch,
         detail,
@@ -1100,10 +1115,16 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap(
-          (link) =>
-            link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
-              ? []
-              : [threadPullRequestKeyOf(link)],
+          (link) => {
+            if (link.watch === undefined) return [];
+            const pullRequest = threadPullRequestKeyOf(link);
+            if (!lives.has(lifeKeyOf(event.threadId, link, link.watch))) return [pullRequest];
+            // The post remarks waited for has ended, so they are read now, not at the next sweep.
+            if (link.watch.postsInFlight !== undefined || !awaitingPosts.delete(pullRequest)) {
+              return [];
+            }
+            return [pullRequest];
+          },
         );
         return Effect.forEach(new Set(unread), readOnChange, { discard: true });
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),

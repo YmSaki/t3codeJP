@@ -282,22 +282,16 @@ const make = Effect.gen(function* () {
     );
 
   // Posting matters more than telling the thread's watches about it.
-  const postAsThread = Effect.fn("PullRequestsToolkit.postAsThread")(function* <E, R>(
+  const postAsThread = <E, R>(
     threadId: ThreadId,
     target: ResolvedTarget,
     post: Effect.Effect<PostedRemarkIds, E, R>,
-  ) {
-    const posted = yield* post;
-    if (posted === undefined) return;
-    const pullRequest = { host: target.host, repository: target.repository, number: target.number };
-    yield* watches
-      .noteOwnRemarks(threadId, pullRequest, posted)
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("noting a pull request post for the thread's watches failed", error),
-        ),
-      );
-  });
+  ) =>
+    watches.postAsThread(
+      threadId,
+      { host: target.host, repository: target.repository, number: target.number },
+      post,
+    );
 
   const requireThread = Effect.fn("PullRequestsToolkit.requireThread")(function* (
     Failure:

@@ -199,8 +199,12 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     });
   const layerDependencies = Layer.mergeAll(
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({
-      noteOwnRemarks: (_threadId, pullRequest, remarkIds) =>
-        Ref.update(posts, (recorded) => [...recorded, { pullRequest, remarkIds }]),
+      postAsThread: (_threadId, pullRequest, post) =>
+        post.pipe(
+          Effect.flatMap((remarkIds) =>
+            Ref.update(posts, (recorded) => [...recorded, { pullRequest, remarkIds }]),
+          ),
+        ),
     }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),

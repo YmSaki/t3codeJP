@@ -151,12 +151,16 @@ export const ThreadPullRequestWatch = Schema.Struct({
    */
   handoff: Schema.optional(PullRequestWatchHandoff),
   /**
-   * When this thread was posting to the host, newest last. Posts from the reading account in one
-   * of these are the thread's own; posts from that account at any other time are delivered.
+   * When this thread ran a host CLI command that posts, newest last. Comments from the reading
+   * account in one of these are the thread's own; reviews and posts at any other time arrive.
    */
   ownPostWindows: Schema.optionalKey(Schema.Array(PullRequestOwnPostWindow)),
   /** The remarks this thread posted through T3, as the host reads them back, newest last. */
   ownRemarkIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /** Posts this thread is making through T3 whose remarks the host has not named yet. */
+  postsInFlight: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, since: IsoDateTime })),
+  ),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

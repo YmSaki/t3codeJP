@@ -100,7 +100,11 @@ import { modelSwitchSince } from "./modelSwitch.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
-import { isInitialOwnRemarksSecond, liveOwnPostWindows } from "./pullRequestWatch.core.ts";
+import {
+  isInitialOwnRemarksSecond,
+  liveOwnPostWindows,
+  postInFlight,
+} from "./pullRequestWatch.core.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -692,6 +696,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-watch.checks-reopen":
     case "thread.limit-recovery.cancel":
     case "thread.pull-request-watch.own-post":
+    case "thread.pull-request-watch.posting":
     case "thread.pull-request-watch.own-remarks":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
@@ -930,12 +935,18 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the watch command sets `until` and `handoff`, and posts add windows, so a read in
-  // flight keeps what the watch has now.
+  // Only the watch command sets `until` and `handoff`, and posts add windows and IDs and say
+  // when they run, so a read in flight keeps what the watch has now.
+  const { postsInFlight: _read, ...read } = command.watch;
   const watch = withHandoff(
     withUntil(
       withOwnRemarkIds(
-        withOwnPostWindows(command.watch, existing?.ownPostWindows),
+        withOwnPostWindows(
+          existing?.postsInFlight === undefined
+            ? read
+            : { ...read, postsInFlight: existing.postsInFlight },
+          existing?.ownPostWindows,
+        ),
         existing?.ownRemarkIds,
       ),
       existing?.until ?? "checks",
@@ -4472,6 +4483,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request-watch.checks-reopen"
           | "thread.limit-recovery.cancel"
           | "thread.pull-request-watch.own-post"
+          | "thread.pull-request-watch.posting"
           | "thread.pull-request-watch.own-remarks"
           | "thread.pull-request.sync"
           | "thread.title.regeneration.complete"
@@ -5455,17 +5467,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           };
         }
+        case "thread.pull-request-watch.posting":
         case "thread.pull-request-watch.own-remarks": {
           const linked = threadPullRequestsOf(thread);
           const postedTo = (link: ThreadPullRequestLink) =>
             link.watch !== undefined && threadPullRequestKeysEqual(link, command);
           if (!linked.some(postedTo)) return thread;
+          const at = DateTime.formatIso(now);
+          const posted = (watch: ThreadPullRequestWatch) => {
+            const others = (watch.postsInFlight ?? []).filter(
+              (post) =>
+                post.id !== command.postId &&
+                postInFlight({ postsInFlight: [post] }, now.epochMilliseconds),
+            );
+            const inFlight =
+              command.type === "thread.pull-request-watch.posting"
+                ? [...others, { id: command.postId, since: at }]
+                : others;
+            const { postsInFlight: _previous, ...rest } =
+              command.type === "thread.pull-request-watch.posting"
+                ? watch
+                : withOwnRemarkIds(watch, command.remarkIds);
+            return inFlight.length === 0 ? rest : { ...rest, postsInFlight: inFlight };
+          };
           return {
             ...thread,
             pullRequests: linked.map((link) =>
               link.watch === undefined || !postedTo(link)
                 ? link
-                : { ...link, watch: withOwnRemarkIds(link.watch, command.remarkIds) },
+                : { ...link, watch: posted(link.watch) },
             ),
           };
         }
@@ -5671,6 +5701,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "thread.pull-request-watch.checks-reopen" ||
       command.type === "thread.pull-request-watch.own-post" ||
+      command.type === "thread.pull-request-watch.posting" ||
       command.type === "thread.pull-request-watch.own-remarks"
     ) {
       if (updatedThread === thread) return;
@@ -16051,6 +16082,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request-watch.checks-reopen":
       case "thread.limit-recovery.cancel":
       case "thread.pull-request-watch.own-post":
+      case "thread.pull-request-watch.posting":
       case "thread.pull-request-watch.own-remarks":
         yield* dispatchThreadMutation(command, events, effects);
         break;
@@ -16440,6 +16472,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.limit-recovery.cancel" ||
           // A thread with no watch has nothing whose posts to tell apart.
           command.type === "thread.pull-request-watch.own-post" ||
+          command.type === "thread.pull-request-watch.posting" ||
           command.type === "thread.pull-request-watch.own-remarks" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
