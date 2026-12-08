@@ -48,7 +48,10 @@ export interface PmRuntimeDeps {
     ThreadLaunch.ThreadLaunchService["Service"],
     "launch" | "acceptedLaunch"
   >;
-  readonly remote: Pick<RemoteDelegation.RemoteDelegation["Service"], "delegate" | "cancel">;
+  readonly remote: Pick<
+    RemoteDelegation.RemoteDelegation["Service"],
+    "delegate" | "acceptedDelegation" | "cancel"
+  >;
   readonly metaProjects: Pick<MetaProjectService.MetaProjectService["Service"], "get">;
   readonly projects: ProjectService.ProjectService["Service"];
   readonly serverSettings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
@@ -245,6 +248,19 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       ...scope,
       requestNamespace: `pm:${request.pmThreadId}`,
     };
+    // A retry takes the task it already delegated before resolving anything that may have changed since.
+    const recorded = yield* remote
+      .acceptedDelegation(pmScope, request.commandId)
+      .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+    if (recorded?.remoteChild !== undefined) {
+      if (recorded.remoteChild.environmentId !== request.environmentId) {
+        return yield* failWith(
+          `Worker task ${recorded.id} was launched in ${recorded.remoteChild.environmentId}, not ${request.environmentId}.`,
+          request.clientKey,
+        );
+      }
+      return { workerThreadId: recorded.remoteChild.threadId, status: "running" } as const;
+    }
     const { thread: pm } = yield* pmRecords(request.pmThreadId, request.clientKey);
     const initial = decidePmWorkerModelSelection({
       pmSelection: pm.modelSelection,
@@ -272,17 +288,8 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
               )).effectiveDefaultModelSelection,
           );
     if (adopted?.type === "rejected") return yield* failWith(adopted.reason, request.clientKey);
-    const model =
-      adopted === null
-        ? request.model === null
-          ? {}
-          : { model: request.model }
-        : {
-            model: adopted.modelSelection.model,
-            ...(adopted.modelSelection.options === undefined
-              ? {}
-              : { options: adopted.modelSelection.options }),
-          };
+    const model = adopted === null ? request.model : adopted.modelSelection.model;
+    const options = adopted?.modelSelection.options;
     const { taskId } = yield* remote
       .delegate(pmScope, {
         clientRequestId: request.commandId,
@@ -294,12 +301,23 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
           ...(request.providerInstanceId === null
             ? {}
             : { providerInstanceId: request.providerInstanceId }),
-          ...model,
+          ...(model === null ? {} : { model }),
+          ...(options === undefined ? {} : { options }),
         },
         ...(request.runtimeMode === undefined ? {} : { runtimeMode: request.runtimeMode }),
         mode: "async",
       })
-      .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+      .pipe(
+        Effect.mapError((cause) =>
+          dispatchError(
+            cause,
+            request.clientKey,
+            cause.code === "model_unavailable"
+              ? `Model ${model ?? pm.modelSelection.model} is not available on provider ${request.providerInstanceId ?? pm.modelSelection.instanceId} in project ${request.projectId} in ${request.environmentId}. orchestrator_capabilities with environmentId ${request.environmentId} lists its models.`
+              : undefined,
+          ),
+        ),
+      );
     const { subagents } = yield* pmRecords(request.pmThreadId, request.clientKey);
     const workerThreadId = subagents.find((task) => task.id === taskId)?.remoteChild?.threadId;
     if (workerThreadId === undefined) {

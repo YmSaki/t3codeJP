@@ -775,7 +775,7 @@ const makeLaptop = (
 const parentThreadId = ThreadId.make("thread:laptop-parent");
 const parentRunId = RunId.make("run:laptop-parent");
 const parentRootNode = NodeId.make("node:laptop-parent:root");
-const parentScope: McpInvocationContext.McpInvocationScope = {
+const parentScope: McpInvocationContext.McpThreadInvocationScope = {
   environmentId: laptop.environmentId,
   requestNamespace: "provider-session:laptop-parent",
   thread: {
@@ -1557,8 +1557,17 @@ it.effect("the same key from another provider session is another task", () =>
       const a = yield* makeLaptop(database, offers);
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
+      const sessionTwo = { ...parentScope, requestNamespace: "provider-session:laptop-parent-2" };
+      expect(yield* a.remote.acceptedDelegation(parentScope, "suite-on-box")).toBeNull();
 
       const first = yield* delegateToBox(a);
+      // A retry finds the task its key recorded, and only that one.
+      expect(yield* a.remote.acceptedDelegation(parentScope, "suite-on-box")).toMatchObject({
+        id: first.taskId,
+        remoteChild: { environmentId: box.environmentId, threadId: first.remoteChild.threadId },
+      });
+      expect(yield* a.remote.acceptedDelegation(parentScope, "other-key")).toBeNull();
+      expect(yield* a.remote.acceptedDelegation(sessionTwo, "suite-on-box")).toBeNull();
       const later = yield* a.call(
         "delegate_task",
         {
@@ -1566,7 +1575,7 @@ it.effect("the same key from another provider session is another task", () =>
           target: { environmentId: box.environmentId },
           clientRequestId: "suite-on-box",
         },
-        { ...parentScope, requestNamespace: "provider-session:laptop-parent-2" },
+        sessionTwo,
       );
       expect(later.isError, JSON.stringify(later.content)).toBe(false);
       const second = later.structuredContent as {

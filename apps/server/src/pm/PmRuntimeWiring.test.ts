@@ -87,14 +87,16 @@ const launchRequest = (
   ...overrides,
 });
 
-const pmScope = Effect.provideService(McpInvocationContext.McpInvocationContext, {
-  environmentId: here,
-  requestNamespace: `provider:${pmThreadId}`,
-  thread: { threadId: pmThreadId, providerSessionId: "session-pm", providerInstanceId: codex },
-  client: undefined,
-  capabilities: new Set(["orchestration" as const]),
-  issuedAt: 0,
-});
+const pmScopeFor = (threadId: ThreadId) =>
+  Effect.provideService(McpInvocationContext.McpInvocationContext, {
+    environmentId: here,
+    requestNamespace: `provider:${threadId}`,
+    thread: { threadId, providerSessionId: "session-pm", providerInstanceId: codex },
+    client: undefined,
+    capabilities: new Set(["orchestration" as const]),
+    issuedAt: 0,
+  });
+const pmScope = pmScopeFor(pmThreadId);
 
 type RemoteProjectRead =
   | { readonly effectiveDefaultModelSelection?: ModelSelection | null }
@@ -118,6 +120,7 @@ const makeHarness = () => {
   // What t3_project_read returns there; an environment on an older version omits the field.
   let remoteProjectRead: RemoteProjectRead = {};
   const forwarded: Array<{ tool: string; environmentId: EnvironmentId; params: unknown }> = [];
+  let delegateFailure: OrchestratorMcpFailure | undefined;
   let launchOverride:
     | ((
         input: ThreadLaunch.ThreadLaunchInput,
@@ -172,10 +175,30 @@ const makeHarness = () => {
     },
     remote: {
       delegate: (scope, input) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
+          if (delegateFailure !== undefined) return Effect.fail(delegateFailure);
           delegateScopes.push(scope);
           delegated.push(input);
-          return { taskId: remoteTaskId };
+          return Effect.succeed({ taskId: remoteTaskId });
+        }),
+      // The task a delegate with this caller and key recorded, as RemoteDelegation finds it.
+      acceptedDelegation: (scope, clientRequestId) =>
+        Effect.sync(() => {
+          const index = delegated.findIndex(
+            (input, at) =>
+              input.clientRequestId === clientRequestId &&
+              delegateScopes[at]?.requestNamespace === scope.requestNamespace,
+          );
+          const input = delegated[index];
+          return input === undefined
+            ? null
+            : ({
+                ...remoteTask,
+                remoteChild: {
+                  ...remoteTask.remoteChild,
+                  environmentId: input.target.environmentId,
+                },
+              } as OrchestrationV2Subagent);
         }),
       cancel: (_scope, task, input) =>
         Effect.sync(() => {
@@ -239,6 +262,9 @@ const makeHarness = () => {
     forwarded,
     setRemoteProjectRead: (read: RemoteProjectRead) => {
       remoteProjectRead = read;
+    },
+    setDelegateFailure: (failure: OrchestratorMcpFailure | undefined) => {
+      delegateFailure = failure;
     },
     dispatched,
     delegated,
@@ -363,6 +389,31 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
         mode: "async",
       },
     ]);
+
+    // A retry returns the recorded task without delegating again, but not for another environment.
+    const replayed = yield* options.launchWorker!({ ...remoteRequest, model: "gpt-5-mini" }).pipe(
+      pmScope,
+    );
+    expect(replayed.workerThreadId).toBe(remoteWorker);
+    const third = EnvironmentId.make("env-third");
+    const moved = yield* options.launchWorker!({
+      ...remoteRequest,
+      model: "gpt-5-mini",
+      environmentId: third,
+    }).pipe(pmScope, Effect.flip);
+    expect(moved.message).toContain(`was launched in ${there}, not ${third}.`);
+    expect(harness.delegated).toHaveLength(1);
+
+    // Only a refused model is explained; another refusal there stays generic.
+    harness.setDelegateFailure(
+      new OrchestratorMcpFailure({ code: "orchestration_error", message: "Link dropped." }),
+    );
+    const dropped = yield* options.launchWorker!({
+      ...remoteRequest,
+      commandId: CommandId.make("pm-worker-dropped"),
+    }).pipe(pmScope, Effect.flip);
+    expect(dropped.message).toBe("PM dispatch failed for 'fe'.");
+    harness.setDelegateFailure(undefined);
 
     const stop = {
       pmThreadId,
@@ -518,7 +569,94 @@ it.layer(pmLayer)("PM dispatch through the launch wiring", (it) => {
         "Model claude-sonet-4-5 is not available on provider claude in the target project.",
       );
       expect(harness.launches).toEqual([]);
+
+      // There the launch refuses the model before accepting it, and the PM explains why.
+      harness.setDelegateFailure(
+        new OrchestratorMcpFailure({
+          code: "model_unavailable",
+          message: "Model claude-sonet-4-5 is not listed for claude.",
+        }),
+      );
+      const remoteFailure = yield* service
+        .dispatchBatch(
+          {
+            commandId: CommandId.make("batch-remote-typo"),
+            pmThreadId,
+            items: [
+              {
+                clientKey: "api",
+                title: "API",
+                target: { environmentId: there, projectId: apiProject },
+                brief: launchRequest().brief,
+                providerInstanceId: claude,
+                model: "claude-sonet-4-5",
+              },
+            ],
+          },
+          { members: [{ environmentId: there, projectId: apiProject, role: "api", name: "api" }] },
+        )
+        .pipe(pmScope, Effect.flip);
+      expect(remoteFailure.message).toContain(
+        `Model claude-sonet-4-5 is not available on provider claude in project ${apiProject} in ${there}.`,
+      );
+      expect(harness.delegated).toEqual([]);
       expect((yield* service.getBoardSnapshot(pmThreadId)).workers).toEqual([]);
+    }),
+  );
+
+  /** A store whose first worker record fails, as after the launch it records was accepted. */
+  const failingFirstRecord = Effect.gen(function* () {
+    const store = yield* PmStore.PmStore;
+    let failRecord = true;
+    return {
+      ...store,
+      recordWorkerLaunch: (...args) =>
+        Effect.suspend(() => {
+          if (!failRecord) return store.recordWorkerLaunch(...args);
+          failRecord = false;
+          return Effect.fail(new PmStore.PmStoreError({ operation: "write", detail: "disk full" }));
+        }),
+    } satisfies PmStore.PmStore["Service"];
+  });
+
+  it.effect("records a linked worker delegated before a failed record once", () =>
+    Effect.gen(function* () {
+      yield* migrate107;
+      yield* migrate112;
+      const harness = makeHarness();
+      harness.setRemoteProjectRead({
+        effectiveDefaultModelSelection: { instanceId: claude, model: "claude-sonnet-4-5" },
+      });
+      const service = yield* PmService.make(makePmRuntimeOptions(harness.deps)).pipe(
+        Effect.provideService(PmStore.PmStore, yield* failingFirstRecord),
+      );
+      const retryPm = ThreadId.make("thread-pm-remote-retry");
+      yield* service.setThreadRole({ threadId: retryPm, role: "pm", policy });
+      const batch = {
+        commandId: CommandId.make("batch-remote-retry"),
+        pmThreadId: retryPm,
+        items: [
+          {
+            clientKey: "api",
+            title: "API",
+            target: { environmentId: there, projectId: apiProject },
+            brief: launchRequest().brief,
+            providerInstanceId: claude,
+          },
+        ],
+      };
+      const members = [{ environmentId: there, projectId: apiProject, role: "api", name: "api" }];
+
+      yield* service.dispatchBatch(batch, { members }).pipe(pmScopeFor(retryPm), Effect.flip);
+      harness.setRemoteProjectRead({ effectiveDefaultModelSelection: null });
+      const retried = yield* service.dispatchBatch(batch, { members }).pipe(pmScopeFor(retryPm));
+
+      expect(retried.rejected).toEqual([]);
+      expect(retried.dispatched.map((worker) => worker.threadId)).toEqual([remoteWorker]);
+      expect(harness.delegated).toHaveLength(1);
+      expect(harness.forwarded).toHaveLength(1);
+      const board = yield* service.getBoardSnapshot(retryPm);
+      expect(board.workers.map((worker) => worker.threadId)).toEqual([remoteWorker]);
     }),
   );
 
@@ -528,21 +666,8 @@ it.layer(pmLayer)("PM dispatch through the launch wiring", (it) => {
       yield* migrate112;
       const harness = makeHarness();
       harness.setProjectDefault(apiProject, { instanceId: claude, model: "claude-sonnet-4-5" });
-      const store = yield* PmStore.PmStore;
-      let failRecord = true;
-      const flakyStore: PmStore.PmStore["Service"] = {
-        ...store,
-        recordWorkerLaunch: (...args) =>
-          Effect.suspend(() => {
-            if (!failRecord) return store.recordWorkerLaunch(...args);
-            failRecord = false;
-            return Effect.fail(
-              new PmStore.PmStoreError({ operation: "write", detail: "disk full" }),
-            );
-          }),
-      };
       const service = yield* PmService.make(makePmRuntimeOptions(harness.deps)).pipe(
-        Effect.provideService(PmStore.PmStore, flakyStore),
+        Effect.provideService(PmStore.PmStore, yield* failingFirstRecord),
       );
       const retryPm = ThreadId.make("thread-pm-retry");
       yield* service.setThreadRole({ threadId: retryPm, role: "pm", policy });
