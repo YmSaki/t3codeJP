@@ -131,3 +131,58 @@ const encodeConnectionCodeJson = Schema.encodeSync(
 export const encodeChromeExtensionConnectionCode = (code: ChromeExtensionConnectionCode) =>
   CONNECTION_CODE_PREFIX +
   btoa(String.fromCodePoint(...new TextEncoder().encode(encodeConnectionCodeJson(code))));
+
+export const ChromePermissionDecision = Schema.Literals(["allow", "ask", "deny"]);
+export type ChromePermissionDecision = typeof ChromePermissionDecision.Type;
+
+export const ChromeApprovalChoice = Schema.Literals([
+  "allow_once",
+  "allow_site",
+  "allow_all",
+  "deny",
+]);
+export type ChromeApprovalChoice = typeof ChromeApprovalChoice.Type;
+
+export const ChromeSiteRule = Schema.Struct({
+  /** Exact host (`example.com`) or wildcard subdomain (`*.example.com`). */
+  pattern: TrimmedNonEmptyString,
+  browse: Schema.optionalKey(ChromePermissionDecision),
+  download: Schema.optionalKey(ChromePermissionDecision),
+});
+export type ChromeSiteRule = typeof ChromeSiteRule.Type;
+
+export const ChromeExtensionDeveloperMode = Schema.Struct({
+  fullCdpAccess: Schema.Boolean,
+  allowPaymentAndPasswordInFullAccess: Schema.Boolean,
+});
+export type ChromeExtensionDeveloperMode = typeof ChromeExtensionDeveloperMode.Type;
+
+export const ChromeExtensionPermissions = Schema.Struct({
+  enabled: Schema.Boolean,
+  fullAccess: Schema.Boolean,
+  historyAccess: ChromePermissionDecision,
+  useWebMcpByDefault: Schema.Boolean,
+  defaultSitePolicy: Schema.Struct({
+    browse: ChromePermissionDecision,
+    download: ChromePermissionDecision,
+  }),
+  siteRules: Schema.Array(ChromeSiteRule),
+  developerMode: ChromeExtensionDeveloperMode,
+});
+export type ChromeExtensionPermissions = typeof ChromeExtensionPermissions.Type;
+
+export const DEFAULT_CHROME_EXTENSION_PERMISSIONS: ChromeExtensionPermissions = {
+  enabled: true,
+  fullAccess: false,
+  historyAccess: "ask",
+  useWebMcpByDefault: true,
+  defaultSitePolicy: {
+    browse: "ask",
+    download: "ask",
+  },
+  siteRules: [],
+  developerMode: {
+    fullCdpAccess: false,
+    allowPaymentAndPasswordInFullAccess: false,
+  },
+};
