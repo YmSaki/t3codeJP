@@ -50,7 +50,7 @@ export function parseFetchRemotes(
     .map((match) => ({ name: match[1]!, url: match[2]! }));
 }
 
-/** gh priority: marked default, upstream/github/origin, sole remote. Null if ambiguous. */
+/** Marked default, product fork origin, then gh priority. Null if ambiguous. */
 export function selectGitHubBaseRepository(input: {
   readonly remotes: string;
   readonly resolved: string;
@@ -78,6 +78,16 @@ export function selectGitHubBaseRepository(input: {
     const [owner, name, ...rest] = mark[2]!.toLowerCase().split("/");
     return owner && name && rest.length === 0 ? { owner, name } : null;
   }
+  const origin = repositories.get("origin");
+  const upstream = repositories.get("upstream");
+  // Keep this product's ordinary PR lookup, base lookup, and creation on its fork.
+  // Explicit gh-resolved marks above and GH_REPO in the adapter retain precedence.
+  if (
+    origin !== undefined &&
+    upstream !== undefined &&
+    !allowsGitHubPullRequestCreation(input.remotes, { host, ...upstream })
+  )
+    return origin;
   // gh ranks these names case-insensitively; a top-ranked tie has no defined winner.
   const score = (remoteName: string) =>
     ["origin", "github", "upstream"].indexOf(remoteName.toLowerCase()) + 1;
