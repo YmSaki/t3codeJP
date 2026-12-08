@@ -152,16 +152,18 @@ describe("reportedFailure", () => {
 });
 
 describe("canForgetRegistrations", () => {
-  it("keeps the ledger while any registration may still run", () => {
-    expect(canForgetRegistrations([])).toBe(true);
+  it.each([
+    { statuses: [], forget: true },
+    { statuses: ["stopped", "stopped"], forget: true },
+    { statuses: ["stopped", "active"], forget: false },
+    // Separated and discarded helpers may still run; their records are the only way back.
+    { statuses: ["stopped", "separated"], forget: false },
+    { statuses: ["stopped", "discarded"], forget: false },
+  ] as const)("forgets $statuses: $forget", ({ statuses, forget }) => {
     expect(
-      canForgetRegistrations([
-        registration({ status: "stopped" }),
-        registration({ owner: "b", status: "discarded" }),
-      ]),
-    ).toBe(true);
-    expect(canForgetRegistrations([registration(), registration({ status: "stopped" })])).toBe(
-      false,
-    );
+      canForgetRegistrations(
+        statuses.map((status, index) => registration({ owner: `owner-${index}`, status })),
+      ),
+    ).toBe(forget);
   });
 });

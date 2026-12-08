@@ -211,11 +211,42 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       // Discarding forgets the registration without stopping it.
       yield* fs.access(`${previousState}/daemon.json`);
 
-      yield* host.stop;
-      expect((yield* ledger).at(-1)).toMatchObject({ owner: current, status: "stopped" });
-      yield* SshDeviceHost.forgetRegistrations("test").pipe(
-        Effect.provide(ServerConfig.layerTest(home, home)),
+      // Removing the host keeps every record that was not verified stopped.
+      const removeHost = Effect.andThen(
+        host.stop,
+        SshDeviceHost.forgetRegistrations("test").pipe(
+          Effect.provide(ServerConfig.layerTest(home, home)),
+        ),
       );
+      yield* removeHost;
+      expect((yield* ledger).map(({ owner, status }) => [owner, status])).toEqual([
+        ["previous-owner", "discarded"],
+        ["never-started-owner", "stopped"],
+        [current, "stopped"],
+      ]);
+
+      yield* fs.writeFileString(
+        ledgerPath,
+        JSON.stringify({
+          registrations: [{ ...recorded("moved-owner"), stateDir: `${home}/elsewhere` }],
+        }),
+      );
+      modes.length = 0;
+      expect((yield* ensureReady).cause).toMatchObject({ reason: "state_dir_changed" });
+      expect(modes).toEqual(["probe"]);
+      yield* host.resolveRegistrations("separate");
+      yield* ensureReady;
+      yield* removeHost;
+      expect((yield* ledger).map(({ owner, status }) => [owner, status])).toEqual([
+        ["moved-owner", "separated"],
+        [current, "stopped"],
+      ]);
+
+      yield* fs.writeFileString(
+        ledgerPath,
+        JSON.stringify({ registrations: [{ ...recorded(current), status: "stopped" }] }),
+      );
+      yield* removeHost;
       expect(yield* fs.exists(ledgerPath)).toBe(false);
     }).pipe(
       Effect.scoped,

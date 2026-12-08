@@ -133,4 +133,4 @@ export const resolveRegistrations = (
 };
 
 export const canForgetRegistrations = (registrations: ReadonlyArray<SshRegistration>) =>
-  registrations.every((registration) => registration.status !== "active");
+  registrations.every((registration) => registration.status === "stopped");
