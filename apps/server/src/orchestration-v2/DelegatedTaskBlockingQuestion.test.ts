@@ -16,12 +16,15 @@ import {
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -207,12 +210,48 @@ const readTask = Effect.fn("test.readTask")(function* (
   };
 });
 
+/** A reactor of its own over the shared database, with some of its dependencies changed. */
+const isolatedReactor = Effect.fn("test.isolatedReactor")(function* (changes: {
+  readonly projections?: (
+    store: ProjectionStore.ProjectionStoreV2["Service"],
+  ) => ProjectionStore.ProjectionStoreV2["Service"];
+  readonly engine?: (
+    engine: Orchestrator.OrchestratorV2["Service"],
+  ) => Orchestrator.OrchestratorV2["Service"];
+}) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const context = yield* Layer.build(
+    Layer.fresh(DelegatedTaskQuestionReactor.layer).pipe(
+      Layer.provide(
+        Layer.merge(
+          Layer.succeed(
+            ProjectionStore.ProjectionStoreV2,
+            changes.projections?.(projections) ?? projections,
+          ),
+          Layer.succeed(Orchestrator.OrchestratorV2, changes.engine?.(engine) ?? engine),
+        ),
+      ),
+    ),
+  );
+  return Context.get(context, DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor);
+});
+
+const isWakeFor =
+  (seeded: Effect.Success<ReturnType<typeof seedDelegatedTask>>, requestId: RuntimeRequestId) =>
+  (event: OrchestrationV2DomainEvent) =>
+    event.type === "message.updated" &&
+    event.threadId === seeded.parentThreadId &&
+    event.payload.notification !== undefined &&
+    event.payload.text.includes(`requestId ${requestId}.`);
+
 /** Hands the reactor the request's latest state, as the event stream would. */
 const reactToRequest = Effect.fn("test.reactToRequest")(function* (
   seeded: Effect.Success<ReturnType<typeof seedDelegatedTask>>,
   requestId: RuntimeRequestId,
+  reactor?: DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor["Service"],
 ) {
-  const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+  reactor ??= yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
   const { child } = yield* readTask(seeded);
   yield* reactor.handle({
     id: EventId.make(`event:react-${requestId}`),
@@ -509,18 +548,13 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       const seeded = yield* seedDelegatedTask("restart");
       const requestId = yield* ask(seeded, "restart");
       yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
-      const isWake = (event: OrchestrationV2DomainEvent) =>
-        event.type === "message.updated" &&
-        event.threadId === seeded.parentThreadId &&
-        event.payload.notification !== undefined &&
-        event.payload.text.includes(`requestId ${requestId}.`);
 
       // No reactor saw the question, as after a restart; startup catches up from the record.
       const afterSequence = yield* eventSink.latestSequence();
       yield* reactor.start();
       const wake = yield* eventSink.stream({ afterSequence }).pipe(
         Stream.map((stored) => stored.event),
-        Stream.filter(isWake),
+        Stream.filter(isWakeFor(seeded, requestId)),
         Stream.runHead,
       );
       assert.isTrue(Option.isSome(wake));
@@ -540,6 +574,124 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       ])).messages.filter((message) => message.text.includes(`requestId ${requestId}.`));
       assert.equal(wakes.length, 1);
       assert.include(wakes[0]?.text, "is blocked on a question");
+    }),
+  );
+
+  it.effect("notifies the parent of a question asked while startup reads missed ones", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const seeded = yield* seedDelegatedTask("startup-gap");
+      const afterSequence = yield* eventSink.latestSequence();
+      const asked = yield* Deferred.make<RuntimeRequestId>();
+      const reactor = yield* isolatedReactor({
+        // The question commits after the read but before the reactor follows new events.
+        projections: (store) => ({
+          ...store,
+          getBlockingQuestionThreadIds: () =>
+            store.getBlockingQuestionThreadIds().pipe(
+              Effect.tap(() =>
+                ask(seeded, "startup-gap").pipe(
+                  Effect.flatMap((requestId) => Deferred.succeed(asked, requestId)),
+                  Effect.provideService(Orchestrator.OrchestratorV2, orchestrator),
+                  Effect.orDie,
+                ),
+              ),
+            ),
+        }),
+      });
+      yield* reactor.start();
+      const requestId = yield* Deferred.await(asked);
+      const wake = yield* eventSink.stream({ afterSequence }).pipe(
+        Stream.map((stored) => stored.event),
+        Stream.filter(isWakeFor(seeded, requestId)),
+        Stream.runHead,
+      );
+      assert.isTrue(Option.isSome(wake));
+    }),
+  );
+
+  it.effect.each(["recover", "cancel"] as const)(
+    "ends the wait after a failure to %s while the server keeps running",
+    (failing) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const key = `transient-${failing}`;
+        const seeded = yield* seedDelegatedTask(key);
+        const requestId = yield* ask(seeded, key);
+        yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+        const recovered = yield* Deferred.make<void>();
+        let recoveries = 0;
+        let cancels = 0;
+        const reactor = yield* isolatedReactor({
+          engine: (engine) => ({
+            ...engine,
+            // A rejected cancel keeps its receipt, so it fails the same way on every retry.
+            dispatch: (command) => {
+              if (command.type !== "queued-run.cancel" || failing !== "cancel") {
+                return engine.dispatch(command);
+              }
+              cancels += 1;
+              return Effect.fail(
+                new Orchestrator.OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "rejected",
+                }),
+              );
+            },
+            recoverDelegatedTask: (threadId, options) => {
+              recoveries += 1;
+              return failing === "recover" && recoveries === 1
+                ? Effect.fail(
+                    new Orchestrator.OrchestratorProjectionError({ threadId, cause: "transient" }),
+                  )
+                : engine
+                    .recoverDelegatedTask(threadId, options)
+                    .pipe(Effect.ensuring(Deferred.succeed(recovered, undefined)));
+            },
+          }),
+        });
+        // Queues the parent's wake, which the dismissal then cancels.
+        yield* reactToRequest(seeded, requestId, reactor);
+        yield* orchestrator.dispatch({
+          type: "thread.user-input.dismiss",
+          commandId: CommandId.make(`dismiss-${key}`),
+          threadId: seeded.childThreadId,
+          requestId,
+        });
+        yield* reactToRequest(seeded, requestId, reactor);
+        if (failing === "recover") {
+          assert.equal((yield* readTask(seeded)).task.status, "waiting");
+          yield* TestClock.adjust("1 second");
+        }
+
+        yield* Deferred.await(recovered);
+        const ended = yield* readTask(seeded);
+        assert.deepEqual(
+          [ended.task.status, ended.workState, cancels > 0],
+          ["completed", "result_available", failing === "cancel"],
+        );
+      }),
+  );
+
+  it.effect("refuses a second open question so one answer resumes the child once", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seedDelegatedTask("second-question");
+      const first = yield* ask(seeded, "second-question-first");
+      const second = yield* Effect.flip(ask(seeded, "second-question-second"));
+      assert.include(String(second.cause), "still waiting for an answer");
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+
+      yield* answerFrom(seeded, first, "second-question", "parent");
+      const answered = yield* readTask(seeded);
+      assert.deepEqual(
+        [
+          answered.child.runtimeRequests.map((request) => [request.id, request.status]),
+          answered.child.runs.filter((run) => run.userMessageId === `async-answer:${first}`).length,
+        ],
+        [[[first, "resolved"]], 1],
+      );
     }),
   );
 

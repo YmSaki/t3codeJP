@@ -12005,6 +12005,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (existing !== undefined) {
       return yield* reject(`Runtime request ${command.requestId} already exists.`);
     }
+    // One answer resumes the child, so a second open question would go unanswered.
+    const { runtimeRequests } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runtimeRequests"], {
+        runtimeRequestStatuses: ["pending"],
+      })
+      .pipe(mapDispatchError(command));
+    if (runtimeRequests.some((request) => request.blocking === true)) {
+      return yield* reject(
+        "Your earlier question is still waiting for an answer. Put every question in one call.",
+      );
+    }
     const now = yield* DateTime.now;
     const providerTurnId = providerTurnForRun(projection, run)?.id ?? null;
     const scope = {

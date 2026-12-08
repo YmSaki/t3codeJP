@@ -489,7 +489,8 @@ unfinished after that turn ends, and its result is not delivered, until the
 question is answered, dismissed, or the child is stopped or cancelled. The answer
 arrives in the child as a message and continues the same task. A dismissal, stop,
 or cancel ends the wait without restarting the child, and a later answer is
-rejected.
+rejected. A child has at most one open question, because one answer resumes it;
+a second call while one is pending is rejected, so every question goes in one call.
 
 ### `t3_thread_wait`
 
@@ -567,7 +568,9 @@ that queued turn is cancelled. Approvals are not
 routed, because those tools cannot answer them.
 A pending `t3_ask_delegator` question is the durable record that its parent is
 still owed that notification: on startup the server notifies again for each one,
-and the notification's command ID, derived from the question, keeps it to one.
+then follows the event log from before that read so a question asked meanwhile is
+not missed, and the notification's command ID, derived from the question, keeps it
+to one.
 A parent still blocked in a `delegate_task` wait gets the blocking question
 through that wait instead.
 If the provider cuts that wait short, a still-pending live question wakes the

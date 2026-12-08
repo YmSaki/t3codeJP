@@ -10,8 +10,12 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -19,6 +23,7 @@ import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -30,9 +35,19 @@ export class DelegatedTaskQuestionReactor extends Context.Service<
   }
 >()("t3/orchestration-v2/DelegatedTaskQuestionReactor") {}
 
+// Startup recovery settles whatever is still missed after this window.
+const resolutionRetry = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+  Schedule.upTo({ duration: Duration.hours(1) }),
+);
+
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const resolutionRetries = yield* FiberSet.make();
 
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
@@ -62,11 +77,13 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** Tries every wake, then fails with the first failure so a caller can retry. */
   const cancelQueuedWakes = Effect.fnUntraced(function* (
     parentThreadId: ThreadId,
     requestIds: ReadonlyArray<RuntimeRequestId>,
   ) {
     const parent = yield* projections.getThreadRecords(parentThreadId, ["runs"]);
+    let failure: Exit.Exit<unknown, Orchestrator.OrchestratorV2Error> | undefined;
     for (const requestId of requestIds) {
       const key = `${parentThreadId}:${requestId}`;
       const messageId = MessageId.make(`message:delegated-task-question:${key}`);
@@ -74,23 +91,36 @@ const make = Effect.gen(function* () {
         (run) => run.status === "queued" && run.userMessageId === messageId,
       );
       if (queued === undefined) continue;
-      yield* engine
-        .dispatch({
+      const cancelled = yield* Effect.exit(
+        engine.dispatch({
           type: "queued-run.cancel",
           commandId: CommandId.make(`server:delegated-task-question-cancel:${key}`),
           threadId: parentThreadId,
           runId: queued.id,
-        })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("cancelling a delegated task question wake failed", {
-              threadId: parentThreadId,
-              requestId,
-              cause,
-            }),
-          ),
-        );
+        }),
+      );
+      if (Exit.isFailure(cancelled)) failure ??= cancelled;
     }
+    if (failure !== undefined) yield* failure;
+  });
+
+  // An answer or dismissal must end the task's wait even after a transient failure. A rejected
+  // cancel keeps its receipt, so retrying it cannot succeed; a wake left queued says to re-check.
+  const settleResolvedQuestion = Effect.fnUntraced(function* (
+    childThreadId: ThreadId,
+    parentThreadId: ThreadId,
+    request: OrchestrationV2RuntimeRequest,
+  ) {
+    yield* cancelQueuedWakes(parentThreadId, [request.id]).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("cancelling a delegated task question's wake failed", {
+          threadId: childThreadId,
+          requestId: request.id,
+          cause,
+        }),
+      ),
+    );
+    if (request.blocking === true) yield* engine.recoverDelegatedTask(childThreadId);
   });
 
   // Its deterministic command id keeps a question's wake single, also when a restart delivers it again.
@@ -228,10 +258,33 @@ const make = Effect.gen(function* () {
         return yield* deliverQuestion(event.threadId, event.payload.id, event.runId);
       }
       const child = yield* projections.getThread(event.threadId);
-      if (child.lineage.parentThreadId === null) return;
-      yield* cancelQueuedWakes(child.lineage.parentThreadId, [event.payload.id]);
-      // An answer or dismissal ends the task's decision wait; settle or resume its status now.
-      if (event.payload.blocking === true) yield* engine.recoverDelegatedTask(event.threadId);
+      const parentThreadId = child.lineage.parentThreadId;
+      if (parentThreadId === null) return;
+      const settle = settleResolvedQuestion(event.threadId, parentThreadId, event.payload);
+      yield* settle.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Retrying the end of a delegated task question", {
+            threadId: event.threadId,
+            requestId: event.payload.id,
+            cause,
+          }).pipe(
+            Effect.andThen(
+              settle.pipe(
+                Effect.retry({ schedule: resolutionRetry }),
+                Effect.delay("1 second"),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to end a delegated task question", {
+                    threadId: event.threadId,
+                    requestId: event.payload.id,
+                    cause,
+                  }),
+                ),
+                FiberSet.run(resolutionRetries),
+              ),
+            ),
+          ),
+        ),
+      );
     },
     (effect, event) =>
       effect.pipe(
@@ -312,23 +365,30 @@ const make = Effect.gen(function* () {
     "DelegatedTaskQuestionReactor.start",
   )(function* () {
     const parentReactions = yield* KeyedLock.makeRunner<ThreadId>();
-    yield* forkParked(deliverBlockingQuestions(parentReactions));
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
-        parentOf(event).pipe(
-          Effect.flatMap((parentThreadId) =>
-            parentThreadId === null
-              ? Effect.void
-              : parentReactions.run(parentThreadId, handle(event)),
-          ),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("finding the parent of a delegated task question failed", {
-              threadId: event.threadId,
-              cause,
-            }),
-          ),
-        ),
-      ).pipe(
+      Effect.gen(function* () {
+        // Taken before the scan, so a question committed during it replays from the log;
+        // the question's wake command id keeps an overlap single.
+        const afterSequence = yield* eventSink.latestSequence();
+        yield* deliverBlockingQuestions(parentReactions);
+        yield* Stream.runForEach(
+          eventSink.stream({ afterSequence }).pipe(Stream.map((stored) => stored.event)),
+          (event) =>
+            parentOf(event).pipe(
+              Effect.flatMap((parentThreadId) =>
+                parentThreadId === null
+                  ? Effect.void
+                  : parentReactions.run(parentThreadId, handle(event)),
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("finding the parent of a delegated task question failed", {
+                  threadId: event.threadId,
+                  cause,
+                }),
+              ),
+            ),
+        );
+      }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("delegated task question event stream failed", { cause }),
         ),
