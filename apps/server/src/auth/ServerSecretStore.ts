@@ -1,6 +1,8 @@
 import * as Context from "effect/Context";
+import * as Aead from "effect/crypto/Aead";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -11,6 +13,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { isReplayMarkerName, REPLAY_MARKER_PREFIXES } from "./replayMarkerNames.ts";
+import { SecretStoreKeyUnavailableError, SecretStorePlatform } from "./SecretStorePlatform.ts";
+
+export { SecretStoreKeyUnavailableError } from "./SecretStorePlatform.ts";
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -127,6 +133,39 @@ export class SecretStoreEncodeError extends Schema.TaggedError<SecretStoreEncode
   }
 }
 
+export class SecretStoreDecryptError extends Schema.TaggedError<SecretStoreDecryptError>()(
+  "SecretStoreDecryptError",
+  {
+    ...secretStoreErrorContext,
+  },
+) {
+  override get message(): string {
+    return `Failed to decrypt ${this.resource}. It was altered, or written with a different master key.`;
+  }
+}
+
+export class SecretStoreMigrationError extends Schema.TaggedError<SecretStoreMigrationError>()(
+  "SecretStoreMigrationError",
+  {
+    resource: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Stopped migrating ${this.resource}: its plaintext .bin and encrypted .enc files disagree, so both were kept. Remove the one that is out of date.`;
+  }
+}
+
+export class SecretStoreKeyMissingError extends Schema.TaggedError<SecretStoreKeyMissingError>()(
+  "SecretStoreKeyMissingError",
+  {
+    resource: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The OS key store did not return the ${this.resource}; it may be locked or the entry was deleted. Encrypted secrets depend on it, so a new key was not created.`;
+  }
+}
+
 export const SecretStoreError = Schema.Union([
   SecretStoreSecureError,
   SecretStoreNameError,
@@ -138,6 +177,10 @@ export const SecretStoreError = Schema.Union([
   SecretStoreRemoveError,
   SecretStoreDecodeError,
   SecretStoreEncodeError,
+  SecretStoreDecryptError,
+  SecretStoreMigrationError,
+  SecretStoreKeyMissingError,
+  SecretStoreKeyUnavailableError,
 ]);
 export type SecretStoreError = typeof SecretStoreError.Type;
 export const isSecretStoreError = Schema.is(SecretStoreError);
@@ -163,58 +206,100 @@ export class ServerSecretStore extends Context.Service<
   }
 >()("t3/auth/ServerSecretStore") {}
 
-/** @public */
+const FORMAT_VERSION = 1;
+const NONCE_BYTES = 12;
+const TAG_BYTES = 16;
+const HEADER_BYTES = 1 + NONCE_BYTES;
+const MASTER_KEY_BYTES = 32;
+const MASTER_KEY_FILE = "master-key.json";
+
+const MasterKeyMetadata = Schema.fromJsonString(
+  Schema.Struct({ version: Schema.Literal(FORMAT_VERSION), keyId: Schema.String }),
+);
+const decodeMasterKeyMetadata = Schema.decodeUnknownEffect(MasterKeyMetadata);
+const encodeMasterKeyMetadata = Schema.encodeEffect(MasterKeyMetadata);
+
+// The name and format version are authenticated, so a file copied to another name or read as
+// another format fails to decrypt.
+const additionalData = (name: string) =>
+  new TextEncoder().encode(`t3-secret-store\0${FORMAT_VERSION}\0${name}`);
+
+const bytesEqual = (left: Uint8Array, right: Uint8Array) =>
+  left.byteLength === right.byteLength && left.every((byte, index) => byte === right[index]);
+
+/**
+ * Secrets are AES-256-GCM files, `<name>.enc` = version ‖ nonce ‖ ciphertext ‖ tag, under a
+ * master key that lives in the OS key store. `master-key.json` names that key. Plaintext
+ * `<name>.bin` files from older builds migrate on first access. Replay markers stay plaintext.
+ *
+ * @public
+ */
 export const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
+  const aead = yield* Aead.Aead;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
+  const platform = yield* SecretStorePlatform;
+  const directory = serverConfig.secretsDir;
 
-  yield* fileSystem.makeDirectory(serverConfig.secretsDir, { recursive: true });
-  yield* fileSystem.chmod(serverConfig.secretsDir, 0o700).pipe(
+  yield* fileSystem.makeDirectory(directory, { recursive: true });
+  yield* fileSystem.chmod(directory, 0o700).pipe(
     Effect.mapError(
       (cause) =>
         new SecretStoreSecureError({
-          resource: `secrets directory ${serverConfig.secretsDir}`,
+          resource: `secrets directory ${directory}`,
           cause,
         }),
     ),
   );
+  // Markers are not secret, and DPoP writes one per request, so their files are not visited.
+  yield* platform
+    .restrictDirectory(directory, REPLAY_MARKER_PREFIXES)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new SecretStoreSecureError({ resource: `secrets directory ${directory}`, cause }),
+      ),
+    );
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
-  const resolveSecretPath = (name: string): Effect.Effect<string, SecretStoreNameError> =>
+  const resolveSecretPath = (
+    name: string,
+    extension: "enc" | "bin",
+  ): Effect.Effect<string, SecretStoreNameError> =>
     /[/\\\0]/.test(name)
       ? Effect.fail(new SecretStoreNameError({ resource: `secret ${JSON.stringify(name)}` }))
-      : Effect.succeed(path.join(serverConfig.secretsDir, `${name}.bin`));
+      : Effect.succeed(path.join(directory, `${name}.${extension}`));
   const emptySecretRepair = yield* Semaphore.make(1);
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
 
-  const get: ServerSecretStore["Service"]["get"] = (name) =>
-    resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) =>
-        fileSystem.readFile(secretPath).pipe(
-          Effect.map((bytes) => Option.some(Uint8Array.from(bytes))),
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.succeedNone
-              : Effect.fail(
-                  new SecretStoreReadError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-          ),
-        ),
+  const readOptional = (resource: string, filePath: string) =>
+    fileSystem.readFile(filePath).pipe(
+      Effect.map((bytes) => Option.some(Uint8Array.from(bytes))),
+      Effect.catch((cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.succeedNone
+          : Effect.fail(new SecretStoreReadError({ resource, cause })),
       ),
-      Effect.withSpan("ServerSecretStore.get"),
     );
 
-  const set: ServerSecretStore["Service"]["set"] = (name, value) =>
-    resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) => setAt(name, secretPath, value)),
-      Effect.withSpan("ServerSecretStore.set"),
-    );
+  const removeIfPresent = (resource: string, filePath: string) =>
+    fileSystem
+      .remove(filePath)
+      .pipe(
+        Effect.catch((cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.void
+            : Effect.fail(new SecretStoreRemoveError({ resource, cause })),
+        ),
+      );
+
+  const randomBytes = (resource: string, bytes: number) =>
+    crypto
+      .randomBytes(bytes)
+      .pipe(Effect.mapError((cause) => new SecretStoreRandomGenerationError({ resource, cause })));
 
   const setAt = (name: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(
@@ -228,7 +313,14 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
-          yield* fileSystem.writeFile(tempPath, value);
+          // Synced before the rename, so a crash cannot publish an empty file.
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const file = yield* fileSystem.open(tempPath, { flag: "w", mode: 0o600 });
+              yield* file.writeAll(value);
+              yield* file.sync;
+            }),
+          );
           yield* fileSystem.chmod(tempPath, 0o600);
           yield* fileSystem.rename(tempPath, secretPath);
           yield* fileSystem.chmod(secretPath, 0o600);
@@ -252,18 +344,9 @@ export const make = Effect.gen(function* () {
 
   // `link` publishes the fully written temp file under the final name, or fails with
   // AlreadyExists, so a concurrent reader never observes a partially written secret.
-  const create: ServerSecretStore["Service"]["create"] = (name, value) =>
-    resolveSecretPath(name).pipe(Effect.flatMap((secretPath) => createAt(name, secretPath, value)));
-
-  const createAt = (name: string, secretPath: string, value: Uint8Array) =>
+  const createAt = (resource: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(
-      Effect.mapError(
-        (cause) =>
-          new SecretStoreTemporaryPathError({
-            resource: `secret ${name}`,
-            cause,
-          }),
-      ),
+      Effect.mapError((cause) => new SecretStoreTemporaryPathError({ resource, cause })),
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
@@ -278,16 +361,235 @@ export const make = Effect.gen(function* () {
           yield* fileSystem.link(tempPath, secretPath);
         }).pipe(
           Effect.ensuring(fileSystem.remove(tempPath).pipe(Effect.ignore)),
-          Effect.mapError(
-            (cause) =>
-              new SecretStorePersistError({
-                resource: `secret ${name}`,
-                cause,
-              }),
-          ),
+          Effect.mapError((cause) => new SecretStorePersistError({ resource, cause })),
         );
       }),
     );
+
+  // Only a loaded key is kept: a locked key store may unlock before the next attempt.
+  let masterKey: Aead.Key<Aead.AesGcm> | undefined;
+  const masterKeyLoad = yield* Semaphore.make(1);
+  const masterKeyResource = `master key for ${directory}`;
+  const masterKeyPath = path.join(directory, MASTER_KEY_FILE);
+
+  const readMasterKeyMetadata = Effect.gen(function* () {
+    const bytes = yield* readOptional(masterKeyResource, masterKeyPath);
+    if (Option.isNone(bytes)) return Option.none<typeof MasterKeyMetadata.Type>();
+    return yield* decodeMasterKeyMetadata(new TextDecoder().decode(bytes.value)).pipe(
+      Effect.asSome,
+      Effect.mapError(
+        (cause) => new SecretStoreDecodeError({ resource: masterKeyResource, cause }),
+      ),
+    );
+  });
+
+  const importMasterKey = (bytes: Uint8Array) =>
+    Aead.key(Aead.aes256Gcm, bytes).pipe(
+      Effect.mapError(
+        (cause) => new SecretStoreDecodeError({ resource: masterKeyResource, cause }),
+      ),
+    );
+
+  const loadMasterKey = Effect.fnUntraced(function* (keyId: string) {
+    const bytes = yield* platform.readKey(keyId);
+    if (Option.isNone(bytes)) {
+      return yield* new SecretStoreKeyMissingError({ resource: masterKeyResource });
+    }
+    return yield* importMasterKey(bytes.value);
+  });
+
+  const hasEncryptedSecrets = fileSystem.readDirectory(directory).pipe(
+    Effect.map((names) => names.some((name) => name.endsWith(".enc"))),
+    Effect.mapError((cause) => new SecretStoreReadError({ resource: masterKeyResource, cause })),
+  );
+
+  // The key store overwrites an entry without asking, so each candidate key gets its own entry and
+  // the exclusively created metadata file decides which one this home uses.
+  const initializeMasterKey = Effect.gen(function* () {
+    const existing = yield* readMasterKeyMetadata;
+    if (Option.isSome(existing)) return yield* loadMasterKey(existing.value.keyId);
+    if (yield* hasEncryptedSecrets) {
+      // Metadata is published before any secret is encrypted, so re-read it once.
+      const published = yield* readMasterKeyMetadata;
+      if (Option.isSome(published)) return yield* loadMasterKey(published.value.keyId);
+      return yield* new SecretStoreKeyMissingError({ resource: masterKeyResource });
+    }
+    const keyId = Hex.encode(yield* randomBytes(masterKeyResource, 16));
+    const keyBytes = yield* randomBytes(masterKeyResource, MASTER_KEY_BYTES);
+    yield* platform.writeKey(keyId, keyBytes);
+    const metadata = yield* encodeMasterKeyMetadata({ version: FORMAT_VERSION, keyId }).pipe(
+      Effect.mapError(
+        (cause) => new SecretStoreEncodeError({ resource: masterKeyResource, cause }),
+      ),
+    );
+    const discardCandidate = platform
+      .deleteKey(keyId)
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to delete an unused secret store master key", { cause }),
+        ),
+      );
+    const published = yield* createAt(
+      masterKeyResource,
+      masterKeyPath,
+      new TextEncoder().encode(metadata),
+    ).pipe(
+      Effect.as(true),
+      Effect.catchIf(isSecretAlreadyExistsError, () => Effect.succeed(false)),
+      Effect.tapError(() => discardCandidate),
+    );
+    if (published) return yield* importMasterKey(keyBytes);
+    yield* discardCandidate;
+    const winner = yield* readMasterKeyMetadata;
+    if (Option.isNone(winner)) {
+      return yield* new SecretStoreKeyMissingError({ resource: masterKeyResource });
+    }
+    return yield* loadMasterKey(winner.value.keyId);
+  });
+
+  const getMasterKey = Effect.suspend(() =>
+    masterKey !== undefined
+      ? Effect.succeed(masterKey)
+      : masterKeyLoad.withPermits(1)(
+          Effect.suspend(() =>
+            masterKey !== undefined
+              ? Effect.succeed(masterKey)
+              : initializeMasterKey.pipe(
+                  Effect.tap((loaded) =>
+                    Effect.sync(() => {
+                      masterKey = loaded;
+                    }),
+                  ),
+                ),
+          ),
+        ),
+  );
+
+  const encrypt = Effect.fn("ServerSecretStore.encrypt")(function* (
+    name: string,
+    plaintext: Uint8Array,
+  ) {
+    const key = yield* getMasterKey;
+    const nonce = yield* randomBytes(`secret ${name}`, NONCE_BYTES);
+    const sealed = yield* aead
+      .encrypt(key, plaintext, { nonce, aad: additionalData(name) })
+      .pipe(
+        Effect.mapError(
+          (cause) => new SecretStoreEncodeError({ resource: `secret ${name}`, cause }),
+        ),
+      );
+    const envelope = new Uint8Array(HEADER_BYTES + sealed.byteLength);
+    envelope[0] = FORMAT_VERSION;
+    envelope.set(nonce, 1);
+    envelope.set(sealed, HEADER_BYTES);
+    return envelope;
+  });
+
+  const decrypt = (name: string, envelope: Uint8Array) =>
+    envelope.byteLength < HEADER_BYTES + TAG_BYTES || envelope[0] !== FORMAT_VERSION
+      ? Effect.fail(
+          new SecretStoreDecryptError({
+            resource: `secret ${name}`,
+            cause: `Unrecognized secret file of ${envelope.byteLength} bytes`,
+          }),
+        )
+      : getMasterKey.pipe(
+          Effect.flatMap((key) =>
+            aead
+              .decrypt(key, envelope.subarray(HEADER_BYTES), {
+                nonce: envelope.subarray(1, HEADER_BYTES),
+                aad: additionalData(name),
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new SecretStoreDecryptError({ resource: `secret ${name}`, cause }),
+                ),
+              ),
+          ),
+        );
+
+  // The plaintext file goes only once its encrypted copy reads back equal. A copy that disagrees
+  // keeps both files and stops, since either could be the value the user expects.
+  const settleLegacy = Effect.fn("ServerSecretStore.migrateLegacy")(function* (
+    name: string,
+    encryptedPath: string,
+    legacyPath: string,
+  ) {
+    const resource = `secret ${name}`;
+    const legacy = yield* readOptional(resource, legacyPath);
+    if (Option.isNone(legacy)) return Option.none<Uint8Array>();
+    yield* encrypt(name, legacy.value).pipe(
+      Effect.flatMap((envelope) => createAt(resource, encryptedPath, envelope)),
+      Effect.catchIf(isSecretAlreadyExistsError, () => Effect.void),
+    );
+    const stored = yield* readOptional(resource, encryptedPath);
+    if (Option.isNone(stored)) return yield* new SecretStoreMigrationError({ resource });
+    const plaintext = yield* decrypt(name, stored.value);
+    if (!bytesEqual(plaintext, legacy.value)) {
+      return yield* new SecretStoreMigrationError({ resource });
+    }
+    yield* removeIfPresent(resource, legacyPath);
+    return Option.some(plaintext);
+  });
+
+  // Untraced: `get` and the writers already trace each call.
+  const getEncrypted = Effect.fnUntraced(function* (name: string) {
+    const encryptedPath = yield* resolveSecretPath(name, "enc");
+    const legacyPath = yield* resolveSecretPath(name, "bin");
+    const stored = yield* readOptional(`secret ${name}`, encryptedPath);
+    if (Option.isNone(stored)) return yield* settleLegacy(name, encryptedPath, legacyPath);
+    const plaintext = yield* decrypt(name, stored.value);
+    const legacy = yield* readOptional(`secret ${name}`, legacyPath);
+    if (Option.isSome(legacy)) {
+      if (!bytesEqual(plaintext, legacy.value)) {
+        return yield* new SecretStoreMigrationError({ resource: `secret ${name}` });
+      }
+      yield* removeIfPresent(`secret ${name}`, legacyPath);
+    }
+    return Option.some(plaintext);
+  });
+
+  // Writers settle a leftover plaintext file first, so it can never shadow a newer value.
+  const settleBeforeWrite = Effect.fnUntraced(function* (name: string) {
+    const legacyPath = yield* resolveSecretPath(name, "bin");
+    const hasLegacy = yield* fileSystem
+      .exists(legacyPath)
+      .pipe(
+        Effect.mapError((cause) => new SecretStoreReadError({ resource: `secret ${name}`, cause })),
+      );
+    if (hasLegacy) yield* getEncrypted(name);
+  });
+
+  const get: ServerSecretStore["Service"]["get"] = (name) =>
+    (isReplayMarkerName(name)
+      ? resolveSecretPath(name, "bin").pipe(
+          Effect.flatMap((markerPath) => readOptional(`secret ${name}`, markerPath)),
+        )
+      : getEncrypted(name)
+    ).pipe(Effect.withSpan("ServerSecretStore.get"));
+
+  const set: ServerSecretStore["Service"]["set"] = (name, value) =>
+    (isReplayMarkerName(name)
+      ? resolveSecretPath(name, "bin").pipe(
+          Effect.flatMap((markerPath) => setAt(name, markerPath, value)),
+        )
+      : Effect.gen(function* () {
+          const encryptedPath = yield* resolveSecretPath(name, "enc");
+          yield* settleBeforeWrite(name);
+          yield* setAt(name, encryptedPath, yield* encrypt(name, value));
+        })
+    ).pipe(Effect.withSpan("ServerSecretStore.set"));
+
+  const create: ServerSecretStore["Service"]["create"] = (name, value) =>
+    isReplayMarkerName(name)
+      ? resolveSecretPath(name, "bin").pipe(
+          Effect.flatMap((markerPath) => createAt(`secret ${name}`, markerPath, value)),
+        )
+      : Effect.gen(function* () {
+          const encryptedPath = yield* resolveSecretPath(name, "enc");
+          yield* settleBeforeWrite(name);
+          yield* createAt(`secret ${name}`, encryptedPath, yield* encrypt(name, value));
+        });
 
   const getOrCreateRandom: ServerSecretStore["Service"]["getOrCreateRandom"] = (name, bytes) =>
     get(name).pipe(
@@ -344,24 +646,26 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("ServerSecretStore.getOrCreateRandom"),
     );
 
-  const remove: ServerSecretStore["Service"]["remove"] = (name) =>
-    resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) =>
-        fileSystem.remove(secretPath).pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.void
-              : Effect.fail(
-                  new SecretStoreRemoveError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-          ),
-        ),
+  // The plaintext file goes first, so an interrupted removal cannot leave it to migrate back.
+  const remove: ServerSecretStore["Service"]["remove"] = Effect.fn("ServerSecretStore.remove")(
+    function* (name) {
+      yield* removeIfPresent(`secret ${name}`, yield* resolveSecretPath(name, "bin"));
+      yield* removeIfPresent(`secret ${name}`, yield* resolveSecretPath(name, "enc"));
+    },
+  );
+
+  // Plaintext from older builds is encrypted now rather than on its first read, which may never
+  // come. A secret that cannot migrate keeps its file and reports the error when it is read.
+  const legacyNames = (yield* fileSystem.readDirectory(directory)).flatMap((file) =>
+    file.endsWith(".bin") && !isReplayMarkerName(file) ? [file.slice(0, -".bin".length)] : [],
+  );
+  yield* Effect.forEach(legacyNames, (name) =>
+    getEncrypted(name).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not encrypt a plaintext secret", { name, error: error.message }),
       ),
-      Effect.withSpan("ServerSecretStore.remove"),
-    );
+    ),
+  );
 
   return ServerSecretStore.of({
     directory: serverConfig.secretsDir,

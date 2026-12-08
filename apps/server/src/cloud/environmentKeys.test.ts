@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -21,7 +22,7 @@ const layerServerSecretStore = () =>
 
 const unusedSecretStoreOperation = () => Effect.die("unused secret-store operation");
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()))(
   "getOrCreateEnvironmentKeyPairFromSecretStore",
   (it) => {
     it.effect("persists one atomic keypair secret and reuses it", () =>

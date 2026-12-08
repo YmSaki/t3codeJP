@@ -157,6 +157,9 @@ Downloads, it may need Full Disk Access for the `t3` executable listed in
 `ProgramArguments` in
 `~/Library/LaunchAgents/com.t3tools.t3code.service.plist`.
 
+If the log says the OS key store did not provide the secret store master key, the service account's
+key store is locked or missing. See [how saved secrets are protected](./secrets.md#how-saved-secrets-are-protected).
+
 For failures after signing in to T3 Connect, see
 [connection troubleshooting](./t3-connect-troubleshooting.md).
 

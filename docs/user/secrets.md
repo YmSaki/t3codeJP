@@ -42,6 +42,22 @@ naming the secret provider. Unlock 1Password on the server's machine, then selec
 **Settings → Providers**. T3 Code never replaces a saved credential it cannot read with another
 login.
 
+## How saved secrets are protected
+
+Credentials you save as a **Value**, sign-ins, and the server's own signing keys are encrypted in
+the T3 home's `secrets` folder. The key that decrypts them is kept in the operating system's key
+store on the server's machine: Keychain on macOS, Credential Manager on Windows, and the Secret
+Service (such as GNOME Keyring or KWallet) on Linux. Secrets saved by earlier versions are
+encrypted when the server starts.
+
+The server needs that key store to start. If it is locked, denied, or not installed, as on a
+headless Linux server without a Secret Service, startup stops with an error instead of keeping
+secrets unencrypted or creating a new key. Unlock or install the key store for the account that runs
+the server, then start it again. On Linux the Secret Service must answer on the D-Bus session of
+that account; T3 Code does not use the kernel keyring, which forgets the key at reboot. Do not
+delete the `t3codejp.secret-store` entry from the key store or `secrets/master-key.json`: without
+them, the saved secrets cannot be read, and T3 Code will not replace the key while they exist.
+
 ## Remove a secret provider
 
 When you remove a secret provider in **Settings → Secrets**, T3 Code lists the fields that read

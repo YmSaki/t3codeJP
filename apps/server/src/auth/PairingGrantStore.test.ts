@@ -29,6 +29,7 @@ import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts"
 import migrate113 from "../persistence/Migrations/113_AuthPairingCredentialDigests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import * as SecretStorePlatform from "./SecretStorePlatform.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 const layerServerConfig = (
@@ -56,6 +57,7 @@ const layerPairingGrantStore = (
 ) =>
   PairingGrantStore.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(SecretStorePlatform.layerMemory()),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(layerServerConfig(overrides)),
   );
@@ -76,6 +78,7 @@ const layerRecordingDigestRestores = (restores: Ref.Ref<ReadonlyArray<string>>) 
     ),
     Layer.provide(AuthConnectDevices.layer),
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(SecretStorePlatform.layerMemory()),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(layerServerConfig()),
   );

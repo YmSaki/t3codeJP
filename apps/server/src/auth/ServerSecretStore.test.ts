@@ -6,16 +6,50 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
+import * as SecretStorePlatform from "./SecretStorePlatform.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 const layerServerConfig = () =>
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-secret-store-test-" });
 
-const layerServerSecretStore = () => Layer.provide(ServerSecretStore.layer, layerServerConfig());
+const layerServerSecretStore = (
+  platform = SecretStorePlatform.layerMemory(new Map<string, Uint8Array>()),
+) =>
+  ServerSecretStore.layer.pipe(Layer.provideMerge(Layer.mergeAll(layerServerConfig(), platform)));
+
+const layerFakeFileSystemSecretStore = (fileSystem: Layer.Layer<FileSystem.FileSystem>) =>
+  ServerSecretStore.layer.pipe(
+    Layer.provide(layerServerConfig()),
+    Layer.provide(SecretStorePlatform.layerMemory(new Map<string, Uint8Array>())),
+    Layer.provideMerge(fileSystem),
+  );
+
+const encode = (value: string) => new TextEncoder().encode(value);
+
+const secretFile = (name: string) =>
+  Effect.gen(function* () {
+    const { secretsDir } = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return path.join(secretsDir, name);
+  });
+
+const unavailablePlatform = (cause: string) => {
+  const fail = () => Effect.fail(new SecretStorePlatform.SecretStoreKeyUnavailableError({ cause }));
+  return Layer.succeed(
+    SecretStorePlatform.SecretStorePlatform,
+    SecretStorePlatform.SecretStorePlatform.of({
+      readKey: fail,
+      writeKey: fail,
+      deleteKey: fail,
+      restrictDirectory: () => Effect.void,
+    }),
+  );
+};
 
 const layerPermissionDeniedFileSystem = Layer.effect(
   FileSystem.FileSystem,
@@ -39,10 +73,7 @@ const layerPermissionDeniedFileSystem = Layer.effect(
 ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const layerPermissionDeniedSecretStore = () =>
-  ServerSecretStore.layer.pipe(
-    Layer.provide(layerServerConfig()),
-    Layer.provideMerge(layerPermissionDeniedFileSystem),
-  );
+  layerFakeFileSystemSecretStore(layerPermissionDeniedFileSystem);
 
 const layerRenameFailureFileSystem = Layer.effect(
   FileSystem.FileSystem,
@@ -66,10 +97,7 @@ const layerRenameFailureFileSystem = Layer.effect(
 ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const layerRenameFailureSecretStore = () =>
-  ServerSecretStore.layer.pipe(
-    Layer.provide(layerServerConfig()),
-    Layer.provideMerge(layerRenameFailureFileSystem),
-  );
+  layerFakeFileSystemSecretStore(layerRenameFailureFileSystem);
 
 const layerConcurrentReadMissFileSystem = Layer.effect(
   FileSystem.FileSystem,
@@ -81,7 +109,7 @@ const layerConcurrentReadMissFileSystem = Layer.effect(
     return {
       ...fileSystem,
       readFile: (path) =>
-        /[\\/]session-signing-key\.bin$/.test(String(path))
+        /[\\/]session-signing-key\.enc$/.test(String(path))
           ? Ref.updateAndGet(readCountRef, (count) => count + 1).pipe(
               Effect.flatMap((count) => {
                 if (count > 2) {
@@ -108,10 +136,7 @@ const layerConcurrentReadMissFileSystem = Layer.effect(
 ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const layerConcurrentCreateSecretStore = () =>
-  ServerSecretStore.layer.pipe(
-    Layer.provide(layerServerConfig()),
-    Layer.provideMerge(layerConcurrentReadMissFileSystem),
-  );
+  layerFakeFileSystemSecretStore(layerConcurrentReadMissFileSystem);
 
 // Both callers read the empty secret before either repairs it, and the second removal of the
 // secret file waits until the first caller has returned its key.
@@ -123,7 +148,7 @@ const layerConcurrentEmptyRepairFileSystem = (firstReturned: Deferred.Deferred<v
       const readCountRef = yield* Ref.make(0);
       const removeCountRef = yield* Ref.make(0);
       const readBarrier = yield* Deferred.make<void>();
-      const isSecretPath = (path: string) => /[\\/]session-signing-key\.bin$/.test(path);
+      const isSecretPath = (path: string) => /[\\/]session-signing-key\.enc$/.test(path);
 
       return {
         ...fileSystem,
@@ -156,11 +181,35 @@ const layerConcurrentEmptyRepairFileSystem = (firstReturned: Deferred.Deferred<v
     }),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-const layerConcurrentEmptyRepairSecretStore = (firstReturned: Deferred.Deferred<void>) =>
+// Every read of the encrypted copy comes back altered, as a failing disk could return it.
+const layerAlteredReadBackSecretStore = () =>
   ServerSecretStore.layer.pipe(
-    Layer.provide(layerServerConfig()),
-    Layer.provideMerge(layerConcurrentEmptyRepairFileSystem(firstReturned)),
+    Layer.provideMerge(layerServerConfig()),
+    Layer.provide(SecretStorePlatform.layerMemory(new Map<string, Uint8Array>())),
+    Layer.provideMerge(
+      Layer.effect(
+        FileSystem.FileSystem,
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          return {
+            ...fileSystem,
+            readFile: (path) =>
+              fileSystem.readFile(path).pipe(
+                Effect.map((bytes) => {
+                  if (!/[\\/]cloud-relay-url\.enc$/.test(path)) return bytes;
+                  const altered = Uint8Array.from(bytes);
+                  altered[altered.length - 1] = altered[altered.length - 1]! ^ 1;
+                  return altered;
+                }),
+              ),
+          } satisfies FileSystem.FileSystem;
+        }),
+      ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ),
   );
+
+const layerConcurrentEmptyRepairSecretStore = (firstReturned: Deferred.Deferred<void>) =>
+  layerFakeFileSystemSecretStore(layerConcurrentEmptyRepairFileSystem(firstReturned));
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStore.layer", (it) => {
   it.effect("reuses an existing secret instead of regenerating it", () =>
@@ -195,14 +244,268 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
   it.effect("replaces an empty persisted secret with a fresh random one", () =>
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
-      yield* secretStore.set("session-signing-key", new Uint8Array());
+      const fileSystem = yield* FileSystem.FileSystem;
+      const writeEmpty = {
+        encrypted: secretStore.set("session-signing-key", new Uint8Array()),
+        legacy: secretFile("session-signing-key.bin").pipe(
+          Effect.flatMap((file) => fileSystem.writeFile(file, new Uint8Array())),
+        ),
+      };
+      for (const write of Object.values(writeEmpty)) {
+        yield* secretStore.remove("session-signing-key");
+        yield* write;
 
-      const secret = yield* secretStore.getOrCreateRandom("session-signing-key", 32);
-      const persisted = yield* secretStore.get("session-signing-key");
+        const secret = yield* secretStore.getOrCreateRandom("session-signing-key", 32);
+        const persisted = yield* secretStore.get("session-signing-key");
 
-      assert.equal(secret.byteLength, 32);
-      assert.deepEqual(Array.from(Option.getOrThrow(persisted)), Array.from(secret));
+        assert.equal(secret.byteLength, 32);
+        assert.deepEqual(Array.from(Option.getOrThrow(persisted)), Array.from(secret));
+      }
     }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("fails instead of regenerating a secret that does not decrypt", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const file = yield* secretFile("session-signing-key.enc");
+      yield* secretStore.getOrCreateRandom("session-signing-key", 32);
+      const stored = yield* fileSystem.readFile(file);
+      const tamperedTag = Uint8Array.from(stored);
+      tamperedTag[tamperedTag.length - 1] = tamperedTag[tamperedTag.length - 1]! ^ 1;
+
+      for (const corrupt of [tamperedTag, new Uint8Array(), stored.subarray(0, 5)]) {
+        yield* fileSystem.writeFile(file, corrupt);
+
+        const error = yield* Effect.flip(secretStore.getOrCreateRandom("session-signing-key", 32));
+
+        assert.equal(error._tag, "SecretStoreDecryptError");
+        assert.deepEqual(Array.from(yield* fileSystem.readFile(file)), Array.from(corrupt));
+      }
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("stores ciphertext bound to the secret name", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const plaintext = "cloud-cli-oauth-token-plaintext-value";
+      yield* secretStore.set("cloud-cli-oauth-token", encode(plaintext));
+
+      const stored = yield* fileSystem.readFile(yield* secretFile("cloud-cli-oauth-token.enc"));
+      assert.notInclude(new TextDecoder("latin1").decode(stored), plaintext);
+      assert.isFalse(yield* fileSystem.exists(yield* secretFile("cloud-cli-oauth-token.bin")));
+      assert.deepEqual(
+        Array.from(Option.getOrThrow(yield* secretStore.get("cloud-cli-oauth-token"))),
+        Array.from(encode(plaintext)),
+      );
+
+      // Another name's file, or a different format version, must not decrypt.
+      yield* fileSystem.writeFile(yield* secretFile("cloud-relay-url.enc"), stored);
+      const renamed = yield* Effect.flip(secretStore.get("cloud-relay-url"));
+      assert.equal(renamed._tag, "SecretStoreDecryptError");
+      const otherVersion = Uint8Array.from(stored);
+      otherVersion[0] = otherVersion[0]! + 1;
+      yield* fileSystem.writeFile(yield* secretFile("cloud-cli-oauth-token.enc"), otherVersion);
+      const versioned = yield* Effect.flip(secretStore.get("cloud-cli-oauth-token"));
+      assert.equal(versioned._tag, "SecretStoreDecryptError");
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("migrates a plaintext secret and removes it only after the copy reads back", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const legacy = yield* secretFile("cloud-relay-url.bin");
+      yield* fileSystem.writeFile(legacy, encode("https://relay.example"));
+
+      const [first, second] = yield* Effect.all(
+        [secretStore.get("cloud-relay-url"), secretStore.get("cloud-relay-url")],
+        { concurrency: "unbounded" },
+      );
+
+      for (const value of [first, second]) {
+        assert.equal(new TextDecoder().decode(Option.getOrThrow(value)), "https://relay.example");
+      }
+      assert.isFalse(yield* fileSystem.exists(legacy));
+      const stored = yield* fileSystem.readFile(yield* secretFile("cloud-relay-url.enc"));
+      assert.notInclude(new TextDecoder("latin1").decode(stored), "relay.example");
+
+      // An interrupted migration left the same value in both files.
+      yield* fileSystem.writeFile(legacy, encode("https://relay.example"));
+      assert.isTrue(Option.isSome(yield* secretStore.get("cloud-relay-url")));
+      assert.isFalse(yield* fileSystem.exists(legacy));
+
+      // A plaintext file that disagrees with the encrypted one stops instead of picking one.
+      yield* fileSystem.writeFile(legacy, encode("https://other.example"));
+      const conflict = yield* Effect.flip(secretStore.get("cloud-relay-url"));
+      assert.equal(conflict._tag, "SecretStoreMigrationError");
+      assert.isTrue(yield* fileSystem.exists(legacy));
+      assert.isTrue(yield* fileSystem.exists(yield* secretFile("cloud-relay-url.enc")));
+
+      // Removal clears both, and create refuses a name whose plaintext file still exists.
+      yield* secretStore.remove("cloud-relay-url");
+      assert.isFalse(yield* fileSystem.exists(legacy));
+      yield* fileSystem.writeFile(legacy, encode("legacy"));
+      const created = yield* Effect.flip(secretStore.create("cloud-relay-url", encode("new")));
+      assert.isTrue(ServerSecretStore.isSecretAlreadyExistsError(created));
+      assert.equal(
+        new TextDecoder().decode(Option.getOrThrow(yield* secretStore.get("cloud-relay-url"))),
+        "legacy",
+      );
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("keeps replay markers as plaintext files outside encryption", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      for (const name of [
+        "dpop-proof-abc",
+        "cloud-mint-nonce-abc",
+        "cloud-mint-jti-abc",
+        "cloud-health-nonce-abc",
+        "cloud-health-jti-abc",
+      ]) {
+        yield* secretStore.create(name, encode("marker"));
+        const duplicate = yield* Effect.flip(secretStore.create(name, encode("marker")));
+
+        assert.isTrue(ServerSecretStore.isSecretAlreadyExistsError(duplicate));
+        assert.equal(
+          new TextDecoder().decode(yield* fileSystem.readFile(yield* secretFile(`${name}.bin`))),
+          "marker",
+        );
+        assert.isFalse(yield* fileSystem.exists(yield* secretFile(`${name}.enc`)));
+      }
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("never mints a new master key while encrypted secrets depend on a lost one", () =>
+    Effect.gen(function* () {
+      const keys = new Map<string, Uint8Array>();
+      yield* Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* (yield* ServerSecretStore.ServerSecretStore).set(
+          "cloud-linked-user-id",
+          encode("user"),
+        );
+        keys.clear();
+        // A restarted server finds the key gone.
+        const secretStore = yield* ServerSecretStore.make;
+
+        for (const operation of [
+          secretStore.get("cloud-linked-user-id").pipe(Effect.asVoid),
+          secretStore.getOrCreateRandom("session-signing-key", 32).pipe(Effect.asVoid),
+        ]) {
+          assert.equal((yield* Effect.flip(operation))._tag, "SecretStoreKeyMissingError");
+        }
+        assert.equal(keys.size, 0);
+
+        // Losing the metadata as well must not look like a fresh home.
+        yield* fileSystem.remove(yield* secretFile("master-key.json"));
+        const error = yield* Effect.flip(secretStore.set("cloud-relay-url", encode("x")));
+        assert.equal(error._tag, "SecretStoreKeyMissingError");
+        assert.equal(keys.size, 0);
+      }).pipe(Effect.provide(layerServerSecretStore(SecretStorePlatform.layerMemory(keys))));
+    }),
+  );
+
+  it.effect("fails closed without writing plaintext when the OS key store is unavailable", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { secretsDir } = yield* ServerConfig.ServerConfig;
+
+      for (const operation of [
+        secretStore.set("cloud-relay-url", encode("https://relay.example")),
+        secretStore.getOrCreateRandom("session-signing-key", 32).pipe(Effect.asVoid),
+      ]) {
+        assert.equal((yield* Effect.flip(operation))._tag, "SecretStoreKeyUnavailableError");
+      }
+      assert.deepEqual(yield* fileSystem.readDirectory(secretsDir), []);
+
+      // A plaintext secret from an older build is not handed out while it cannot be encrypted.
+      const legacy = yield* secretFile("cloud-relay-url.bin");
+      yield* fileSystem.writeFile(legacy, encode("https://relay.example"));
+      const read = yield* Effect.flip(secretStore.get("cloud-relay-url"));
+      assert.equal(read._tag, "SecretStoreKeyUnavailableError");
+      assert.isTrue(yield* fileSystem.exists(legacy));
+    }).pipe(Effect.provide(layerServerSecretStore(unavailablePlatform("locked")))),
+  );
+
+  it.effect("keeps the plaintext file when its encrypted copy does not read back", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const legacy = yield* secretFile("cloud-relay-url.bin");
+      yield* fileSystem.writeFile(legacy, encode("https://relay.example"));
+
+      const error = yield* Effect.flip(secretStore.get("cloud-relay-url"));
+
+      assert.equal(error._tag, "SecretStoreDecryptError");
+      assert.isTrue(yield* fileSystem.exists(legacy));
+    }).pipe(Effect.provide(layerAlteredReadBackSecretStore())),
+  );
+
+  it.effect("encrypts plaintext secrets from older builds when the store starts", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const legacy = yield* secretFile("cloud-linked-user-id.bin");
+      const marker = yield* secretFile("dpop-proof-old.bin");
+      yield* fileSystem.writeFile(legacy, encode("user"));
+      yield* fileSystem.writeFile(marker, encode("marker"));
+
+      yield* ServerSecretStore.make;
+
+      assert.isFalse(yield* fileSystem.exists(legacy));
+      assert.isTrue(yield* fileSystem.exists(yield* secretFile("cloud-linked-user-id.enc")));
+      assert.isTrue(yield* fileSystem.exists(marker));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("converges on one master key when stores initialize concurrently", () =>
+    Effect.gen(function* () {
+      const keys = new Map<string, Uint8Array>();
+      const memory = SecretStorePlatform.makeMemory(keys);
+      const writes = yield* Ref.make(0);
+      const bothMinted = yield* Deferred.make<void>();
+      // Neither store publishes its key until both have minted one.
+      const racingPlatform = Layer.succeed(
+        SecretStorePlatform.SecretStorePlatform,
+        SecretStorePlatform.SecretStorePlatform.of({
+          ...memory,
+          writeKey: (keyId, key) =>
+            memory.writeKey(keyId, key).pipe(
+              Effect.andThen(Ref.updateAndGet(writes, (count) => count + 1)),
+              Effect.tap((count) =>
+                count === 2 ? Deferred.succeed(bothMinted, void 0) : Effect.void,
+              ),
+              Effect.andThen(Deferred.await(bothMinted)),
+            ),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const [first, second] = yield* Effect.all(
+          [ServerSecretStore.make, ServerSecretStore.make],
+          { concurrency: "unbounded" },
+        );
+        yield* Effect.all(
+          [first.set("first-secret", encode("one")), second.set("second-secret", encode("two"))],
+          { concurrency: "unbounded" },
+        );
+
+        assert.equal(yield* Ref.get(writes), 2);
+        assert.equal(keys.size, 1);
+        assert.equal(
+          new TextDecoder().decode(Option.getOrThrow(yield* first.get("second-secret"))),
+          "two",
+        );
+        assert.equal(
+          new TextDecoder().decode(Option.getOrThrow(yield* second.get("first-secret"))),
+          "one",
+        );
+      }).pipe(Effect.provide(Layer.mergeAll(layerServerConfig(), racingPlatform)));
+    }),
   );
 
   it.effect("keeps the repaired secret when concurrent callers find it empty", () =>
