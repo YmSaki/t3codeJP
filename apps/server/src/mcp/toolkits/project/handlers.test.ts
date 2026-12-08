@@ -32,6 +32,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as AgentProfileService from "../../../agentProfile/AgentProfileService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -57,6 +58,10 @@ const clientLaunchHarness = (input: {
   readonly defaultThreadEnvMode?: ThreadEnvMode;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
+  /** Instances with a V2 adapter; default: every provider's. */
+  readonly v2InstanceIds?: ReadonlyArray<ProviderInstanceId>;
+  /** The project's own per-instance switches. */
+  readonly projectProviderInstances?: Record<string, { readonly enabled: boolean }>;
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly overrideScripts?: readonly ProjectScript[];
@@ -80,6 +85,13 @@ const clientLaunchHarness = (input: {
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(input.providers ?? []),
       refreshWorkspaceSnapshot: () => Effect.succeed(input.providers ?? []),
+      refreshInstance: () => Effect.succeed(input.providers ?? []),
+    }),
+    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+      list: () =>
+        Effect.succeed(
+          input.v2InstanceIds ?? (input.providers ?? []).map((provider) => provider.instanceId),
+        ),
     }),
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
@@ -92,16 +104,21 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-      ...(input.overrideModel === undefined
+      ...(input.overrideModel === undefined && input.projectProviderInstances === undefined
         ? {}
         : {
             projectSettingsFolded: true,
             projectSettingsOverrides: {
               [projectId]: {
-                defaultModelSelection: input.overrideModel,
+                ...(input.overrideModel === undefined
+                  ? {}
+                  : { defaultModelSelection: input.overrideModel }),
                 ...(input.overrideScripts === undefined
                   ? {}
                   : { defaultProjectScripts: input.overrideScripts }),
+                ...(input.projectProviderInstances === undefined
+                  ? {}
+                  : { providerInstances: input.projectProviderInstances }),
               },
             },
           }),
@@ -1291,8 +1308,12 @@ it.effect("a project update or create that is refused tells the agent why", () =
   }),
 );
 
-const profileProvider = (driver: string, models: ReadonlyArray<string>): ServerProvider => ({
-  instanceId: ProviderInstanceId.make(driver),
+const profileProvider = (
+  driver: string,
+  models: ReadonlyArray<string>,
+  instanceId = driver,
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(instanceId),
   driver: ProviderDriverKind.make(driver),
   enabled: true,
   installed: true,
@@ -1334,7 +1355,22 @@ const profileHarness = Effect.fn("test.profileHarness")(function* () {
     providers: [
       profileProvider("codex", ["gpt-5.4"]),
       profileProvider("claudeAgent", ["claude-opus"]),
+      {
+        ...profileProvider("codex", ["gpt-5.4"], "codex-signed-out"),
+        auth: { status: "unauthenticated" },
+      },
+      profileProvider("codex", ["gpt-5.4"], "codex-no-adapter"),
+      profileProvider("codex", ["gpt-5.4"], "codex-hidden"),
     ],
+    v2InstanceIds: ["codex", "claudeAgent", "codex-signed-out", "codex-hidden"].map((id) =>
+      ProviderInstanceId.make(id),
+    ),
+    // Each instance is on except where this project turns it off.
+    projectProviderInstances: {
+      "codex-signed-out": { enabled: true },
+      "codex-no-adapter": { enabled: true },
+      "codex-hidden": { enabled: false },
+    },
   });
   // Built once, so every call sees the same T3 home.
   const dependencies = Layer.succeedContext(yield* Layer.build(harness.dependencies));
@@ -1370,124 +1406,7 @@ const profileHarness = Effect.fn("test.profileHarness")(function* () {
   return { ...harness, launched, write, call };
 });
 
-it.effect("a launch from an agent profile keeps a snapshot of the resolved profile", () =>
-  Effect.gen(function* () {
-    const { projectId, modelSelection, launched, write, call } = yield* profileHarness();
-    yield* write(
-      "project",
-      "reviewer",
-      "---\nversion: 1\ndescription: Reviewer\nproviderInstanceId: codex\nmodel: gpt-5.4\n---\nReview carefully.\n",
-    );
-    yield* write("user", "planner", "---\nversion: 1\n---\nPlan first.\n");
-
-    expect(
-      yield* call("t3_thread_launch", {
-        title: "Review",
-        projectId,
-        agentProfile: { name: "reviewer" },
-      }),
-    ).toMatchObject({ modelSelection: { instanceId: "codex", model: "gpt-5.4" } });
-    expect(launched[0]?.agentProfile).toEqual({
-      name: "reviewer",
-      scope: "project",
-      version: 1,
-      description: "Reviewer",
-      instructions: "Review carefully.",
-      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-    });
-
-    // An explicit selection overrides the profile's, and the snapshot records what ran.
-    yield* call("t3_thread_launch", {
-      title: "Review",
-      projectId,
-      agentProfile: { name: "reviewer" },
-      modelSelection,
-    });
-    expect(launched[1]?.modelSelection).toEqual(modelSelection);
-    expect(launched[1]?.agentProfile?.modelSelection).toEqual(modelSelection);
-
-    // A profile that names no provider leaves the launcher's default in place.
-    yield* call("t3_thread_launch", {
-      title: "Plan",
-      projectId,
-      agentProfile: { name: "planner" },
-    });
-    expect(launched[2]?.agentProfile).toMatchObject({ scope: "user", modelSelection });
-
-    // Without a profile the launch is unchanged.
-    yield* call("t3_thread_launch", { title: "Plain", projectId });
-    expect(launched[3]).not.toHaveProperty("agentProfile");
-
-    // A retry replays the accepted launch even after the file is gone; it never re-reads it.
-    const retry = {
-      title: "Plan",
-      projectId,
-      agentProfile: { name: "planner" },
-      clientRequestId: "plan-1",
-    };
-    yield* call("t3_thread_launch", retry);
-    yield* write("user", "planner", "---\nversion: 2\n---\nChanged.\n");
-    expect(yield* call("t3_thread_launch", retry)).toMatchObject({ projectId });
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a launch from an ambiguous, broken, or unusable profile creates no thread", () =>
-  Effect.gen(function* () {
-    const { projectId, modelSelection, launched, write, call } = yield* profileHarness();
-    yield* write("user", "reviewer", "---\nversion: 1\n---\nUser rules.\n");
-    yield* write("project", "reviewer", "---\nversion: 1\n---\nProject rules.\n");
-    yield* write("project", "broken", "---\nversion: 1\nrole: x\n---\nBody.\n");
-    yield* write(
-      "project",
-      "offline",
-      "---\nversion: 1\nproviderInstanceId: cursor\nmodel: auto\n---\nBody.\n",
-    );
-    yield* write(
-      "project",
-      "unadvertised",
-      "---\nversion: 1\nproviderInstanceId: codex\nmodel: gpt-0\n---\nBody.\n",
-    );
-    yield* write(
-      "project",
-      "misspelled",
-      "---\nversion: 1\nproviderInstanceId: codex\nmodel: gpt-5.4\noptions:\n  efort: high\n---\nBody.\n",
-    );
-
-    for (const name of ["reviewer", "broken", "offline", "unadvertised", "misspelled", "missing"]) {
-      expect(
-        yield* call("t3_thread_launch", { title: "Review", projectId, agentProfile: { name } }),
-      ).toMatchObject({ code: expect.stringMatching(/invalid_request|model_unavailable/) });
-    }
-    // A profile resolves in this environment only, so a linked one is refused before it goes.
-    expect(
-      yield* call("t3_thread_launch", {
-        title: "Review",
-        projectId,
-        environmentId: EnvironmentId.make("environment:linked"),
-        agentProfile: { name: "reviewer", scope: "user" },
-      }),
-    ).toMatchObject({ code: "invalid_request" });
-    expect(launched).toHaveLength(0);
-
-    yield* call("t3_thread_launch", {
-      title: "Review",
-      projectId,
-      agentProfile: { name: "reviewer", scope: "project" },
-    });
-    expect(launched[0]?.agentProfile?.instructions).toBe("Project rules.");
-
-    // An explicit selection replaces the profile's provider, so that one need not run here.
-    yield* call("t3_thread_launch", {
-      title: "Review",
-      projectId,
-      agentProfile: { name: "offline" },
-      modelSelection,
-    });
-    expect(launched[1]?.agentProfile).toMatchObject({ name: "offline", modelSelection });
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("agents list profiles with their problems and validate one before launching it", () =>
+it.effect("agents list profiles with their problems and validate one before using it", () =>
   Effect.gen(function* () {
     const { projectId, write, call } = yield* profileHarness();
     yield* write(
@@ -1519,5 +1438,45 @@ it.effect("agents list profiles with their problems and validate one before laun
         code: "invalid_request",
       });
     }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a profile validates only against a provider a delegated task could run on", () =>
+  Effect.gen(function* () {
+    const { projectId, write, call } = yield* profileHarness();
+    const profile = (target: string, options = "") =>
+      `---\nversion: 1\n${target}\nmodel: gpt-5.4\n${options}---\nBody.\n`;
+    yield* write("project", "signed-out", profile("providerInstanceId: codex-signed-out"));
+    yield* write("project", "no-adapter", profile("providerInstanceId: codex-no-adapter"));
+    yield* write("project", "hidden", profile("providerInstanceId: codex-hidden"));
+    yield* write("project", "by-driver", profile("driverKind: codex"));
+    yield* write(
+      "project",
+      "misspelled",
+      profile("providerInstanceId: codex", "options:\n  efort: high\n"),
+    );
+    yield* write(
+      "project",
+      "unadvertised",
+      "---\nversion: 1\nproviderInstanceId: codex\nmodel: gpt-0\n---\nBody.\n",
+    );
+
+    for (const [name, reason] of [
+      ["signed-out", "Provider is not authenticated."],
+      ["no-adapter", "No V2 provider adapter is registered."],
+      ["hidden", "Provider instance is disabled."],
+      ["misspelled", "Unknown option efort"],
+      ["unadvertised", "Model gpt-0 is not advertised"],
+    ] as const) {
+      expect(yield* call("t3_agent_profile_validate", { projectId, name })).toMatchObject({
+        message: expect.stringContaining(reason),
+      });
+    }
+    // Only one codex instance can run here, so naming the driver alone is not ambiguous.
+    expect(yield* call("t3_agent_profile_validate", { projectId, name: "by-driver" })).toEqual({
+      name: "by-driver",
+      scope: "project",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

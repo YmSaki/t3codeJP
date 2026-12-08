@@ -32,6 +32,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -168,12 +169,6 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
-    agentProfile: Schema.optional(
-      AgentProfileReference.annotate({
-        description:
-          "Launch from a profile here (`t3_agent_profile_list`); `modelSelection` overrides its model. Snapshotted on the thread; its instructions are not yet added to prompts.",
-      }),
-    ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   }),
@@ -187,7 +182,6 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   }),
   dependencies: [
     ...shared.dependencies,
-    AgentProfileService.AgentProfileService,
     ThreadLaunchService.ThreadLaunchService,
     ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
@@ -246,6 +240,7 @@ const AgentProfileValidateTool = Tool.make("t3_agent_profile_validate", {
     ...shared.dependencies,
     AgentProfileService.AgentProfileService,
     ProviderRegistry.ProviderRegistry,
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
   ],
 })
   .annotate(Tool.Readonly, true)

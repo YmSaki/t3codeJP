@@ -129,8 +129,13 @@ describe("agentProfileModelSelection", () => {
     provider("claude", "claudeAgent"),
     provider("off", "opencode", { enabled: false }),
   ];
-  const select = (target: Parameters<typeof agentProfileModelSelection>[0]) =>
-    agentProfileModelSelection(target, providers);
+  const select = (
+    target: Parameters<typeof agentProfileModelSelection>[0],
+    blocked: ReadonlyArray<string> = [],
+  ) =>
+    agentProfileModelSelection(target, providers, (candidate) =>
+      !candidate.enabled || blocked.includes(candidate.instanceId) ? ["Not here."] : [],
+    );
 
   it("leaves the selection to the launcher when the profile names no provider", () => {
     expect(select({})).toEqual(Result.succeed(undefined));
@@ -153,6 +158,13 @@ describe("agentProfileModelSelection", () => {
         options: [{ id: "effort", value: "max" }],
       }),
     );
+    // A blocked instance does not count toward the driver's instances.
+    expect(
+      select({ driverKind: ProviderDriverKind.make("codex"), model: "gpt-5" }, ["codex_work"]),
+    ).toEqual(Result.succeed({ instanceId: "codex", model: "gpt-5" }));
+    expect(
+      select({ providerInstanceId: ProviderInstanceId.make("codex"), model: "gpt-5" }, ["codex"]),
+    ).toEqual(Result.fail("Provider instance codex cannot run here: Not here."));
   });
 
   it.each([

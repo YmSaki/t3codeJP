@@ -7,7 +7,6 @@ import {
   OrchestratorMcpTarget,
   type ServerProvider,
   TrimmedNonEmptyString,
-  isProviderAvailable,
 } from "@t3tools/contracts";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as Result from "effect/Result";
@@ -150,13 +149,16 @@ export const resolveAgentProfileReference = (
   });
 };
 
-/** Undefined leaves the selection to the launcher. Model availability is the launch path's check. */
+/**
+ * Undefined leaves the selection to the launcher. `blockers` names why an instance cannot run
+ * here; model availability is the caller's check.
+ */
 export const agentProfileModelSelection = (
   target: AgentProfileTarget,
   providers: ReadonlyArray<ServerProvider>,
+  blockers: (provider: ServerProvider) => ReadonlyArray<string>,
 ): Result.Result<ModelSelection | undefined, string> => {
   if (target.model === undefined) return Result.succeed(undefined);
-  const usable = (provider: ServerProvider) => provider.enabled && isProviderAvailable(provider);
   let provider: ServerProvider | undefined;
   if (target.providerInstanceId !== undefined) {
     provider = providers.find((candidate) => candidate.instanceId === target.providerInstanceId);
@@ -166,11 +168,14 @@ export const agentProfileModelSelection = (
       return Result.fail(
         `Provider instance ${provider.instanceId} uses driver ${provider.driver}, not ${target.driverKind}.`,
       );
-    if (!usable(provider))
-      return Result.fail(`Provider instance ${provider.instanceId} is disabled or unavailable.`);
+    const reasons = blockers(provider);
+    if (reasons.length > 0)
+      return Result.fail(
+        `Provider instance ${provider.instanceId} cannot run here: ${reasons.join(" ")}`,
+      );
   } else {
     const candidates = providers.filter(
-      (candidate) => candidate.driver === target.driverKind && usable(candidate),
+      (candidate) => candidate.driver === target.driverKind && blockers(candidate).length === 0,
     );
     if (candidates.length !== 1)
       return Result.fail(
