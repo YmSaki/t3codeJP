@@ -774,9 +774,15 @@ const make = Effect.gen(function* () {
       const row = yield* pairingLinks.findPendingConnect({ proofKeyThumbprint, now });
       if (Option.isNone(row)) return Option.none<IssuedBootstrapCredential>();
       const link = row.value;
+      const credential = yield* deriveConnectCredential(link.id);
+      // A denial from before digests lost its code; restore it so retries still hit the denial.
+      yield* pairingLinks.restoreCredentialDigest({
+        id: link.id,
+        credentialDigest: yield* digestCredential(credential),
+      });
       return Option.some<IssuedBootstrapCredential>({
         id: link.id,
-        credential: yield* deriveConnectCredential(link.id),
+        credential,
         ...(link.label ? { label: link.label } : {}),
         proofKeyThumbprint,
         expiresAt: link.expiresAt,

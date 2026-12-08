@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -427,7 +428,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     );
 
     it.effect(
-      "re-issues a T3 Connect request denied before credentials were stored as digests",
+      "keeps a T3 Connect denial made before credentials were stored as digests until it expires",
       () =>
         Effect.gen(function* () {
           const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -454,25 +455,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           )
         `;
           yield* migrate113;
-
-          // The legacy row can no longer be matched, so the device files a new request.
-          const retried = yield* serverAuth.issueConnectCredential({
+          const retry = serverAuth.issueConnectCredential({
             proofKeyThumbprint: deviceKey,
             requireApproval: true,
           });
-          expect(retried.credential).not.toBe(legacyCredential);
-          expect((yield* exchange(legacyCredential).pipe(Effect.flip))._tag).toBe(
-            "ServerAuthInvalidCredentialError",
-          );
-          expect((yield* exchange(retried.credential).pipe(Effect.flip))._tag).toBe(
+          const connectRequests = serverAuth
+            .listPairingLinks()
+            .pipe(
+              Effect.map((links) =>
+                links.filter((link) => link.connectDeviceRequest !== undefined),
+              ),
+            );
+
+          // The plaintext code is gone; it matches nothing.
+          expect(yield* exchange(legacyCredential).pipe(Effect.flip)).toMatchObject({
+            _tag: "ServerAuthInvalidCredentialError",
+            cause: { _tag: "UnknownBootstrapCredentialError" },
+          });
+          // Until the denial expires, retries get the denied request back, not a new prompt.
+          const denied = yield* retry;
+          expect((yield* retry).credential).toBe(denied.credential);
+          expect(denied.credential).not.toBe(legacyCredential);
+          expect(yield* exchange(denied.credential).pipe(Effect.flip)).toMatchObject({
+            _tag: "ServerAuthInvalidCredentialError",
+            cause: { _tag: "UnavailableBootstrapCredentialError" },
+          });
+          expect(yield* connectRequests).toEqual([]);
+
+          // Once it expires, the device may ask again.
+          yield* TestClock.adjust(Duration.minutes(11));
+          const renewed = yield* retry;
+          expect(renewed.credential).not.toBe(denied.credential);
+          expect((yield* exchange(renewed.credential).pipe(Effect.flip))._tag).toBe(
             "ServerAuthConnectApprovalPendingError",
           );
-          const [request] = (yield* serverAuth.listPairingLinks()).filter(
-            (link) => link.connectDeviceRequest !== undefined,
-          );
+          const [request] = yield* connectRequests;
           expect(request?.id).not.toBe("legacy-denied");
           expect(yield* serverAuth.approveConnectDevice(request!.id)).toBe(true);
-          yield* exchange(retried.credential);
+          yield* exchange(renewed.credential);
           expect(
             (yield* serverAuth.listConnectDevices()).map((device) => device.proofKeyThumbprint),
           ).toEqual([deviceKey]);

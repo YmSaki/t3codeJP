@@ -111,6 +111,12 @@ export const RevokeUnspentByProofKeyInput = Schema.Struct({
 });
 export type RevokeUnspentByProofKeyInput = typeof RevokeUnspentByProofKeyInput.Type;
 
+export const RestoreCredentialDigestInput = Schema.Struct({
+  id: Schema.String,
+  credentialDigest: Schema.String,
+});
+export type RestoreCredentialDigestInput = typeof RestoreCredentialDigestInput.Type;
+
 export const RecordConnectRequestClientInput = Schema.Struct({
   id: Schema.String,
   client: Schema.fromJsonString(AuthClientMetadata),
@@ -167,6 +173,10 @@ export class AuthPairingLinkRepository extends Context.Service<
     readonly revokeUnspentByProofKey: (
       input: RevokeUnspentByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
+    /** Gives a link whose code migration 113 dropped the digest of its re-derived code. */
+    readonly restoreCredentialDigest: (
+      input: RestoreCredentialDigestInput,
+    ) => Effect.Effect<void, AuthPairingLinkRepositoryError>;
   }
 >()("t3/persistence/AuthPairingLinks/AuthPairingLinkRepository") {}
 
@@ -502,6 +512,30 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.id)),
     );
 
+  const restoreCredentialDigestRow = SqlSchema.void({
+    Request: RestoreCredentialDigestInput,
+    execute: ({ id, credentialDigest }) =>
+      sql`
+        UPDATE auth_pairing_links
+        SET credential = ${credentialDigest}
+        WHERE id = ${id}
+          AND credential = 'revoked:' || id
+      `,
+  });
+
+  const restoreCredentialDigest: AuthPairingLinkRepository["Service"]["restoreCredentialDigest"] = (
+    input,
+  ) =>
+    restoreCredentialDigestRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.restoreCredentialDigest:query",
+          "AuthPairingLinkRepository.restoreCredentialDigest:encodeRequest",
+          { pairingLinkId: input.id },
+        ),
+      ),
+    );
+
   const create: AuthPairingLinkRepository["Service"]["create"] = (input) =>
     createPairingLinkRow(input).pipe(
       Effect.mapError(
@@ -601,6 +635,7 @@ export const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequestClient,
     revokeUnspentByProofKey,
+    restoreCredentialDigest,
   } satisfies AuthPairingLinkRepository["Service"];
 });
 
