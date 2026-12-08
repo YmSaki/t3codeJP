@@ -1,92 +1,135 @@
 import {
+  EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  type ServerProviderSkill,
+  type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPluginCatalog, filterPluginCatalog } from "./pluginCatalog.logic";
+import {
+  buildPluginCatalog,
+  filterPluginCatalog,
+  listPluginMarketplaces,
+  resolvePluginWorkspace,
+} from "./pluginCatalog.logic";
 
-const skill = (
-  name: string,
-  overrides: Partial<ServerProviderSkill> = {},
-): ServerProviderSkill => ({
-  name,
-  path: `/skills/${name}/SKILL.md`,
-  enabled: true,
-  ...overrides,
+const plugin = (id: string, marketplace: string, description?: string): ServerProviderPlugin => ({
+  id,
+  name: id,
+  displayName: id.charAt(0).toUpperCase() + id.slice(1),
+  marketplace,
+  ...(description ? { description } : {}),
 });
 
 const provider = (
-  instanceId: string,
-  skills: ReadonlyArray<ServerProviderSkill>,
-  overrides: Partial<Pick<ServerProvider, "enabled" | "installed" | "displayName">> = {},
-) =>
-  ({
-    instanceId: ProviderInstanceId.make(instanceId),
-    driver: ProviderDriverKind.make(instanceId),
-    enabled: true,
-    installed: true,
-    skills,
-    ...overrides,
-  }) as Pick<
-    ServerProvider,
-    "instanceId" | "driver" | "displayName" | "enabled" | "installed" | "skills"
-  >;
+  driver: string,
+  snapshots: ServerProvider["workspaceSnapshots"],
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(driver),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [{ name: "review", path: "/skills/review/SKILL.md", enabled: true }],
+  ...(snapshots ? { workspaceSnapshots: snapshots } : {}),
+});
+
+const snapshot = (cwd: string, plugins?: ReadonlyArray<ServerProviderPlugin>) => ({
+  cwd,
+  checkedAt: "2026-01-01T00:01:00.000Z",
+  slashCommands: [],
+  skills: [],
+  ...(plugins ? { plugins } : {}),
+});
+
+const drive = plugin("drive", "OpenAI Curated", "Search Google Drive");
+const figma = plugin("figma", "OpenAI Curated");
+const notes = plugin("notes", "My plugins");
+const codex = provider("codex", [
+  snapshot("/workspace/a", [figma, drive, notes]),
+  snapshot("/workspace/b", [notes]),
+]);
+
+const ids = (entries: ReadonlyArray<{ readonly plugin: ServerProviderPlugin }>) =>
+  entries.map((entry) => entry.plugin.id);
 
 describe("buildPluginCatalog", () => {
-  it("lists skills of usable providers with their audience and enabled state", () => {
-    const catalog = buildPluginCatalog([
-      provider("claudeAgent", [
-        skill("review", { scope: "user" }),
-        skill("deploy", { scope: "project", enabled: false }),
-      ]),
-      provider("codex", [
-        skill("figma", { path: "/home/u/.codex/plugins/figma/SKILL.md" }),
-        skill("lint", { scope: "system" }),
-      ]),
-      provider("cursor", [skill("hidden")], { enabled: false }),
-      provider("opencode", [skill("missing")], { installed: false }),
-    ]);
+  it("lists the workspace's provider plugins, never skills or another cwd's plugins", () => {
+    const catalog = buildPluginCatalog([codex, provider("claudeAgent", undefined)], "/workspace/a");
+    expect(catalog.supported).toBe(true);
+    expect(catalog.pending).toBe(false);
+    expect(ids(catalog.entries)).toEqual(["drive", "figma", "notes"]);
+    expect(catalog.entries[0]?.instanceId).toBe(codex.instanceId);
 
-    expect(
-      catalog.map(({ instanceId, skill, audience }) => [
-        instanceId,
-        skill.name,
-        audience,
-        skill.enabled,
-      ]),
-    ).toEqual([
-      ["claudeAgent", "deploy", "personal", false],
-      ["claudeAgent", "review", "personal", true],
-      ["codex", "figma", "public", true],
-      ["codex", "lint", "public", true],
-    ]);
+    expect(ids(buildPluginCatalog([codex], "/workspace/b").entries)).toEqual(["notes"]);
+  });
+
+  it("reports a workspace whose snapshot has not arrived as pending, not empty", () => {
+    const catalog = buildPluginCatalog([codex], "/workspace/new");
+    expect(catalog).toMatchObject({ supported: true, pending: true, entries: [] });
+  });
+
+  it("is unsupported when no usable provider reports plugins", () => {
+    const skillsOnly = provider("claudeAgent", [snapshot("/workspace/a")]);
+    expect(buildPluginCatalog([skillsOnly], "/workspace/a")).toEqual({
+      supported: false,
+      pending: false,
+      entries: [],
+    });
+    expect(buildPluginCatalog([{ ...codex, enabled: false }], "/workspace/a").supported).toBe(
+      false,
+    );
+  });
+});
+
+describe("resolvePluginWorkspace", () => {
+  const workspace = (environmentId: string, projectId: string) => ({
+    environmentId: EnvironmentId.make(environmentId),
+    projectId: ProjectId.make(projectId),
+  });
+  const recent = workspace("local", "recent");
+  const older = workspace("remote", "older");
+
+  it("defaults to the most recent workspace and follows the user's switch", () => {
+    expect(resolvePluginWorkspace([recent, older], null)).toBe(recent);
+    expect(resolvePluginWorkspace([recent, older], workspace("remote", "older"))).toBe(older);
+  });
+
+  it("falls back to the default when the chosen workspace is gone", () => {
+    expect(resolvePluginWorkspace([recent], workspace("remote", "older"))).toBe(recent);
+    expect(resolvePluginWorkspace([recent], workspace("remote", "recent"))).toBe(recent);
+    expect(resolvePluginWorkspace([], null)).toBeNull();
   });
 });
 
 describe("filterPluginCatalog", () => {
-  const catalog = buildPluginCatalog([
-    provider("claudeAgent", [
-      skill("review", { scope: "user", description: "Review a pull request" }),
-      skill("deploy", { scope: "project" }),
-    ]),
-    provider("codex", [skill("lint", { scope: "system" })]),
-  ]);
+  const { entries } = buildPluginCatalog([codex], "/workspace/a");
 
-  it("keeps one audience, one provider and the query matches", () => {
-    const names = (filter: Parameters<typeof filterPluginCatalog>[1]) =>
-      filterPluginCatalog(catalog, filter).map((entry) => entry.skill.name);
+  it("narrows by query, marketplace and the installed plugin picked on the left", () => {
+    const filtered = (filter: Parameters<typeof filterPluginCatalog>[1]) =>
+      ids(filterPluginCatalog(entries, filter));
 
-    expect(names({ audience: "public", instanceId: null, query: "" })).toEqual(["lint"]);
-    expect(names({ audience: "personal", instanceId: null, query: "" })).toEqual([
-      "deploy",
-      "review",
+    expect(filtered({ query: "", marketplace: null, pluginKey: null })).toEqual([
+      "drive",
+      "figma",
+      "notes",
     ]);
-    expect(names({ audience: "personal", instanceId: null, query: "pull" })).toEqual(["review"]);
+    expect(filtered({ query: "google", marketplace: null, pluginKey: null })).toEqual(["drive"]);
+    expect(filtered({ query: "FIG", marketplace: null, pluginKey: null })).toEqual(["figma"]);
+    expect(filtered({ query: "", marketplace: "My plugins", pluginKey: null })).toEqual(["notes"]);
     expect(
-      names({ audience: "personal", instanceId: ProviderInstanceId.make("codex"), query: "" }),
-    ).toEqual([]);
+      filtered({ query: "", marketplace: "OpenAI Curated", pluginKey: entries[1]!.key }),
+    ).toEqual(["figma"]);
+  });
+
+  it("lists each marketplace once", () => {
+    expect(listPluginMarketplaces(entries)).toEqual(["My plugins", "OpenAI Curated"]);
   });
 });

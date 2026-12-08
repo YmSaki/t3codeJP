@@ -132,13 +132,27 @@ export function resolveProviderSkillsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
 }
 
+/** Only Codex reports plugins; other adapters never fill a snapshot's `plugins`. */
+export function providerReportsPlugins(
+  provider: ServerProvider | null,
+): provider is ServerProvider {
+  return provider?.driver === "codex" && provider.enabled && provider.installed;
+}
+
+export function resolveProviderPluginsForCwd(
+  provider: ServerProvider | null,
+  cwd: string | null,
+): ReadonlyArray<ServerProviderPlugin> {
+  if (!providerReportsPlugins(provider)) return [];
+  return resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
+}
+
 export function searchComposerPlugins(
   provider: ServerProvider | null,
   cwd: string | null,
   query: string,
 ) {
-  if (provider?.driver !== "codex" || !provider.enabled || !provider.installed) return [];
-  const plugins = resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
+  const plugins = resolveProviderPluginsForCwd(provider, cwd);
   const normalizedQuery = normalizeSearchQuery(query);
   if (!normalizedQuery) return plugins.slice(0, 15);
 
