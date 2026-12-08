@@ -8400,6 +8400,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { ending: "merged", restart: true },
     { ending: "closed", restart: true },
     { ending: "merged-snapshot", restart: true },
+    // The pull request had already closed when a read held the remarks.
+    { ending: "closed-early", restart: true },
   ] as const)(
     "holds remarks a read finds while the thread's post runs, then skips its own ($ending, restart $restart)",
     ({ ending, restart }) =>
@@ -8499,6 +8501,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           remark("own-1", "agent-user", "Own review."),
           remark("other-1", "agent-user", "Please fix."),
         ];
+        if (ending === "closed-early") state = "closed";
         // The host's event reads the review before the post has fetched its comment IDs.
         yield* Queue.offer(events, undefined);
         yield* Queue.take(detailReads);
@@ -8528,7 +8531,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             });
             unreadable = true;
           }
-          state = ending === "closed" ? "closed" : "merged";
+          state = ending === "closed" || ending === "closed-early" ? "closed" : "merged";
           yield* Queue.offer(events, undefined);
           yield* Queue.take(detailReads);
           yield* reactor.sweep;
