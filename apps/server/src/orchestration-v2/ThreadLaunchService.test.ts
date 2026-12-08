@@ -2774,6 +2774,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
               }),
             ),
           ),
+        acceptedLaunch: launches.acceptedLaunch,
         checkWorktreeBase: launches.checkWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
         retryPreparation: launches.retryPreparation,

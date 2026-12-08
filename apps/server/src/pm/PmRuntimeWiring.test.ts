@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MetaProjectError,
   type ModelSelection,
@@ -8,24 +9,35 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
   PmDispatchError,
+  type PmWorkerPolicy,
   ProjectId,
   ProviderInstanceId,
+  type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import type * as PmService from "./PmService.ts";
+import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
+import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
+import type * as ProjectService from "../project/ProjectService.ts";
+import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as PmService from "./PmService.ts";
+import * as PmStore from "./PmStore.ts";
 import { makePmRuntimeOptions, type PmRuntimeDeps } from "./PmRuntimeWiring.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
 const projectId = ProjectId.make("proj-web");
+const apiProject = ProjectId.make("proj-api");
 const pmThreadId = ThreadId.make("thread-pm");
 const codex = ProviderInstanceId.make("codex");
+const claude = ProviderInstanceId.make("claude");
 const remoteWorker = ThreadId.make("thread-remote-worker");
 const remoteTaskId = NodeId.make("node-remote-task");
 
@@ -41,6 +53,11 @@ const remoteTask = {
   id: remoteTaskId,
   remoteChild: { environmentId: there, threadId: remoteWorker, label: "There", title: "W" },
 } as unknown as OrchestrationV2Subagent;
+
+const claudeProvider = {
+  instanceId: claude,
+  models: [{ slug: "claude-sonnet-4-5" }, { slug: "claude-opus-4-1" }],
+} as unknown as ServerProvider;
 
 const launchRequest = (
   overrides: Partial<PmService.PmWorkerLaunchRequest> = {},
@@ -61,7 +78,7 @@ const launchRequest = (
     background: "",
     constraints: [],
     relatedFiles: [],
-    completionCriteria: [],
+    completionCriteria: ["It is built"],
     verificationCommands: [],
   },
   promptPack: { prompt: "WORKER PROMPT" } as PmService.PmWorkerLaunchRequest["promptPack"],
@@ -79,6 +96,11 @@ const pmScope = Effect.provideService(McpInvocationContext.McpInvocationContext,
 
 const makeHarness = () => {
   const launches: Array<ThreadLaunch.ThreadLaunchInput> = [];
+  // Accepted launches by command id, as the receipt store keeps them; a retry replays its thread.
+  const accepted = new Map<
+    CommandId,
+    { threadId: ThreadId; projectId: ProjectId; modelSelection: ModelSelection }
+  >();
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const delegated: Array<Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[1]> =
     [];
@@ -86,8 +108,7 @@ const makeHarness = () => {
     Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[0]
   > = [];
   const cancelled: Array<{ readonly taskId: NodeId; readonly reason: string | undefined }> = [];
-  const projectDefaultReads: Array<ProjectId> = [];
-  let projectDefault: ModelSelection | null = null;
+  const projectDefaults = new Map<ProjectId, ModelSelection>();
   let launchOverride:
     | ((
         input: ThreadLaunch.ThreadLaunchInput,
@@ -101,6 +122,11 @@ const makeHarness = () => {
           thread: pmThread,
           subagents: delegated.length === 0 && cancelled.length === 0 ? [] : [remoteTask],
         })) as unknown as ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
+      getThreadShell: ((threadId: ThreadId) =>
+        Effect.sync(() => {
+          const launch = [...accepted.values()].find((entry) => entry.threadId === threadId);
+          return launch === undefined ? null : { ...launch, id: threadId, deletedAt: null };
+        })) as unknown as ThreadManagement.ThreadManagementServiceShape["getThreadShell"],
       dispatch: (command) =>
         Effect.sync(() => {
           dispatched.push(command);
@@ -116,10 +142,24 @@ const makeHarness = () => {
           if (launchOverride !== undefined) {
             return launchOverride(input);
           }
-          return { threadId: ThreadId.make("thread-local-worker") } as Effect.Success<
+          const threadId =
+            accepted.get(input.commandId)?.threadId ??
+            ThreadId.make(
+              accepted.size === 0 ? "thread-local-worker" : `thread-local-worker-${accepted.size}`,
+            );
+          if (!accepted.has(input.commandId)) {
+            accepted.set(input.commandId, {
+              threadId,
+              projectId: input.projectId,
+              modelSelection: input.modelSelection,
+            });
+          }
+          return { threadId } as Effect.Success<
             ReturnType<ThreadLaunch.ThreadLaunchService["Service"]["launch"]>
           >;
         }),
+      acceptedLaunch: ({ commandId }) =>
+        Effect.sync(() => accepted.get(commandId)?.threadId ?? null),
     },
     remote: {
       delegate: (scope, input) =>
@@ -138,23 +178,40 @@ const makeHarness = () => {
       get: () =>
         Effect.fail(new MetaProjectError({ reason: "not_found", message: "Missing meta project" })),
     },
-    projectDefaultModelSelection: (id) =>
-      Effect.sync(() => {
-        projectDefaultReads.push(id);
-        return projectDefault;
-      }),
+    projects: {
+      getById: (id: ProjectId) => Effect.succeedSome({ id, workspaceRoot: `/home/user/${id}` }),
+      workspaceScanDirectory: (cwd: string) => Effect.succeed(cwd),
+    } as unknown as ProjectService.ProjectService["Service"],
+    serverSettings: {
+      getSettings: Effect.sync(() => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: Object.fromEntries(
+          [...projectDefaults].map(([id, selection]) => [
+            id,
+            {
+              defaultModelSelection: selection,
+              providerInstances: { [selection.instanceId]: { enabled: true } },
+            },
+          ]),
+        ),
+      })),
+    },
+    providerRegistry: {
+      getProviders: Effect.succeed([claudeProvider]),
+      refreshWorkspaceSnapshot: () => Effect.succeed([claudeProvider]),
+    } as unknown as ProviderRegistry.ProviderRegistry["Service"],
   };
   return {
     deps,
     launches,
-    projectDefaultReads,
-    setProjectDefault: (selection: ModelSelection | null) => {
-      projectDefault = selection;
-    },
     dispatched,
     delegated,
     delegateScopes,
     cancelled,
+    setProjectDefault: (id: ProjectId, selection: ModelSelection | null) => {
+      if (selection === null) projectDefaults.delete(id);
+      else projectDefaults.set(id, selection);
+    },
     setLaunchOverride: (
       fn: (
         input: ThreadLaunch.ThreadLaunchInput,
@@ -183,38 +240,39 @@ it.effect("launches a local worker through ThreadLaunchService with the PM threa
       initialMessage: { text: "WORKER PROMPT", attachments: [] },
     });
 
-    const claude = ProviderInstanceId.make("claude");
-    const apiProject = ProjectId.make("proj-api");
-    const otherProvider = yield* options.launchWorker!(
-      launchRequest({ providerInstanceId: claude, projectId: apiProject }),
-    ).pipe(Effect.flip);
+    const claudeLaunch = (commandId: string, model: string | null = null) =>
+      launchRequest({
+        commandId: CommandId.make(commandId),
+        providerInstanceId: claude,
+        projectId: apiProject,
+        model,
+      });
+    const otherProvider = yield* options.launchWorker!(claudeLaunch("claude-no-default")).pipe(
+      Effect.flip,
+    );
     expect(otherProvider).toBeInstanceOf(PmDispatchError);
     expect(otherProvider.message).toContain("The target project has no default model.");
     expect(harness.launches).toHaveLength(1);
-    expect(harness.projectDefaultReads).toEqual([apiProject]);
 
+    // Only the target project's default counts, not another project's.
     const claudeDefault = { instanceId: claude, model: "claude-sonnet-4-5" };
-    harness.setProjectDefault(claudeDefault);
-    yield* options.launchWorker!(
-      launchRequest({ providerInstanceId: claude, projectId: apiProject }),
+    harness.setProjectDefault(projectId, claudeDefault);
+    const otherProject = yield* options.launchWorker!(claudeLaunch("claude-other-project")).pipe(
+      Effect.flip,
     );
+    expect(otherProject.message).toContain("The target project has no default model.");
+    harness.setProjectDefault(apiProject, claudeDefault);
+    yield* options.launchWorker!(claudeLaunch("claude-default"));
     expect(harness.launches[1]).toMatchObject({
       projectId: apiProject,
       modelSelection: claudeDefault,
     });
 
-    yield* options.launchWorker!(
-      launchRequest({
-        providerInstanceId: claude,
-        projectId: apiProject,
-        model: "claude-opus-4-1",
-      }),
-    );
+    yield* options.launchWorker!(claudeLaunch("claude-explicit", "claude-opus-4-1"));
     expect(harness.launches[2]?.modelSelection).toEqual({
       instanceId: claude,
       model: "claude-opus-4-1",
     });
-    expect(harness.projectDefaultReads).toHaveLength(2);
 
     yield* options.stopWorker!({
       pmThreadId,
@@ -308,3 +366,107 @@ it.effect("recovers terminal worker status from launch projection on local repla
     });
   }),
 );
+
+const policy: PmWorkerPolicy = {
+  maxConcurrentWorkers: 4,
+  requireWorktreeIsolation: false,
+  allowNestedDelegation: false,
+  allowedTargets: [],
+  maxDelegatedTurns: 10,
+  directEditSuppressedProviders: [],
+};
+
+const pmLayer = PmStore.layer.pipe(
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+it.layer(pmLayer)("PM dispatch through the launch wiring", (it) => {
+  it.effect("rejects an unadvertised model without launching or recording a worker", () =>
+    Effect.gen(function* () {
+      yield* migrate107;
+      yield* migrate112;
+      const harness = makeHarness();
+      const service = yield* PmService.make(makePmRuntimeOptions(harness.deps));
+      yield* service.setThreadRole({ threadId: pmThreadId, role: "pm", policy });
+
+      const failure = yield* service
+        .dispatchBatch(
+          {
+            commandId: CommandId.make("batch-typo"),
+            pmThreadId,
+            items: [
+              {
+                clientKey: "api",
+                title: "API",
+                target: { environmentId: here, projectId: apiProject },
+                brief: launchRequest().brief,
+                providerInstanceId: claude,
+                model: "claude-sonet-4-5",
+              },
+            ],
+          },
+          { members: [{ environmentId: here, projectId: apiProject, role: "api", name: "api" }] },
+        )
+        .pipe(Effect.flip);
+      expect(failure.message).toContain(
+        "Model claude-sonet-4-5 is not advertised by provider claude.",
+      );
+      expect(harness.launches).toEqual([]);
+      expect((yield* service.getBoardSnapshot(pmThreadId)).workers).toEqual([]);
+    }),
+  );
+
+  it.effect("records a launch accepted before a failed record once, with its original model", () =>
+    Effect.gen(function* () {
+      yield* migrate107;
+      yield* migrate112;
+      const harness = makeHarness();
+      harness.setProjectDefault(apiProject, { instanceId: claude, model: "claude-sonnet-4-5" });
+      const store = yield* PmStore.PmStore;
+      let failRecord = true;
+      const flakyStore: PmStore.PmStore["Service"] = {
+        ...store,
+        recordWorkerLaunch: (...args) =>
+          Effect.suspend(() => {
+            if (!failRecord) return store.recordWorkerLaunch(...args);
+            failRecord = false;
+            return Effect.fail(
+              new PmStore.PmStoreError({ operation: "write", detail: "disk full" }),
+            );
+          }),
+      };
+      const service = yield* PmService.make(makePmRuntimeOptions(harness.deps)).pipe(
+        Effect.provideService(PmStore.PmStore, flakyStore),
+      );
+      const retryPm = ThreadId.make("thread-pm-retry");
+      yield* service.setThreadRole({ threadId: retryPm, role: "pm", policy });
+      const batch = {
+        commandId: CommandId.make("batch-retry-default"),
+        pmThreadId: retryPm,
+        items: [
+          {
+            clientKey: "api",
+            title: "API",
+            target: { environmentId: here, projectId: apiProject },
+            brief: launchRequest().brief,
+            providerInstanceId: claude,
+          },
+        ],
+      };
+      const members = [{ environmentId: here, projectId: apiProject, role: "api", name: "api" }];
+
+      yield* service.dispatchBatch(batch, { members }).pipe(Effect.flip);
+      harness.setProjectDefault(apiProject, null);
+      const retried = yield* service.dispatchBatch(batch, { members });
+
+      expect(retried.rejected).toEqual([]);
+      expect(retried.dispatched.map((worker) => worker.threadId)).toEqual(["thread-local-worker"]);
+      expect(harness.launches.map((input) => input.modelSelection)).toEqual([
+        { instanceId: claude, model: "claude-sonnet-4-5" },
+        { instanceId: claude, model: "claude-sonnet-4-5" },
+      ]);
+      const board = yield* service.getBoardSnapshot(retryPm);
+      expect(board.workers.map((worker) => worker.threadId)).toEqual(["thread-local-worker"]);
+    }),
+  );
+});

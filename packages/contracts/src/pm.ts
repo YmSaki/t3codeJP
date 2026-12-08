@@ -212,6 +212,8 @@ export class PmDispatchRejectedError extends Schema.TaggedError<PmDispatchReject
 
 export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDispatchError", {
   clientKey: Schema.optional(TrimmedNonEmptyString),
+  /** What the caller can fix, written by the PM dispatch itself; never copied from `cause`. */
+  detail: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {
   override get message(): string {
@@ -219,6 +221,6 @@ export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDi
       this.clientKey === undefined
         ? "PM dispatch failed"
         : `PM dispatch failed for '${this.clientKey}'`;
-    return this.cause instanceof Error ? `${failed}: ${this.cause.message}` : `${failed}.`;
+    return this.detail === undefined ? `${failed}.` : `${failed}: ${this.detail}`;
   }
 }
