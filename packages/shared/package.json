@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./cdpRelay": {
+      "types": "./src/cdpRelay.ts",
+      "import": "./src/cdpRelay.ts"
+    },
     "./productIdentity": {
       "types": "./src/productIdentity.ts",
       "import": "./src/productIdentity.ts"

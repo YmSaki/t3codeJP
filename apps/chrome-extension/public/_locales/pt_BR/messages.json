@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Permite que os agentes do T3 Code usem este navegador."
+  },
+  "statusUnpaired": {
+    "message": "Não conectado. No T3 Code, abra Configurações → Navegador → Google Chrome e cole aqui o código de conexão."
+  },
+  "statusConnecting": {
+    "message": "Conectando a $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Conectado a $first$. Os agentes podem usar este navegador.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "Não foi possível acessar $first$. Tentando de novo em $second$ s.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ não aceita mais este navegador. Cole um novo código de conexão.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "Esta extensão e $first$ não correspondem. Atualize o T3 Code e a extensão.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "Outro navegador se conectou a $first$. Reconecte para usar este.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Código de conexão"
+  },
+  "connect": {
+    "message": "Conectar"
+  },
+  "reconnect": {
+    "message": "Reconectar"
+  },
+  "forget": {
+    "message": "Desconectar"
+  },
+  "errorInvalidCode": {
+    "message": "Isso não é um código de conexão do T3 Code."
+  },
+  "errorRejected": {
+    "message": "O código foi recusado. Ele pode ter expirado ou já ter sido usado; crie um novo."
+  },
+  "errorUnreachable": {
+    "message": "Não foi possível acessar o servidor do T3 Code."
+  }
+}

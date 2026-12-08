@@ -995,6 +995,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
   },
   {
+    id: "chrome-extension-about",
+    title: msg("Chrome extension"),
+    to: "/settings/about",
+    searchTerms: [msg("chrome edge brave extension browser zip download release install update")],
+  },
+  {
     id: "welcome-page",
     title: msg("Welcome page"),
     to: "/settings/about",
@@ -1125,6 +1131,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/browser",
     scope: "project-defaults",
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
+  },
+  {
+    id: "chrome-extension",
+    title: msg("Google Chrome"),
+    to: "/settings/browser",
+    searchTerms: [
+      msg("chrome edge brave extension signed in logged in user browser agents connect"),
+    ],
   },
   {
     id: "device-sources",

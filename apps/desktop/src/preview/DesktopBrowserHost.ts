@@ -16,7 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
+import { createCdpRelayConnection, type CdpRelayConnection } from "@t3tools/shared/cdpRelay";
 import { sendPageCommand } from "./GuestInput.ts";
 
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
@@ -461,6 +461,7 @@ export const make = Effect.gen(function* () {
         url: () => webContents.getURL(),
         title: () => webContents.getTitle(),
         userAgent: () => webContents.getUserAgent(),
+        product: "Electron",
         setDownloadDirectory: (directory) => {
           tab.downloadDirectory = directory;
         },

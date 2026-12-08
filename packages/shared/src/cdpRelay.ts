@@ -1,4 +1,5 @@
-// Electron allows one debugger per webContents; share the manager's attachment.
+// Presents one relayed page to Playwright as a whole browser. The host owns the page's single
+// debugger attachment (Electron's webContents, or a Chrome extension's tab) and shares it.
 
 export interface CdpRelayTarget {
   readonly send: (
@@ -18,8 +19,17 @@ export interface CdpRelayTarget {
   readonly url: () => string;
   readonly title: () => string;
   readonly userAgent: () => string;
+  /** `Browser.getVersion`'s product, such as Electron or Chrome. */
+  readonly product: string;
   /** The desktop and its server share a disk; download paths need no translation. */
   readonly setDownloadDirectory: (directory: string | null) => void;
+  /**
+   * The browser keeps its own download settings, as the user's Chrome does: an extension cannot
+   * change them, so the relay acknowledges Playwright's request without applying it.
+   */
+  readonly keepsOwnDownloads?: boolean;
+  /** Nothing else manages the page's focus, so Playwright's focus emulation reaches the page. */
+  readonly emulatesFocus?: boolean;
 }
 
 export interface CdpRelayConnection {
@@ -139,6 +149,7 @@ export function createCdpRelayConnection(
     if (ACKNOWLEDGED.has(command.method)) return {};
     switch (command.method) {
       case "Browser.setDownloadBehavior": {
+        if (target.keepsOwnDownloads) return {};
         const directory = command.params?.["downloadPath"];
         const allowed = command.params?.["behavior"] !== "deny" && typeof directory === "string";
         // Browser-scoped behavior targets Electron's app session; preview paths belong to will-download.
@@ -154,7 +165,7 @@ export function createCdpRelayConnection(
       case "Browser.getVersion":
         return {
           protocolVersion: "1.3",
-          product: "Electron",
+          product: target.product,
           revision: "",
           userAgent: target.userAgent(),
           jsVersion: "",
@@ -205,7 +216,7 @@ export function createCdpRelayConnection(
         };
       }
       default:
-        throw new Error(`Not supported for a desktop preview tab: ${command.method}`);
+        throw new Error(`Not supported for a relayed preview tab: ${command.method}`);
     }
   };
 
@@ -220,7 +231,9 @@ export function createCdpRelayConnection(
       return Promise.resolve({});
     }
     // Playwright asks for this on every page; the host emulates focus only while it is in use.
-    if (command.method === "Emulation.setFocusEmulationEnabled") return Promise.resolve({});
+    if (command.method === "Emulation.setFocusEmulationEnabled" && !target.emulatesFocus) {
+      return Promise.resolve({});
+    }
     if (command.method === "Page.screencastFrameAck" && child === undefined) {
       // A restart keeps the slot too, or restarting would let frames past an unacknowledged one.
       const sessionId = command.sessionId!;

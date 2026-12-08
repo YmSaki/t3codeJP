@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "T3 Code 에이전트가 이 브라우저를 사용할 수 있게 합니다."
+  },
+  "statusUnpaired": {
+    "message": "연결되지 않았습니다. T3 Code의 설정 → 브라우저 → Google Chrome에서 연결 코드를 만들어 여기에 붙여 넣으세요."
+  },
+  "statusConnecting": {
+    "message": "$first$에 연결하는 중…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "$first$에 연결되었습니다. 에이전트가 이 브라우저를 사용할 수 있습니다.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "$first$에 연결할 수 없습니다. $second$초 후 다시 시도합니다.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$이(가) 더 이상 이 브라우저를 허용하지 않습니다. 새 연결 코드를 붙여 넣으세요.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "확장 프로그램과 $first$의 버전이 맞지 않습니다. T3 Code와 확장 프로그램을 업데이트하세요.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "다른 브라우저가 $first$에 연결했습니다. 이 브라우저를 쓰려면 다시 연결하세요.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "연결 코드"
+  },
+  "connect": {
+    "message": "연결"
+  },
+  "reconnect": {
+    "message": "다시 연결"
+  },
+  "forget": {
+    "message": "연결 해제"
+  },
+  "errorInvalidCode": {
+    "message": "T3 Code 연결 코드가 아닙니다."
+  },
+  "errorRejected": {
+    "message": "코드가 거부되었습니다. 만료되었거나 이미 사용되었을 수 있으니 새로 만드세요."
+  },
+  "errorUnreachable": {
+    "message": "T3 Code 서버에 연결할 수 없습니다."
+  }
+}

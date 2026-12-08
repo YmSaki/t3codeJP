@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  chromeExtensionArchiveFileName,
+  chromeExtensionReleaseDownloadUrl,
+  CLI_RELEASES_PAGE_URL,
   cliArchiveFileName,
   cliArchiveTarCommand,
   newestCliReleaseVersion,
@@ -77,5 +80,16 @@ describe("cliRelease", () => {
     expect(
       newestCliReleaseVersion([{ tag_name: "v1.0.1" }], "stable", "linux-x64"),
     ).toBeUndefined();
+  });
+
+  it("builds Chrome extension release download URLs for releases and falls back for dev versions", () => {
+    expect(chromeExtensionArchiveFileName("1.2.3")).toBe("T3CodeJP-chrome-extension-1.2.3.zip");
+    expect(chromeExtensionReleaseDownloadUrl("1.2.3")).toBe(
+      "https://github.com/YmSaki/t3codeJP/releases/download/v1.2.3/T3CodeJP-chrome-extension-1.2.3.zip",
+    );
+    expect(chromeExtensionReleaseDownloadUrl("1.2.3-nightly.20261208.1")).toBe(
+      "https://github.com/YmSaki/t3codeJP/releases/download/v1.2.3-nightly.20261208.1/T3CodeJP-chrome-extension-1.2.3-nightly.20261208.1.zip",
+    );
+    expect(chromeExtensionReleaseDownloadUrl("0.0.0")).toBe(CLI_RELEASES_PAGE_URL);
   });
 });

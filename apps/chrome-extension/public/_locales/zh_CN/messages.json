@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "让 T3 Code 的代理使用此浏览器。"
+  },
+  "statusUnpaired": {
+    "message": "未连接。在 T3 Code 中打开 设置 → 浏览器 → Google Chrome，然后将连接码粘贴到这里。"
+  },
+  "statusConnecting": {
+    "message": "正在连接 $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "已连接到 $first$。代理可以使用此浏览器。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "无法连接 $first$，$second$ 秒后重试。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ 不再接受此浏览器。请粘贴新的连接码。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "此扩展与 $first$ 版本不匹配。请更新 T3 Code 和扩展。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "另一个浏览器已连接到 $first$。重新连接即可改用此浏览器。",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "连接码"
+  },
+  "connect": {
+    "message": "连接"
+  },
+  "reconnect": {
+    "message": "重新连接"
+  },
+  "forget": {
+    "message": "断开连接"
+  },
+  "errorInvalidCode": {
+    "message": "这不是 T3 Code 的连接码。"
+  },
+  "errorRejected": {
+    "message": "连接码被拒绝，可能已过期或已被使用；请生成新的连接码。"
+  },
+  "errorUnreachable": {
+    "message": "无法连接 T3 Code 服务器。"
+  }
+}

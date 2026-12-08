@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Låter T3 Code-agenter använda den här webbläsaren."
+  },
+  "statusUnpaired": {
+    "message": "Inte ansluten. Öppna Inställningar → Webbläsare → Google Chrome i T3 Code och klistra in anslutningskoden här."
+  },
+  "statusConnecting": {
+    "message": "Ansluter till $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Ansluten till $first$. Agenter kan använda den här webbläsaren.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "Kan inte nå $first$. Försöker igen om $second$ s.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ godkänner inte längre den här webbläsaren. Klistra in en ny anslutningskod.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "Tillägget och $first$ matchar inte. Uppdatera T3 Code och tillägget.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "En annan webbläsare anslöt till $first$. Anslut igen för att använda den här i stället.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Anslutningskod"
+  },
+  "connect": {
+    "message": "Anslut"
+  },
+  "reconnect": {
+    "message": "Anslut igen"
+  },
+  "forget": {
+    "message": "Koppla från"
+  },
+  "errorInvalidCode": {
+    "message": "Det är ingen anslutningskod för T3 Code."
+  },
+  "errorRejected": {
+    "message": "Koden nekades. Den kan ha gått ut eller redan använts; skapa en ny."
+  },
+  "errorUnreachable": {
+    "message": "Kunde inte nå T3 Code-servern."
+  }
+}

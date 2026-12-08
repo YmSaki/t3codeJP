@@ -4,7 +4,7 @@ import {
   createCdpRelayConnection,
   type CdpRelayConnection,
   type CdpRelayTarget,
-} from "./CdpRelay.ts";
+} from "./cdpRelay.ts";
 
 const makeTarget = (
   send: CdpRelayTarget["send"],
@@ -16,6 +16,7 @@ const makeTarget = (
   url: () => "http://localhost:4719/",
   title: () => "Fixture",
   userAgent: () => "Electron",
+  product: "Electron",
   setDownloadDirectory,
   receivesScreencast: () => true,
   ackScreencastFrame,
@@ -120,6 +121,21 @@ describe("CDP relay", () => {
     await settle();
     expect(written).toEqual([{ id: 1, result: {}, sessionId: "t3-preview-page" }]);
     expect(send).not.toHaveBeenCalled();
+
+    const forwarded = vi.fn(async () => ({}));
+    const focusing = makeRelay({ ...makeTarget(forwarded), emulatesFocus: true }, () => {});
+    focusing.receive(
+      JSON.stringify({
+        id: 1,
+        method: "Emulation.setFocusEmulationEnabled",
+        params: { enabled: true },
+        sessionId: "t3-preview-page",
+      }),
+    );
+    await settle();
+    expect(forwarded.mock.calls).toEqual([
+      ["Emulation.setFocusEmulationEnabled", { enabled: true }, undefined, undefined],
+    ]);
   });
 
   it("routes tab events to the page session once the page is announced", async () => {
@@ -294,6 +310,27 @@ describe("CDP relay downloads", () => {
       ["Page.setDownloadBehavior", { behavior: "deny" }, undefined],
       ["Page.setDownloadBehavior", { behavior: "default" }, undefined],
     ]);
+  });
+
+  it("leaves downloads to a browser that keeps its own, answering Playwright without a page command", async () => {
+    const send = vi.fn(async () => ({}));
+    const directories: Array<string | null> = [];
+    const written: Array<Record<string, unknown>> = [];
+    const relay = makeRelay(
+      { ...makeTarget(send, (directory) => directories.push(directory)), keepsOwnDownloads: true },
+      (raw) => written.push(JSON.parse(raw)),
+    );
+    relay.receive(
+      JSON.stringify({
+        id: 1,
+        method: "Browser.setDownloadBehavior",
+        params: { behavior: "allowAndName", downloadPath: "/srv/artifacts" },
+      }),
+    );
+    await settle();
+    expect(written).toEqual([{ id: 1, result: {} }]);
+    expect(send).not.toHaveBeenCalled();
+    expect(directories).toEqual([]);
   });
 
   it("does not publish download events when the connection has disabled them", async () => {
