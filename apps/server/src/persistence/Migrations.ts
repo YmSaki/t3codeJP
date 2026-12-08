@@ -261,12 +261,25 @@ export const isMigrationRecorded = Effect.fn("isMigrationRecorded")(function* (i
  */
 export const checkpointDatabase = Effect.fn("checkpointDatabase")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const [result] = yield* sql<{
+  const checkpoint = sql<{
     readonly busy: number;
     readonly log: number;
     readonly checkpointed: number;
-  }>`PRAGMA wal_checkpoint(FULL)`;
-  return result !== undefined && result.busy === 0 && result.log === result.checkpointed;
+  }>`PRAGMA wal_checkpoint(FULL)`.pipe(
+    Effect.map(([result]) => result ?? { busy: 1, log: 0, checkpointed: 0 }),
+  );
+  let result = yield* checkpoint;
+  // While another connection checkpoints, SQLite reports busy with log -1 at once and ignores
+  // busy_timeout. Wait out that lock in real time, as busy_timeout would, and not on Effect's clock.
+  for (let waited = 0; result.busy === 1 && result.log === -1 && waited < 5000; waited += 25) {
+    yield* Effect.callback<void>((resume) => {
+      // @effect-diagnostics-next-line globalTimersInEffect:off - An SQLite lock held by another connection.
+      const timer = setTimeout(() => resume(Effect.void), 25);
+      return Effect.sync(() => clearTimeout(timer));
+    });
+    result = yield* checkpoint;
+  }
+  return { ...result, complete: result.busy === 0 && result.log === result.checkpointed };
 });
 
 const makeMigrationLoader = (throughId?: number) =>

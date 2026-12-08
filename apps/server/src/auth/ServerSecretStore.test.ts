@@ -68,6 +68,7 @@ const unavailablePlatform = (cause: string) => {
       writeKey: fail,
       deleteKey: fail,
       restrictDirectory: () => Effect.void,
+      syncDirectory: () => Effect.void,
     }),
   );
 };
@@ -499,6 +500,54 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       }).pipe(
         Effect.provide(
           Layer.mergeAll(layerServerConfig(), forgetful, SqlitePersistence.layerMemory),
+        ),
+      );
+    }),
+  );
+
+  it.effect("keeps a plaintext secret until its encrypted copy is synced to disk", () =>
+    Effect.gen(function* () {
+      // master-key.json syncs; then the directory stops syncing, as on a failing disk.
+      let syncs = 0;
+      let healthy = false;
+      const failingSync = Layer.succeed(
+        SecretStorePlatform.SecretStorePlatform,
+        SecretStorePlatform.SecretStorePlatform.of({
+          ...SecretStorePlatform.makeMemory(new Map<string, Uint8Array>()),
+          syncDirectory: (directory) =>
+            Effect.suspend(() =>
+              healthy || syncs++ === 0
+                ? Effect.void
+                : Effect.fail(
+                    new SecretStorePlatform.SecretStoreDirectorySyncError({
+                      resource: directory,
+                      cause: "disk error",
+                    }),
+                  ),
+            ),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { secretsDir } = yield* ServerConfig.ServerConfig;
+        const legacy = yield* secretFile("cloud-relay-url.bin");
+        yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+        yield* fileSystem.writeFile(legacy, encode("relay"));
+
+        const error = yield* Effect.flip(ServerSecretStore.make);
+        assert.equal(error._tag, "SecretStorePersistError");
+        assert.isTrue(yield* fileSystem.exists(legacy));
+
+        healthy = true;
+        const secretStore = yield* ServerSecretStore.make;
+        assert.equal(
+          new TextDecoder().decode(Option.getOrThrow(yield* secretStore.get("cloud-relay-url"))),
+          "relay",
+        );
+        assert.isFalse(yield* fileSystem.exists(legacy));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(layerServerConfig(), failingSync, SqlitePersistence.layerMemory),
         ),
       );
     }),

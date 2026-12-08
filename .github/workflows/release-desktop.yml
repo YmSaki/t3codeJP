@@ -458,11 +458,12 @@ jobs:
       - uses: ./.github/actions/setup-apt-mirrors
         if: inputs.platform == 'linux'
 
-      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it.
-      - name: Install patchelf
+      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it. D-Bus and GNOME
+      # Keyring give the archive smoke the Secret Service a fresh server needs.
+      - name: Install patchelf and a Secret Service
         if: inputs.cli_archive && inputs.platform == 'linux'
         shell: bash
-        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+        run: sudo apt-get update && sudo apt-get install -y patchelf dbus gnome-keyring
 
       - name: Build CLI archive
         id: build_cli
@@ -510,7 +511,17 @@ jobs:
       - name: Smoke-test CLI archive
         if: inputs.cli_archive && inputs.verify_runner == ''
         shell: bash
-        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ inputs.version }}"
+        run: |
+          set -euo pipefail
+          if [[ "${{ inputs.platform }}" == "linux" ]]; then
+            # An unlocked Secret Service on a private session bus, as a desktop login provides.
+            dbus-run-session -- sh -c '
+              printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+                exec node scripts/smoke-cli-archive.ts --expect-version "$0" --archive "$@"
+            ' "${{ inputs.version }}" release-cli/*
+          else
+            node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ inputs.version }}"
+          fi
 
       # macOS uploads its archive after "Await CLI notarization" instead.
       - name: Upload CLI archive

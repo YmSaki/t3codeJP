@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - The OS key store and Windows ACLs are reached through Node directly.
+// @effect-diagnostics nodeBuiltinImport:off - The OS key store, Windows ACLs and directory sync are reached through Node directly.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -29,6 +30,15 @@ export class SecretStoreAclError extends Schema.TaggedError<SecretStoreAclError>
   }
 }
 
+export class SecretStoreDirectorySyncError extends Schema.TaggedError<SecretStoreDirectorySyncError>()(
+  "SecretStoreDirectorySyncError",
+  { resource: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Failed to save the file names in ${this.resource} to disk.`;
+  }
+}
+
 /** OS facilities the secret store depends on: the master key's home and owner-only access. */
 export class SecretStorePlatform extends Context.Service<
   SecretStorePlatform,
@@ -48,6 +58,10 @@ export class SecretStorePlatform extends Context.Service<
       directory: string,
       excludedPrefixes: ReadonlyArray<string>,
     ) => Effect.Effect<void, SecretStoreAclError>;
+    /** Makes the names created or renamed in `directory` survive a crash. */
+    readonly syncDirectory: (
+      directory: string,
+    ) => Effect.Effect<void, SecretStoreDirectorySyncError>;
   }
 >()("t3/auth/SecretStorePlatform") {}
 
@@ -210,6 +224,22 @@ export const make = (
         }
       },
     ),
+    // POSIX keeps a new or renamed name only once its directory is synced. Windows cannot open a
+    // directory to sync it; NTFS keeps a rename consistent but flushes its log lazily.
+    syncDirectory: Effect.fn("SecretStorePlatform.syncDirectory")(function* (directory) {
+      if (platform === "win32") return;
+      yield* Effect.tryPromise({
+        try: async () => {
+          const handle = await NodeFSP.open(directory, "r");
+          try {
+            await handle.sync();
+          } finally {
+            await handle.close();
+          }
+        },
+        catch: (cause) => new SecretStoreDirectorySyncError({ resource: directory, cause }),
+      });
+    }),
   });
 };
 
@@ -233,6 +263,9 @@ export const makeMemory = (keys: Map<string, Uint8Array>) =>
       yield* Effect.sync(() => keys.delete(keyId));
     }),
     restrictDirectory: Effect.fnUntraced(function* () {
+      yield* Effect.void;
+    }),
+    syncDirectory: Effect.fnUntraced(function* () {
       yield* Effect.void;
     }),
   });

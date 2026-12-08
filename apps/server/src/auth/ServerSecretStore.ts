@@ -344,6 +344,17 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
         ),
       );
 
+  // A published name can vanish in a crash until its directory is synced; a plaintext file is
+  // removed only after the encrypted copy and master-key.json beside it are synced.
+  const syncDirectory = platform
+    .syncDirectory(directory)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new SecretStorePersistError({ resource: `secrets directory ${directory}`, cause }),
+      ),
+    );
+
   const randomBytes = (resource: string, bytes: number) =>
     crypto
       .randomBytes(bytes)
@@ -495,7 +506,10 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
       Effect.catchIf(isSecretAlreadyExistsError, () => Effect.succeed(false)),
       Effect.tapError(() => discardCandidate),
     );
-    if (published) return yield* importMasterKey(keyBytes);
+    if (published) {
+      yield* syncDirectory;
+      return yield* importMasterKey(keyBytes);
+    }
     yield* discardCandidate;
     const winner = yield* readMasterKeyMetadata;
     if (Option.isNone(winner)) {
@@ -586,6 +600,7 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
     if (!bytesEqual(plaintext, legacy.value)) {
       return yield* new SecretStoreMigrationError({ resource });
     }
+    yield* syncDirectory;
     yield* removeIfPresent(resource, legacyPath);
     return Option.some(plaintext);
   });
@@ -608,6 +623,7 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
       }
       if (!readOnly) {
         yield* confirmFormat;
+        yield* syncDirectory;
         yield* removeIfPresent(`secret ${name}`, legacyPath);
       }
     }
@@ -642,6 +658,7 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
           const encryptedPath = yield* resolveSecretPath(name, "enc");
           yield* settleBeforeWrite(name);
           yield* setAt(name, encryptedPath, yield* encrypt(name, value));
+          yield* syncDirectory;
         })
     ).pipe(Effect.withSpan("ServerSecretStore.set"));
 
@@ -654,6 +671,7 @@ const makeStore = Effect.fn("ServerSecretStore.open")(function* (
           const encryptedPath = yield* resolveSecretPath(name, "enc");
           yield* settleBeforeWrite(name);
           yield* createAt(`secret ${name}`, encryptedPath, yield* encrypt(name, value));
+          yield* syncDirectory;
         });
 
   const getOrCreateRandom: ServerSecretStore["Service"]["getOrCreateRandom"] = (name, bytes) =>
@@ -767,13 +785,13 @@ export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Not run here: a startup that writes no encrypted file never waits on another connection.
   const confirmFormatSynced = Effect.gen(function* () {
-    const synced = yield* checkpointDatabase().pipe(
+    const checkpoint = yield* checkpointDatabase().pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
       Effect.mapError((cause) => new SecretStoreFormatUnsyncedError({ cause })),
     );
-    if (!synced) {
+    if (!checkpoint.complete) {
       return yield* new SecretStoreFormatUnsyncedError({
-        cause: "Another connection kept the database checkpoint from completing.",
+        cause: `Another connection kept the database checkpoint from completing (busy ${checkpoint.busy}, ${checkpoint.checkpointed} of ${checkpoint.log} WAL frames checkpointed).`,
       });
     }
   });

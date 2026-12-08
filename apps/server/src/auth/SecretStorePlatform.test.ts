@@ -70,6 +70,21 @@ it.effect("tells a missing key apart from a key store that cannot be read", () =
   }),
 );
 
+it.live.runIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "syncs the secrets directory and reports a directory it cannot sync",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-secret-sync-" });
+      const platform = SecretStorePlatform.make(HostProcess.Platform.defaultValue(), {});
+
+      yield* platform.syncDirectory(directory);
+      const missing = yield* Effect.flip(platform.syncDirectory(path.join(directory, "missing")));
+      assert.equal(missing._tag, "SecretStoreDirectorySyncError");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const currentSid = () =>
   NodeChildProcess.execFileSync(
     "powershell.exe",
