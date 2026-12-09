@@ -16,7 +16,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ExternalLinkIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -33,6 +33,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { repoMonitorRuleCopy } from "./repoMonitorCopy";
 
 export interface RepoMonitorDryRunAndLogsProps {
   readonly environmentId: EnvironmentId;
@@ -77,6 +78,7 @@ export function RepoMonitorDryRunAndLogs({
   onOpenThread,
 }: RepoMonitorDryRunAndLogsProps) {
   const gt = useGT();
+  const m = useMessages();
   const [emitOnInitialCursor, setEmitOnInitialCursor] = useState(true);
   const [isDryRunning, setIsDryRunning] = useState(false);
   const [dryRunResults, setDryRunResults] = useState<ReadonlyArray<RepoMonitorDryRunResult> | null>(
@@ -92,7 +94,9 @@ export function RepoMonitorDryRunAndLogs({
     limit: PositiveInt.make(50),
   });
 
-  const ruleNameById = new Map(rules.map((rule) => [rule.id as string, rule.name]));
+  const ruleNameById = new Map(
+    rules.map((rule) => [rule.id as string, repoMonitorRuleCopy(rule, m).name]),
+  );
 
   const outcomeLabel = (outcome: RepoMonitorEventOutcome): string => {
     switch (outcome) {
@@ -372,7 +376,7 @@ export function RepoMonitorDryRunAndLogs({
                   <SelectItem value={ALL_RULES_VALUE}>{gt("All rules")}</SelectItem>
                   {rules.map((rule) => (
                     <SelectItem key={rule.id} value={rule.id}>
-                      {rule.name}
+                      {ruleNameById.get(rule.id)}
                     </SelectItem>
                   ))}
                 </SelectPopup>
