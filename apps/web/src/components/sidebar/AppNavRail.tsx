@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { CalendarDaysIcon, ChartNoAxesColumnIcon, HouseIcon, SettingsIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -17,10 +17,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
-import { startNewThreadFromContext } from "../../lib/chatThreadActions";
+import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import { cn } from "../../lib/utils";
 import { SidebarStageBackdrop, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
-import { lowestRemainingLimit, resolveAppNavRailSection } from "./AppNavRail.logic";
+import { lowestRemainingLimit, resolveAppNavRailSection, startHomeChat } from "./AppNavRail.logic";
 
 function RailItem({
   active,
@@ -135,6 +135,7 @@ function UsageLimitsRailItem({ active }: { readonly active: boolean }) {
 function HomeRailItem({ active }: { readonly active: boolean }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const router = useRouter();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   return (
@@ -143,14 +144,18 @@ function HomeRailItem({ active }: { readonly active: boolean }) {
       icon={<HouseIcon />}
       label={gt("Home")}
       onClick={() => {
-        // A new chat in the open project, else the last used one; the index picks when neither exists.
-        void startNewThreadFromContext({
+        const clickedPath = router.state.location.pathname;
+        // The open thread or draft project, else the last used one.
+        const projectRef = resolveThreadActionProjectRef({
           activeDraftThread,
           activeThread: activeThread ?? undefined,
           defaultProjectRef,
           handleNewThread,
-        }).then((started) => {
-          if (!started) void navigate({ to: "/" });
+        });
+        void startHomeChat({
+          start: projectRef ? () => handleNewThread(projectRef) : null,
+          isStillOnClickedPage: () => router.state.location.pathname === clickedPath,
+          openIndex: () => void navigate({ to: "/" }),
         });
       }}
     />
