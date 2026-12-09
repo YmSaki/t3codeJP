@@ -368,7 +368,7 @@ function WorklogIssueLinkRow(props: {
       url={props.link.url}
       glyph={
         detail ? (
-          <IssueStateGlyph state={detail.state} />
+          <IssueStateGlyph state={detail.state} tracker={detail.tracker} />
         ) : (
           <IssueGlyph.issue aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         )
