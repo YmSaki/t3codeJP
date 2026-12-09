@@ -9,8 +9,20 @@ outputs:
     value: ${{ steps.detect.outputs.desktop_launch }}
   test:
     value: ${{ steps.detect.outputs.test }}
+  test_2:
+    value: ${{ steps.detect.outputs.test_2 }}
   test_packages:
     value: ${{ steps.detect.outputs.test_packages }}
+  test_packages_1:
+    value: ${{ steps.detect.outputs.test_packages_1 }}
+  test_packages_2:
+    value: ${{ steps.detect.outputs.test_packages_2 }}
+  test_1_desktop:
+    value: ${{ steps.detect.outputs.test_1_desktop }}
+  test_2_desktop:
+    value: ${{ steps.detect.outputs.test_2_desktop }}
+  test_mobile:
+    value: ${{ steps.detect.outputs.test_mobile }}
   test_web:
     value: ${{ steps.detect.outputs.test_web }}
   test_server:
