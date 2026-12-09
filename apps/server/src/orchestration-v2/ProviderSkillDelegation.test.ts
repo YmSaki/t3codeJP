@@ -44,61 +44,74 @@ const input = {
   text,
 } as const;
 
-it.effect.each(["claudeAgent", "codex", "antigravity", "cursor", "grok", "opencode"] as const)(
-  "starts an explicit %s skill in a child using the workspace catalog and inherited permissions",
-  (driver) =>
-    Effect.gen(function* () {
-      const dispatch = vi.fn<
-        ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
-      >(() => Effect.succeed({ sequence: 1, storedEvents: [] }));
-      const checkedAt = IsoDateTime.make("2026-12-05T00:00:00.000Z");
-      const provider = {
-        driver: ProviderDriverKind.make(driver),
-        instanceId,
-        enabled: true,
-        installed: true,
-        status: "ready",
-        auth: { status: "authenticated" },
-        version: null,
+function delegateTo(
+  driver: string,
+  skillInvocationPrefix: ServerProvider["skillInvocationPrefix"],
+) {
+  const dispatch = vi.fn<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>(
+    () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+  );
+  const checkedAt = IsoDateTime.make("2026-12-05T00:00:00.000Z");
+  const provider = {
+    driver: ProviderDriverKind.make(driver),
+    instanceId,
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    version: null,
+    checkedAt,
+    slashCommands: [],
+    models: [],
+    skills: [],
+    ...(skillInvocationPrefix === undefined ? {} : { skillInvocationPrefix }),
+    workspaceSnapshots: [
+      {
+        cwd,
         checkedAt,
         slashCommands: [],
-        models: [],
-        skills: [],
-        workspaceSnapshots: [
+        models: [{ slug: "fixture-model", name: "Fixture", isCustom: false, capabilities: null }],
+        skills: [
           {
-            cwd,
-            checkedAt,
-            slashCommands: [],
-            models: [
-              { slug: "fixture-model", name: "Fixture", isCustom: false, capabilities: null },
-            ],
-            skills: [
-              {
-                name: skill,
-                path: "/test/project/skill/SKILL.md",
-                enabled: true,
-                userInvocationOnly: true,
-              },
-            ],
+            name: skill,
+            path: "/test/project/skill/SKILL.md",
+            enabled: true,
+            userInvocationOnly: true,
           },
         ],
-      } satisfies ServerProvider;
-      const layer = Layer.mergeAll(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-skill-delegation-" }),
-        IdAllocator.layer,
-        Layer.mock(ProjectService.ProjectService)({ workspaceScanDirectory: Effect.succeed }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          refreshWorkspaceSnapshot: () => Effect.succeed([provider]),
-        }),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          assertProviderInstanceEnabled: () => Effect.void,
-          hasReceipt: () => Effect.succeed(dispatch.mock.calls.length > 0),
-          dispatch,
-        }),
-      ).pipe(Layer.provideMerge(NodeServices.layer));
+      },
+    ],
+  } satisfies ServerProvider;
+  const layer = Layer.mergeAll(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-skill-delegation-" }),
+    IdAllocator.layer,
+    Layer.mock(ProjectService.ProjectService)({ workspaceScanDirectory: Effect.succeed }),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({
+      refreshWorkspaceSnapshot: () => Effect.succeed([provider]),
+    }),
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      assertProviderInstanceEnabled: () => Effect.void,
+      hasReceipt: () => Effect.succeed(dispatch.mock.calls.length > 0),
+      dispatch,
+    }),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+  return { dispatch, run: delegateSelectedSkills(input).pipe(Effect.provide(layer)) };
+}
 
-      const parent = yield* delegateSelectedSkills(input).pipe(Effect.provide(layer));
-      yield* delegateSelectedSkills(input).pipe(Effect.provide(layer));
+it.effect.each([
+  { driver: "claudeAgent", prefix: "/" },
+  { driver: "codex", prefix: "$" },
+  { driver: "antigravity", prefix: "/" },
+  { driver: "cursor", prefix: "/" },
+  { driver: "grok", prefix: "/" },
+  { driver: "opencode", prefix: "$" },
+] as const)(
+  "starts an explicit $driver skill in a child using the workspace catalog and inherited permissions",
+  ({ driver, prefix }) =>
+    Effect.gen(function* () {
+      const { dispatch, run } = delegateTo(driver, prefix);
+      const parent = yield* run;
+      yield* run;
       expect(parent).toContain("Wait for their completion messages");
       expect(parent).not.toContain("t3skill://");
       expect(dispatch).toHaveBeenCalledExactlyOnceWith(
@@ -107,7 +120,7 @@ it.effect.each(["claudeAgent", "codex", "antigravity", "cursor", "grok", "openco
           parentThreadId: input.thread.id,
           parentRunId: input.run.id,
           parentNodeId: input.run.rootNodeId,
-          task: "$custom-review\nInspect the current diff",
+          task: `${prefix}custom-review\nInspect the current diff`,
           modelSelection: { instanceId, model: "fixture-model" },
           runtimeMode: "approval-required",
           interactionMode: "plan",
@@ -115,4 +128,16 @@ it.effect.each(["claudeAgent", "codex", "antigravity", "cursor", "grok", "openco
         }),
       );
     }),
+);
+
+// An OpenCode 1 snapshot carries no prefix: its child would read `$name` as plain text.
+it.effect("rejects a skill on an instance that cannot run one in a child", () =>
+  Effect.gen(function* () {
+    const { dispatch, run } = delegateTo("opencode", undefined);
+    const failure = yield* Effect.flip(run);
+    expect(failure.message).toBe(
+      `Provider ${instanceId} cannot run skill ${skill} in a child thread.`,
+    );
+    expect(dispatch).not.toHaveBeenCalled();
+  }),
 );

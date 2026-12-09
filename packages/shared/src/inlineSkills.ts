@@ -12,19 +12,9 @@ export function formatProviderSkillDisplayName(
   return skill.displayName?.trim() || skill.name;
 }
 
-// Adapters that turn a leading `$name` into their own skill invocation.
-const SKILL_DELEGATION_DRIVERS: ReadonlySet<string> = new Set([
-  "claudeAgent",
-  "codex",
-  "antigravity",
-  "cursor",
-  "grok",
-  "opencode",
-]);
-
 export function supportsProviderSkillDelegation(provider: ServerProvider): boolean {
   return (
-    SKILL_DELEGATION_DRIVERS.has(provider.driver) &&
+    provider.skillInvocationPrefix !== undefined &&
     provider.enabled &&
     provider.installed &&
     isProviderAvailable(provider) &&

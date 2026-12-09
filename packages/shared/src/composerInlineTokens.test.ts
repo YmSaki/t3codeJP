@@ -4,7 +4,6 @@ import {
   collectComposerInlineTokens as collectWithoutMath,
   type CollectComposerInlineTokensOptions,
   composerMathRanges,
-  leadingSkillMention,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
@@ -229,16 +228,5 @@ describe("collectComposerInlineTokens", () => {
     expect(
       composerMathRanges(`${link} sets $x_i$`, markdownMathRanges).map((formula) => formula.source),
     ).toEqual(["$x_i$"]);
-  });
-});
-
-describe("leadingSkillMention", () => {
-  it.each([
-    { text: "  €deploy\nship it", mention: { name: "deploy", rest: "\nship it" } },
-    { text: "$deploy", mention: { name: "deploy", rest: "" } },
-    { text: "$25 off", mention: undefined },
-    { text: "$deploy, then ship", mention: undefined },
-  ])("reads $text", ({ text, mention }) => {
-    expect(leadingSkillMention(text)).toEqual(mention);
   });
 });

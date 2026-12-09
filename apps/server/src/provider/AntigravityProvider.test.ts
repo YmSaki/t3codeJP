@@ -407,6 +407,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* restarted.initialize;
       expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
         supportedRuntimeModes: withAuto,
+        // Antigravity expands only a leading `/name`, so a delegated child gets that form.
+        skillInvocationPrefix: "/",
       });
     }),
   );

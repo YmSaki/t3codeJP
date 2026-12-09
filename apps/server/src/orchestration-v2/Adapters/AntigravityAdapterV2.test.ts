@@ -75,31 +75,6 @@ function permissionRequest(
 }
 
 describe("AntigravityAdapterV2 flavor", () => {
-  it.effect.each([
-    { text: "$review\nthe diff", expected: "/review\nthe diff" },
-    { text: "$unknown now", expected: "$unknown now" },
-    { text: "please $review", expected: "please $review" },
-  ])("sends $text as $expected", ({ text, expected }) =>
-    Effect.gen(function* () {
-      const rewrite = makeAntigravityAcpAdapterFlavor({
-        instanceId: ProviderInstanceId.make("antigravity-test"),
-        random: undefined as never,
-        fileSystem: undefined as never,
-        path: undefined as never,
-        host: undefined as never,
-        selfInvocation: undefined as never,
-        makeRuntime: () => Effect.die("not spawned in this test"),
-        withProcess: (_stop, task) => task,
-        defaultModel: Effect.undefined,
-        hasSkill: (name, cwd) => Effect.succeed(name === "review" && cwd === "/workspace"),
-      }).rewriteUserText?.(text, { runtimePolicy: { cwd: "/workspace" } } as never);
-      assert.strictEqual(
-        rewrite === undefined ? undefined : yield* rewrite.pipe(Effect.provide(NodeServices.layer)),
-        expected,
-      );
-    }),
-  );
-
   it("keeps a successful subagent launch running until the parent turn becomes idle", () => {
     const batch = flavor.extractSubagentUpdate?.({
       toolCallId: "trajectory:4",

@@ -32,6 +32,7 @@ import {
   ThreadId,
   TurnItemId,
   ProviderDriverKind,
+  isUnfinishedRunStatus,
 } from "@t3tools/contracts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -152,6 +153,7 @@ it.live("delivers the selected skill's attachments to the child provider", () =>
           {
             driver: CLAUDE_DRIVER,
             instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            skillInvocationPrefix: "/",
             enabled: true,
             installed: true,
             status: "ready",
@@ -221,7 +223,7 @@ it.live("delivers the selected skill's attachments to the child provider", () =>
       yield* worker.drain();
       const child = (yield* Ref.get(capturedTurns)).find((turn) => turn.driver === CLAUDE_DRIVER);
       assert.isDefined(child);
-      assert.equal(child!.text, "$review-attachment\nAnalyze the attached PDF.");
+      assert.equal(child!.text, "/review-attachment\nAnalyze the attached PDF.");
       assert.lengthOf(child!.attachments, 1);
       const forwarded = child!.attachments[0]!;
       assert.deepEqual({ ...forwarded, id: attachment.id }, attachment);
@@ -293,6 +295,7 @@ it.live("runs a Codex skill selected in a Claude thread on that Codex instance",
           {
             driver: CODEX_DRIVER,
             instanceId: codexInstanceId,
+            skillInvocationPrefix: "$",
             enabled: true,
             installed: true,
             status: "ready",
@@ -355,6 +358,25 @@ it.live("runs a Codex skill selected in a Claude thread on that Codex instance",
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
+      // The first parent run settles whether or not the child starts, so a failed delegation
+      // reports its error here instead of leaving the wake below to wait forever.
+      const [settled] = yield* eventSink.stream({ afterSequence: 0 }).pipe(
+        Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
+        Stream.filter((projection) =>
+          projection.runs.some((run) => run.ordinal === 1 && !isUnfinishedRunStatus(run.status)),
+        ),
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      assert.deepEqual(
+        {
+          errors: settled?.turnItems.flatMap((item) =>
+            item.type === "error" ? [item.failure.message] : [],
+          ),
+          subagents: settled?.subagents.length,
+        },
+        { errors: [], subagents: 1 },
+      );
       // The parent's next turn is the child's completion wake; each committed event is a re-read.
       const [wake] = yield* eventSink.stream({ afterSequence: 0 }).pipe(
         Stream.mapEffect(() => Ref.get(capturedTurns)),

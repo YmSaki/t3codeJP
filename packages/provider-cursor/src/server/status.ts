@@ -29,6 +29,7 @@ const CURSOR_PRESENTATION = {
   displayName: "Cursor",
   supportsConversationRollback: true,
   showInteractionModeToggle: true,
+  skillInvocationPrefix: "/",
 } as const;
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],

@@ -80,6 +80,11 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
                 ...(scanCwd === undefined ? {} : { scanCwd }),
               });
         const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+        if (provider !== undefined && provider.skillInvocationPrefix === undefined) {
+          return yield* new ProviderSkillDelegationError({
+            message: `Provider ${instanceId} cannot run skill ${mention.name} in a child thread.`,
+          });
+        }
         if (provider === undefined || !supportsProviderSkillDelegation(provider)) {
           return yield* new ProviderSkillDelegationError({
             message: `Provider ${instanceId} is unavailable for skill ${mention.name}.`,
@@ -100,8 +105,7 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
             message: `Provider ${instanceId} has no available model.`,
           });
         }
-        // The child's adapter turns the composer's `$name` into its native invocation.
-        const invocation = `$${skill.name}`;
+        const invocation = `${provider.skillInvocationPrefix}${skill.name}`;
         const modelSelection = { instanceId, model };
         const runtimeMode = yield* resolveRuntimeMode(thread.runtimeMode, undefined, {
           modelSelection,

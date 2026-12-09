@@ -5,7 +5,6 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
 } from "@t3tools/contracts";
-import { leadingSkillMention } from "@t3tools/shared/composerInlineTokens";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -104,8 +103,6 @@ export interface AntigravityAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
-  /** Whether Antigravity loads a skill by this name for the workspace. */
-  readonly hasSkill?: (name: string, cwd: string | null) => Effect.Effect<boolean>;
 }
 
 /**
@@ -223,14 +220,6 @@ export function makeAntigravityAcpAdapterFlavor(
     runtimeHarness: "Antigravity",
     capabilities: AntigravityProviderCapabilitiesV2,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
-    // Antigravity expands only a leading `/name`; the composers insert `$name`.
-    rewriteUserText: (text, turnInput) => {
-      const mention = leadingSkillMention(text);
-      if (mention === undefined || options.hasSkill === undefined) return Effect.succeed(text);
-      return options
-        .hasSkill(mention.name, turnInput.runtimePolicy.cwd)
-        .pipe(Effect.map((known) => (known ? `/${mention.name}${mention.rest}` : text)));
-    },
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
