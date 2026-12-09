@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -291,7 +292,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           );
 
           yield* settings.updateSettings({ telemetryEnabled: true });
-          yield* analytics.recordOwners(owners, "server");
+          const acquiring = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const pending = yield* analytics
+            .recordOwners(
+              Effect.gen(function* () {
+                yield* Deferred.succeed(acquiring, undefined);
+                yield* Deferred.await(release);
+                return yield* owners;
+              }),
+              "server",
+            )
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(acquiring);
+          yield* settings.updateSettings({ telemetryEnabled: false });
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(pending);
+          yield* analytics.flush;
+          assert.deepEqual(batches, []);
+
+          yield* settings.updateSettings({ telemetryEnabled: true });
+          yield* Effect.all(
+            [analytics.recordOwners(owners, "server"), analytics.recordOwners(owners, "server")],
+            { concurrency: "unbounded" },
+          );
           yield* analytics.record("test.on");
           yield* analytics.flush;
 
