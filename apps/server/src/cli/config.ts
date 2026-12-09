@@ -164,6 +164,10 @@ const EnvServerConfig = Config.all({
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
+  secretCacheTtl: Config.Duration("T3CODE_SECRET_CACHE_TTL").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   tailscaleServeEnabled: Config.Boolean("T3CODE_TAILSCALE_SERVE").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -530,6 +534,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     resourceMonitorPath,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,
+    ...(env.secretCacheTtl === undefined ? {} : { secretCacheTtl: env.secretCacheTtl }),
     tailscaleServeEnabled,
     tailscaleServePort,
   };
