@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
+  isTelemetrySending,
 } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
@@ -55,7 +56,7 @@ const NO_OWNERS: ClientOwnerParams = {};
 /**
  * Tells the environment, for analytics, which T3 Connect account and device
  * are connecting, so it can count the environment as theirs. The socket opens
- * before the server's settings arrive, so consent comes from the cached copy.
+ * before the server's config arrives, so consent comes from the cached copy.
  */
 export const readClientOwnerParams = Effect.fn("clientRuntime.authorization.readClientOwnerParams")(
   function* (environmentId: EnvironmentId) {
@@ -64,7 +65,14 @@ export const readClientOwnerParams = Effect.fn("clientRuntime.authorization.read
     const cached = yield* cache.value
       .loadServerConfig(environmentId)
       .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (!Option.exists(cached, (config) => config.settings.telemetryEnabled)) return NO_OWNERS;
+    // An older server sends no status; that is not consent.
+    const sending = Option.exists(
+      cached,
+      (config) =>
+        config.telemetry !== undefined &&
+        isTelemetrySending(config.telemetry, config.settings.telemetryEnabled),
+    );
+    if (!sending) return NO_OWNERS;
     const session = yield* Effect.serviceOption(ClientCapabilities.CloudSession);
     const account = Option.isSome(session) ? yield* session.value.identity : Option.none();
     const device = yield* (yield* ClientCapabilities.AnalyticsDevice).id;

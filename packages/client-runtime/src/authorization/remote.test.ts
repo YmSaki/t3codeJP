@@ -8,6 +8,7 @@ import {
   EnvironmentAuthInvalidError,
   EnvironmentId,
   type ServerConfig,
+  type ServerTelemetryStatus,
 } from "@t3tools/contracts";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
@@ -327,11 +328,21 @@ describe("remote environment authorization", () => {
   describe("owner ids", () => {
     const GRANTED = EnvironmentId.make("environment-granted");
     const DENIED = EnvironmentId.make("environment-denied");
+    const POLICY_OFF = EnvironmentId.make("environment-policy-off");
+    const ENV_OFF = EnvironmentId.make("environment-env-off");
+    const LEGACY = EnvironmentId.make("environment-legacy");
     const UNKNOWN = EnvironmentId.make("environment-unknown");
-    // The client's copy of each environment's settings; UNKNOWN was never connected.
-    const cachedTelemetry = new Map([
-      [GRANTED, true],
-      [DENIED, false],
+    // The client's copy of each environment's config; UNKNOWN was never connected.
+    const cachedTelemetry = new Map<
+      EnvironmentId,
+      { readonly telemetryEnabled: boolean; readonly telemetry?: ServerTelemetryStatus }
+    >([
+      [GRANTED, { telemetryEnabled: true, telemetry: { source: "settings" } }],
+      [DENIED, { telemetryEnabled: false, telemetry: { source: "settings" } }],
+      [POLICY_OFF, { telemetryEnabled: true, telemetry: { source: "policy" } }],
+      [ENV_OFF, { telemetryEnabled: true, telemetry: { source: "environment", enabled: false } }],
+      // An older server that does not report its telemetry status.
+      [LEGACY, { telemetryEnabled: true }],
     ]);
     const cache = Persistence.EnvironmentCacheStore.of({
       loadShell: () => Effect.succeedNone,
@@ -340,12 +351,13 @@ describe("remote environment authorization", () => {
       saveThread: () => Effect.void,
       removeThread: () => Effect.void,
       loadServerConfig: (environmentId) => {
-        const telemetryEnabled = cachedTelemetry.get(environmentId);
+        const cached = cachedTelemetry.get(environmentId);
         return Effect.succeed(
-          telemetryEnabled === undefined
+          cached === undefined
             ? Option.none()
             : Option.some({
-                settings: { ...DEFAULT_SERVER_SETTINGS, telemetryEnabled },
+                settings: { ...DEFAULT_SERVER_SETTINGS, telemetryEnabled: cached.telemetryEnabled },
+                ...(cached.telemetry ? { telemetry: cached.telemetry } : {}),
               } as ServerConfig),
         );
       },
@@ -408,7 +420,7 @@ describe("remote environment authorization", () => {
 
     it.effect("stay off the socket URL where analytics is off or not yet known", () =>
       Effect.gen(function* () {
-        for (const environmentId of [DENIED, UNKNOWN]) {
+        for (const environmentId of [DENIED, POLICY_OFF, ENV_OFF, LEGACY, UNKNOWN]) {
           for (const url of yield* socketUrls(environmentId)) {
             expect(url.searchParams.get("wsTicket")).toBe("ws-ticket");
             expect(url.searchParams.get("clientSurface")).toBe("web");

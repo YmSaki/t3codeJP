@@ -253,6 +253,7 @@ describe("ConnectionResolver", () => {
                   environmentId === ENVIRONMENT_ID
                     ? Option.some({
                         settings: { ...DEFAULT_SERVER_SETTINGS, telemetryEnabled },
+                        telemetry: { source: "settings" },
                       } as ServerConfig)
                     : Option.none(),
                 ),
