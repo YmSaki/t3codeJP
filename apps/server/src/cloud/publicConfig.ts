@@ -127,6 +127,11 @@ export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
 
 const relayUrlConfig = makeRelayUrlConfig();
 
+/** The relay environment links may send to; `null` while none is validly configured. */
+export const resolveConfiguredRelayOrigin = relayUrlConfig.pipe(
+  Effect.orElseSucceed((): string | null => null),
+);
+
 export const hostedAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
   hostedAppGenerateOrigin ?? "",

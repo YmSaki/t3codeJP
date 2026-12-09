@@ -158,6 +158,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     readonly getExisting?: CliTokenManager.CloudCliTokenManager["Service"]["getExisting"];
     readonly latestReachability?: ConnectReachability.ConnectReachability["Service"]["latest"];
     readonly connector?: ManagedEndpointRuntime.ConnectorFacts;
+    readonly configuredRelayUrl?: string | null;
   }
 
   const writeLauncherState = (update: ServiceUpdateRecord) =>
@@ -253,7 +254,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
                   getExisting: harness.getExisting ?? Effect.succeedSome(cliCredential),
                   getExistingForRelay: () =>
                     harness.getExisting ?? Effect.succeedSome(cliCredential),
-                  hasCredential: unusedSecretStoreOperation(),
+                  credentialStatus: unusedSecretStoreOperation(),
                   loginHeadless: () => unusedSecretStoreOperation(),
                   clear: unusedSecretStoreOperation(),
                 }),
@@ -283,7 +284,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
           ConfigProvider.layer(
             ConfigProvider.fromEnv({
               env: {
-                T3CODE_RELAY_URL: "https://relay.example.test",
+                ...(harness.configuredRelayUrl === null
+                  ? {}
+                  : {
+                      T3CODE_RELAY_URL: harness.configuredRelayUrl ?? "https://relay.example.test",
+                    }),
                 T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
                 T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
               },
@@ -361,6 +366,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     [CLOUD_ENDPOINT_RUNTIME_CONFIG, "runtime-config"],
     [CLOUD_ENDPOINT_CONFIRMED_ORIGIN, "confirmed-origin"],
     [RELAY_URL_SECRET, "https://relay.example.test"],
+    [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "environment-credential"],
     [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
   ] as const;
 
@@ -833,6 +839,115 @@ describe("releaseManagedTunnelOnShutdown", () => {
       }),
     );
   });
+
+  const managedLink = (relayUrl: string) =>
+    [
+      [
+        CLOUD_ENDPOINT_RUNTIME_CONFIG,
+        '{"providerKind":"cloudflare_tunnel","connectorToken":"existing-token","tunnelId":"existing-tunnel"}',
+      ],
+      [CLOUD_ENDPOINT_CONFIRMED_ORIGIN, "confirmed-origin"],
+      [RELAY_URL_SECRET, relayUrl],
+      [RELAY_ISSUER_SECRET, relayUrl],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "environment-credential"],
+      [CLOUD_MINT_PUBLIC_KEY, "mint-public-key"],
+    ] as const;
+  // The environment's own signing key appears when the layer builds; it is not part of a link.
+  const linkSecrets = (values: Map<string, Uint8Array>) =>
+    new Map([...values].filter(([name]) => name !== "cloud-link-ed25519-key-pair"));
+
+  it.effect.each([
+    { configuredRelayUrl: "https://relay.example.test", reason: "relay_changed" },
+    { configuredRelayUrl: null, reason: "relay_unconfigured" },
+  ] as const)(
+    "sends nothing through a stored link whose relay is not the configured one: $reason",
+    ({ configuredRelayUrl, reason }) => {
+      const { store, values } = makeMemorySecretStore(
+        managedLink("https://old-relay.example.test"),
+      );
+      const before = new Map(values);
+      const applyConfigCalls: Array<unknown> = [];
+      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773")).toEqual({
+          status: "not_linked",
+        });
+        expect(yield* link.recoverManagedTunnel("http://127.0.0.1:3773")).toBe(false);
+        expect(yield* link.linkState()).toMatchObject({ linked: true, linkSuspended: reason });
+
+        expect(requests).toEqual([]);
+        expect(applyConfigCalls).toEqual([]);
+        expect(linkSecrets(values)).toEqual(before);
+      }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests, configuredRelayUrl }));
+    },
+  );
+
+  it.effect("resumes a suspended link once it is linked again through the configured relay", () => {
+    const { store, values } = makeMemorySecretStore(managedLink("https://old-relay.example.test"));
+    const applyConfigCalls: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      yield* link.applyRelayConfig({
+        relayUrl: "https://relay.example.test",
+        cloudUserId: "user-123",
+        environmentCredential: "replacement-credential",
+        cloudMintPublicKey:
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+        endpointRuntime: null,
+      });
+
+      const state = yield* link.linkState();
+      expect(state).toMatchObject({ linked: true });
+      expect(state.linkSuspended).toBeUndefined();
+      expect(new TextDecoder().decode(values.get(RELAY_URL_SECRET))).toBe(
+        "https://relay.example.test",
+      );
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls,
+        requests,
+        configuredRelayUrl: "https://relay.example.test",
+      }),
+    );
+  });
+
+  it.effect.each([
+    { configuredRelayUrl: "https://relay.example.test", relayUrl: "https://other.example.test" },
+    { configuredRelayUrl: null, relayUrl: "https://relay.example.test" },
+  ] as const)(
+    "rejects a link to $relayUrl before touching the stored link",
+    ({ configuredRelayUrl, relayUrl }) => {
+      const { store, values } = makeMemorySecretStore(managedLink("https://relay.example.test"));
+      const before = new Map(values);
+      const applyConfigCalls: Array<unknown> = [];
+      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const error = yield* Effect.flip(
+          link.applyRelayConfig({
+            relayUrl,
+            cloudUserId: "user-123",
+            environmentCredential: "replacement-credential",
+            cloudMintPublicKey:
+              "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+            endpointRuntime: null,
+          }),
+        );
+
+        expect(error._tag).toBe("CloudLinkRelayMismatchError");
+        expect(requests).toEqual([]);
+        expect(applyConfigCalls).toEqual([]);
+        expect(linkSecrets(values)).toEqual(before);
+      }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests, configuredRelayUrl }));
+    },
+  );
 
   it.effect("marks a link the relay rejects as revoked without dropping or replacing it", () => {
     const { store, values } = makeMemorySecretStore([

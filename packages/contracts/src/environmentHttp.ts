@@ -549,6 +549,13 @@ export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachability
   return t3ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
 
+/** Why a stored link sends nothing to T3 Connect: its relay is not the host's configured relay. */
+export const EnvironmentCloudLinkSuspension = Schema.Literals([
+  "relay_changed",
+  "relay_unconfigured",
+]);
+export type EnvironmentCloudLinkSuspension = typeof EnvironmentCloudLinkSuspension.Type;
+
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linked: Schema.Boolean,
   cloudUserId: Schema.NullOr(Schema.String),
@@ -558,6 +565,8 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   publishAgentActivity: Schema.Boolean,
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
   linkRevoked: Schema.optional(Schema.Boolean),
+  /** Set while the link sends nothing to T3 Connect; its tunnel stays up. Older servers omit it. */
+  linkSuspended: Schema.optional(EnvironmentCloudLinkSuspension),
   /** The latest check the server ran on its own, absent until one finishes. */
   reachability: Schema.optional(EnvironmentConnectReachability),
   /** The tunnel's public hostname, once cloudflared has connected. Older servers omit it. */

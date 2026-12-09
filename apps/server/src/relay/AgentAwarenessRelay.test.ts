@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -275,6 +276,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
   const publications: Array<{
     readonly url: string;
     readonly authorization: string | null;
+    readonly redirect: RequestInit["redirect"];
     readonly state: RelayAgentActivityState | null;
   }> = [];
   const fetch: typeof globalThis.fetch = Object.assign(
@@ -292,6 +294,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       publications.push({
         url: String(input),
         authorization: new Headers(init?.headers).get("authorization"),
+        redirect: init?.redirect,
         state: payload.state,
       });
       try {
@@ -336,7 +339,14 @@ const makeTestRelay = Effect.fnUntraced(function* (
       getById: () => Effect.succeedSome(project),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
-    Effect.provide(NodeCrypto.layer),
+    Effect.provide(
+      Layer.merge(
+        NodeCrypto.layer,
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+        ),
+      ),
+    ),
   );
   return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
 });
@@ -678,13 +688,21 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 2);
       assert.equal(publications[0]?.authorization, "Bearer credential-1");
       assert.equal(publications[1]?.authorization, "Bearer credential-2");
+      assert.deepEqual(
+        publications.map((publication) => publication.redirect),
+        ["error", "error"],
+      );
+      // A link through a relay other than the configured one sends nothing.
       yield* secrets.set(
         RELAY_URL_SECRET,
         new TextEncoder().encode("https://new-relay.example.test"),
       );
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-3"),
+      );
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 3);
-      assert.isTrue(publications[2]?.url.startsWith("https://new-relay.example.test/") ?? false);
+      assert.equal(publications.length, 2);
     }),
   );
 

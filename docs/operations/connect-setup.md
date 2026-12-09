@@ -61,6 +61,8 @@ A server process can override its embedded public values with `T3CODE_RELAY_URL`
 `T3CODE_CLERK_PUBLISHABLE_KEY`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, and
 `T3CODE_HOSTED_APP_URL`. Omit an override to use the embedded value when present.
 Keep the relay and Clerk values on the same deployment as the clients.
+Changing the relay pauses existing environment links: they send nothing until linked again
+through the new relay or the previous relay is restored. Their tunnels stay up.
 Use a bare HTTPS origin for the relay and hosted Web overrides. For local Web development,
 `T3CODE_HOSTED_APP_URL` also accepts a bare HTTP origin on `localhost`, `127.0.0.1`, or
 `[::1]` on any port. Set runtime overrides in the server process environment. To change the
