@@ -74,10 +74,6 @@
   "1861f909464425a6": "hat den Status geändert",
   "bd672d0adf5e6d9a": "Zum Schreiben in diesen Tracker ist die Schreibberechtigung für die Versionskontrolle nötig.",
   "bfe81d615f5f8f75": "Dieses Issue liegt außerhalb des Bereichs aller Projekte und ist hier daher schreibgeschützt.",
-  "0363a16da353ce23": "Das Repository dieses Issues konnte seinem Projekt nicht zugeordnet werden und ist hier daher schreibgeschützt. Aktualisiere, um es erneut zu versuchen.",
-  "16f18b581f4579fb": "Dieses Issue ist gesperrt, daher können nur Mitwirkende es kommentieren.",
-  "d5c610566fda774c": "Das Repository dieses Issues ist archiviert, daher kann niemand es kommentieren.",
-  "2bb7c7bbbd4de4a2": "Der Tracker erlaubt deinem Konto nicht, dieses Issue zu kommentieren.",
   "8b876f2953338661": "Noch nicht bekannt, ob er verknüpft ist",
   "b8c2bbba2243b429": "Bereits verknüpft",
   "4f1ab8a69f4a85e5": "Diese App ist nicht damit verbunden",
@@ -1879,28 +1875,7 @@
   "c2f0e285ba21bf0f": "Schwebende Vorschau schließen",
   "2f38f2e60ed18790": "{count, plural, =1 {Browser ansehen} other {{count} Browser-Tabs ansehen}}",
   "50abaf3c0482c1fb": "In diesem Thread geöffnete Browser-Tabs ansehen und steuern",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Ein Tab geöffnet",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " Tabs geöffnet"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
+  "d9f10dae7b8f9d3d": "{count, plural, one {Ein Tab geöffnet} other {{count} Tabs geöffnet}}",
   "4d1f68ef069c7a0b": "Neuer Tab",
   "9c149c8c50e58e4c": "Umgebungen aktualisieren",
   "d81626aad3a95cb2": "Melde dich bei deinem T3-Konto an, um {product} einzurichten.",
@@ -2108,28 +2083,7 @@
   "2301668017451371": "Verbindung zum Gerät wird hergestellt...",
   "763b01de7b957db6": "{count, plural, =1 {Gerät ansehen} other {{count} Geräte ansehen}}",
   "1fce83f5af71f632": "In diesem Thread geöffnete Geräte ansehen und steuern",
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Ein Gerät geöffnet",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " Geräte geöffnet"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
+  "73ec280e00b2f83b": "{count, plural, one {Ein Gerät geöffnet} other {{count} Geräte geöffnet}}",
   "9ecbf9cadd5bbf7f": "Abstürze beim Start",
   "0bab38399ee6746c": "Absturzprotokoll nicht verfügbar",
   "be735b872d5ac200": "Aufzeichnungen über Abstürze beim Start werden nur in Store- und TestFlight-Builds gespeichert.",
@@ -3066,10 +3020,6 @@
   "ab8a2dbe399792fc": "Feedback umsetzen",
   "fa9012d7acfe1205": "Konflikte auflösen",
   "6e45b380d5850b5c": "{term, select, mr {MR beobachten} cr {Änderungsanfrage beobachten} other {PR beobachten}}",
-  "4c407be0b218ac5e": "Eigene Beiträge in meinen Repositorys erkennen",
-  "098bdbe23184d2a1": "Beiträge des überwachenden GitHub-Kontos berücksichtigen, wenn ihm das Ziel-Repository des PRs direkt gehört.",
-  "eec2d25b83d205e4": "Eigene Beiträge in allen Repositorys erkennen",
-  "02fd31185f5f02a6": "Beiträge des überwachenden GitHub-Kontos in allen überwachten GitHub-PRs berücksichtigen, unabhängig davon, wem das Repository gehört.",
   "77c61ac22770f619": "Video",
   "4276743ee60a3c62": "{count, plural, one {{count} Kommentar} other {{count} Kommentare}}",
   "a5b611e6548652c1": "Alte Zeile {line}",
@@ -4818,12 +4768,6 @@
   "bd39c2eea85979f7": "Anfrage",
   "37ffec8201f153c1": "Fehlgeschlagen",
   "2277fa5e14ffd3b0": "Limitiert",
-  "50ea7a7766f66224": "Geplant",
-  "c22c98b363411b81": "Nach Nutzungslimit fortgesetzt",
-  "82a6131f0df261d8": "Automatisches Fortsetzen fehlgeschlagen: {reason}",
-  "10344ce5e3f94ae5": "Automatisches Fortsetzen abgebrochen, weil der Anbieter gewechselt wurde",
-  "0964b2c25d58a12d": "Automatisches Fortsetzen abgebrochen, weil der Anbieter für dieses Projekt ausgeschaltet ist",
-  "9cad9ee49fa37943": "Öffne den Thread und sende eine Nachricht, um fortzufahren.",
   "6583fff72f2231e8": "Fertig",
   "bb58e9ed3a2d0e54": "Erledigen",
   "474876386e3b8977": "Löschen",
@@ -5554,6 +5498,9 @@
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
   "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
+  "ab94a098e562cedc": "Navigationsleiste schließen",
+  "f2d004982f8d8538": "Navigationsleiste einklappen",
+  "55d2990daffe13fd": "Navigationsleiste ausklappen",
   "8e96e844c031d3e0": "Plug-in",
   "e50e2e9b4dbdfcaa": "Sitzungsmonitor konnte nicht beendet werden",
   "dfc4e89d44241fde": "Der Sitzungsmonitor überwacht diese Sitzung",
@@ -5565,6 +5512,20 @@
   "0977e47956799f3d": "Beenden",
   "b151df26a16d5bd4": "Sitzungsmonitor beenden",
   "fee5a54e73b1e7ca": "{count, plural, one {{count} Eintrag konnte nicht gelesen werden, daher ist die Arbeit darin ungeprüft.} other {{count} Einträge konnten nicht gelesen werden, daher ist die Arbeit darin ungeprüft.}}",
+  "0363a16da353ce23": "Das Repository dieses Issues konnte seinem Projekt nicht zugeordnet werden und ist hier daher schreibgeschützt. Aktualisiere, um es erneut zu versuchen.",
+  "16f18b581f4579fb": "Dieses Issue ist gesperrt, daher können nur Mitwirkende es kommentieren.",
+  "d5c610566fda774c": "Das Repository dieses Issues ist archiviert, daher kann niemand es kommentieren.",
+  "2bb7c7bbbd4de4a2": "Der Tracker erlaubt deinem Konto nicht, dieses Issue zu kommentieren.",
+  "4c407be0b218ac5e": "Eigene Beiträge in meinen Repositorys erkennen",
+  "098bdbe23184d2a1": "Beiträge des überwachenden GitHub-Kontos berücksichtigen, wenn ihm das Ziel-Repository des PRs direkt gehört.",
+  "eec2d25b83d205e4": "Eigene Beiträge in allen Repositorys erkennen",
+  "02fd31185f5f02a6": "Beiträge des überwachenden GitHub-Kontos in allen überwachten GitHub-PRs berücksichtigen, unabhängig davon, wem das Repository gehört.",
+  "50ea7a7766f66224": "Geplant",
+  "c22c98b363411b81": "Nach Nutzungslimit fortgesetzt",
+  "82a6131f0df261d8": "Automatisches Fortsetzen fehlgeschlagen: {reason}",
+  "10344ce5e3f94ae5": "Automatisches Fortsetzen abgebrochen, weil der Anbieter gewechselt wurde",
+  "0964b2c25d58a12d": "Automatisches Fortsetzen abgebrochen, weil der Anbieter für dieses Projekt ausgeschaltet ist",
+  "9cad9ee49fa37943": "Öffne den Thread und sende eine Nachricht, um fortzufahren.",
   "351164a9c0df0123": "Minimal",
   "ed14c0b2455af7a8": "Niedrig",
   "a79e4677c1019396": "Mittel",
