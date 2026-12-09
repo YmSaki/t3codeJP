@@ -205,11 +205,20 @@ export type IssueCapabilities = typeof IssueCapabilities.Type;
 export const IssueViewerPermissions = Schema.Struct({
   setState: Schema.Boolean,
   comment: Schema.Boolean,
+  /** Why `comment` is false, where the tracker says: the conversation is locked or archived. */
+  commentRestriction: Schema.optional(Schema.Literals(["locked", "archived"])),
   edit: Schema.Boolean,
   labels: Schema.Boolean,
   assignees: Schema.Boolean,
 });
 export type IssueViewerPermissions = typeof IssueViewerPermissions.Type;
+
+/**
+ * Why an issue is read-only through this server: its scope is not one of the project's own, or
+ * the tracker could not be asked whether a renamed scope is.
+ */
+export const IssueReadOnlyReason = Schema.Literals(["outside-scope", "scope-unverified"]);
+export type IssueReadOnlyReason = typeof IssueReadOnlyReason.Type;
 
 export const IssueDetail = Schema.Struct({
   ...IssueSummary.fields,
@@ -217,6 +226,8 @@ export const IssueDetail = Schema.Struct({
   projectTitle: TrimmedNonEmptyString,
   /** False for an issue outside every project's scope, which is read-only through this server. */
   writable: Schema.Boolean,
+  /** Present exactly when `writable` is false. Absent from servers that predate it. */
+  readOnlyReason: Schema.optional(IssueReadOnlyReason),
   capabilities: IssueCapabilities,
   viewerPermissions: IssueViewerPermissions,
   /**
@@ -480,6 +491,11 @@ export class IssueOperationError extends Schema.TaggedError<IssueOperationError>
     operation: Schema.String,
     detail: TrimmedNonEmptyString,
     reason: Schema.optional(Schema.Literals(["not-found", "read-only", "rate-limited"])),
+    /**
+     * The tracker refused the signed-in account, where `read-only` is this server refusing. A
+     * field of its own, not a `reason`, so clients that predate it still decode the error.
+     */
+    forbidden: Schema.optional(Schema.Boolean),
     retryAt: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
   },
