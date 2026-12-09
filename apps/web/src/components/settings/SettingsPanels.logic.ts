@@ -9,7 +9,7 @@ import type {
   SidebarProjectGroupingMode,
   UnifiedSettings,
 } from "@t3tools/contracts";
-import { isTelemetrySending } from "@t3tools/contracts";
+import { isTelemetrySending, telemetryRecipientHost } from "@t3tools/contracts";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -164,6 +164,35 @@ export function telemetryOverrideNotes(
             : reason,
       },
     ];
+  });
+}
+
+/**
+ * Where each target sends usage data. A target whose recipient is unknown blocks turning usage
+ * data on, since the switch writes every target at once.
+ */
+export function telemetryRecipientNotes(
+  targets: ReadonlyArray<TelemetryTarget>,
+  resolve: MessageResolver = m,
+): Array<{ readonly environmentId: string; readonly text: string; readonly blocked: boolean }> {
+  return targets.map(({ environmentId, label, config }) => {
+    const host = telemetryRecipientHost(config?.telemetry);
+    const text =
+      host !== undefined
+        ? resolve(msg("Usage data goes to {host}.", { host }))
+        : config?.telemetry?.recipientHost === null
+          ? resolve(msg("Usage data can't be turned on until T3CODE_POSTHOG_HOST is set."))
+          : resolve(
+              msg("This server doesn't report where usage data goes. Update it to turn it on."),
+            );
+    return {
+      environmentId,
+      text:
+        targets.length > 1
+          ? resolve(msg("{environment}: {reason}", { environment: label, reason: text }))
+          : text,
+      blocked: host === undefined,
+    };
   });
 }
 

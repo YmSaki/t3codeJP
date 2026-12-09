@@ -14,27 +14,83 @@ import {
   syncAutoSettleDaysField,
   type TelemetryTarget,
   telemetryOverrideNotes,
+  telemetryRecipientNotes,
 } from "./SettingsPanels.logic";
 
-describe("telemetryOverrideNotes", () => {
-  const target = (
-    savedEnabled: boolean,
-    telemetry: NonNullable<TelemetryTarget["config"]>["telemetry"],
-    label = "Laptop",
-  ): TelemetryTarget => ({
-    environmentId: label,
-    label,
-    savedEnabled,
-    config: {
-      ...(telemetry === undefined ? {} : { telemetry }),
-      managedPolicy: {
-        organization: "Example Corp",
-        lockedSettings: [],
-        limits: { telemetry: false },
-      },
+const target = (
+  savedEnabled: boolean,
+  telemetry: NonNullable<TelemetryTarget["config"]>["telemetry"],
+  label = "Laptop",
+): TelemetryTarget => ({
+  environmentId: label,
+  label,
+  savedEnabled,
+  config: {
+    ...(telemetry === undefined ? {} : { telemetry }),
+    managedPolicy: {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { telemetry: false },
     },
-  });
+  },
+});
 
+describe("telemetryRecipientNotes", () => {
+  it.each([
+    {
+      name: "known host",
+      targets: [target(false, { source: "settings", recipientHost: "eu.i.posthog.com" })],
+      notes: [{ text: "Usage data goes to eu.i.posthog.com.", blocked: false }],
+    },
+    {
+      name: "no host configured",
+      targets: [target(false, { source: "unconfigured", recipientHost: null })],
+      notes: [
+        { text: "Usage data can't be turned on until T3CODE_POSTHOG_HOST is set.", blocked: true },
+      ],
+    },
+    {
+      name: "server too old to report the recipient",
+      targets: [target(false, { source: "settings" })],
+      notes: [
+        {
+          text: "This server doesn't report where usage data goes. Update it to turn it on.",
+          blocked: true,
+        },
+      ],
+    },
+    {
+      name: "server too old to report telemetry at all",
+      targets: [target(false, undefined)],
+      notes: [
+        {
+          text: "This server doesn't report where usage data goes. Update it to turn it on.",
+          blocked: true,
+        },
+      ],
+    },
+    {
+      name: "one of several environments without a recipient",
+      targets: [
+        target(false, { source: "settings", recipientHost: "eu.i.posthog.com" }),
+        target(false, { source: "unconfigured", recipientHost: null }, "VPS"),
+      ],
+      notes: [
+        { text: "Laptop: Usage data goes to eu.i.posthog.com.", blocked: false },
+        {
+          text: "VPS: Usage data can't be turned on until T3CODE_POSTHOG_HOST is set.",
+          blocked: true,
+        },
+      ],
+    },
+  ])("$name", ({ targets, notes }) => {
+    expect(
+      telemetryRecipientNotes(targets).map(({ text, blocked }) => ({ text, blocked })),
+    ).toEqual(notes);
+  });
+});
+
+describe("telemetryOverrideNotes", () => {
   it.each([
     { name: "no override", targets: [target(true, { source: "settings" })], notes: [] },
     { name: "older server", targets: [target(true, undefined)], notes: [] },

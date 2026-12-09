@@ -107,6 +107,7 @@ import {
   projectGroupingModeFromToggle,
   syncAutoSettleDaysField,
   telemetryOverrideNotes,
+  telemetryRecipientNotes,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -863,19 +864,20 @@ export function GeneralSettingsPanel() {
     : SYSTEM_LANGUAGE;
   const scope = useSettingsScope();
   // Project scopes list one target per checkout; telemetry is decided per environment.
-  const telemetryTargets = new Map(scope.targets.map((target) => [target.environmentId, target]));
-  const telemetryNotes = telemetryOverrideNotes(
-    [...telemetryTargets.values()].map((target) => ({
-      environmentId: target.environmentId,
-      label: target.label,
-      savedEnabled: target.settings.telemetryEnabled,
-      config:
-        scope.connectedEnvironments.find(
-          (environment) => environment.environmentId === target.environmentId,
-        )?.serverConfig ?? undefined,
-    })),
-    m,
-  );
+  const telemetryTargets = [
+    ...new Map(scope.targets.map((target) => [target.environmentId, target])).values(),
+  ].map((target) => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    savedEnabled: target.settings.telemetryEnabled,
+    config:
+      scope.connectedEnvironments.find(
+        (environment) => environment.environmentId === target.environmentId,
+      )?.serverConfig ?? undefined,
+  }));
+  const telemetryNotes = telemetryOverrideNotes(telemetryTargets, m);
+  const telemetryRecipients = telemetryRecipientNotes(telemetryTargets, m);
+  const telemetryEnableBlocked = telemetryRecipients.some((note) => note.blocked);
 
   return (
     <SettingsPageContainer>
@@ -1300,13 +1302,23 @@ export function GeneralSettingsPanel() {
             </T>
           }
           status={
-            telemetryNotes.length > 0
-              ? telemetryNotes.map((note) => (
+            telemetryRecipients.length + telemetryNotes.length === 0 ? null : (
+              <>
+                {telemetryRecipients.map((note) => (
+                  <p
+                    key={`recipient-${note.environmentId}`}
+                    className={note.blocked ? "text-warning-foreground" : undefined}
+                  >
+                    {note.text}
+                  </p>
+                ))}
+                {telemetryNotes.map((note) => (
                   <p key={note.environmentId} className="text-warning-foreground">
                     {note.text}
                   </p>
-                ))
-              : null
+                ))}
+              </>
+            )
           }
           resetAction={
             settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
@@ -1321,6 +1333,8 @@ export function GeneralSettingsPanel() {
           control={
             <Switch
               checked={settings.telemetryEnabled}
+              // Turning off stays available when the recipient is unknown.
+              disabled={telemetryEnableBlocked && !settings.telemetryEnabled}
               onCheckedChange={(checked) => {
                 const next = Boolean(checked);
                 updateSettings({ telemetryEnabled: next });
