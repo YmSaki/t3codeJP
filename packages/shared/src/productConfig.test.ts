@@ -20,6 +20,11 @@ const connect = {
   T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "client",
   T3CODE_RELAY_URL: "https://relay.fork.example.test",
 };
+const label63 = "a".repeat(63);
+const name253 = [label63, label63, label63, "d".repeat(61)].join(".");
+const name254 = [label63, label63, label63, "d".repeat(62)].join(".");
+// Lowercases to an ASCII "k", so it must be rejected before lowercasing.
+const KELVIN_SIGN = String.fromCodePoint(0x212a);
 
 describe("resolveDesktopUpdateRepository", () => {
   it("prefers the explicit update repository and otherwise uses the CI repository", () => {
@@ -133,6 +138,7 @@ describe("resolveProductConfig", () => {
       "0x7f.0x1",
       "passkeys",
       "accounts.fork.example.test,",
+      `${KELVIN_SIGN}eys.fork.example.test`,
     ]) {
       expect(() =>
         resolveProductConfig({ ...connect, T3CODE_CLERK_PASSKEY_RP_DOMAINS: domains }),
@@ -175,6 +181,10 @@ describe("resolveProductConfig", () => {
       [{ T3CODE_MOBILE_CLERK_DOMAIN: "0x7f.0x1" }, "fork-owned hostname"],
       [{ T3CODE_MOBILE_CLERK_DOMAIN: "my-clerk" }, "fork-owned hostname"],
       [{ T3CODE_MOBILE_CLERK_DOMAIN: "clerk.fork.example.test." }, "fork-owned hostname"],
+      [
+        { T3CODE_MOBILE_CLERK_DOMAIN: `${KELVIN_SIGN}lerk.fork.example.test` },
+        "fork-owned hostname",
+      ],
     ] as const) {
       expect(() => resolveProductConfig(settings)).toThrow(message);
     }
@@ -201,6 +211,8 @@ describe("fork trust-boundary primitives", () => {
     ["https://[2001:db8::1]", "an HTTPS domain"],
     ["https://my-relay", "an HTTPS domain"],
     ["https://relay.example.test.", "an HTTPS domain"],
+    [`https://${"a".repeat(64)}.example.test`, "an HTTPS domain"],
+    [`https://${name254}`, "an HTTPS domain"],
   ])("rejects %s as a fork-owned origin", (input, message) => {
     expect(() => parseForkOwnedOrigin("NAME", input)).toThrow(`NAME must be ${message} origin.`);
   });
@@ -225,6 +237,7 @@ describe("fork trust-boundary primitives", () => {
       ["https://relay.corp.internal", "https://relay.corp.internal"],
       ["https://xn--r8jz45g.example", "https://xn--r8jz45g.example"],
       ["https://例え.example", "https://xn--r8jz45g.example"],
+      [`https://${name253}`, `https://${name253}`],
     ] as const) {
       expect(parseForkOwnedOrigin("NAME", input)).toBe(origin);
     }

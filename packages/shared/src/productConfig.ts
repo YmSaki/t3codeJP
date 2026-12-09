@@ -118,23 +118,37 @@ function isUpstreamHost(hostname: string): boolean {
 }
 
 /**
- * Whether `host` is a canonical DNS name of two or more labels, with no trailing dot. The URL
- * round-trip rejects every IPv4 spelling (decimal, hex, short forms) because the parser rewrites
- * them to dotted decimal, whose numeric last label is rejected here. IPv6 literals fail the labels.
+ * Whether `host` is a canonical DNS name of two or more labels, with no trailing dot, within the
+ * RFC 1035 limits of 63 bytes per label and 253 in total. The URL round-trip rejects every IPv4
+ * spelling (decimal, hex, short forms) because the parser rewrites them to dotted decimal, whose
+ * numeric last label is rejected here. IPv6 literals fail the labels.
  */
 function isDomainName(host: string): boolean {
   const labels = host.split(".");
   return (
     URL.parse(`https://${host}`)?.hostname === host &&
+    host.length <= 253 &&
     labels.length > 1 &&
-    labels.every((label) => DNS_LABEL.test(label)) &&
+    labels.every((label) => label.length <= 63 && DNS_LABEL.test(label)) &&
     !/\.\d+$/.test(host)
   );
 }
 
 /** The one rule for a fork-owned external-service hostname. Private DNS and IDN A-labels pass. */
-export function isForkOwnedDomain(host: string): boolean {
+function isForkOwnedDomain(host: string): boolean {
   return isDomainName(host) && !isUpstreamHost(host);
+}
+
+/**
+ * Normalizes a bare hostname setting, or returns undefined when it is not fork-owned. ASCII is
+ * checked before lowercasing because some non-ASCII characters (U+212A KELVIN SIGN) lowercase to
+ * ASCII letters.
+ */
+export function parseForkOwnedHostname(input: string): string | undefined {
+  const trimmed = input.trim();
+  if (!/^[\x20-\x7e]*$/.test(trimmed)) return undefined;
+  const host = trimmed.toLowerCase();
+  return isForkOwnedDomain(host) ? host : undefined;
 }
 
 function value(env: Environment, name: string): string {
@@ -210,7 +224,7 @@ function resolveConnect(env: Environment): Connect {
   const passkeyDomains = value(env, "T3CODE_CLERK_PASSKEY_RP_DOMAINS");
   if (
     passkeyDomains &&
-    !passkeyDomains.split(",").every((domain) => isForkOwnedDomain(domain.trim().toLowerCase()))
+    !passkeyDomains.split(",").every((domain) => parseForkOwnedHostname(domain) !== undefined)
   ) {
     throw new Error("T3CODE_CLERK_PASSKEY_RP_DOMAINS must use fork-owned domains.");
   }
@@ -263,8 +277,9 @@ function resolveMobile(env: Environment): MobileRelease {
   ) {
     throw new Error("T3CODE_MOBILE_APPLE_TEAM_ID must be the fork's 10-character Apple team ID.");
   }
-  const clerkDomain = value(env, "T3CODE_MOBILE_CLERK_DOMAIN").toLowerCase() || undefined;
-  if (clerkDomain && !isForkOwnedDomain(clerkDomain)) {
+  const clerkDomainInput = value(env, "T3CODE_MOBILE_CLERK_DOMAIN");
+  const clerkDomain = clerkDomainInput ? parseForkOwnedHostname(clerkDomainInput) : undefined;
+  if (clerkDomainInput && !clerkDomain) {
     throw new Error("T3CODE_MOBILE_CLERK_DOMAIN must be a fork-owned hostname.");
   }
   const androidCertSha256 =
