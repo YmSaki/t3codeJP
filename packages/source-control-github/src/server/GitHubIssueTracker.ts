@@ -106,6 +106,8 @@ function reasonFor(
       return "rate-limited";
     case "GitHubApiNotFoundError":
       return "not-found";
+    case "GitHubApiResponseError":
+      return error.status === 403 ? "forbidden" : "failed";
     default:
       return "failed";
   }
@@ -116,8 +118,17 @@ const FAILURE_DETAIL: Record<IssueTrackerError["reason"], string> = {
   unauthenticated: "GitHub authentication is unavailable. Sign in and retry.",
   "rate-limited": "GitHub API rate limit exceeded.",
   "not-found": "GitHub could not find the requested issue.",
+  forbidden: "GitHub refused this for the signed-in account.",
   failed: "The GitHub issue request failed.",
 };
+
+function failureDetail(error: GitHubRequestPolicy.GitHubApiError): string {
+  const reason = reasonFor(error);
+  // GitHub says why it refused, such as a locked conversation; a fixed line would lose that.
+  return reason === "forbidden" && error._tag === "GitHubApiResponseError" && error.githubErrors
+    ? `${FAILURE_DETAIL.forbidden} GitHub said: ${error.githubErrors.join("; ")}`
+    : FAILURE_DETAIL[reason];
+}
 
 const group = GraphQLGroup.merge(
   IssuesGraphQLGroup,
@@ -137,7 +148,7 @@ export const make = Effect.gen(function* () {
         reason: reasonFor(error),
         detail: GraphQLClientError.isGraphQLClientError(error)
           ? `GitHub returned an unreadable ${operation} response.`
-          : FAILURE_DETAIL[reasonFor(error)],
+          : failureDetail(error),
         ...("retryAt" in error && error.retryAt !== undefined ? { retryAt: error.retryAt } : {}),
         cause: error,
       });
@@ -204,6 +215,23 @@ export const make = Effect.gen(function* () {
   return {
     kind: KIND,
     capabilities: CAPABILITIES,
+
+    getRepositoryIdentity: Effect.fn("GitHubIssueTracker.getRepositoryIdentity")(function* ({
+      host,
+      scope,
+    }) {
+      const operation = "getRepositoryIdentity";
+      const locator = yield* repository(scope, operation);
+      const result = yield* client.IssueRepositoryIdentity(locator).pipe(graphql(host, operation));
+      if (result.repository == null) {
+        return yield* invalid(
+          operation,
+          "GitHub could not find the requested repository.",
+          "not-found",
+        );
+      }
+      return { id: result.repository.id, scope: result.repository.nameWithOwner };
+    }),
 
     getViewer: (input) =>
       client.IssueViewer({}).pipe(

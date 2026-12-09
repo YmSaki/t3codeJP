@@ -10,6 +10,8 @@ import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import {
@@ -44,16 +46,21 @@ import {
   cloneComposerImageForRetry,
   type ComposerSendSnapshot,
   readFileAsDataUrl,
-  prepareRevertedMessageAttachments,
-  waitForRevertedMessage,
+  type resolveFileAttachmentUrl,
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
+import { environmentThreadDetails } from "../../state/threads";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { recallComposerMessage } from "./composerPromptHistory";
+import { readComposerImageBytes } from "./composerAttachmentFiles";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
+);
+export const draftSendInFlightAtom = Atom.family((_routeKey: string) =>
+  Atom.make(false).pipe(Atom.keepAlive),
 );
 const draftSendStateByRouteKey = new Map<
   string,
@@ -65,7 +72,18 @@ const draftSendStateByRouteKey = new Map<
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
   if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
+    const inFlight = draftSendInFlightAtom(routeKey);
+    state = {
+      sendInFlight: {
+        get current() {
+          return appAtomRegistry.get(inFlight);
+        },
+        set current(value: boolean) {
+          appAtomRegistry.set(inFlight, value);
+        },
+      },
+      uncertainSubmissions: { current: new Map() },
+    };
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;
@@ -77,13 +95,17 @@ export function draftSendState(routeKey: string) {
  * again cannot silently create a duplicate thread; its failure toast offers
  * to open that thread or to allow the retry.
  */
-export async function startFanoutThread(input: {
+export interface StartFanoutThreadInput {
   readonly retryKey: string;
   readonly model: string;
   readonly uncertainSubmissions: Map<string, ThreadId>;
+  /** Runs before the thread starts; its failure leaves nothing started, so a retry stays open. */
+  readonly prepare: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
-}): Promise<boolean> {
+}
+
+export async function startFanoutThread(input: StartFanoutThreadInput): Promise<boolean> {
   const { retryKey, uncertainSubmissions } = input;
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
@@ -98,6 +120,8 @@ export async function startFanoutThread(input: {
         ),
       );
     }
+    const prepared = await input.prepare(targetThreadId);
+    if (prepared?._tag === "Failure") throw squashAtomCommandFailure(prepared);
     requestMayHaveStarted = true;
     const result = await input.start(targetThreadId);
     if (result._tag === "Failure") {
@@ -158,6 +182,126 @@ export async function startFanoutThread(input: {
     );
     return false;
   }
+}
+
+export async function prepareRevertedMessageAttachments(input: {
+  message: ChatMessage;
+  environmentId: EnvironmentId;
+  httpBaseUrl: string;
+  createAssetUrl: Parameters<typeof resolveFileAttachmentUrl>[0]["createAssetUrl"];
+}): Promise<File[]> {
+  return Promise.all(
+    (input.message.attachments ?? []).map(async (attachment) => {
+      if (attachment.type !== "image" && attachment.type !== "file") {
+        throw new Error(m(msg("This message has an attachment that cannot be restored.")));
+      }
+      const result = await input.createAssetUrl({
+        environmentId: input.environmentId,
+        input: {
+          resource: {
+            _tag: "attachment",
+            attachmentId: attachment.id,
+            fileName: attachment.name,
+            mimeType: attachment.mimeType,
+          },
+        },
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
+      if (url === null)
+        throw new Error(m(msg("The environment returned an invalid attachment URL.")));
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (!response.ok)
+        throw new Error(m(msg("Could not restore attachment: {name}", { name: attachment.name })));
+      const file = new File([await response.blob()], attachment.name, {
+        type: attachment.mimeType,
+      });
+      if (attachment.type === "image") await readComposerImageBytes(file);
+      return file;
+    }),
+  );
+}
+
+export async function waitForRevertedMessage(
+  threadRef: ScopedThreadRef,
+  turnCount: number,
+  requestId: CommandId,
+  revert: () => Promise<void>,
+  timeoutMs = 120_000,
+): Promise<ReadonlyArray<string>> {
+  const threadAtom = environmentThreadDetails.stateAtom(threadRef);
+  const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
+  const initial = readProjection();
+  const providerThreadId = initial?.thread.activeProviderThreadId;
+  const initialProviderThread = initial?.providerThreads.find(
+    (providerThread) => providerThread.id === providerThreadId,
+  );
+  const initialProviderThreadIds = new Set(initial?.providerThreads.map((thread) => thread.id));
+  // Paging can omit the source run. Rollback commits the entire settled suffix atomically.
+  const witness = initial?.runs.reduce<(typeof initial.runs)[number] | undefined>((latest, run) => {
+    if (
+      run.ordinal <= turnCount ||
+      (run.status !== "completed" &&
+        run.status !== "interrupted" &&
+        run.status !== "failed" &&
+        run.status !== "cancelled")
+    )
+      return latest;
+    return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
+  }, undefined);
+  if (witness === undefined) {
+    throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
+  }
+  return new Promise<ReadonlyArray<string>>((resolve, reject) => {
+    let settled = false;
+    let accepted = false;
+    let unsubscribe = () => {};
+    let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      if (timeout !== undefined) globalThis.clearTimeout(timeout);
+      unsubscribe();
+      if (error !== undefined) return reject(error);
+      const unrestored = readProjection()?.thread.rollbackUnrestored;
+      resolve(unrestored?.requestId === requestId ? unrestored.repositories : []);
+    };
+    const inspect = () => {
+      const thread = readProjection();
+      if (!thread) return;
+      const failure = thread.thread.rollbackFailure;
+      if (failure?.requestId === requestId) {
+        finish(new Error(failure.message));
+        return;
+      }
+      if (
+        accepted &&
+        thread.providerThreads.some(
+          (providerThread) =>
+            (providerThread.id === providerThreadId ||
+              // Claude resets to a fresh root session when rewinding to thread start.
+              (turnCount === 0 &&
+                providerThread.ownerNodeId === null &&
+                providerThread.appThreadId === initial?.thread.id &&
+                providerThread.providerInstanceId === initialProviderThread?.providerInstanceId &&
+                !initialProviderThreadIds.has(providerThread.id))) &&
+            providerThread.lastRunOrdinal === (turnCount === 0 ? null : turnCount),
+        ) &&
+        thread.runs.some((run) => run.id === witness.id && run.status === "rolled_back")
+      )
+        finish();
+    };
+    unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
+    timeout = globalThis.setTimeout(() => {
+      finish(new Error(m(msg("Timed out waiting for the thread to rewind."))));
+    }, timeoutMs);
+    Promise.resolve()
+      .then(revert)
+      .then(() => {
+        accepted = true;
+        inspect();
+      }, finish);
+  });
 }
 
 /**

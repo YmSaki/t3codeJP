@@ -1,8 +1,13 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -15,17 +20,34 @@ import {
   applyPreferredCodexDefaultModel,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
-  makeCodexSkillsProbe,
+  makeCodexWorkspaceProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 
-function makeFakeCodexAppServers() {
+function makeFakeCodexAppServers(localPlugin: { root: string; icon: string; outsideIcon: string }) {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
     readonly requests: Array<unknown>;
     closed: boolean;
   }> = [];
+  const drive = {
+    id: "drive@team",
+    name: "drive",
+    enabled: true,
+    installed: true,
+    authPolicy: "ON_USE",
+    installPolicy: "AVAILABLE",
+    source: { type: "remote" },
+    interface: {
+      displayName: "Drive",
+      shortDescription: "Find files",
+      composerIconUrl: "https://plugins.example.test/drive.svg",
+      capabilities: [],
+      screenshots: [],
+      screenshotUrls: [],
+    },
+  };
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -70,7 +92,54 @@ function makeFakeCodexAppServers() {
                   userAgent: "codex/0.0.0",
                 });
               }
-              helper.requests.push(frame.params);
+              helper.requests.push({ method: frame.method, params: frame.params });
+              if (frame.method === "plugin/installed") {
+                if (frame.params?.cwds[0] === "/old-codex") {
+                  return Queue.offer(
+                    output,
+                    new TextEncoder().encode(
+                      JSON.stringify({
+                        id: frame.id,
+                        error: { code: -32601, message: "Method not found" },
+                      }) + "\n",
+                    ),
+                  );
+                }
+                return respond(frame.id, {
+                  marketplaces: [
+                    {
+                      name: "team",
+                      plugins: [
+                        drive,
+                        {
+                          ...drive,
+                          id: "local@team",
+                          source: { type: "local", path: localPlugin.root },
+                          interface: {
+                            ...drive.interface,
+                            composerIconUrl: "http://plugins.example.test/drive.svg",
+                            composerIcon: localPlugin.icon,
+                          },
+                        },
+                        {
+                          ...drive,
+                          id: "outside@team",
+                          source: { type: "local", path: localPlugin.root },
+                          interface: {
+                            ...drive.interface,
+                            composerIconUrl: "file:///private.svg",
+                            composerIcon: localPlugin.outsideIcon,
+                          },
+                        },
+                        { ...drive, id: "disabled@team", enabled: false },
+                        { ...drive, id: "uninstalled@team", installed: false },
+                        { ...drive, id: "blocked@team", availability: "DISABLED_BY_ADMIN" },
+                      ],
+                    },
+                    { name: "other", plugins: [{ ...drive, id: "drive@other" }] },
+                  ],
+                });
+              }
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
                   cwd,
@@ -101,48 +170,107 @@ function makeFakeCodexAppServers() {
   return { helpers, spawner };
 }
 
-it.effect("reuses one Codex skills helper per launch until it idles out", () =>
+it.effect("reuses one Codex workspace helper per launch until it idles out", () =>
   Effect.gen(function* () {
-    const { helpers, spawner } = makeFakeCodexAppServers();
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temp = yield* fs.makeTempDirectoryScoped();
+    const root = path.join(temp, "plugin");
+    const icon = path.join(root, "icon.svg");
+    const outsideIcon = path.join(temp, "outside.svg");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    yield* fs.makeDirectory(root);
+    yield* fs.writeFileString(icon, svg);
+    yield* fs.writeFileString(outsideIcon, svg);
+    const { helpers, spawner } = makeFakeCodexAppServers({ root, icon, outsideIcon });
     const providerScope = yield* Scope.make();
-    const probe = yield* makeCodexSkillsProbe().pipe(
+    const probe = yield* makeCodexWorkspaceProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Scope.provide(providerScope),
     );
-    const read = (cwd: string, homePath = "/home-a") =>
-      probe({ binaryPath: "codex", homePath, cwd, environment: {} }).pipe(
-        Effect.map((skills) => skills.map((skill) => skill.name)),
-      );
+    const read = (cwd: string, homePath = "/home-a", workspaceCwd = cwd) =>
+      probe({ binaryPath: "codex", homePath, cwd, workspaceCwd, environment: {} });
+    const skillNames = (cwd: string, homePath?: string) =>
+      read(cwd, homePath).pipe(Effect.map(({ skills }) => skills.map((skill) => skill.name)));
 
-    assert.deepStrictEqual(yield* read("/alpha"), ["skill-in-/alpha"]);
-    assert.deepStrictEqual(yield* read("/beta"), ["skill-in-/beta"]);
+    const alpha = yield* read("/alpha", "/home-a", "/alpha-worktree");
+    assert.deepStrictEqual(
+      alpha.skills.map((skill) => skill.name),
+      ["skill-in-/alpha"],
+    );
+    assert.deepStrictEqual(alpha.plugins, [
+      {
+        id: "drive@team",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "team",
+        description: "Find files",
+        iconUrl: "https://plugins.example.test/drive.svg",
+      },
+      {
+        id: "local@team",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "team",
+        description: "Find files",
+        iconUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
+      },
+      {
+        id: "outside@team",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "team",
+        description: "Find files",
+      },
+      {
+        id: "drive@other",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "other",
+        description: "Find files",
+        iconUrl: "https://plugins.example.test/drive.svg",
+      },
+    ]);
+    assert.deepStrictEqual(yield* skillNames("/beta"), ["skill-in-/beta"]);
     assert.strictEqual(helpers.length, 1);
     assert.deepStrictEqual(helpers[0]!.requests, [
-      { cwds: ["/alpha"], forceReload: true },
-      { cwds: ["/beta"], forceReload: true },
+      { method: "skills/list", params: { cwds: ["/alpha"], forceReload: true } },
+      { method: "plugin/installed", params: { cwds: ["/alpha-worktree"] } },
+      { method: "skills/list", params: { cwds: ["/beta"], forceReload: true } },
+      { method: "plugin/installed", params: { cwds: ["/beta"] } },
     ]);
 
+    const legacy = yield* read("/old-codex");
+    assert.deepStrictEqual(
+      legacy.skills.map((skill) => skill.name),
+      ["skill-in-/old-codex"],
+    );
+    assert.deepStrictEqual(legacy.plugins, []);
+
     // Another home is another launch identity; the previous helper retires at once.
-    assert.deepStrictEqual(yield* read("/alpha", "/home-b"), ["skill-in-/alpha"]);
+    assert.deepStrictEqual(yield* skillNames("/alpha", "/home-b"), ["skill-in-/alpha"]);
     assert.strictEqual(helpers.length, 2);
     assert.strictEqual(helpers[0]!.closed, true);
     assert.strictEqual(helpers[1]!.codexHome, "/home-b");
 
     // A helper that exits is replaced within the same read.
     yield* helpers[1]!.crash;
-    assert.deepStrictEqual(yield* read("/beta", "/home-b"), ["skill-in-/beta"]);
+    assert.deepStrictEqual(yield* skillNames("/beta", "/home-b"), ["skill-in-/beta"]);
     assert.strictEqual(helpers.length, 3);
 
     yield* TestClock.adjust("29 seconds");
     assert.strictEqual(helpers[2]!.closed, false);
     yield* TestClock.adjust("1 second");
     assert.strictEqual(helpers[2]!.closed, true);
-    assert.deepStrictEqual(yield* read("/alpha", "/home-b"), ["skill-in-/alpha"]);
+    assert.deepStrictEqual(yield* skillNames("/alpha", "/home-b"), ["skill-in-/alpha"]);
     assert.strictEqual(helpers.length, 4);
 
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
-  }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+  ),
 );
 
 it("maps current Codex model capability fields", () => {

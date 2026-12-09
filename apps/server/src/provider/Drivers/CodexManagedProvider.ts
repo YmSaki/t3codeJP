@@ -19,7 +19,7 @@ import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapt
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
-  probeCodexSkillsForCwd,
+  probeCodexWorkspaceForCwd,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -303,7 +303,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     orchestrationAdapter,
     textGeneration,
     auth: runtime.auth.controller,
-    snapshotForCwd: (cwd: string) =>
+    snapshotForCwd: (cwd: string, workspaceCwd = cwd) =>
       enabled
         ? resolveRuntime.pipe(
             Effect.matchEffect({
@@ -316,27 +316,30 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   ),
                 ),
               onSuccess: (effective) =>
-                probeCodexSkillsForCwd({
+                probeCodexWorkspaceForCwd({
                   binaryPath: effective.config.binaryPath,
                   homePath: effective.config.homePath,
                   launchArgs: effective.config.launchArgs,
                   cwd,
+                  workspaceCwd,
                   environment: effective.environment,
                 }).pipe(
-                  Effect.flatMap((skills) =>
-                    snapshot.getSnapshot.pipe(Effect.map((draft) => ({ ...draft, skills }))),
+                  Effect.flatMap((inventory) =>
+                    snapshot.getSnapshot.pipe(Effect.map((draft) => ({ ...draft, ...inventory }))),
                   ),
                 ),
             }),
             Effect.scoped,
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
             // Fail instead of returning machine inventory, which the registry would publish as workspace inventory.
             Effect.mapError(
               (cause) =>
                 new ProviderDriverError({
                   driver: DRIVER,
                   instanceId,
-                  detail: `Failed to probe Codex skills for '${cwd}'`,
+                  detail: `Failed to probe the Codex workspace for '${cwd}'`,
                   cause,
                 }),
             ),

@@ -1,10 +1,46 @@
 import type { DesktopWindowShare } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "../ui/button";
 
-export function WindowSharingStatus() {
+type SharingDialog = "appRoute" | "palette";
+const WindowSharingDialogSlots = createContext<Record<
+  SharingDialog,
+  (element: HTMLDivElement | null) => void
+> | null>(null);
+
+export function WindowSharingStatusHost({ children }: { readonly children: ReactNode }) {
+  const [appRoute, setAppRoute] = useState<HTMLDivElement | null>(null);
+  const [palette, setPalette] = useState<HTMLDivElement | null>(null);
+
+  return (
+    <WindowSharingDialogSlots value={{ appRoute: setAppRoute, palette: setPalette }}>
+      <WindowSharingStatus dialogSlot={palette ?? appRoute} inPalette={palette !== null} />
+      {children}
+    </WindowSharingDialogSlots>
+  );
+}
+
+export function WindowSharingDialogSlot({ dialog }: { readonly dialog: SharingDialog }) {
+  const slots = useContext(WindowSharingDialogSlots);
+  return slots && typeof window !== "undefined" && window.desktopBridge?.windowCapture ? (
+    <div className="shrink-0 empty:hidden" ref={slots[dialog]} />
+  ) : null;
+}
+
+function showSharingPopover(element: HTMLElement | null) {
+  element?.showPopover();
+}
+
+function WindowSharingStatus({
+  dialogSlot,
+  inPalette,
+}: {
+  readonly dialogSlot: HTMLDivElement | null;
+  readonly inPalette: boolean;
+}) {
   const gt = useGT();
   const [shares, setShares] = useState<ReadonlyArray<DesktopWindowShare>>([]);
   const [failed, setFailed] = useState(false);
@@ -38,11 +74,19 @@ export function WindowSharingStatus() {
     void bridge[action](id).catch(() => setFailed(true));
   };
 
-  return (
+  // Settings puts the controls in its focus scope. The popover keeps them above the theme editor.
+  const inAppRoute = dialogSlot !== null && !inPalette;
+  const panel = (
     <section
       aria-label={gt("Window sharing")}
-      className="fixed right-4 bottom-4 z-[120] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
+      className={
+        inPalette
+          ? "grid max-h-[min(12rem,28vh)] gap-2 overflow-auto border-t p-2"
+          : "fixed top-auto right-4 bottom-4 left-auto z-[120] m-0 grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto bg-transparent p-0 text-inherit"
+      }
       data-window-sharing=""
+      popover={inAppRoute ? "manual" : undefined}
+      ref={inAppRoute ? showSharingPopover : undefined}
     >
       {shares.map(({ id, approvalCode, clientLabel, windowTitle, status }) => (
         <div key={id} className="rounded-lg border bg-background p-3 text-sm shadow-lg">
@@ -70,4 +114,5 @@ export function WindowSharingStatus() {
       {failed && <p role="alert">{gt("Could not update window sharing.")}</p>}
     </section>
   );
+  return dialogSlot ? createPortal(panel, dialogSlot) : panel;
 }

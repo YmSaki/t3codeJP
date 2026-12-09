@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -20,7 +21,11 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  isTelemetrySending,
+  type ManagedPolicyDocument,
+  type ServerTelemetryStatus,
+} from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -117,7 +122,7 @@ const recordTwentyEvents = Effect.gen(function* () {
 const analyticsLayerWith = (
   client: HttpClient.HttpClient,
   policy?: ManagedPolicyDocument,
-  env?: Readonly<Record<string, string | undefined>>,
+  env?: Readonly<Record<string, string | boolean | undefined>>,
 ) =>
   AnalyticsService.layer.pipe(
     Layer.provideMerge(
@@ -276,6 +281,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       }),
   );
 
+  it.effect("reports the status that decides whether events are sent", () =>
+    Effect.gen(function* () {
+      const deny: ManagedPolicyDocument = {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { telemetry: false },
+      };
+      const cases: ReadonlyArray<{
+        readonly env: Readonly<Record<string, string | boolean | undefined>>;
+        readonly saved: boolean;
+        readonly policy?: ManagedPolicyDocument;
+        readonly status: ServerTelemetryStatus;
+        readonly sent: boolean;
+      }> = [
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          saved: true,
+          status: { source: "settings" },
+          sent: true,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          saved: false,
+          status: { source: "settings" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: false },
+          saved: true,
+          status: { source: "environment", enabled: false },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: true },
+          saved: false,
+          status: { source: "environment", enabled: true },
+          sent: true,
+        },
+        { env: {}, saved: true, policy: deny, status: { source: "policy" }, sent: false },
+        {
+          env: { T3CODE_POSTHOG_KEY: undefined },
+          saved: true,
+          status: { source: "unconfigured" },
+          sent: false,
+        },
+      ];
+      for (const { env, saved, policy, status, sent } of cases) {
+        let sends = 0;
+        const client = HttpClient.make((request) => {
+          sends += 1;
+          return respondWithStatus(204)(request);
+        });
+        const reported = yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.status");
+          yield* analytics.flush;
+          return yield* analytics.status;
+        }).pipe(
+          Effect.provide(
+            analyticsLayerWith(client, policy, env).pipe(
+              Layer.provide(
+                ServerSettings.ServerSettingsService.layerTest({ telemetryEnabled: saved }),
+              ),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        assert.deepEqual(reported, status);
+        assert.equal(sends > 0, sent, JSON.stringify(status));
+        assert.equal(isTelemetrySending(reported, saved), sent, JSON.stringify(status));
+      }
+    }),
+  );
+
   it.effect("reports WSL as a boolean without the user-defined distro name", () =>
     Effect.gen(function* () {
       const bodies: Array<string> = [];
@@ -300,26 +379,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("sends nothing anywhere when the PostHog key or host is unset or empty", () =>
-    Effect.gen(function* () {
-      for (const env of [
-        { T3CODE_POSTHOG_KEY: undefined },
-        { T3CODE_POSTHOG_HOST: undefined },
-        { T3CODE_POSTHOG_KEY: "" },
-        { T3CODE_POSTHOG_HOST: " " },
-      ]) {
-        const urls: Array<string> = [];
-        const client = HttpClient.make((request) => {
-          urls.push(request.url);
-          return respondWithStatus(204)(request);
-        });
-        yield* Effect.gen(function* () {
-          yield* recordTwentyEvents;
-          yield* (yield* AnalyticsService.AnalyticsService).flush;
-        }).pipe(Effect.provide(analyticsLayerWith(client, undefined, env)));
-        assert.deepEqual(urls, [], JSON.stringify(env));
-      }
-    }),
+  it.effect(
+    "disables analytics before acquiring delivery services for missing PostHog config",
+    () =>
+      Effect.gen(function* () {
+        for (const env of [
+          { T3CODE_POSTHOG_KEY: undefined },
+          { T3CODE_POSTHOG_HOST: undefined },
+          { T3CODE_POSTHOG_KEY: "" },
+          { T3CODE_POSTHOG_HOST: " " },
+        ]) {
+          const make = AnalyticsService.make.pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({
+                T3CODE_TELEMETRY_ENABLED: true,
+                T3CODE_POSTHOG_KEY: "phc_test_key",
+                T3CODE_POSTHOG_HOST: "http://localhost",
+                ...env,
+              }),
+            ),
+            Effect.scoped,
+          );
+          // Required delivery services are absent so a lookup fails before URL validation.
+          const analytics = yield* Effect.updateContext(make, (_context: Context.Context<never>) =>
+            Context.makeUnsafe<Effect.Services<typeof make>>(new Map()),
+          );
+          yield* analytics.record("test.unconfigured");
+          yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
+          yield* analytics.flush;
+        }
+      }),
   );
 
   it.effect("drops a batch the endpoint rejects without sending it again", () =>

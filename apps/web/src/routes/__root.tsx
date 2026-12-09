@@ -29,7 +29,7 @@ import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstall
 import { SelfHostCloudBannerGuard } from "../components/selfHost/SelfHostCloudBannerGuard";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
-import { WindowSharingStatus } from "../components/desktop/WindowSharingStatus";
+import { WindowSharingStatusHost } from "../components/desktop/WindowSharingStatus";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
@@ -44,7 +44,13 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
-import { setBrowserTelemetryOptIn } from "../lib/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { setBrowserRelayTraceConsent } from "../lib/runtime";
+import {
+  NO_RELAY_TRACE_CONSENT,
+  resolveBrowserRelayTraceConsent,
+  sameRelayTraceConsent,
+} from "../observability/relayTraceConsent";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
@@ -60,11 +66,11 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { environmentPresentations } from "../state/presentation";
-import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { environmentCatalog } from "../connection/catalog";
 import {
+  serverEnvironment,
   primaryServerConfigAtom,
   primaryServerWelcomeAtom,
-  serverEnvironment,
 } from "../state/server";
 import { readProject } from "../state/entities";
 
@@ -153,8 +159,9 @@ function RootRouteView() {
     <ToastProvider>
       <AnchoredToastProvider>
         <WebPushServiceWorkerRegistration />
-        <WindowSharingStatus />
-        <RootRouteBranch />
+        <WindowSharingStatusHost>
+          <RootRouteBranch />
+        </WindowSharingStatusHost>
       </AnchoredToastProvider>
     </ToastProvider>
   );
@@ -169,30 +176,34 @@ function WebPushServiceWorkerRegistration() {
   return null;
 }
 
-const browserTelemetryOptInAtom = Atom.make((get) => {
-  const primaryId = get(primaryEnvironmentIdAtom);
-  if (primaryId !== null) {
-    return get(serverEnvironment.settingsValueAtom(primaryId))?.telemetryEnabled === true;
-  }
-  const presentations = get(environmentPresentations.presentationsAtom);
-  for (const [environmentId, presentation] of presentations.entries()) {
-    if (presentation.connection.phase !== "connected") continue;
-    if (get(serverEnvironment.settingsValueAtom(environmentId))?.telemetryEnabled === true) {
-      return true;
-    }
-  }
-  return false;
-});
+const browserRelayTraceConsentAtom = Atom.make((get) =>
+  resolveBrowserRelayTraceConsent(
+    new Map(
+      [...get(environmentPresentations.presentationsAtom)].map(([id, presentation]) => [
+        id,
+        {
+          connection: presentation.connection,
+          sessionGeneration: get(environmentCatalog.sessionGenerationAtom(id)),
+          serverConfig: get(serverEnvironment.liveConfigValueAtom(id)),
+        },
+      ]),
+    ),
+  ),
+).pipe(Atom.withEquality(sameRelayTraceConsent));
 
 function BrowserTelemetryConsentSync() {
-  const telemetryEnabled = useAtomValue(browserTelemetryOptInAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs persisted server telemetry consent to the module-level browser relay tracer gate
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronously revoke grants on every consent transition, including between spans or exports
   useEffect(() => {
-    setBrowserTelemetryOptIn(telemetryEnabled);
+    const unsubscribe = appAtomRegistry.subscribe(
+      browserRelayTraceConsentAtom,
+      setBrowserRelayTraceConsent,
+      { immediate: true },
+    );
     return () => {
-      setBrowserTelemetryOptIn(false);
+      unsubscribe();
+      setBrowserRelayTraceConsent(NO_RELAY_TRACE_CONSENT);
     };
-  }, [telemetryEnabled]);
+  }, []);
   return null;
 }
 
