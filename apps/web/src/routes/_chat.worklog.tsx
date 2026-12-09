@@ -18,7 +18,7 @@ import {
 } from "@t3tools/shared/worklogGrouping.core";
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
 import { createFileRoute } from "@tanstack/react-router";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   BarChart3Icon,
   CalendarIcon,
@@ -43,6 +43,7 @@ import {
   WorklogStatsDialog,
 } from "~/components/worklog/WorklogDetailAndStats";
 import { WorklogMonthGrid } from "~/components/worklog/WorklogMonthGrid";
+import { worklogRoleMessages } from "~/components/worklog/worklogCopy";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -112,6 +113,7 @@ function resolveClientTimeZone(): string {
 
 function WorklogCalendarPage() {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale() || "en-US";
   const isMobile = useMediaQuery("max-md");
   const nowMs = minuteTickToEpochMs(useNowMinute());
@@ -414,7 +416,7 @@ function WorklogCalendarPage() {
                             setSelectedRoles(toggleStringItem(selectedRoles, role))
                           }
                         />
-                        <span>{role}</span>
+                        <span>{m(worklogRoleMessages[role])}</span>
                       </label>
                     ))}
                   </div>

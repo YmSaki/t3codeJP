@@ -332,6 +332,7 @@ import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import { usePmDraftSessionBanner } from "./pm/PmDraftSessionBanner";
+import { usePmDraftSession } from "../state/pmBoard";
 import {
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
@@ -2732,12 +2733,17 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
-  const pmDraftSessionBanner = usePmDraftSessionBanner({
+  const pmDraft = usePmDraftSession({
+    draftId,
     environmentId,
     draftThreadId: isLocalDraftThread && activeThread ? activeThread.id : null,
+  });
+  const pmDraftSessionBanner = usePmDraftSessionBanner({
+    session: pmDraft.session,
     project: activeProject,
     environmentLabel: activeEnvironment?.label ?? null,
-    sendMayLeaveDraftThread: multipleModelSelections !== null || automaticEnvironment,
+    automaticEnvironment,
+    multipleModels: multipleModelSelections !== null,
     sendBusy: isSendBusy || sendInFlight,
   });
   const composerBannerItems = (() => {
@@ -3105,6 +3111,7 @@ export default function ChatView(props: ChatViewProps) {
     currentRouteThreadKeyRef,
     draftId,
     draftThread,
+    pmDraft,
     activeThread,
     activeThreadKey,
     activeThreadBranch,

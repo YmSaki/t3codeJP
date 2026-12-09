@@ -124,6 +124,7 @@ it.effect("derives direct Clerk OAuth endpoints from statically injected public 
     }).pipe(provideEnv({}));
 
     assert.deepEqual(config, {
+      issuer: "https://clerk.example.test",
       tokenEndpoint: "https://clerk.example.test/oauth/token",
       deviceAuthorizationEndpoint: "https://clerk.example.test/oauth/device_authorization",
       clientId: "oauth_client_embedded",

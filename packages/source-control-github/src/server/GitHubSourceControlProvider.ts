@@ -21,6 +21,7 @@ import {
   type SourceControlRepositoryCloneUrls,
 } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import { PRODUCT_GITHUB_REPOSITORY } from "@t3tools/shared/productIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
@@ -36,6 +37,7 @@ import {
   type NormalizedGitHubPullRequestRecord,
 } from "./gitHubPullRequests.ts";
 import {
+  allowsGitHubPullRequestCreation,
   gitHubApiHostForRemote,
   parseFetchRemotes,
   parseGitHubRepositorySelector,
@@ -1112,6 +1114,11 @@ export const make = Effect.gen(function* () {
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
         const locator = yield* resolveRepository(input);
+        if (!allowsGitHubPullRequestCreation((yield* readRemotes(input.cwd)).remotes, locator)) {
+          return yield* failure(
+            `Pull requests from this product's checkout must not target upstream. Select ${PRODUCT_GITHUB_REPOSITORY} as the GitHub repository.`,
+          );
+        }
         const body = yield* fileSystem
           .readFileString(input.bodyFile)
           .pipe(

@@ -11,7 +11,7 @@ import {
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
 import { type WorklogRangeStatsSummary } from "@t3tools/shared/worklogStats.core";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   CalendarIcon,
   CheckIcon,
@@ -54,6 +54,7 @@ import {
 } from "~/state/worklog";
 
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "../Sidebar.logic";
+import { worklogRoleMessages, worklogStatusMessages } from "./worklogCopy";
 import { resolveWorklogLiveRunStartedAtMs } from "./worklogDetail.core";
 import { generateWorklogDownload } from "./worklogDownload.core";
 
@@ -131,6 +132,7 @@ export interface WorklogBlockDetailProps {
 
 export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale() || "en-US";
   const navigate = useNavigate();
 
@@ -151,13 +153,6 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
 
   if (!target) return null;
 
-  const runStatusLabels: Record<WorklogCoreEntryStatus, string> = {
-    running: gt("Running", { $context: "worklog run status" }),
-    completed: gt("Completed", { $context: "worklog run status" }),
-    failed: gt("Failed", { $context: "worklog run status" }),
-    interrupted: gt("Interrupted", { $context: "worklog run status" }),
-    cancelled: gt("Cancelled", { $context: "worklog run status" }),
-  };
   const threadStateLabels: Record<WorklogThreadState, string> = {
     approval: gt("Approval", { $context: "thread status: needs approval" }),
     input: gt("Input", { $context: "thread status: needs user input" }),
@@ -190,7 +185,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline">{`[${shortCode}] ${target.provider}`}</Badge>
-            <Badge variant="secondary">{target.threadRole}</Badge>
+            <Badge variant="secondary">{m(worklogRoleMessages[target.threadRole])}</Badge>
           </div>
           <Button aria-label={gt("Close")} size="icon-xs" variant="ghost" onClick={props.onClose}>
             <XIcon className="size-4" />
@@ -206,7 +201,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
           <div>
             <div className="text-xs text-muted-foreground">{gt("Run status")}</div>
             <Badge variant={RUN_STATUS_BADGE_VARIANT[target.status]}>
-              {runStatusLabels[target.status]}
+              {m(worklogStatusMessages[target.status])}
             </Badge>
           </div>
           {threadId !== null ? (
