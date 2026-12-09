@@ -153,7 +153,6 @@ it.live("delivers the selected skill's attachments to the child provider", () =>
           {
             driver: CLAUDE_DRIVER,
             instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-            skillInvocationPrefix: "/",
             enabled: true,
             installed: true,
             status: "ready",
@@ -295,7 +294,6 @@ it.live("runs a Codex skill selected in a Claude thread on that Codex instance",
           {
             driver: CODEX_DRIVER,
             instanceId: codexInstanceId,
-            skillInvocationPrefix: "$",
             enabled: true,
             installed: true,
             status: "ready",

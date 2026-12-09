@@ -381,7 +381,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     "opencode v2.2.4",
     "opencode v2.2.5",
     "opencode v2.2.6",
-  ])("advertises native goal support only for supported OpenCode versions: %s", (version) =>
+  ])("advertises goal and child skill support by OpenCode version: %s", (version) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-goal-capability-" });
@@ -402,12 +402,17 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           runOpenCodeCommand: () => Effect.succeed({ stdout: version, stderr: "", code: 0 }),
         }),
       );
+      const skillPrefix =
+        instance.orchestrationAdapter.skillInvocationPrefix ?? Effect.die("absent");
+      // Before any probe the generation is unknown, so a delegated skill must be refused.
+      assert.isUndefined(yield* skillPrefix);
       yield* instance.snapshot.resolveMaintenance({ fresh: true });
       const capabilities = yield* instance.orchestrationAdapter.getCapabilities();
       assert.equal(
         capabilities.turns.supportsNativeGoals === true,
         version.endsWith("2.2.5") || version.endsWith("2.2.6"),
       );
+      assert.equal(yield* skillPrefix, version.startsWith("1.") ? undefined : "$");
     }),
   );
 

@@ -213,7 +213,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         displayName: "Antigravity",
         showInteractionModeToggle: false,
         supportedRuntimeModes: options.rememberedRuntimeModes ?? RUNTIME_MODES_WITHOUT_AUTO,
-        skillInvocationPrefix: "/",
       },
       enabled: settings.enabled,
       checkedAt,

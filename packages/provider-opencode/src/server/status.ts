@@ -717,8 +717,6 @@ const OPENCODE_2_PRESENTATION = {
   ...OPENCODE_PRESENTATION,
   showInteractionModeToggle: true,
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
-  // Only OpenCode 2 runs a `$name` turn as that skill; OpenCode 1 reads it as plain text.
-  skillInvocationPrefix: "$",
 } as const;
 
 function openCode2ModelCapabilities(model: OpenCode2Model): ModelCapabilities {

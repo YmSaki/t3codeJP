@@ -66,7 +66,6 @@ export interface ServerProviderPresentation {
   readonly reportsContextWindow?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly supportsConversationRollback?: boolean;
-  readonly skillInvocationPrefix?: "/" | "$";
 }
 
 export type ServerProviderDraft = Omit<ServerProvider, "instanceId" | "driver">;
@@ -225,9 +224,6 @@ export function buildServerProvider(input: {
     ...(input.presentation.supportedRuntimeModes === undefined
       ? {}
       : { supportedRuntimeModes: [...input.presentation.supportedRuntimeModes] }),
-    ...(input.presentation.skillInvocationPrefix === undefined
-      ? {}
-      : { skillInvocationPrefix: input.presentation.skillInvocationPrefix }),
     enabled: input.enabled,
     installed: input.probe.installed,
     version: input.probe.version,

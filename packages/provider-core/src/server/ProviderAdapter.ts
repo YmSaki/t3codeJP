@@ -864,6 +864,11 @@ export class ProviderAdapterV2 extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+    /**
+     * The leading token a delegated child turn uses to run one of this instance's skills. Absent
+     * means `/`; succeeding with undefined means this runtime cannot run a skill in a child.
+     */
+    readonly skillInvocationPrefix?: Effect.Effect<"/" | "$" | undefined>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

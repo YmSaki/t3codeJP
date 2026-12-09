@@ -849,8 +849,6 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
 
       const snapshot = yield* checkProvider(makeOpenCodeSettings());
 
-      // OpenCode 1 reads a delegated `$name` turn as text, so clients must not offer its skills.
-      NodeAssert.equal(snapshot.skillInvocationPrefix, undefined);
       NodeAssert.deepEqual(
         snapshot.skills.map((skill) => ({
           name: skill.name,
@@ -943,7 +941,6 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         "full-access",
       ]);
       NodeAssert.equal(snapshot.showInteractionModeToggle, true);
-      NodeAssert.equal(snapshot.skillInvocationPrefix, "$");
       NodeAssert.deepEqual(
         snapshot.slashCommands.map((command) => command.name),
         ["compact"],

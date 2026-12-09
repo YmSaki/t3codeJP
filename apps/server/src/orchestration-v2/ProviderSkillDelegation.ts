@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { dispatchDelegatedTask } from "./ThreadMessageIntake.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -43,6 +44,7 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
     if (mentions.length === 0 || input.run.rootNodeId === null) return input.text;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const projects = yield* ProjectService.ProjectService;
     const { thread, run } = input;
     const rootNodeId = input.run.rootNodeId;
@@ -80,14 +82,18 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
                 ...(scanCwd === undefined ? {} : { scanCwd }),
               });
         const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-        if (provider !== undefined && provider.skillInvocationPrefix === undefined) {
+        const unavailable = new ProviderSkillDelegationError({
+          message: `Provider ${instanceId} is unavailable for skill ${mention.name}.`,
+        });
+        if (provider === undefined || !supportsProviderSkillDelegation(provider)) {
+          return yield* unavailable;
+        }
+        const adapter = yield* adapters.get(instanceId).pipe(Effect.mapError(() => unavailable));
+        const prefix =
+          adapter.skillInvocationPrefix === undefined ? "/" : yield* adapter.skillInvocationPrefix;
+        if (prefix === undefined) {
           return yield* new ProviderSkillDelegationError({
             message: `Provider ${instanceId} cannot run skill ${mention.name} in a child thread.`,
-          });
-        }
-        if (provider === undefined || !supportsProviderSkillDelegation(provider)) {
-          return yield* new ProviderSkillDelegationError({
-            message: `Provider ${instanceId} is unavailable for skill ${mention.name}.`,
           });
         }
         const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
@@ -105,7 +111,7 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
             message: `Provider ${instanceId} has no available model.`,
           });
         }
-        const invocation = `${provider.skillInvocationPrefix}${skill.name}`;
+        const invocation = `${prefix}${skill.name}`;
         const modelSelection = { instanceId, model };
         const runtimeMode = yield* resolveRuntimeMode(thread.runtimeMode, undefined, {
           modelSelection,

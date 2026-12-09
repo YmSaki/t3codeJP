@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { serializeComposerDelegatedSkillMention } from "@t3tools/shared/composerTrigger";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ import { expect, vi } from "vite-plus/test";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { delegateSelectedSkills } from "./ProviderSkillDelegation.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -46,7 +48,7 @@ const input = {
 
 function delegateTo(
   driver: string,
-  skillInvocationPrefix: ServerProvider["skillInvocationPrefix"],
+  adapter: Partial<ProviderAdapter.ProviderAdapterV2["Service"]> = {},
 ) {
   const dispatch = vi.fn<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>(
     () => Effect.succeed({ sequence: 1, storedEvents: [] }),
@@ -64,7 +66,6 @@ function delegateTo(
     slashCommands: [],
     models: [],
     skills: [],
-    ...(skillInvocationPrefix === undefined ? {} : { skillInvocationPrefix }),
     workspaceSnapshots: [
       {
         cwd,
@@ -89,6 +90,19 @@ function delegateTo(
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       refreshWorkspaceSnapshot: () => Effect.succeed([provider]),
     }),
+    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+      get: () =>
+        Effect.succeed(
+          ProviderAdapter.ProviderAdapterV2.of({
+            instanceId,
+            driver: ProviderDriverKind.make(driver),
+            getCapabilities: () => Effect.die("unused"),
+            planSelectionTransition: () => Effect.die("unused"),
+            openSession: () => Effect.die("unused"),
+            ...adapter,
+          }),
+        ),
+    }),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
       assertProviderInstanceEnabled: () => Effect.void,
       hasReceipt: () => Effect.succeed(dispatch.mock.calls.length > 0),
@@ -98,18 +112,22 @@ function delegateTo(
   return { dispatch, run: delegateSelectedSkills(input).pipe(Effect.provide(layer)) };
 }
 
+// Adapters that declare no prefix keep the `/name` form every child received before.
 it.effect.each([
-  { driver: "claudeAgent", prefix: "/" },
-  { driver: "codex", prefix: "$" },
-  { driver: "antigravity", prefix: "/" },
-  { driver: "cursor", prefix: "/" },
-  { driver: "grok", prefix: "/" },
-  { driver: "opencode", prefix: "$" },
+  { driver: "claudeAgent", declared: undefined, prefix: "/" },
+  { driver: "codex", declared: "$", prefix: "$" },
+  { driver: "antigravity", declared: undefined, prefix: "/" },
+  { driver: "cursor", declared: undefined, prefix: "/" },
+  { driver: "grok", declared: undefined, prefix: "/" },
+  { driver: "opencode", declared: "$", prefix: "$" },
 ] as const)(
   "starts an explicit $driver skill in a child using the workspace catalog and inherited permissions",
-  ({ driver, prefix }) =>
+  ({ driver, declared, prefix }) =>
     Effect.gen(function* () {
-      const { dispatch, run } = delegateTo(driver, prefix);
+      const { dispatch, run } = delegateTo(
+        driver,
+        declared === undefined ? {} : { skillInvocationPrefix: Effect.succeed(declared) },
+      );
       const parent = yield* run;
       yield* run;
       expect(parent).toContain("Wait for their completion messages");
@@ -130,10 +148,12 @@ it.effect.each([
     }),
 );
 
-// An OpenCode 1 snapshot carries no prefix: its child would read `$name` as plain text.
+// OpenCode 1 would read `$name` as plain text, so its adapter reports no prefix.
 it.effect("rejects a skill on an instance that cannot run one in a child", () =>
   Effect.gen(function* () {
-    const { dispatch, run } = delegateTo("opencode", undefined);
+    const { dispatch, run } = delegateTo("opencode", {
+      skillInvocationPrefix: Effect.undefined,
+    });
     const failure = yield* Effect.flip(run);
     expect(failure.message).toBe(
       `Provider ${instanceId} cannot run skill ${skill} in a child thread.`,
