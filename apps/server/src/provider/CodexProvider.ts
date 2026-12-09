@@ -1043,14 +1043,14 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     const keys = Array.from(yield* RcMap.keys(helpers));
     yield* Effect.forEach(keys, (key) => RcMap.invalidate(helpers, key), { discard: true });
   });
-  const withClient = Effect.fn("CodexAppServerHelper.withClient")(function* <A, E>(
+  const withClient = Effect.fn("CodexAppServerHelper.withClient")(function* <A, E, R>(
     input: {
       readonly binaryPath: string;
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment?: NodeJS.ProcessEnv | undefined;
     },
-    use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
+    use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E, R>,
   ) {
     const launch = {
       binaryPath: input.binaryPath,
