@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { CalendarDaysIcon, GaugeIcon, HouseIcon, SettingsIcon } from "lucide-react";
+import { CalendarDaysIcon, ChartNoAxesColumnIcon, HouseIcon, SettingsIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { environmentPresentations } from "../../state/presentation";
@@ -82,7 +82,7 @@ function RemainingRing({ percent }: { readonly percent: number }) {
           strokeWidth="3"
         />
       </svg>
-      <span className="text-3xs font-semibold tabular-nums">{percent}</span>
+      <ChartNoAxesColumnIcon className="size-3.5" />
     </span>
   );
 }
@@ -101,7 +101,7 @@ function UsageLimitsRailItem({ active }: { readonly active: boolean }) {
   return (
     <RailItem
       active={active}
-      icon={lowest ? <RemainingRing percent={lowest.percent} /> : <GaugeIcon />}
+      icon={lowest ? <RemainingRing percent={lowest.percent} /> : <ChartNoAxesColumnIcon />}
       label={
         lowest && provider
           ? gt("Usage limits: {percent}% left on {provider}", {
