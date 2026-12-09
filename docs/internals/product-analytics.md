@@ -27,7 +27,12 @@ apply to all history. [Owner sources](../../apps/server/src/telemetry/Identify.t
 strongest first: T3 Connect, then the client device. The server reports the
 linked Connect account. A connecting client reports its signed-in Connect account
 and its device, which links every environment opened from one phone, browser, or
-desktop. Two Connect accounts are never the same person, whatever weaker ids they
+desktop. The socket URL is built before the server's config arrives, so the
+client reports them only when its cached copy of that environment's config says
+analytics is sending (`isTelemetrySending`, which accounts for policy and
+`T3CODE_TELEMETRY_ENABLED`). A first connection, a denied environment, a missing
+cache, or an older server that does not report its telemetry status reports
+nothing. Two Connect accounts are never the same person, whatever weaker ids they
 share.
 
 Every id is SHA-256 hashed with [one helper](../../packages/shared/src/telemetryId.ts)
