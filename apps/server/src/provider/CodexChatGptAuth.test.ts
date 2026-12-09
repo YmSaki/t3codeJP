@@ -3,6 +3,7 @@ import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "node:crypto";
@@ -20,6 +21,7 @@ import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import { subscribeChatGptHandoff } from "./CodexChatGptHandoff.ts";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
@@ -1851,7 +1853,7 @@ const makeRenewalBroker = Effect.gen(function* () {
       },
     };
   }).pipe(
-    Effect.provide(ServerSecretStore.layer),
+    Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Effect.provideService(HttpClient.HttpClient, http),
     Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(environmentId),
@@ -1886,7 +1888,13 @@ const provideBroker = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.scoped,
     Effect.provide(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-renewal-test-" }).pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodePlatformCrypto.layer,
+            SecretStorePlatform.layerMemory(),
+          ),
+        ),
       ),
     ),
   );

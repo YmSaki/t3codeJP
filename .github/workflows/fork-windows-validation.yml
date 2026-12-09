@@ -91,7 +91,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y patchelf libsecret-1-dev pkg-config build-essential
+          # D-Bus and GNOME Keyring give the archive smoke the Secret Service a fresh server needs.
+          sudo apt-get install -y patchelf libsecret-1-dev pkg-config build-essential dbus gnome-keyring
           manifest=native/resource-monitor/Cargo.toml
           cargo build --locked --release --manifest-path "$manifest" --target x86_64-unknown-linux-gnu
           cargo xwin build --locked --release --manifest-path "$manifest" --target x86_64-pc-windows-msvc
@@ -114,7 +115,11 @@ jobs:
           node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$APP_VERSION" \
             --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" --output-dir release-cli
           archive="release-cli/t3-$APP_VERSION-linux-x64.tar.gz"
-          node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$APP_VERSION"
+          # An unlocked Secret Service on a private session bus, as a desktop login provides.
+          dbus-run-session -- sh -c '
+            printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+              exec node scripts/smoke-cli-archive.ts --archive "$0" --expect-version "$1"
+          ' "$archive" "$APP_VERSION"
           digest=$(sha256sum "$archive")
           echo "linux_cli_sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
           vp run dist:desktop:artifact --platform win --target nsis --arch x64 \

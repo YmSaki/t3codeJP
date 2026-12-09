@@ -1790,7 +1790,10 @@ export const layer = Layer.effect(EnvironmentAuth, make).pipe(
   Layer.provideMerge(EnvironmentAuthPolicy.layer),
 );
 
-const layerStorage = Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig);
+// The store opens only after the database has migrated, so no plaintext secret is replaced first.
+const layerStorage = ServerSecretStore.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerCliConfig),
+);
 
 export const layerRuntime = layer.pipe(
   Layer.provideMerge(ManagedPolicy.layer),

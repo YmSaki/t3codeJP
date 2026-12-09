@@ -16,6 +16,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { sessionBusEnv } from "./lib/cli-smoke-env.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -56,6 +57,28 @@ const runExecutable = Effect.fn("runExecutable")(function* (
     { concurrency: "unbounded" },
   );
   return { stdout, stderr, exitCode };
+});
+
+export const serveOptions = (
+  contentDir: string,
+  home: string,
+  scratch: string,
+  hostEnv: NodeJS.ProcessEnv,
+) => ({
+  cwd: contentDir,
+  env: {
+    PATH: "",
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: scratch,
+    TEMP: scratch,
+    T3CODE_HOME: home,
+    // The archive has a release channel built in, so its events would
+    // look like a real new install.
+    T3CODE_TELEMETRY_ENABLED: "false",
+    ...sessionBusEnv(hostEnv),
+  },
+  extendEnv: false,
 });
 
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
@@ -151,21 +174,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     ChildProcess.make(
       executable,
       ["serve", "--host", "127.0.0.1", "--port", String(port), "--no-browser"],
-      {
-        cwd: contentDir,
-        env: {
-          PATH: "",
-          HOME: home,
-          USERPROFILE: home,
-          TMPDIR: scratch,
-          TEMP: scratch,
-          T3CODE_HOME: home,
-          // The archive has a release channel built in, so its events would
-          // look like a real new install.
-          T3CODE_TELEMETRY_ENABLED: "false",
-        },
-        extendEnv: false,
-      },
+      serveOptions(contentDir, home, scratch, process.env),
     ),
   );
   const output = yield* Effect.forkScoped(

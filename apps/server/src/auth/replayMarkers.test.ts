@@ -10,7 +10,10 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { isReplayMarkerName } from "./replayMarkerNames.ts";
 import { pruneExpiredReplayMarkers, REPLAY_MARKER_MAX_AGE } from "./replayMarkers.ts";
+import * as SecretStorePlatform from "./SecretStorePlatform.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 const REAL_SECRET_NAMES = [
@@ -46,10 +49,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
         const mtime = DateTime.toDateUtc(DateTime.subtractDuration(now, age));
         return fileSystem.utimes(path.join(secretsDir, fileName), mtime, mtime);
       };
+      const fileName = (name: string) => `${name}.${isReplayMarkerName(name) ? "bin" : "enc"}`;
       const writeAged = (name: string, age: Duration.Duration) =>
         secretStore
           .create(name, Uint8Array.from([1]))
-          .pipe(Effect.andThen(setAge(`${name}.bin`, age)));
+          .pipe(Effect.andThen(setAge(fileName(name), age)));
 
       const justExpired = Duration.sum(REPLAY_MARKER_MAX_AGE, Duration.seconds(1));
       const expiredMarkers = [
@@ -73,7 +77,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
       assert.deepStrictEqual(
         remaining.toSorted(),
         [
-          ...REAL_SECRET_NAMES.map((name) => `${name}.bin`),
+          ...REAL_SECRET_NAMES.map(fileName),
+          "master-key.json",
           "dpop-proof-at-max-age.bin",
           pendingSetFile,
         ].toSorted(),
@@ -81,6 +86,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
     }).pipe(
       Effect.provide(
         ServerSecretStore.layer.pipe(
+          Layer.provide(SecretStorePlatform.layerMemory()),
+          Layer.provide(SqlitePersistence.layerMemory),
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-replay-markers-test-" }),
           ),

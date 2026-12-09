@@ -6,8 +6,15 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeWorkerThreads from "node:worker_threads";
 
-import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
+import {
+  checkpointDatabase,
+  hasPendingMigrations,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
@@ -262,6 +269,54 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
+
+// Another connection's checkpoint holds SQLite's checkpoint lock; it needs its own thread to block.
+const holdCheckpointLock = `
+const { workerData } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+const reader = new DatabaseSync(workerData);
+reader.exec("BEGIN");
+reader.prepare("SELECT COUNT(*) FROM t").get();
+const checkpointer = new DatabaseSync(workerData);
+checkpointer.exec("PRAGMA busy_timeout = 1000");
+const restart = checkpointer.prepare("PRAGMA wal_checkpoint(RESTART)");
+// RESTART keeps the lock while it waits for the reader above; log -1 means the probe had it.
+while (restart.get().log === -1);
+reader.exec("COMMIT");
+reader.close();
+checkpointer.close();
+`;
+
+it.live("waits for another connection's checkpoint and then completes its own", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dbPath = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-" }),
+      "state.sqlite",
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* sql`CREATE TABLE t (value INTEGER)`;
+      yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new NodeWorkerThreads.Worker(holdCheckpointLock, { eval: true, workerData: dbPath }),
+        ),
+        (worker) => Effect.promise(() => worker.terminate()),
+      );
+      const probe = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
+        (probe) => Effect.sync(() => probe.close()),
+      );
+      const passive = probe.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+      // Blocks this thread until the worker's checkpoint holds the lock, so ours meets it.
+      while (passive.get()?.log !== -1);
+      assert.isTrue((yield* checkpointDatabase()).complete);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 // The npm launcher reads the highest migration id from these file names.
 it.effect("registers every migration file", () =>

@@ -35,7 +35,7 @@ const SECRET_REF_PREFIX = "secret-ref:";
 const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
 const REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
 const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
-const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
+const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.(?:enc|bin)$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
 const StoredSecret = Schema.fromJsonString(
@@ -401,13 +401,18 @@ const make = Effect.gen(function* () {
   const sweepExpired = Effect.gen(function* () {
     if (store.directory === undefined) return;
     const now = yield* Clock.currentTimeMillis;
-    const names = (yield* fileSystem.readDirectory(store.directory)).flatMap((file) => {
-      const match = STORE_NAME_PATTERN.exec(file);
-      return match?.[1] === undefined ? [] : [match[1]];
-    });
+    const names = new Set(
+      (yield* fileSystem.readDirectory(store.directory)).flatMap((file) => {
+        const match = STORE_NAME_PATTERN.exec(file);
+        return match?.[1] === undefined ? [] : [match[1]];
+      }),
+    );
     let removed = 0;
     for (const name of names) {
-      const stored = yield* store.get(name).pipe(Effect.orElseSucceed(Option.none));
+      // A locked key store fails every read; that is no reason to delete what it protects.
+      const read = yield* store.get(name).pipe(Effect.option);
+      if (Option.isNone(read)) continue;
+      const stored = read.value;
       const decoded = Option.flatMap(stored, (bytes) =>
         decodeStored(new TextDecoder().decode(bytes)),
       );

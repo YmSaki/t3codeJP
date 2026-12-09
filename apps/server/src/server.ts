@@ -312,8 +312,11 @@ const layerProviderEventLoggers = Layer.effect(
 
 const layerPtyAdapter = NodePtyAdapter.layer;
 
+// The store opens only after the database has migrated; layers memoize, so every use shares it.
+const layerSecretStore = ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerConfig));
+
 const layerServerSettings = ServerSettings.layer.pipe(
-  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(layerSecretStore),
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
@@ -351,7 +354,7 @@ const layerUsage = UsageService.layer.pipe(
       MuseUsageHome.layer,
       CodexUsageHistory.layer,
       CursorUsageAccounts.layer.pipe(Layer.provide(CursorAccountReader.layer)),
-    ).pipe(Layer.provide(ProviderHostLive.layer.pipe(Layer.provide(ServerSecretStore.layer)))),
+    ).pipe(Layer.provide(ProviderHostLive.layer.pipe(Layer.provide(layerSecretStore)))),
   ),
   Layer.provide(layerServerSettings),
 );
@@ -602,18 +605,18 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(T3ProjectFileLoader.layer),
 );
 
-const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer));
+const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore));
 
 const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(layerPersistence),
   Layer.provide(layerServerEnvironment),
-  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(layerSecretStore),
 );
 
 const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   layerRelayClient,
   CloudManagedEndpointRuntime.layer.pipe(
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(layerSecretStore),
     Layer.provide(layerRelayClient),
     Layer.provide(
       Layer.unwrap(
@@ -855,11 +858,11 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
   ),
-  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(layerSecretStore),
   Layer.provideMerge(
     Layer.mergeAll(
       CloudCliTokenManager.layer.pipe(
-        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(layerSecretStore),
         Layer.provide(ExternalLauncher.layer),
       ),
       layerCloudManagedEndpointRuntime,
@@ -1508,7 +1511,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
-          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore))),
         ),
       ),
       Layer.provide(layerActivation),

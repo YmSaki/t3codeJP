@@ -42,6 +42,45 @@ naming the secret provider. Unlock 1Password on the server's machine, then selec
 **Settings → Providers**. T3 Code never replaces a saved credential it cannot read with another
 login.
 
+## How saved secrets are protected
+
+Credentials you save as a **Value**, sign-ins, and the server's own signing keys are encrypted in
+the T3 home's `secrets` folder. The key that decrypts them is kept in the operating system's key
+store on the server's machine: Keychain on macOS, Credential Manager on Windows, and the Secret
+Service (such as GNOME Keyring or KWallet) on Linux. Secrets saved by earlier versions are
+encrypted when the server starts.
+
+The server and the `t3` commands that read secrets need that key store. They never fall back to
+unencrypted secrets or a new key; instead they stop with one of these errors:
+
+- **The key store did not provide the master key**, followed by the key store's reason. It is
+  locked, access was denied, or no key store answered. Unlock it for the account that runs the
+  server, then start again.
+- **The master key is gone.** The key store has no entry for it, or `secrets/master-key.json` is
+  missing. Restore whichever is missing from a backup. T3 Code will not replace the key while
+  encrypted secrets exist. If the key is lost for good, so are those secrets: move the `secrets`
+  folder aside, start again, and sign in and save values again.
+- **Plaintext and encrypted files disagree.** An upgrade was interrupted after a secret changed.
+  Unless you restored `secrets/<name>.bin` from a backup on purpose, it is the older one: remove it.
+- **The database could not confirm the encrypted format is saved to disk.** Another process kept
+  the database busy while T3 Code was about to save its first encrypted secret. Close other T3 Code
+  processes using the same data directory, then start again.
+
+Where the key store comes from:
+
+- **Desktop**, and `t3` in a desktop session, use the login keychain, Credential Manager, or the
+  desktop session's Secret Service on Linux. KWallet works when its Secret Service integration is on.
+- **SSH on macOS** reaches the login keychain only once it is unlocked, for example with
+  `security unlock-keychain`.
+- **SSH and headless Linux** need a Secret Service, such as GNOME Keyring, running and unlocked on
+  the D-Bus session of the account that runs the server. T3 Code does not use the kernel keyring,
+  which forgets the key at reboot.
+- **The background service** reaches the same key store as its account. A Linux service that starts
+  at boot, before anyone logs in, finds the Secret Service locked and stops. After unlocking it, run
+  `t3 service restart`.
+
+Do not delete the `t3codejp.secret-store` entry from the key store or `secrets/master-key.json`.
+
 ## Remove a secret provider
 
 When you remove a secret provider in **Settings → Secrets**, T3 Code lists the fields that read

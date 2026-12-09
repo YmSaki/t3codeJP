@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import { assert, it } from "@effect/vitest";
 import { AuthSessionId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -134,6 +135,7 @@ it.effect(
         Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
+          SecretStorePlatform.layerMemory(),
           NetService.layer,
           ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
         ),
@@ -173,6 +175,7 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
+        SecretStorePlatform.layerMemory(),
         NetService.layer,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
       ),
@@ -422,7 +425,13 @@ it.effect("start rejects a repeated --option before reaching the server", () =>
     assert.strictEqual(error.message, "--option reasoningEffort is given more than once.");
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        SecretStorePlatform.layerMemory(),
+        NetService.layer,
+        TestConsole.layer,
+      ),
     ),
   ),
 );
