@@ -57,6 +57,8 @@ export type PublicProductConfig = Pick<ProductConfig, "distribution" | "hostedWe
 type Environment = Readonly<Record<string, string | undefined>>;
 
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
+/** Upstream repository identity, used only to reject unsafe fork targets. */
+export const UPSTREAM_GITHUB_REPOSITORY = "pingdotgg/t3code";
 
 export interface DesktopUpdateRepository {
   readonly owner: string;
@@ -87,7 +89,7 @@ export function parseDesktopUpdateRepository(
   ) {
     throw new Error(`${setting} must be a GitHub repository in owner/repo format.`);
   }
-  if (repository.toLowerCase() === "pingdotgg/t3code") {
+  if (repository.toLowerCase() === UPSTREAM_GITHUB_REPOSITORY) {
     throw new Error(`${setting} must be a fork-owned GitHub repository.`);
   }
   return { owner, name };

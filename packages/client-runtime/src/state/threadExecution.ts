@@ -156,6 +156,7 @@ function summarizeThreadRun(
         ? {}
         : { turnEnded: true }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
+    ...(run.usageLimitContinuationOfRunId === undefined ? {} : { usageLimitContinuation: true }),
   };
 }
 
@@ -579,6 +580,102 @@ export function limitRecoveryOwnsSnooze(input: {
     snoozedUntil != null &&
     Date.parse(snoozedUntil) === Date.parse(resetAt)
   );
+}
+
+/** When an armed auto-resume continues this limit stop: its reset, or a later snooze wake. */
+export function limitRecoveryResumesAt(input: {
+  readonly runId: RunId | null | undefined;
+  readonly resetAt: string | null | undefined;
+  readonly recovery: OrchestrationV2LimitRecovery | null | undefined;
+  readonly snoozedUntil: string | null | undefined;
+}): string | null {
+  const { runId, resetAt, recovery, snoozedUntil } = input;
+  if (
+    recovery?.autoResume !== true ||
+    runId == null ||
+    recovery.runId !== runId ||
+    resetAt == null ||
+    recovery.resetAt !== resetAt
+  )
+    return null;
+  // The server holds the continuation until a snooze set after arming wakes the thread.
+  return snoozedUntil != null && Date.parse(snoozedUntil) > Date.parse(resetAt)
+    ? snoozedUntil
+    : resetAt;
+}
+
+/** Why the server turned this limit stop's auto-resume off on its own, if it did. */
+export function limitRecoveryCancelledReason(input: {
+  readonly runId: RunId | null | undefined;
+  readonly resetAt: string | null | undefined;
+  readonly recovery: OrchestrationV2LimitRecovery | null | undefined;
+}): NonNullable<OrchestrationV2LimitRecovery["cancelledReason"]> | null {
+  const { runId, resetAt, recovery } = input;
+  return recovery?.cancelledReason !== undefined &&
+    recovery.autoResume === false &&
+    runId != null &&
+    recovery.runId === runId &&
+    resetAt != null &&
+    recovery.resetAt === resetAt
+    ? recovery.cancelledReason
+    : null;
+}
+
+export type UsageLimitResumeState =
+  | { readonly kind: "waiting" }
+  | { readonly kind: "scheduled"; readonly resumesAt: string }
+  | {
+      readonly kind: "cancelled";
+      readonly reason: NonNullable<OrchestrationV2LimitRecovery["cancelledReason"]>;
+    }
+  | { readonly kind: "resumed" }
+  | { readonly kind: "failed" };
+
+/**
+ * Where a thread stands in usage-limit auto-resume. `resumed` needs the provider to have started
+ * the continuation; `failed` means that run failed. Stop, a newer message, or another limit stop
+ * end the resume without failing it.
+ */
+export function deriveUsageLimitResumeState(thread: {
+  readonly latestRun: Pick<
+    ThreadRunSummary,
+    "runId" | "status" | "startedAt" | "usageLimitContinuation"
+  > | null;
+  readonly runtime: Pick<
+    ThreadRuntimeSummary,
+    "status" | "lastErrorClass" | "usageLimitResetAt"
+  > | null;
+  readonly limitRecovery?: OrchestrationV2LimitRecovery | null | undefined;
+  readonly snoozedUntil: string | null;
+}): UsageLimitResumeState | null {
+  const { latestRun, runtime } = thread;
+  if (latestRun === null || runtime === null) return null;
+  if (runtime.status === "failed" && runtime.lastErrorClass === "usage_limit") {
+    const resumesAt = limitRecoveryResumesAt({
+      runId: latestRun.runId,
+      resetAt: runtime.usageLimitResetAt,
+      recovery: thread.limitRecovery,
+      snoozedUntil: thread.snoozedUntil,
+    });
+    if (resumesAt !== null) return { kind: "scheduled", resumesAt };
+    const reason = limitRecoveryCancelledReason({
+      runId: latestRun.runId,
+      resetAt: runtime.usageLimitResetAt,
+      recovery: thread.limitRecovery,
+    });
+    return reason === null ? { kind: "waiting" } : { kind: "cancelled", reason };
+  }
+  if (latestRun.usageLimitContinuation !== true) return null;
+  switch (latestRun.status) {
+    case "failed":
+      return { kind: "failed" };
+    case "interrupted":
+    case "cancelled":
+    case "rolled_back":
+      return null;
+    default:
+      return latestRun.startedAt === null ? null : { kind: "resumed" };
+  }
 }
 
 export function threadRuntimeHasInterruptibleRun(
