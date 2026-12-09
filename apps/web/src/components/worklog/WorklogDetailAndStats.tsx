@@ -1,8 +1,5 @@
 import { type EnvironmentId, type IcalFeedId } from "@t3tools/contracts";
-import {
-  formatWorklogDurationLabel,
-  generateWorklogIcalFeed,
-} from "@t3tools/shared/icalGenerator.core";
+import { formatWorklogDurationLabel } from "@t3tools/shared/icalGenerator.core";
 import {
   type MergedWorklogCoreBlock,
   type WorklogDaySlice,
@@ -43,6 +40,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Separator } from "~/components/ui/separator";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
   buildIcalSubscriptionUrl,
   type EnvironmentWorklogStatus,
@@ -50,6 +48,7 @@ import {
 } from "~/state/worklog";
 
 import { worklogRoleMessages, worklogStatusMessages } from "./worklogCopy";
+import { generateWorklogDownload } from "./worklogDownload.core";
 
 function formatLocalTimestamp(isoOrMs: string | number, timeZone: string, locale: string): string {
   const date = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(Date.parse(isoOrMs));
@@ -103,7 +102,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
 
   const target = props.block ?? props.slice;
   const shortCode = target ? getAgentShortCode(target.provider) : "";
-  const environmentId = target?.environmentId ?? "";
+  const environmentId = target?.queriedEnvironmentId ?? target?.environmentId ?? "";
   const environmentLabel = props.environmentLabels.get(environmentId) ?? environmentId;
   const threadId = target?.threadId ?? null;
   const durationMs = props.block?.durationMs ?? props.slice?.durationMs ?? 0;
@@ -407,6 +406,7 @@ export interface WorklogIcalDialogProps {
 
 export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const gt = useGT();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedEnvironments = props.environments.filter((env) => env.isConnected);
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(
     props.defaultEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null,
@@ -422,29 +422,12 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const handleDownloadIcs = () => {
-    const ics = generateWorklogIcalFeed(
-      props.blocks.map((block) => ({
-        id: block.id,
-        provider: block.provider,
-        title: block.title,
-        startedAt: block.startedAt,
-        endedAt: block.endedAt,
-        durationMs: block.durationMs,
-        turnCount: block.turnCount,
-        status: block.status,
-        source: block.source,
-        threadRole: block.threadRole,
-        ...(block.projectTitle !== undefined ? { projectTitle: block.projectTitle } : {}),
-        ...(block.summary !== undefined ? { summary: block.summary } : {}),
-        stats: block.stats,
-        ...(block.threadUrl !== undefined ? { threadUrl: block.threadUrl } : {}),
-      })),
-      {
-        calendarName: "T3 Code Agent Worklog",
-        timeZone: props.timeZone,
-        generatedAt: props.nowMs,
-      },
-    );
+    if (primaryEnvironmentId === null) return;
+    const ics = generateWorklogDownload(props.blocks, {
+      primaryEnvironmentId,
+      timeZone: props.timeZone,
+      generatedAt: props.nowMs,
+    });
     triggerIcsDownload("t3-agent-worklog.ics", ics);
   };
 
@@ -507,7 +490,12 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
                 })}
               </div>
             </div>
-            <Button size="sm" variant="default" onClick={handleDownloadIcs}>
+            <Button
+              size="sm"
+              variant="default"
+              onClick={handleDownloadIcs}
+              disabled={primaryEnvironmentId === null}
+            >
               <DownloadIcon className="size-4" />
               {gt("Download .ics")}
             </Button>

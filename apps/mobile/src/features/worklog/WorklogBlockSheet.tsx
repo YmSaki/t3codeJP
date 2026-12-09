@@ -6,6 +6,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { getWorklogBlockEntries } from "@t3tools/shared/worklogGrouping.core";
 import { T, useGT, useMessages } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -33,7 +34,7 @@ export function WorklogBlockSheet({
   const providerName = isProviderDriverKind(provider)
     ? (PROVIDER_DISPLAY_NAMES[provider] ?? provider)
     : provider;
-  const entries = block ? view.entries.filter((entry) => block.entryIds.includes(entry.id)) : [];
+  const entries = block ? getWorklogBlockEntries(view.entries, block) : [];
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
@@ -103,7 +104,9 @@ export function WorklogBlockSheet({
                   onPress={() =>
                     navigation.dispatch(
                       StackActions.replace("Thread", {
-                        environmentId: EnvironmentId.make(block.environmentId),
+                        environmentId: EnvironmentId.make(
+                          block.queriedEnvironmentId ?? block.environmentId,
+                        ),
                         threadId: ThreadId.make(block.threadId!),
                       }),
                     )

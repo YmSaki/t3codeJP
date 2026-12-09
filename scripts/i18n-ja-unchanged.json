@@ -19,6 +19,7 @@
   "1a6679bbe62703b2": "Product or provider name",
   "1e4a72dbba811f3d": "Named appearance option",
   "204ac030de627c0a": "Standard name or abbreviation used in Japanese",
+  "21cccc35740378d2": "Layout for values already supplied by the caller",
   "221ad7ff2e9f5452": {
     "T3 Connect": "Product name"
   },
@@ -63,9 +64,6 @@
   "66ec488b74aefbb2": "Literal file paths or glob examples",
   "68b989c06486c4e0": "Standard name or abbreviation used in Japanese",
   "69dc1b9968c66243": {
-    "T3 Code": "Product name"
-  },
-  "71f3822326109c8e": {
     "T3 Code": "Product name"
   },
   "73da41e93823fd71": {

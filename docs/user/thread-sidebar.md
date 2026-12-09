@@ -155,7 +155,8 @@ cannot drag or move threads within it. Your saved order returns when you turn it
 ### Group threads by project
 
 On web and desktop, open a project's sidebar folder to find active and recently settled
-conversations. Choose **All conversations** in the folder to open older work from that project.
+conversations. Choose **Show more** to reveal five older conversations at a time in that folder.
+After reaching the end, choose **Show less** to return to the initial view.
 Pinned projects come first. A project that is still open has a folder even if it has no threads.
 Click a folder to open or close it. A closed folder shows its recent thread count and a dot when
 a thread needs you. Use the pen button on a folder to start a thread in that project.
@@ -282,6 +283,15 @@ usage limits** in **Settings → Threads** to schedule limit stops by default.
 The environment must be running when the reset arrives; it resumes overdue
 continuations after a restart. Stopping the thread, sending a new message,
 archiving, or settling it prevents a pending continuation from starting.
+The thread list marks a scheduled thread **Scheduled** and shows when it resumes.
+Once the provider starts the continuation, the thread shows **Resumed after usage
+limit**. If the continuation fails, the thread shows why; open it and send a
+message to continue by hand. A continuation can only run on the provider that
+stopped, so switching the thread to another provider cancels a scheduled resume
+and the thread says so. Switch back and choose **Resume at reset** to schedule it again.
+If the provider is turned off for the project when the reset arrives, the scheduled resume is
+cancelled the same way; turn the provider back on, then resume the thread or send a message.
+If it stops on a usage limit again, the same choices and settings apply to the new stop.
 
 Choose **Snooze until reset** to hide the thread until its allowance returns.
 Snooze and auto-resume are independent: snooze alone wakes the thread without
