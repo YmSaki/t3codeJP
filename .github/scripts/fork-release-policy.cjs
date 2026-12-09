@@ -6,7 +6,8 @@ const INITIAL_STABLE_VERSION = "1.0.0";
 const MINIMUM_NIGHTLY_GAP_MS = 6 * 60 * 60 * 1000;
 const CORE_VERSION = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/;
 const NIGHTLY_TAG = /^v([^-]+)-nightly\.\d{8}\.[1-9]\d*$/;
-// Keyed by desktop target platform; a distribution needs only the credentials of what it signs.
+// The signing service each signable desktop platform uses, keyed by platform. A release
+// needs only the credentials of the platforms its plan signs; Linux is never signed.
 const REQUIRED_SIGNING_CONFIGURATION = {
   mac: [
     "CSC_LINK",
@@ -49,16 +50,52 @@ function releaseChannel(eventName, dispatchChannel) {
   throw new Error("Unsupported fork release event or channel.");
 }
 
-function assertForkReleaseSigningConfiguration(env, { distribution = "all" } = {}) {
-  const platforms = new Set(
-    forkReleaseTargets(distribution).desktop.map(({ platform }) => platform),
-  );
-  const missing = Object.entries(REQUIRED_SIGNING_CONFIGURATION)
-    .filter(([platform]) => platforms.has(platform))
-    .flatMap(([, names]) => names)
-    .filter((name) => !env[name]?.trim());
+const SIGNABLE_PLATFORMS = Object.keys(REQUIRED_SIGNING_CONFIGURATION);
+const SIGNING_MODES = ["required", "unsigned"];
+
+// `required` (or unset), `unsigned`, or `mac:<mode>,win:<mode>`; an unnamed platform stays required.
+function resolveSigningModes(value) {
+  const normalized = (value ?? "").trim() || "required";
+  if (SIGNING_MODES.includes(normalized)) {
+    return Object.fromEntries(SIGNABLE_PLATFORMS.map((platform) => [platform, normalized]));
+  }
+  const modes = Object.fromEntries(SIGNABLE_PLATFORMS.map((platform) => [platform, "required"]));
+  const named = new Set();
+  for (const entry of normalized.split(",")) {
+    const [platform, mode, ...rest] = entry.trim().split(":");
+    if (
+      rest.length > 0 ||
+      !SIGNABLE_PLATFORMS.includes(platform) ||
+      !SIGNING_MODES.includes(mode) ||
+      named.has(platform)
+    ) {
+      throw new Error(
+        "T3CODEJP_RELEASE_SIGNING_MODE must be required, unsigned, or a comma-separated list of mac:<mode> and win:<mode>.",
+      );
+    }
+    named.add(platform);
+    modes[platform] = mode;
+  }
+  return modes;
+}
+
+function assertForkReleaseSigningConfiguration(env, { platforms, macUpdateFeed = false } = {}) {
   if (
-    platforms.has("mac") &&
+    !Array.isArray(platforms) ||
+    (platforms.length === 0 && !macUpdateFeed) ||
+    !platforms.every((platform) => SIGNABLE_PLATFORMS.includes(platform))
+  ) {
+    throw new Error("Fork release signing requires mac, win, or the macOS update feed.");
+  }
+  const missing = platforms
+    .flatMap((platform) => REQUIRED_SIGNING_CONFIGURATION[platform])
+    .filter((name) => !env[name]?.trim());
+  // scripts/sign-mac-update-manifests.ts signs every macOS update ZIP, signed app or not.
+  if (macUpdateFeed && !env.T3CODEJP_MAC_UPDATE_SIGNING_KEY?.trim()) {
+    missing.push("T3CODEJP_MAC_UPDATE_SIGNING_KEY");
+  }
+  if (
+    platforms.includes("mac") &&
     (env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || env.CLERK_PASSKEY_RP_DOMAINS?.trim()) &&
     !env.MACOS_PROVISIONING_PROFILE?.trim()
   ) {
@@ -179,16 +216,19 @@ async function planForkRelease({
     throw new Error(`Fork release preflight only runs in ${FORK_REPOSITORY}.`);
   }
 
-  const normalizedSigningMode = (signingMode ?? "").trim() || "required";
-  if (!["required", "unsigned"].includes(normalizedSigningMode)) {
-    throw new Error("T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.");
-  }
-  if (validateSigning && normalizedSigningMode === "unsigned") {
+  const signingModes = resolveSigningModes(signingMode);
+  const targets = forkReleaseTargets(distribution);
+  const shippedSignablePlatforms = SIGNABLE_PLATFORMS.filter((platform) =>
+    targets.desktop.some((target) => target.platform === platform),
+  );
+  const unsignedPlatforms = shippedSignablePlatforms.filter(
+    (platform) => signingModes[platform] === "unsigned",
+  );
+  if (validateSigning && unsignedPlatforms.length > 0) {
     throw new Error(
-      "Signing validation requires T3CODEJP_RELEASE_SIGNING_MODE to be required (or unset).",
+      `Signing validation requires T3CODEJP_RELEASE_SIGNING_MODE to be required for ${unsignedPlatforms.join(", ")}.`,
     );
   }
-  const targets = forkReleaseTargets(distribution);
   const cliOnly = distribution === "cli";
   if (cliOnly && (context.eventName !== "workflow_dispatch" || validateSigning)) {
     throw new Error(
@@ -275,6 +315,12 @@ async function planForkRelease({
     );
   const mergeMac = shipsBothArchitectures("mac");
   const mergeWin = shipsBothArchitectures("win");
+  const hasUpdateFeed = channel !== "preview" && !cliOnly;
+  const signsPublishedRelease = publish && !draft && !cliOnly;
+  const signingPlatforms = shippedSignablePlatforms.filter(
+    (platform) =>
+      validateSigning || (signsPublishedRelease && signingModes[platform] === "required"),
+  );
   return {
     shouldBuild: true,
     distribution,
@@ -288,11 +334,11 @@ async function planForkRelease({
         : `T3CodeJP ${cliOnly ? "CLI " : ""}${track} ${version} (${ref.slice(0, 12)})`,
     draft,
     publish,
-    requireSigning:
-      validateSigning || (normalizedSigningMode !== "unsigned" && publish && !draft && !cliOnly),
+    signingPlatforms,
     isPrerelease: channel !== "stable",
     makeLatest: channel === "stable" && !cliOnly,
-    hasUpdateFeed: channel !== "preview" && !cliOnly,
+    hasUpdateFeed,
+    macUpdateFeed: hasUpdateFeed && targets.desktop.some(({ platform }) => platform === "mac"),
     manifestPlatforms: mergeMac && mergeWin ? "all" : mergeMac ? "mac" : "win",
     // A desktop job also builds its CLI archive; CLI jobs build the archives no desktop job covers.
     desktopTargets: targets.desktop.map((target) => ({
@@ -306,6 +352,7 @@ async function planForkRelease({
       resource_key: target.resource_key,
       cli_archive: targets.cli.includes(target),
       launch_check: target.desktop.launch_check,
+      require_signing: signingPlatforms.includes(target.platform),
     })),
     cliTargets: targets.cli
       .filter((target) => !targets.desktop.includes(target))

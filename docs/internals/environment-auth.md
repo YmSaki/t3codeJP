@@ -20,7 +20,11 @@ client labels and device metadata have no authorization role.
 The access read model contains pairing metadata, never recoverable pairing
 secrets. Only the creation response returns the raw credential. Otherwise read
 access to the connections list would become a way to acquire another client's
-authority.
+authority. The database likewise keeps each pairing code only as an HMAC digest
+keyed by a server secret, so a copy of it holds no spendable code. A waiting
+T3 Connect request must give every retry the same code, so the
+[grant store](../../apps/server/src/auth/PairingGrantStore.ts) derives that code
+from the link id under a separate key instead of storing it.
 
 Browser cookies, bearer tokens, and DPoP tokens adapt the same scoped session
 model. DPoP binds a token to a client's proof key; an invalid proof must fail

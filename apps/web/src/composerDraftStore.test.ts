@@ -2959,6 +2959,10 @@ describe("composerDraftStore checkout pull request", () => {
             [draftId]: {
               ...persistedDraftThread(threadId),
               checkoutPullRequest: checkout,
+              pmSource: scopeThreadRef(
+                EnvironmentId.make("pm-owner"),
+                ThreadId.make("pm-original"),
+              ),
               worktreeRepositories: ["/work/api"],
             },
             [legacyDraftId]: persistedDraftThread(ThreadId.make("thread-legacy")),
@@ -2973,6 +2977,9 @@ describe("composerDraftStore checkout pull request", () => {
       await useComposerDraftStore.persist.rehydrate();
 
       expect(toLink()).toBe(url);
+      expect(store().getDraftSession(draftId)?.pmSource).toEqual(
+        scopeThreadRef(EnvironmentId.make("pm-owner"), ThreadId.make("pm-original")),
+      );
       const legacy = store().getDraftSession(legacyDraftId);
       expect(legacy).toMatchObject({ branch: checkout.branch });
       expect(checkoutPullRequestUrlToLink(legacy)).toBeNull();

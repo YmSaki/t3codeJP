@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, type PmBoardWorkerSummary } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,6 +8,7 @@ import {
   formatPmWorkerElapsed,
   groupPmWorkers,
   resolvePmDraftSession,
+  resolvePmRecordCopySource,
 } from "./pmBoard.logic.ts";
 
 const envId = EnvironmentId.make("env-1");
@@ -30,21 +32,50 @@ const worker = (
   updatedAt: "2026-11-22T10:05:00.000Z",
 });
 
+const policy = {
+  maxConcurrentWorkers: 4,
+  requireWorktreeIsolation: true,
+  allowNestedDelegation: false,
+  allowedTargets: [],
+  maxDelegatedTurns: 32,
+  directEditSuppressedProviders: [],
+};
+const draftRecord = scopeThreadRef(envId, ThreadId.make("draft-thread"));
+
 describe("resolvePmDraftSession", () => {
   it.each([
-    ["a PM record", { role: "pm", metaProjectId: "meta-1" }, false, { metaProjectId: "meta-1" }],
+    ["a PM record", { role: "pm", metaProjectId: "meta-1", policy }, "meta-1"],
+    ["a PM record with no workspace", { role: "pm", metaProjectId: null, policy }, null],
+    ["a standard record", { role: "standard", metaProjectId: "meta-1", policy }, undefined],
+    ["a worker record", { role: "worker", metaProjectId: "meta-1", policy }, undefined],
+    ["a board not read yet", undefined, undefined],
+  ] as const)("%s", (_name, board, metaProjectId) => {
+    expect(resolvePmDraftSession({ record: draftRecord, board })).toEqual(
+      metaProjectId === undefined ? null : { record: draftRecord, metaProjectId, policy },
+    );
+  });
+});
+
+describe("resolvePmRecordCopySource", () => {
+  it.each([
+    ["the record's own thread", draftRecord, draftRecord, true],
+    ["a draft without a PM record", null, scopeThreadRef(envId, ThreadId.make("other")), false],
     [
-      "a PM record with no workspace",
-      { role: "pm", metaProjectId: null },
+      "the same thread on another machine",
+      draftRecord,
+      scopeThreadRef(EnvironmentId.make("env-2"), draftRecord.threadId),
       false,
-      { metaProjectId: null },
     ],
-    ["a standard record", { role: "standard", metaProjectId: "meta-1" }, false, null],
-    ["a worker record", { role: "worker", metaProjectId: "meta-1" }, false, null],
-    ["a board not read yet", undefined, false, null],
-    ["a send that may leave the thread", { role: "pm", metaProjectId: "meta-1" }, true, null],
-  ] as const)("%s", (_name, board, sendMayLeaveDraftThread, expected) => {
-    expect(resolvePmDraftSession({ board, sendMayLeaveDraftThread })).toEqual(expected);
+    [
+      "a new thread id after a failed send",
+      draftRecord,
+      scopeThreadRef(envId, ThreadId.make("restored")),
+      false,
+    ],
+  ] as const)("%s", (_name, record, target, sameThread) => {
+    expect(resolvePmRecordCopySource(record, target)).toBe(
+      record === null || sameThread ? null : record,
+    );
   });
 });
 

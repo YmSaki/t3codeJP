@@ -256,9 +256,7 @@ import {
   sortPinnedThreadsForSidebar,
   sortThreadsForSidebar,
   sortWorkingThreadsBySend,
-  useSnoozeWakeClock,
   threadShortcutContext,
-  useThreadJumpHintsVisible,
   type SidebarListItem,
   type SidebarSection,
 } from "./Sidebar.logic";
@@ -274,8 +272,10 @@ import {
   pickSnoozePreset,
   resolveSnoozePresets,
   snoozeWakeLabel,
+  useSnoozeWakeClock,
   type SnoozePreset,
 } from "./Sidebar.snooze";
+import { useThreadJumpHintsVisible } from "./Sidebar.threadJumpHints";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -1310,7 +1310,8 @@ function SidebarHubSection(props: {
         onClick={props.onNavigate}
         aria-current={worklogActive ? "page" : undefined}
         className={cn(
-          "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+          // The nav rail carries Worklog on wide layouts.
+          "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-sidebar-row-hover hover:text-sidebar-foreground md:hidden",
           worklogActive
             ? "bg-sidebar-row-active text-sidebar-foreground"
             : "text-sidebar-muted-foreground",
@@ -1926,7 +1927,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
+    searchSidebarThreads(
+      searchableThreads,
+      threadSearchQuery,
+      new Set(messageOrder.keys),
+      // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when the search inputs change; the compiler recomputes it only then.
+      Date.now(),
+    );
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(

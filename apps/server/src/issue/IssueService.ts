@@ -23,6 +23,7 @@ import {
   type IssueListProjectError,
   type IssueListResult,
   type IssueReactionInput,
+  type IssueReadOnlyReason,
   type IssueRef,
   type IssueScopeRef,
   type IssueSetStateInput,
@@ -83,6 +84,13 @@ interface SupportedProject extends ProjectTrackerBinding {
   readonly api: IssueTrackerApi;
 }
 
+/** A project serving one reference, writable only when the reference is one of its own scopes. */
+type ServedProject = SupportedProject &
+  (
+    | { readonly writable: true }
+    | { readonly writable: false; readonly readOnlyReason: IssueReadOnlyReason }
+  );
+
 /**
  * The git-host path of resolution: the tracker is the host's own, named like the remote's
  * provider kind. A fork reads its upstream and its own repository.
@@ -128,17 +136,20 @@ function toIssueError(operation: string): (error: IssueTrackerError) => IssueErr
           ...(error.reason === "not-found" || error.reason === "rate-limited"
             ? { reason: error.reason }
             : {}),
+          ...(error.reason === "forbidden" ? { forbidden: true } : {}),
           ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
           cause: error,
         });
 }
 
-const readOnly = (operation: string) =>
+const readOnly = (operation: string, project: ServedProject) =>
   new IssueOperationError({
     operation,
     reason: "read-only",
     detail:
-      "This issue belongs to a repository outside the selected project and cannot be changed from here.",
+      !project.writable && project.readOnlyReason === "scope-unverified"
+        ? "This issue's repository could not be matched to the selected project, so it cannot be changed from here. Try again later."
+        : "This issue belongs to a repository outside the selected project and cannot be changed from here.",
   });
 
 const unsupported = (operation: string, what: string) =>
@@ -322,19 +333,21 @@ const make = Effect.gen(function* () {
     scope: string,
   ) {
     const lookup = project.api.getRepositoryIdentity;
-    if (lookup === undefined) return null;
+    if (lookup === undefined) return "outside-scope" as const;
     const target = yield* lookup({ host: project.host, scope }).pipe(Effect.option);
-    if (Option.isNone(target)) return null;
+    if (Option.isNone(target)) return "scope-unverified" as const;
+    let unverified = false;
     for (const candidate of onHost) {
       if (candidate.host !== project.host) continue;
       const identity = yield* lookup({ host: project.host, scope: candidate.scope }).pipe(
         Effect.option,
       );
-      if (Option.isSome(identity) && identity.value.id === target.value.id) {
+      if (Option.isNone(identity)) unverified = true;
+      else if (identity.value.id === target.value.id) {
         return { ...candidate, scope: identity.value.scope };
       }
     }
-    return null;
+    return unverified ? ("scope-unverified" as const) : ("outside-scope" as const);
   });
 
   /**
@@ -343,9 +356,7 @@ const make = Effect.gen(function* () {
    * host is served by the project but marked read-only. A project with two trackers serves the
    * one the reference names.
    */
-  const requireProject = (
-    ref: IssueScopeRef,
-  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
+  const requireProject = (ref: IssueScopeRef): Effect.Effect<ServedProject, IssueError> =>
     listProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* ({ supported }) {
@@ -358,15 +369,15 @@ const make = Effect.gen(function* () {
           const own = onHost.find(
             (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
           );
-          if (own !== undefined) return { ...own, scope, writable: true };
+          if (own !== undefined) return { ...own, scope, writable: true } as const;
           const served = onHost[0];
           if (served === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
           const reconciled = yield* reconcileRepositoryScope(served, onHost, scope);
-          return reconciled === null
-            ? { ...served, scope, writable: false }
-            : { ...reconciled, writable: true };
+          return typeof reconciled === "string"
+            ? ({ ...served, scope, writable: false, readOnlyReason: reconciled } as const)
+            : ({ ...reconciled, writable: true } as const);
         }),
       ),
     );
@@ -375,7 +386,7 @@ const make = Effect.gen(function* () {
     requireProject(ref).pipe(
       Effect.filterOrFail(
         (project) => project.writable,
-        () => readOnly(operation),
+        (project) => readOnly(operation, project),
       ),
     );
 
@@ -591,10 +602,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const toDetail = (
-    project: SupportedProject & { readonly writable: boolean },
-    issue: TrackerIssueDetail,
-  ): IssueDetail => ({
+  const toDetail = (project: ServedProject, issue: TrackerIssueDetail): IssueDetail => ({
     ...issue,
     tracker: project.tracker,
     host: project.host,
@@ -602,6 +610,7 @@ const make = Effect.gen(function* () {
     projectId: project.project.id,
     projectTitle: project.project.title,
     writable: project.writable,
+    ...(project.writable ? {} : { readOnlyReason: project.readOnlyReason }),
     capabilities: project.api.capabilities,
   });
 
@@ -805,7 +814,7 @@ const make = Effect.gen(function* () {
       tried.add(key);
       const onTracker = supported.filter((candidate) => candidate.tracker === served.tracker);
       const reconciled = yield* reconcileRepositoryScope(served, onTracker, scope);
-      if (reconciled !== null) return reconciled;
+      if (typeof reconciled !== "string") return reconciled;
     }
     return undefined;
   });
@@ -889,11 +898,10 @@ const make = Effect.gen(function* () {
       if (lender === undefined) {
         return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
       }
-      const served = {
-        ...lender,
-        scope: own === undefined ? link.scope : lender.scope,
-        writable: own !== undefined,
-      };
+      const served: ServedProject =
+        own === undefined
+          ? { ...lender, scope: link.scope, writable: false, readOnlyReason: "outside-scope" }
+          : { ...lender, writable: true };
       const resolved = {
         projectId: lender.project.id,
         tracker: lender.tracker,
