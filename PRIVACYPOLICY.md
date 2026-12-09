@@ -30,7 +30,7 @@ T3CodeJP メンテナは、専用の本番テレメトリー・利用分析収�
 
 停止するには `T3CODE_TELEMETRY_ENABLED=false` を指定し、サーバー・デスクトップを再起動してください。管理ポリシーの `telemetry: false` でも禁止できます。OpenTelemetry SDK が無効な場合も送信しません。SDK の無効化フラグは `T3CODE_OTEL_SDK_DISABLED` が `OTEL_SDK_DISABLED` より優先し、前者が `false` の場合も同じです。
 
-ブラウザー（CLI から開く場合を含む）では、tracing 設定済みビルドと保存された利用統計のオプトインが必要です。プライマリー環境があればその設定だけを使い、読み込み中またはオフなら送信しません。プライマリー環境がなければ、接続済み環境のいずれかの設定がオンの場合に有効になります。ブラウザーはサーバーの環境変数・管理ポリシーとは独立して保存設定を使うため、該当する環境の利用統計設定をオフにして停止してください。
+ブラウザー（CLI から開く場合を含む）では、tracing 設定済みビルドが必要です。環境 ID が指定された処理だけが対象で、その環境が接続中であり、現在の接続から受信した利用統計設定がオンで、管理ポリシーが telemetry を禁止していない場合に限り送信します。切断中・再接続中・現在の接続の設定確認前は、キャッシュや以前の接続の設定がオンでも送信しません。ある環境の同意を別の環境に適用しません。環境 ID がない処理（リンク済み環境の一覧取得など）は、すべての接続済み環境が同意していても送信しません。ブラウザーはサーバーの `T3CODE_TELEMETRY_ENABLED` を参照できないため、停止するには対象環境の利用統計設定をオフにしてください。
 
 ## モバイルの診断
 
@@ -82,7 +82,7 @@ Server and desktop relay tracing is off by default. With both `T3CODE_TELEMETRY_
 
 Set `T3CODE_TELEMETRY_ENABLED=false` and restart the server and desktop app to stop. A managed policy with `telemetry: false` also blocks this path. Tracing stays off when the OpenTelemetry SDK is disabled. `T3CODE_OTEL_SDK_DISABLED` takes precedence over `OTEL_SDK_DISABLED`, even when the former is `false`.
 
-Browser tracing, including browsers opened by the CLI, requires a tracing-configured build and saved telemetry opt-in. If a primary environment exists, only its preference counts; tracing stays off while it loads or is off. Without a primary environment, any connected environment's enabled preference can opt the browser in. The browser uses saved preferences independently of server environment variables and managed policy. Turn off the relevant environments' telemetry preferences to stop browser tracing.
+Browser relay tracing, including browsers opened by the CLI, requires a tracing-configured build. Only operations specifying an environment ID can be traced, and only while that environment is actively connected, telemetry is enabled in settings received on the current connection, and its managed policy does not forbid telemetry. Disconnected or reconnecting environments and connections awaiting live settings stay untraced even if cached or previous settings were on. One environment's consent never enables another's traces. Operations without an environment ID, such as listing linked environments, are never traced even when all connected environments consent. The browser cannot see the server's `T3CODE_TELEMETRY_ENABLED` override; turn off the relevant environment's telemetry setting to stop its browser traces.
 
 ### Mobile diagnostics
 

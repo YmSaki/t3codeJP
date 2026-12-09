@@ -7,7 +7,7 @@ import {
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
 import { type WorklogRangeStatsSummary } from "@t3tools/shared/worklogStats.core";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   CalendarIcon,
   CheckIcon,
@@ -47,6 +47,7 @@ import {
   useWorklogIcalFeeds,
 } from "~/state/worklog";
 
+import { worklogRoleMessages, worklogStatusMessages } from "./worklogCopy";
 import { generateWorklogDownload } from "./worklogDownload.core";
 
 function formatLocalTimestamp(isoOrMs: string | number, timeZone: string, locale: string): string {
@@ -95,6 +96,7 @@ export interface WorklogBlockDetailProps {
 
 export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale() || "en-US";
   const navigate = useNavigate();
 
@@ -127,8 +129,8 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline">{`[${shortCode}] ${target.provider}`}</Badge>
-            <Badge variant={statusBadgeVariant}>{target.status}</Badge>
-            <Badge variant="secondary">{target.threadRole}</Badge>
+            <Badge variant={statusBadgeVariant}>{m(worklogStatusMessages[target.status])}</Badge>
+            <Badge variant="secondary">{m(worklogRoleMessages[target.threadRole])}</Badge>
           </div>
           <Button aria-label={gt("Close")} size="icon-xs" variant="ghost" onClick={props.onClose}>
             <XIcon className="size-4" />

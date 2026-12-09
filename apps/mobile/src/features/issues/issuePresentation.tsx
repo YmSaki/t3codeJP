@@ -58,13 +58,15 @@ export function useIssueAccess(params: IssueParams, detail: IssueDetail | null |
   );
   if (!detail) return null;
   const access = issueWriteAccess(detail, connected && canWrite, messages);
+  const deviceBlocked = connected
+    ? canWrite
+      ? null
+      : messages(msg("This device isn't allowed to change source control on this environment."))
+    : messages(msg("Reconnect to make changes."));
   return {
     ...access,
-    blocked: connected
-      ? canWrite
-        ? access.blocked
-        : messages(msg("This device isn't allowed to change source control on this environment."))
-      : messages(msg("Reconnect to make changes.")),
+    blocked: deviceBlocked ?? access.blocked,
+    commentBlocked: access.comment ? null : (deviceBlocked ?? access.commentBlocked),
   };
 }
 
