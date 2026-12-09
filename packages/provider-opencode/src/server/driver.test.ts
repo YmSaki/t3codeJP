@@ -543,6 +543,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           skills.map((skill) => skill.name),
           "plum",
         );
+        // Skill delegation refreshes this same workspace scan before asking for the child's form.
+        assert.equal(
+          yield* instance.orchestrationAdapter.skillInvocationPrefix ?? Effect.die("absent"),
+          "$",
+        );
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
