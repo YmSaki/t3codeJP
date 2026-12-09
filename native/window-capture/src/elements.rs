@@ -180,11 +180,109 @@ fn role(kind: UIA_CONTROLTYPE_ID) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, io};
+    use std::{cell::Cell, io, sync::mpsc, thread};
     use windows::{
-        Win32::Foundation::E_POINTER,
-        core::{Error, HRESULT},
+        Win32::{
+            Foundation::E_POINTER,
+            System::Threading::GetCurrentThreadId,
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DispatchMessageW, GetMessageW, IsWindow, MSG, PostThreadMessageW,
+                SendMessageW, WINDOW_EX_STYLE, WM_CLOSE, WM_QUIT, WS_CHILD, WS_POPUP, WS_VISIBLE,
+            },
+        },
+        core::{Error, HRESULT, HSTRING, w},
     };
+
+    struct TestWindow {
+        root: usize,
+        controls: Vec<usize>,
+        thread_id: u32,
+        pump: Option<thread::JoinHandle<()>>,
+    }
+
+    impl TestWindow {
+        fn open(names: &'static [&'static str]) -> Self {
+            let (sender, receiver) = mpsc::channel();
+            let pump = thread::spawn(move || unsafe {
+                let root = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("t3 elements test"),
+                    WS_POPUP | WS_VISIBLE,
+                    0,
+                    0,
+                    320,
+                    40 * names.len() as i32,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let controls = names
+                    .iter()
+                    .zip(0..)
+                    .map(|(name, index)| {
+                        CreateWindowExW(
+                            WINDOW_EX_STYLE(0),
+                            w!("BUTTON"),
+                            &HSTRING::from(*name),
+                            WS_CHILD | WS_VISIBLE,
+                            0,
+                            40 * index,
+                            320,
+                            40,
+                            Some(root),
+                            None,
+                            None,
+                            None,
+                        )
+                        .unwrap()
+                        .0 as usize
+                    })
+                    .collect();
+                sender
+                    .send((root.0 as usize, controls, GetCurrentThreadId()))
+                    .unwrap();
+                let mut message = MSG::default();
+                while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            });
+            let (root, controls, thread_id) = receiver.recv().unwrap();
+            Self {
+                root,
+                controls,
+                thread_id,
+                pump: Some(pump),
+            }
+        }
+
+        // Runs DestroyWindow on the owning thread and returns after it finishes.
+        fn destroy(&self, hwnd: usize) {
+            let hwnd = HWND(hwnd as *mut _);
+            unsafe {
+                SendMessageW(hwnd, WM_CLOSE, None, None);
+                assert!(!IsWindow(Some(hwnd)).as_bool());
+            }
+        }
+    }
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            self.destroy(self.root);
+            unsafe {
+                PostThreadMessageW(
+                    self.thread_id,
+                    WM_QUIT,
+                    Default::default(),
+                    Default::default(),
+                )
+            }
+            .unwrap();
+            self.pump.take().unwrap().join().unwrap();
+        }
+    }
 
     #[test]
     fn identifies_number_inputs_as_spinbuttons() {
@@ -198,20 +296,35 @@ mod tests {
     }
 
     #[test]
-    fn traverses_from_the_root_after_a_menu_disappears() {
-        let menu_open = Cell::new(true);
-        let remaining = read_with_retry(
+    fn returns_the_remaining_controls_after_one_is_destroyed_during_observation() {
+        let window = TestWindow::open(&["Open menu item", "New thread", "Settings"]);
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }.unwrap();
+        let _apartment = Apartment;
+        let automation: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let attempts = Cell::new(0);
+        let snapshot = read_with_retry(
             || {
-                if menu_open.replace(false) {
-                    Err(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into())
-                } else {
-                    Ok(["New thread", "Settings"])
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    let menu_item = unsafe {
+                        automation.ElementFromHandle(HWND(window.controls[0] as *mut _))?
+                    };
+                    window.destroy(window.controls[0]);
+                    describe(&menu_item)?;
                 }
+                read_snapshot(&automation, window.root)
             },
             || Ok(()),
         )
         .unwrap();
-        assert_eq!(remaining, ["New thread", "Settings"]);
+        let names = snapshot
+            .elements
+            .iter()
+            .map(|element| element.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(names, ["New thread", "Settings"]);
     }
 
     #[test]
