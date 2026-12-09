@@ -1,0 +1,232 @@
+diff --git a/android/src/main/java/expo/modules/observe/LaunchConsentGate.kt b/android/src/main/java/expo/modules/observe/LaunchConsentGate.kt
+new file mode 100644
+index 0000000000..6a89b2d0a2
+--- /dev/null
++++ b/android/src/main/java/expo/modules/observe/LaunchConsentGate.kt
+@@ -0,0 +1,29 @@
++package expo.modules.observe
++
++// Process-local handoff only; the JavaScript preference owns durable consent.
++internal class LaunchConsentGate {
++  private var enabled = false
++  private var generation = 0L
++  private var discardedGeneration = -1L
++  private var discardFailed = false
++
++  @Synchronized fun configure(enabled: Boolean) {
++    this.enabled = enabled
++    generation++
++  }
++
++  @Synchronized fun pendingDiscard(): Long? =
++    if (!discardFailed && discardedGeneration != generation) generation else null
++
++  @Synchronized fun didDiscard(generation: Long) {
++    discardedGeneration = generation
++  }
++
++  @Synchronized fun discardFailed() { discardFailed = true }
++
++  @Synchronized fun canSend(): Boolean = !discardFailed && enabled && discardedGeneration == generation
++
++  @Synchronized fun sendGeneration(): Long? = if (canSend()) generation else null
++
++  @Synchronized fun canSend(generation: Long): Boolean = this.generation == generation && canSend()
++}
+diff --git a/android/src/main/java/expo/modules/observe/ObservabilityManager.kt b/android/src/main/java/expo/modules/observe/ObservabilityManager.kt
+index c6c4f6e81a..49ee4850a0 100644
+--- a/android/src/main/java/expo/modules/observe/ObservabilityManager.kt
++++ b/android/src/main/java/expo/modules/observe/ObservabilityManager.kt
+@@ -129,7 +129,26 @@ class BaseObservabilityManager(
+     backoff = { DispatchUtils.computeBackoffDelay(it) }
+   )
+ 
++  // All signal paths, including WorkManager, share the discard barrier. Retry gates run after it.
++  private suspend fun prepareDispatch(): Long? = consentDispatchMutex.withLock {
++    val gate = ObservePreferences.launchConsent
++    gate.pendingDiscard()?.let { generation ->
++      try {
++        ObservePreferences.setLastDispatchedMetricId(context, sessionManager.getMaxMetricId() ?: -1)
++        ObservePreferences.setLastDispatchedLogId(context, sessionManager.getMaxLogId() ?: -1)
++        sessionManager.getMaxSpanId()?.let { sessionManager.deleteSpansUpTo(it) }
++        gate.didDiscard(generation)
++      } catch (error: Exception) {
++        gate.discardFailed()
++        Log.w(OBSERVE_TAG, "Consent backlog discard failed; dispatch stays closed")
++        return@withLock null
++      }
++    }
++    gate.sendGeneration()
++  }
++
+   suspend fun dispatchUnsentMetrics(): Unit = metricsDispatchMutex.withLock {
++    val consentGeneration = prepareDispatch() ?: return
+     if (retryGateBlocks(metricsRetryGate, "metrics")) {
+       return
+     }
+@@ -170,6 +189,7 @@ class BaseObservabilityManager(
+         continue
+       }
+ 
++      if (!ObservePreferences.launchConsent.canSend(consentGeneration)) return
+       val result = eventDispatcher.dispatch(events)
+       metricsRetryGate = nextGate(metricsRetryGate, result)
+       when (result) {
+@@ -210,6 +230,7 @@ class BaseObservabilityManager(
+    * a logs failure doesn't affect the metrics cursor and vice versa.
+    */
+   suspend fun dispatchUnsentLogs(): Unit = logsDispatchMutex.withLock {
++    val consentGeneration = prepareDispatch() ?: return
+     if (retryGateBlocks(logsRetryGate, "logs")) {
+       return
+     }
+@@ -259,6 +280,7 @@ class BaseObservabilityManager(
+         continue
+       }
+ 
++      if (!ObservePreferences.launchConsent.canSend(consentGeneration)) return
+       val result = eventDispatcher.dispatchLogs(events)
+       logsRetryGate = nextGate(logsRetryGate, result)
+       when (result) {
+@@ -303,6 +325,7 @@ class BaseObservabilityManager(
+    * server's per-request span limit.
+    */
+   suspend fun dispatchUnsentSpans(): Unit = spansDispatchMutex.withLock {
++    val consentGeneration = prepareDispatch() ?: return
+     if (retryGateBlocks(spansRetryGate, "spans")) {
+       return
+     }
+@@ -348,6 +371,7 @@ class BaseObservabilityManager(
+         sessionManager.deleteSpansUpTo(highestId)
+         continue
+       }
++      if (!ObservePreferences.launchConsent.canSend(consentGeneration)) return
+       val result = eventDispatcher.dispatchSpans(batches)
+       spansRetryGate = nextGate(spansRetryGate, result)
+       when (result) {
+@@ -412,6 +436,7 @@ class BaseObservabilityManager(
+     const val MAX_SPANS_PER_REQUEST = 512
+ 
+     // Serialize foreground and background dispatches without blocking the other signal.
++    private val consentDispatchMutex = Mutex()
+     private val metricsDispatchMutex = Mutex()
+     private val logsDispatchMutex = Mutex()
+     private val spansDispatchMutex = Mutex()
+diff --git a/android/src/main/java/expo/modules/observe/ObservePreferences.kt b/android/src/main/java/expo/modules/observe/ObservePreferences.kt
+index 20124ea6c1..53be587f8b 100644
+--- a/android/src/main/java/expo/modules/observe/ObservePreferences.kt
++++ b/android/src/main/java/expo/modules/observe/ObservePreferences.kt
+@@ -32,17 +32,16 @@ data class PersistedBundleDefaults(
+ )
+ 
+ object ObservePreferences {
++  internal val launchConsent = LaunchConsentGate()
++  @Volatile private var launchConfig: PersistedConfig? = null
++
+   fun getConfig(context: Context): PersistedConfig? {
+-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+-    val json = prefs.getString(KEY_CONFIG, null) ?: return null
+-    return runCatching { Json.decodeFromString<PersistedConfig>(json) }.getOrNull()
++    return launchConfig
+   }
+ 
+   fun setConfig(context: Context, config: PersistedConfig) {
+-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+-    prefs.edit(commit = true) {
+-      putString(KEY_CONFIG, Json.encodeToString(config))
+-    }
++    launchConsent.configure(config.dispatchingEnabled == true)
++    launchConfig = config
+   }
+ 
+   fun getBundleDefaults(context: Context): PersistedBundleDefaults? {
+diff --git a/ios/Observability.swift b/ios/Observability.swift
+index dc54621bcd..f7cc65f5b7 100644
+--- a/ios/Observability.swift
++++ b/ios/Observability.swift
+@@ -32,12 +32,37 @@ internal struct ObservabilityManager {
+   /// Serializes dispatch passes, so a JS `dispatchEvents` racing the resign-active app delegate
+   /// hook waits its turn rather than sending the same rows twice.
+   private static let serializer = DispatchSerializer()
++  private static var discardedGeneration = -1
++  private static var discardFailed = false
++
++  private static var canSend: Bool {
++    !discardFailed && ObserveUserDefaults.config?.dispatchingEnabled == true
++      && discardedGeneration == ObserveUserDefaults.configurationGeneration
++  }
+ 
+   /// Log names that `errorSampleRate` applies to.
+   private nonisolated static let errorLogNames: Set<String> = [jsExceptionLogName, nativeExceptionLogName]
+ 
+   internal static func dispatch() async {
+     await serializer.run {
++      guard !discardFailed else { return }
++      // Drop all previous-launch and pre-confirmation rows before any retry or sampling gate.
++      let generation = ObserveUserDefaults.configurationGeneration
++      if discardedGeneration != generation {
++        do {
++          ObserveUserDefaults.lastDispatchedMetricId = try AppMetrics.getMaxMetricId() ?? -1
++          ObserveUserDefaults.lastDispatchedLogId = try AppMetrics.getMaxLogId() ?? -1
++          if let maxId = try AppMetrics.getMaxSpanId() {
++            try AppMetrics.deleteSpans(upToId: maxId)
++          }
++          discardedGeneration = generation
++        } catch {
++          discardFailed = true
++          observeLogger.warn("Consent backlog discard failed; dispatch stays closed")
++          return
++        }
++      }
++      guard ObserveUserDefaults.config?.dispatchingEnabled == true else { return }
+       // Per-signal gates are checked inside `dispatchMetrics` / `dispatchLogs` /
+       // `dispatchTraces` rather than here, so a backoff on one endpoint doesn't suppress the
+       // others' traffic.
+@@ -116,6 +141,7 @@ internal struct ObservabilityManager {
+       },
+       rowId: { $0.id },
+       send: { metrics in
++        guard canSend else { return nil }
+         let events = try buildEvents(forMetrics: metrics)
+         guard !events.isEmpty else {
+           return nil
+@@ -189,6 +215,7 @@ internal struct ObservabilityManager {
+       },
+       rowId: { $0.id },
+       send: { fetchedLogs in
++        guard canSend else { return nil }
+         let logs = sampledLogs(fetchedLogs, shouldDispatch: shouldDispatch)
+         guard !logs.isEmpty else {
+           return nil
+@@ -275,6 +302,7 @@ internal struct ObservabilityManager {
+         return try AppMetrics.getSpans(afterId: afterId, limit: limit)
+       },
+       send: { chunk in
++        guard canSend else { return nil }
+         let resourceSpans = try buildResourceSpans(forSpans: chunk)
+         if resourceSpans.isEmpty {
+           return nil
+diff --git a/ios/ObserveUserDefaults.swift b/ios/ObserveUserDefaults.swift
+index cdfb9f6a7d..986110119c 100644
+--- a/ios/ObserveUserDefaults.swift
++++ b/ios/ObserveUserDefaults.swift
+@@ -77,14 +77,13 @@ internal final class ObserveUserDefaults: UserDefaults {
+     }
+   }
+ 
+-  static var config: PersistedConfig? {
+-    guard let data = defaults.data(forKey: Keys.config.rawValue) else { return nil }
+-    return try? JSONDecoder().decode(PersistedConfig.self, from: data)
+-  }
++  // Never hydrate consent from an earlier launch, including upgrades with saved enabled=true.
++  private(set) static var config: PersistedConfig?
++  private(set) static var configurationGeneration = 0
+ 
+   static func setConfig(_ newValue: PersistedConfig) {
+-    guard let data = try? JSONEncoder().encode(newValue) else { return }
+-    defaults.set(data, forKey: Keys.config.rawValue)
++    configurationGeneration += 1
++    config = newValue
+   }
+ 
+   static var bundleDefaults: PersistedBundleDefaults? {

@@ -34,7 +34,7 @@ T3CodeJP メンテナは、専用の本番テレメトリー・利用分析収�
 
 ## モバイルの診断
 
-T3 Connect relay が設定されているモバイルでも、クラッシュ・エラー・起動の報告は既定で無効です。「設定 → T3 Code について → 診断」の **Send crash reports** をオンにした場合だけ、エラーメッセージ、スタックトレース、アプリのバージョン、端末モデル、OS バージョン、起動時間、インストールごとのランダムな ID を relay 経由で Axiom に送信します。設定の読み込み中は送信しません。オンにした時点で、オフの間に記録された報告を破棄します。ただし送信の中断や再試行の待機中は破棄が行われない場合があります。スレッド、プロンプト、接続情報は含みませんが、エラー文が処理中の値を引用する場合があります。
+T3 Connect relay が設定されているモバイルでも、クラッシュ・エラー・起動の報告は既定で無効です。「設定 → T3 Code について → 診断」の **Send crash reports** をオンにした場合だけ、エラーメッセージ、スタックトレース、アプリのバージョン、端末モデル、OS バージョン、起動時間、インストールごとのランダムな ID を relay 経由で Axiom に送信します。起動ごとに設定を確認するまで送信しません。以前にオンにしていても、前回までの起動で残った報告と、今回の起動で設定確認前に記録された報告は、送信開始前にすべて破棄します。オフからオンに戻す場合も拒否中の報告を破棄します。破棄に失敗した起動では送信を停止したままにします。スレッド、プロンプト、接続情報は含みませんが、エラー文が処理中の値を引用する場合があります。
 
 停止するには同じ **Send crash reports** をオフにしてください。モバイルの relay 接続 tracing は現在無効で、利用者向けのオプトインはありません。このスイッチはクラッシュ・エラー・起動報告だけに適用されます。
 
@@ -86,7 +86,7 @@ Browser relay tracing, including browsers opened by the CLI, requires a tracing-
 
 ### Mobile diagnostics
 
-Mobile crash, error, and startup reporting is off by default, even when a T3 Connect relay is configured. Only after you turn on **Send crash reports** under **Settings → About T3 Code → Diagnostics** do reports send error messages, stack traces, app version, device model, OS version, startup timings, and a random per-install ID through the relay to Axiom. Nothing is sent while the setting loads. Turning it on discards reports recorded while it was off, on a best-effort basis: an interrupted or retrying send can skip that step. They exclude threads, prompts, and connection details, but error text may quote a value the app was handling.
+Mobile crash, error, and startup reporting is off by default, even when a T3 Connect relay is configured. Only after you turn on **Send crash reports** under **Settings → About T3 Code → Diagnostics** do reports send error messages, stack traces, app version, device model, OS version, startup timings, and a random per-install ID through the relay to Axiom. Nothing is sent until the setting is confirmed in each launch. Before sending starts, all reports left from earlier launches and all reports recorded before that confirmation are discarded, even if you previously opted in. Turning reporting off and back on also discards reports queued while it was off. If discarding fails, sending stays off for that launch. Reports exclude threads, prompts, and connection details, but error text may quote a value the app was handling.
 
 To stop, turn **Send crash reports** off again. Mobile relay connection tracing currently stays off and has no user-facing opt-in. This switch applies only to crash, error, and startup reports.
 

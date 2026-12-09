@@ -61,9 +61,10 @@ turn off the environment's telemetry toggle to stop its browser traces.
 
 Mobile crash and startup reporting is off by default, even when the app has a T3 Connect relay
 configured. To send reports, turn on **Send crash reports** in **Settings > About T3 Code >
-Diagnostics**. Nothing is sent while the setting loads. When you turn it on, the app discards the
-reports it recorded while it was off; this is best effort, since an interrupted or retrying send
-can skip that step.
+Diagnostics**. Nothing is sent until the setting is confirmed in each launch. Before sending
+starts, the app discards all reports left from earlier launches and all reports recorded before
+that confirmation, even if you previously opted in. Turning reporting off and back on also
+discards reports queued while it was off. If discarding fails, sending stays off for that launch.
 
 Crash and error reports include the error message, stack trace, app version, device model, and OS
 version. The app also reports startup timings, and every report carries a random ID for the install.

@@ -66,7 +66,7 @@ describe("crash report dispatching", () => {
     expect(mocks.dispatchEvents).not.toHaveBeenCalled();
   });
 
-  it("resumes a saved opt-in without dropping the reports queued under it", async () => {
+  it("hands saved opt-in to the native discard barrier before dispatch", async () => {
     const observe = await launch({
       relayUrl: "https://relay.test",
       saved: Promise.resolve({ crashReportsEnabled: true }),
@@ -90,7 +90,7 @@ describe("crash report dispatching", () => {
     expect(mocks.dispatchEvents).not.toHaveBeenCalled();
   });
 
-  it("drops what was recorded while off before a new opt-in starts sending", async () => {
+  it("hands a new opt-in to the native discard barrier before dispatch", async () => {
     const observe = await launch({ relayUrl: "https://relay.test", saved: Promise.resolve({}) });
     await observe.savedCrashReportSettingApplied;
 
@@ -98,7 +98,7 @@ describe("crash report dispatching", () => {
 
     expect(dispatchingStates().at(-1)).toBe(true);
     const enabledAt = mocks.configure.mock.invocationCallOrder.at(-1)!;
-    expect(mocks.dispatchEvents.mock.invocationCallOrder[0]).toBeLessThan(enabledAt);
+    expect(mocks.dispatchEvents.mock.invocationCallOrder[0]).toBeGreaterThan(enabledAt);
   });
 
   it("never sends from a build without a relay", async () => {

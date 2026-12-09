@@ -36,19 +36,14 @@ function configureDispatching(enabled: boolean) {
   });
 }
 
-// While sending is off, a dispatch pass drops what it finds, so one runs before turning it back on.
-// Best effort: Observe skips the pass while it is backing off from a failed send.
+// The native per-launch gate discards the backlog before dispatch can open, independently of retries.
 export async function setCrashReportsEnabled(enabled: boolean) {
-  const configuration = ++latestConfiguration;
-  if (crashReportingAvailable && enabled) {
-    await Observe.dispatchEvents();
-    if (configuration !== latestConfiguration) return;
-  }
+  ++latestConfiguration;
   configureDispatching(enabled);
+  if (crashReportingAvailable && enabled) await Observe.dispatchEvents();
 }
 
-// Observe sends by default and keeps its last configuration across launches, so sending stays off
-// until the saved choice loads.
+// Keep the JS handoff closed while settings load; the native gate also starts closed.
 configureDispatching(false);
 
 // Imported lazily so the persistence graph never runs ahead of the imports `index.ts` orders first.
@@ -58,9 +53,7 @@ export const savedCrashReportSettingApplied: Promise<void> = crashReportingAvail
       .then(
         async (preferences) => {
           if (latestConfiguration !== 0 || !crashReportsOptedIn(preferences)) return;
-          // Reports queued since the last pass were recorded under this opt-in, so they are sent.
-          configureDispatching(true);
-          await Observe.dispatchEvents();
+          await setCrashReportsEnabled(true);
         },
         (error: unknown) =>
           console.warn("[observe] could not read the crash report setting", error),
