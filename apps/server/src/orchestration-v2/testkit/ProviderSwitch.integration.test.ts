@@ -1,6 +1,12 @@
 import { vi } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeURL from "node:url";
 import { serializeComposerDelegatedSkillMention } from "@t3tools/shared/composerTrigger";
+import {
+  decodeProviderReplayNdjson,
+  materializeReplayTranscriptWorkspace,
+} from "@t3tools/provider-testing/replayTranscript";
+import * as CodexReplay from "effect-codex-app-server/replay";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -58,6 +64,7 @@ import {
   CodexProviderCapabilitiesV2,
   canReuseCodexContextUsage,
 } from "../Adapters/CodexAdapterV2.ts";
+import * as CodexReplayTestkit from "../Adapters/CodexAdapterV2.testkit.ts";
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
@@ -214,7 +221,7 @@ it.live("delivers the selected skill's attachments to the child provider", () =>
       yield* worker.drain();
       const child = (yield* Ref.get(capturedTurns)).find((turn) => turn.driver === CLAUDE_DRIVER);
       assert.isDefined(child);
-      assert.equal(child!.text, "/review-attachment\nAnalyze the attached PDF.");
+      assert.equal(child!.text, "$review-attachment\nAnalyze the attached PDF.");
       assert.lengthOf(child!.attachments, 1);
       const forwarded = child!.attachments[0]!;
       assert.deepEqual({ ...forwarded, id: attachment.id }, attachment);
@@ -228,6 +235,148 @@ it.live("delivers the selected skill's attachments to the child provider", () =>
       assert.equal(yield* fs.readFileString(original), bytes);
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   }),
+);
+
+it.live("runs a Codex skill selected in a Claude thread on that Codex instance", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("delegated-codex-skill");
+    const config = yield* ProviderReplayHarness.makeReplayServerConfig(
+      "delegated-codex-skill",
+    ).pipe(Effect.provide(NodeServices.layer));
+    const fs = yield* FileSystem.FileSystem;
+    // Codex expands `$custom-review` from its own catalog for `cwd`; the turn must carry both.
+    const transcript = yield* CodexReplayTestkit.CodexOrchestratorReplayHarness.decodeTranscript(
+      materializeReplayTranscriptWorkspace(
+        yield* decodeProviderReplayNdjson(
+          yield* fs.readFileString(
+            NodeURL.fileURLToPath(
+              new URL("./fixtures/codex_delegated_skill/codex_transcript.ndjson", import.meta.url),
+            ),
+          ),
+        ),
+        cwd,
+      ),
+    );
+    const replay = yield* CodexReplay.makeReplayDriver(transcript);
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const codexInstanceId = ProviderInstanceId.make("codex-work");
+    const childResult = "Custom review finished on the API boundary.";
+    const layer = ProviderReplayHarness.layerWithRegistry(
+      { name: "delegated-codex-skill" },
+      CodexReplayTestkit.layer({
+        transcript,
+        driver: replay,
+        instanceId: codexInstanceId,
+        otherAdapters: [
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ],
+      }),
+      {
+        runContinuationWorker: true,
+        serverConfig: config,
+        providerSnapshots: [
+          {
+            driver: CODEX_DRIVER,
+            instanceId: codexInstanceId,
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            version: null,
+            checkedAt: IsoDateTime.make("2026-12-09T00:00:00.000Z"),
+            slashCommands: [],
+            models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+            skills: [],
+            workspaceSnapshots: [
+              {
+                cwd,
+                checkedAt: IsoDateTime.make("2026-12-09T00:00:00.000Z"),
+                slashCommands: [],
+                skills: [
+                  {
+                    name: "custom-review",
+                    displayName: "Custom review",
+                    path: `${cwd}/.agents/skills/custom-review/SKILL.md`,
+                    scope: "repo",
+                    enabled: true,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("delegated-codex-skill:create"),
+        threadId,
+        projectId,
+        title: "Review on Claude",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("delegated-codex-skill:message"),
+        threadId,
+        messageId: MessageId.make("delegated-codex-skill:message"),
+        createdBy: "user",
+        creationSource: "web",
+        text:
+          serializeComposerDelegatedSkillMention({
+            instanceId: codexInstanceId,
+            name: "custom-review",
+            displayName: "Custom review",
+          }) + " Inspect the API boundary.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      // The parent's next turn is the child's completion wake; each committed event is a re-read.
+      const [wake] = yield* eventSink.stream({ afterSequence: 0 }).pipe(
+        Stream.mapEffect(() => Ref.get(capturedTurns)),
+        Stream.map((turns) => turns.filter((turn) => turn.threadId === threadId)[1]),
+        Stream.filter((turn) => turn !== undefined),
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      assert.equal(wake?.driver, CLAUDE_DRIVER);
+      assert.include(wake?.text, childResult);
+      assert.deepEqual(
+        (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
+        [],
+      );
+      const child = (yield* orchestrator.getThreadProjection(threadId)).subagents[0];
+      assert.equal(child?.providerInstanceId, codexInstanceId);
+      assert.deepEqual(yield* Ref.get(replay.state), {
+        cursor: transcript.entries.length,
+        failure: null,
+      });
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 function makeTestAdapter(input: {

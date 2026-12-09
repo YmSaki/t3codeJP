@@ -1,6 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CodexSettings, type ProviderReplayTranscript } from "@t3tools/contracts";
+import {
+  CodexSettings,
+  type ProviderInstanceId,
+  type ProviderReplayTranscript,
+} from "@t3tools/contracts";
 import * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexError from "effect-codex-app-server/errors";
 import * as CodexReplay from "effect-codex-app-server/replay";
@@ -99,6 +103,9 @@ function metadataFromTranscript(transcript: ProviderReplayTranscript): {
 export function layer(input: {
   readonly transcript: CodexReplay.CodexAppServerReplayTranscript;
   readonly driver?: CodexReplay.CodexAppServerReplayDriver;
+  readonly instanceId?: ProviderInstanceId;
+  /** Registered beside the replayed Codex adapter, such as another provider's test double. */
+  readonly otherAdapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
 }) {
   const layerReplay =
     input.driver === undefined
@@ -129,12 +136,12 @@ export function layer(input: {
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     CodexAdapterV2.createCodexAdapterV2({
-      instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+      instanceId: input.instanceId ?? CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
       displayName: undefined,
       environment: [],
       enabled: true,
       config: DEFAULT_CODEX_SETTINGS,
-    }).pipe(Effect.map((adapter) => [adapter])),
+    }).pipe(Effect.map((adapter) => [adapter, ...(input.otherAdapters ?? [])])),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
