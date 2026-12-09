@@ -13184,5 +13184,8 @@
   "4cd23223fba652a3": "Sur un autre PC du même réseau Tailscale, ouvrez ce lien à usage unique ou collez-le dans Ajouter un environnement pour consulter et gérer les fils.",
   "880ae6fdaeccb857": "Réessayer la configuration",
   "a873207f8485c1f7": "Redémarrer et réessayer",
-  "b1f0c247105f19b6": "La machine sélectionnée ne peut pas résoudre cet espace de travail PM. Choisissez une machine où cet espace contient des projets. Votre brouillon a été conservé."
+  "b1f0c247105f19b6": "La machine sélectionnée ne peut pas résoudre cet espace de travail PM. Choisissez une machine où cet espace contient des projets. Votre brouillon a été conservé.",
+  "8230df5e8e5170e8": "Limites d’utilisation : {percent} % restants sur {provider}",
+  "a68537ab07ed5194": "{percent} % restants sur {provider}",
+  "8d7d95fc8f2ba79e": "Navigation de l’app"
 }
