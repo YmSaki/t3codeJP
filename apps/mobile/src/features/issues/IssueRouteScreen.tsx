@@ -540,8 +540,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     void run("state", () => setState({ ...target, input: { ...target.input, state } }));
 
   const showComposer = detail?.capabilities.comment === true;
-  const commentBlocked =
-    access?.comment === true ? null : (access?.blocked ?? gt("You cannot comment here."));
+  const commentBlocked = access === null ? gt("You cannot comment here.") : access.commentBlocked;
   const contentMaxWidth =
     Platform.OS === "android"
       ? ANDROID_READING_MAX_WIDTH

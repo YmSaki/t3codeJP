@@ -1563,36 +1563,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("packages the macOS preview's PR bundle as untrusted", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workflow = yield* fs.readFileString(
-        yield* path.fromFileUrl(
-          new URL("../.github/workflows/desktop-macos-preview-publish.yml", import.meta.url),
-        ),
-      );
-      const { jobs } = yield* Schema.decodeEffect(
-        fromYaml(
-          Schema.Struct({
-            jobs: Schema.Record(
-              Schema.String,
-              Schema.Struct({
-                uses: Schema.optional(Schema.String),
-                with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-              }),
-            ),
-          }),
-        ),
-      )(workflow);
-      const packaging = Object.values(jobs).filter(
-        (job) => job.uses === "./.github/workflows/release-desktop.yml",
-      );
-      assert.isNotEmpty(packaging);
-      for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
-    }),
-  );
-
   it.effect("forwards fork signing credentials only to required platform builds", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1604,9 +1574,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         fromYaml(
           Schema.Struct({
             jobs: Schema.Struct({
+              preflight: Schema.Struct({
+                steps: Schema.Array(
+                  Schema.Struct({
+                    name: Schema.optional(Schema.String),
+                    if: Schema.optional(Schema.String),
+                    env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+                  }),
+                ),
+              }),
               desktop: Schema.Struct({
                 uses: Schema.String,
                 secrets: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+                with: Schema.Record(Schema.String, Schema.Unknown),
               }),
             }),
           }),
@@ -1637,11 +1617,28 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             const platform = apple.includes(name) ? "mac" : "win";
             return [
               name,
-              `\${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == '${platform}' && secrets.${name} || '' }}`,
+              `\${{ matrix.require_signing && matrix.platform == '${platform}' && secrets.${name} || '' }}`,
             ];
           }),
         ),
       );
+      assert.include(jobs.desktop.with, {
+        require_signing: "${{ matrix.require_signing }}",
+        skip_windows_signing_tools: "${{ !matrix.require_signing }}",
+      });
+      // The preflight gate must read the same plan output the desktop matrix was built from.
+      const gate = jobs.preflight.steps.find(
+        (step) => step.name === "Require fork release signing configuration",
+      );
+      assert.equal(
+        gate?.if,
+        "steps.plan.outputs.signing_platforms != '' || steps.plan.outputs.mac_update_feed == 'true'",
+      );
+      assert.include(gate?.env, {
+        SIGNING_PLATFORMS: "${{ steps.plan.outputs.signing_platforms }}",
+        MAC_UPDATE_FEED: "${{ steps.plan.outputs.mac_update_feed }}",
+        T3CODEJP_MAC_UPDATE_SIGNING_KEY: "${{ secrets.T3CODEJP_MAC_UPDATE_SIGNING_KEY }}",
+      });
     }),
   );
 

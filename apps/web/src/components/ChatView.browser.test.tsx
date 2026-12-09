@@ -63,7 +63,10 @@ const PNG = Uint8Array.from(
 );
 
 /** Accepts every attachment upload without sending its bytes, until disposed. */
-function acceptAttachmentUploads(): Disposable {
+function acceptAttachmentUploads(gate?: {
+  readonly ready: Promise<void>;
+  readonly onStart: () => void;
+}): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -75,7 +78,10 @@ function acceptAttachmentUploads(): Disposable {
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
-    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+    if (gate) {
+      gate.onStart();
+      void gate.ready.then(() => this.dispatchEvent(new ProgressEvent("load")));
+    } else queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
   });
   return {
     [Symbol.dispose]: () => {
