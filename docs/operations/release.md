@@ -13,10 +13,11 @@ Publication is disabled unless the repository variable `T3CODEJP_RELEASE_PUBLISH
 `true`. With it unset, scheduled runs skip and manual runs retain validated Actions
 artifacts without creating a GitHub Release. By default, Stable and Nightly desktop releases
 require macOS Developer ID signing and notarization and Windows Azure Trusted Signing (see
-[Unsigned desktop releases](#unsigned-desktop-releases) for the explicit exception). Set the
+[Unsigned desktop releases](#unsigned-desktop-releases) for the explicit per-platform
+exception). Preflight checks only the credentials of the platforms the release signs. Set the
 Apple and Azure Actions secrets in the signing sections below, using fork-owned
 credentials. Set the Actions variable `APPLE_TEAM_ID` to the fork's Apple team ID.
-A signed build that uses Clerk or in-app browser passkeys needs a macOS provisioning
+A signed macOS build that uses Clerk or in-app browser passkeys needs a macOS provisioning
 profile for `io.github.ymsaki.t3codejp`. The packager derives the Clerk passkey
 domain from the fork's publishable key. To override it, set `CLERK_PASSKEY_RP_DOMAINS`
 to a comma-separated list of fork-owned domains.
@@ -35,12 +36,21 @@ again stops subsequent publication and scheduled builds.
 
 ### Unsigned desktop releases
 
-To publish Stable and Nightly desktop releases without signing credentials, set the
-repository variable `T3CODEJP_RELEASE_SIGNING_MODE` to `unsigned`. Unset, empty, or
-`required` keeps the signing requirement; any other value fails preflight. The run still
-publishes the release, its updater manifests, and the Nightly pointer, but skips the
-signing configuration gate and the signature checks. `validate_signing` is rejected while
-the variable is `unsigned`.
+The repository variable `T3CODEJP_RELEASE_SIGNING_MODE` selects which desktop platforms
+Stable and Nightly releases publish unsigned. Unset, empty, or `required` signs every
+platform; `unsigned` signs none. To decide per platform, list `mac:<mode>` and
+`win:<mode>` separated by commas, such as `mac:unsigned` to keep Windows signed while
+macOS ships unsigned. A platform left out of the list stays `required`, and any other
+value fails preflight. The run still publishes the release, its updater manifests, and the
+Nightly pointer, but skips the Apple or Azure credential checks and the signature checks for
+the unsigned platforms. `validate_signing` is rejected while a platform the run ships is
+`unsigned`; to validate Windows signing alone, dispatch it with `distribution=windows`.
+
+`mac:unsigned` skips only Apple code signing and notarization. A Stable or Nightly run that
+ships any macOS app still signs its macOS update ZIPs, so preflight requires the
+`T3CODEJP_MAC_UPDATE_SIGNING_KEY` secret (see the updater notes below) and stops before any
+build when it is missing, even when Windows is the only platform being code-signed. A
+Windows-only release has no macOS update feed and does not need the key.
 
 - Windows: installs show a SmartScreen warning. Auto-update works and is checked against
   the SHA-512 in the updater manifest. An installation from a signed release only accepts
@@ -62,9 +72,9 @@ tag pushes and scheduled runs fail.
 
 A Windows-only run is a desktop release with the same channels, publication switch
 (`T3CODEJP_RELEASE_PUBLISH`), Stable promotion, and signing mode as `all`. Because it
-signs no macOS app, signing mode `required` checks only the Azure Trusted Signing
-secrets, so a fork without Apple credentials can still publish it signed. It builds Windows
-x64/ARM64 and the Linux x64/ARM64 CLI archives that Windows embeds as its WSL runtime.
+ships no macOS app, it needs only the Azure Trusted Signing secrets when Windows is
+signed. It builds Windows x64/ARM64 and the Linux x64/ARM64 CLI archives that Windows
+embeds as its WSL runtime.
 The release contains the two installers, their blockmaps and merged `latest.yml` or
 `nightly.yml` (Stable and Nightly only), the Windows and Linux CLI archives, installer
 scripts, `t3code-release.json`, and `SHA256SUMS`.
@@ -76,6 +86,28 @@ The CLI installers and `t3 update` pick the newest release that has an archive f
 host, so macOS CLI installs skip it and keep the previous `all` release. It also lacks the macOS CLI archive that hosted Web deployment checks for, so preflight
 rejects a published Windows-only release while `T3CODEJP_WEB_PUBLISH=true`; keep it off
 while publishing Windows-only releases.
+
+`distribution=windows-mac-arm64` is the same release plus the macOS ARM64 DMG/ZIP, its
+`nightly-mac.yml` or `latest-mac.yml`, and the macOS ARM64 CLI archive. It ships every CLI
+archive, so hosted Web can deploy from it. Intel Mac and Linux desktop clients find no
+update in it.
+
+Unsigned macOS builds are signed ad hoc, which Squirrel.Mac refuses to install over. The
+desktop updater detects that at install time and swaps the bundle itself after the app quits
+([macBundleUpdate.ts](../../apps/desktop/src/electron/macBundleUpdate.ts)). Since that skips
+Squirrel.Mac's code-signature check, the release job signs each macOS update ZIP with the
+Ed25519 key in the `T3CODEJP_MAC_UPDATE_SIGNING_KEY` secret, over the app ID, version, CPU,
+and the ZIP's SHA-512 ([macUpdateSignature.ts](../../packages/shared/src/macUpdateSignature.ts)).
+The app verifies that signature with its embedded public key, then checks the extracted
+bundle's identifier, version, and architecture before quitting; any mismatch fails the
+install and keeps the running app. The updater restores the previous bundle if the move fails
+or LaunchServices rejects the new bundle. A release with macOS update manifests fails if the
+secret is missing (at preflight) or does not match the public key (when the assets are
+signed). Rotating the key ships a new public key,
+so installs older than the rotation must update once by DMG.
+
+User data lives outside the bundle and carries over, but macOS asks once per update for
+Keychain access to the app's Safe Storage item; users should choose Always Allow.
 
 ### Versions and channels
 
