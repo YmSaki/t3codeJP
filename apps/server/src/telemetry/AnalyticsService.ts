@@ -1,6 +1,6 @@
 // T3 ingest retains events and forwards to PostHog; UUIDs deduplicate retries there.
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { ClientOs } from "@t3tools/contracts";
+import { type ClientOs, isTelemetrySending, type ServerTelemetryStatus } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -25,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
+import { resolveTelemetryStatus } from "./telemetryStatus.core.ts";
 
 interface BufferedAnalyticsEvent {
   readonly uuid: string;
@@ -94,6 +95,9 @@ export class AnalyticsService extends Context.Service<
 
     readonly flush: Effect.Effect<void>;
 
+    /** What decides delivery right now; `isTelemetrySending` adds the saved preference. */
+    readonly status: Effect.Effect<ServerTelemetryStatus>;
+
     /**
      * Records `install.owner_observed` for each owner of this install that the
      * server read itself or a connecting client reported. Each owner is sent once
@@ -131,6 +135,7 @@ export const make = Effect.gen(function* () {
     return AnalyticsService.of({
       record: constant(Effect.void),
       flush: Effect.void,
+      status: Effect.succeed({ source: "unconfigured" }),
       recordOwners: constant(Effect.void),
     });
   }
@@ -138,8 +143,8 @@ export const make = Effect.gen(function* () {
   const posthogHost = telemetryConfig.posthogHost.value;
   const hostEnvironment = yield* HostProcess.Environment;
   const serverSettingsService = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const awaitingShellConsent = hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
-  // A managed policy can switch analytics off over the environment, never on.
+  const startedBeforeShellDiscovery =
+    hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
   const isServerSettingsTelemetryEnabled = Effect.gen(function* () {
@@ -149,44 +154,32 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
   });
-  // A cached PATH does not establish consent from the current login shell.
-  const telemetryEnabled = Effect.gen(function* () {
-    if (!policyAllows) return false;
-    if (Option.isSome(telemetryConfig.enabled)) {
-      if (!telemetryConfig.enabled.value) return false;
-      if (awaitingShellConsent && hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1") {
-        return false;
-      }
-      if (awaitingShellConsent) {
-        const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;
-        if (preference !== undefined) {
-          return yield* Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(
-            Config.withDefault(false),
-            Effect.provideService(
-              ConfigProvider.ConfigProvider,
-              ConfigProvider.fromEnv({ env: { T3CODE_TELEMETRY_ENABLED: preference } }),
-            ),
-            Effect.orElseSucceed(() => false),
-          );
-        }
-      }
-      return true;
-    }
-    if (awaitingShellConsent && hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1") {
-      return false;
-    }
+  const status = Effect.gen(function* () {
     const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;
-    if (preference !== undefined) {
-      return yield* Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(
-        Config.withDefault(false),
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromEnv({ env: { T3CODE_TELEMETRY_ENABLED: preference } }),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
-    }
-    return yield* isServerSettingsTelemetryEnabled;
+    return resolveTelemetryStatus({
+      policyAllows,
+      startupPreference: Option.getOrUndefined(telemetryConfig.enabled),
+      startedBeforeShellDiscovery,
+      shellDiscoveryPending: hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1",
+      currentPreference:
+        preference === undefined
+          ? undefined
+          : yield* Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(
+              Config.withDefault(false),
+              Effect.provideService(
+                ConfigProvider.ConfigProvider,
+                ConfigProvider.fromEnv({ env: { T3CODE_TELEMETRY_ENABLED: preference } }),
+              ),
+              Effect.orElseSucceed(() => false),
+            ),
+    });
+  });
+  const telemetryEnabled = Effect.gen(function* () {
+    const current = yield* status;
+    return isTelemetrySending(
+      current,
+      current.source === "settings" && (yield* isServerSettingsTelemetryEnabled),
+    );
   });
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -409,7 +402,7 @@ export const make = Effect.gen(function* () {
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
-  return AnalyticsService.of({ record, flush, recordOwners });
+  return AnalyticsService.of({ record, flush, status, recordOwners });
 });
 
 export const layer = Layer.effect(AnalyticsService, make);
