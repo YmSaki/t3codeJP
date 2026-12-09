@@ -52,8 +52,10 @@ query IssueDetail($owner: String!, $name: String!, $number: Int!) {
   }
   repository(owner: $owner, name: $name) {
     viewerPermission
+    isArchived
     issue(number: $number) {
       ...IssueRow
+      locked
       assignees(first: 100) {
         pageInfo {
           hasNextPage
@@ -277,6 +279,13 @@ query IssueLinkMetadata($owner: String!, $name: String!, $number: Int!) {
       title
       url
     }
+  }
+}
+
+query IssueRepositoryIdentity($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name, followRenames: true) {
+    id
+    nameWithOwner
   }
 }
 

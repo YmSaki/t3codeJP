@@ -1623,6 +1623,39 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("shells flag a latest run that continues a usage-limit stop", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("limit-continuation");
+    const initial = yield* store.getThreadProjection(threadId);
+    const source = initial.runs[0]!;
+    const at = initial.updatedAt;
+    const shells = Effect.gen(function* () {
+      return [
+        (yield* store.getThreadShell(threadId))?.latestRunUsageLimitContinuation,
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))
+          .latestRunUsageLimitContinuation,
+      ];
+    });
+    assert.deepEqual(yield* shells, [false, false]);
+    yield* store.apply({
+      id: EventId.make("event:limit-continuation:run"),
+      type: "run.created",
+      threadId,
+      occurredAt: at,
+      payload: {
+        ...source,
+        id: RunId.make("run:limit-continuation:continuation"),
+        ordinal: 2,
+        userMessageId: MessageId.make("message:limit-continuation:continuation"),
+        status: "running",
+        usageLimitContinuationOfRunId: source.id,
+      },
+    });
+    assert.deepEqual(yield* shells, [true, true]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -3331,6 +3364,88 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("recent delegated threads exclude listed parents before limiting each project", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const parent = (environment: string) => ({
+      environmentId: EnvironmentId.make(environment),
+      threadId: ThreadId.make("same-parent-id"),
+    });
+    const visible = parent("linked");
+    const absent = parent("unlisted");
+    const first = ProjectId.make("project:first");
+    const second = ProjectId.make("project:second");
+    const other = ProjectId.make("project:other");
+    const id = ThreadId.make;
+    const put = Effect.fn("test.seedRecentDelegatedThread")(function* (
+      name: string,
+      projectId: ProjectId,
+      delegatedFrom: ReturnType<typeof parent>,
+      age: number,
+      options: { readonly archived?: boolean; readonly snoozed?: boolean } = {},
+    ) {
+      const settledAt = DateTime.add(now, { seconds: -age });
+      yield* store.apply({
+        id: EventId.make(`test:recent-delegated:${name}`),
+        type: "thread.created",
+        threadId: id(name),
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: id(name),
+          projectId,
+          title: name,
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          delegatedFrom: { ...delegatedFrom, title: "Parent" },
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id(name) },
+          forkedFrom: null,
+          createdAt: settledAt,
+          updatedAt: settledAt,
+          archivedAt: options.archived ? now : null,
+          settledOverride: "settled",
+          settledAt,
+          snoozedUntil: options.snoozed ? DateTime.add(now, { days: 1 }) : null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+    });
+    for (const name of ["nested-a", "nested-b", "nested-c", "nested-d"]) {
+      yield* put(name, first, visible, 2);
+    }
+    for (const name of ["standalone-d", "standalone-c", "standalone-b", "standalone-a"]) {
+      yield* put(name, first, absent, 3);
+    }
+    yield* put("other-project", second, absent, 3);
+    yield* put("outside-scope", other, parent("other-project"), 3);
+    yield* put("at-cut", first, parent("at-cut"), 1);
+    yield* put("archived", first, parent("archived"), 3, { archived: true });
+    yield* put("snoozed", first, parent("snoozed"), 3, { snoozed: true });
+
+    const query = {
+      before: DateTime.formatIso(DateTime.add(now, { seconds: -1 })),
+      projectIds: [first, second],
+    };
+    assert.deepEqual(yield* store.listRecentDelegatedParents(query), [visible, absent]);
+    assert.deepEqual(
+      yield* store.listRecentDelegatedThreadIds({ ...query, standaloneParents: [absent] }),
+      ["other-project", "standalone-a", "standalone-b", "standalone-c"].map((name) => id(name)),
+    );
+    assert.deepEqual(
+      yield* store.listRecentDelegatedThreadIds({ ...query, standaloneParents: [] }),
+      [],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -8910,6 +9025,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             pendingRuntimeRequest: null,
             limitRecovery: sqlShell.limitRecovery,
             snoozedUntil: sqlShell.snoozedUntil,
+            providerInstanceId: sqlShell.providerInstanceId,
+            latestRunProviderInstanceId: sqlShell.providerInstanceId,
           });
         } else assert.isUndefined(candidate);
         assert.isUndefined(candidates.find((row) => row.id === otherThreadId));

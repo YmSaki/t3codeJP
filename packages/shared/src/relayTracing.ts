@@ -5,7 +5,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import type { HttpClient } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import type { HttpBody } from "effect/http/HttpBody";
 import { OtlpSerialization, OtlpTracer } from "effect/observability";
 
 export interface RelayClientTracingConfig {
@@ -24,6 +25,7 @@ export interface RelayClientTracingResource {
   readonly attributes?: Readonly<Record<string, string>> | undefined;
 }
 
+/** The exporter itself, ungated: {@link withRelayClientTracing} applies {@link RelayTraceConsent}. */
 export class RelayClientTracer extends Context.Reference(
   "@t3tools/shared/relayTracing/RelayClientTracer",
   {
@@ -31,11 +33,29 @@ export class RelayClientTracer extends Context.Reference(
   },
 ) {}
 
+/** Whether relay spans for an environment, or for account-level work (`undefined`), may export. */
+export class RelayTraceConsent extends Context.Reference(
+  "@t3tools/shared/relayTracing/RelayTraceConsent",
+  {
+    defaultValue: (): ((environmentId: string | undefined) => boolean | string) => () => true,
+  },
+) {}
+
+class RelayTraceEnvironment extends Context.Reference(
+  "@t3tools/shared/relayTracing/RelayTraceEnvironment",
+  {
+    defaultValue: (): string | undefined => undefined,
+  },
+) {}
+
 class LocalTracer extends Context.Reference("@t3tools/shared/relayTracing/LocalTracer", {
   defaultValue: () => Option.none<Tracer.Tracer>(),
 }) {}
 
-/** Export only T3 Connect spans; wrap local work with {@link withLocalTracing}. */
+/**
+ * Export only T3 Connect spans; wrap local work with {@link withLocalTracing}. Spans follow the
+ * consent of the environment an enclosing {@link withEnvironmentRelayClientTracing} names.
+ */
 export const withRelayClientTracing = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
@@ -44,10 +64,13 @@ export const withRelayClientTracing = <A, E, R>(
       Option.match({
         onNone: () => effect,
         onSome: (tracer) =>
-          Tracer.Tracer.pipe(
-            Effect.flatMap((local) =>
+          Effect.all([Tracer.Tracer, RelayTraceConsent, RelayTraceEnvironment]).pipe(
+            Effect.flatMap(([local, consent, environmentId]) =>
               effect.pipe(
-                Effect.provideService(Tracer.Tracer, tracer),
+                Effect.provideService(
+                  Tracer.Tracer,
+                  gatedTracer(tracer, () => consent(environmentId), environmentId),
+                ),
                 Effect.provideService(LocalTracer, Option.some(local)),
               ),
             ),
@@ -55,6 +78,14 @@ export const withRelayClientTracing = <A, E, R>(
       }),
     ),
   );
+
+/** Relay work on behalf of one environment, exported only while that environment consents. */
+export const withEnvironmentRelayClientTracing =
+  (environmentId: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    withRelayClientTracing(effect).pipe(
+      Effect.provideService(RelayTraceEnvironment, environmentId),
+    );
 
 /** Keep local work in the local trace without exporting machine details through relay spans. */
 export const withLocalTracing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
@@ -127,10 +158,24 @@ export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
   });
 }
 
+const ENVIRONMENT_ATTRIBUTE = "t3code.relay.internal.environment";
+const GRANT_ATTRIBUTE = "t3code.relay.internal.consent-grant";
+
 /** Spans started while `isEnabled` says no stay local instead of being exported. */
-function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.Tracer {
+function gatedTracer(
+  delegate: Tracer.Tracer,
+  getConsent: () => boolean | string,
+  environmentId: string | undefined,
+): Tracer.Tracer {
   return Tracer.make({
-    span: (options) => (isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options)),
+    span(options) {
+      const consent = getConsent();
+      if (consent === false) return Tracer.nativeTracer.span(options);
+      const span = delegate.span(options);
+      if (environmentId !== undefined) span.attribute(ENVIRONMENT_ATTRIBUTE, environmentId);
+      if (typeof consent === "string") span.attribute(GRANT_ATTRIBUTE, consent);
+      return span;
+    },
     ...(delegate.context ? { context: delegate.context } : {}),
   });
 }
@@ -138,11 +183,88 @@ function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.
 export function layer(
   config: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
-  options?: { readonly isEnabled?: () => boolean },
+  options?: {
+    readonly isEnabled?: (environmentId: string | undefined) => boolean;
+    /** A stable token for a continuous consent period; revoked tokens must never be reused. */
+    readonly getConsent?: (environmentId: string | undefined) => boolean | string;
+  },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
   if (config === null) {
     return Layer.succeed(RelayClientTracer, Option.none());
   }
+
+  const getConsent = options?.getConsent ?? options?.isEnabled ?? (() => true);
+  const layerTransport = Layer.effectContext(
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      const serialization = yield* OtlpSerialization.OtlpSerialization;
+      // Keep attribution with the batch through retries, without exporting internal IDs or
+      // retaining a separate span-ID registry after the exporter drops a batch.
+      const batches = new WeakMap<HttpBody, OtlpTracer.TraceData>();
+      const guardedClient = client.pipe(
+        HttpClient.transform((response, request) =>
+          Effect.suspend(() => {
+            const data = batches.get(request.body);
+            if (data === undefined) return response;
+            const filtered: OtlpTracer.TraceData = {
+              resourceSpans: data.resourceSpans.map((resource) => ({
+                ...resource,
+                scopeSpans: resource.scopeSpans.map((scope) => ({
+                  ...scope,
+                  spans: scope.spans
+                    .filter((span) => {
+                      const environment = span.attributes.find(
+                        (attribute) => attribute.key === ENVIRONMENT_ATTRIBUTE,
+                      );
+                      const consent = getConsent(environment?.value.stringValue ?? undefined);
+                      const grant = span.attributes.find(
+                        (attribute) => attribute.key === GRANT_ATTRIBUTE,
+                      );
+                      return (
+                        consent !== false &&
+                        (typeof consent === "string"
+                          ? grant?.value.stringValue === consent
+                          : grant === undefined)
+                      );
+                    })
+                    .map((span) => ({
+                      ...span,
+                      attributes: span.attributes.filter(
+                        (attribute) =>
+                          attribute.key !== ENVIRONMENT_ATTRIBUTE &&
+                          attribute.key !== GRANT_ATTRIBUTE,
+                      ),
+                    })),
+                })),
+              })),
+            };
+            if (
+              !filtered.resourceSpans.some((resource) =>
+                resource.scopeSpans.some((scope) => scope.spans.length > 0),
+              )
+            ) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+              );
+            }
+            return client.execute(
+              HttpClientRequest.setBody(request, serialization.traces(filtered)),
+            );
+          }),
+        ),
+      );
+      return Context.make(HttpClient.HttpClient, guardedClient).pipe(
+        Context.add(OtlpSerialization.OtlpSerialization, {
+          ...serialization,
+          traces(data) {
+            const body = serialization.traces({ resourceSpans: [] });
+            batches.set(body, data);
+            return body;
+          },
+        }),
+      );
+    }),
+  ).pipe(Layer.provide(OtlpSerialization.layerJson));
 
   const layerTracer = OtlpTracer.layer({
     url: config.tracesUrl,
@@ -162,16 +284,13 @@ export function layer(
         ...resource.attributes,
       },
     },
-  }).pipe(Layer.provide(OtlpSerialization.layerJson));
+  }).pipe(Layer.provide(layerTransport));
 
-  return Layer.effect(
+  const layerExporter = Layer.effect(
     RelayClientTracer,
-    Tracer.Tracer.pipe(
-      Effect.map(nonInterferingTracer),
-      Effect.map((tracer) =>
-        options?.isEnabled ? gatedTracer(tracer, options.isEnabled) : tracer,
-      ),
-      Effect.asSome,
-    ),
+    Tracer.Tracer.pipe(Effect.map(nonInterferingTracer), Effect.asSome),
   ).pipe(Layer.provide(layerTracer));
+  return options?.isEnabled || options?.getConsent
+    ? Layer.merge(layerExporter, Layer.succeed(RelayTraceConsent, getConsent))
+    : layerExporter;
 }

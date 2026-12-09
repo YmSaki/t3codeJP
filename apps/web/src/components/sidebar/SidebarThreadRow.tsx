@@ -25,7 +25,9 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
+  threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
+import { deriveUsageLimitResumeState } from "@t3tools/client-runtime/state/thread-execution";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -40,6 +42,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  ArchiveIcon,
   ArrowRightLeftIcon,
   CheckIcon,
   CircleAlertIcon,
@@ -51,6 +54,7 @@ import {
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
+  RotateCwIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -81,7 +85,12 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import {
+  formatRelativeTime,
+  formatUpcomingTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
+import { useClientSettings } from "../../hooks/useSettings";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -99,8 +108,8 @@ import {
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
-  setFileDragActive,
 } from "../Sidebar.logic";
+import { setFileDragActive } from "../Sidebar.drag";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   ThreadPullRequestBadgeControl,
@@ -173,6 +182,9 @@ export function JumpHintBadge(props: { label: string }) {
 
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
+
+const ROW_SHORTCUT_BUTTON_CLASS_NAME =
+  "inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:text-muted-foreground";
 
 function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
@@ -291,6 +303,7 @@ function SidebarThreadTooltip({
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
+  const limitResume = deriveUsageLimitResumeState(thread);
   return (
     <ThreadHoverCardPopup side="right" align="start" sideOffset={4}>
       <ThreadHoverCard
@@ -375,6 +388,14 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
+        {limitResume?.kind === "resumed" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <RotateCwIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt("Resumed after usage limit")}
+            </div>
+          </div>
+        ) : null}
         {thread.runtime?.lastError ? (
           <div
             className={cn(
@@ -384,15 +405,44 @@ function SidebarThreadTooltip({
           >
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
-              {thread.runtime.lastErrorClass === "usage_limit"
-                ? gt("Usage limit reached")
-                : gt("Error occurred")}
+              {limitResume?.kind === "scheduled" ? (
+                <UsageLimitResumesAt resumesAt={limitResume.resumesAt} />
+              ) : limitResume?.kind === "cancelled" ? (
+                limitResume.reason === "provider_disabled" ? (
+                  gt("Auto-resume cancelled because the provider is turned off for this project")
+                ) : (
+                  gt("Auto-resume cancelled because the provider changed")
+                )
+              ) : limitResume?.kind === "failed" ? (
+                gt("Auto-resume failed: {reason}", { reason: thread.runtime.lastError })
+              ) : thread.runtime.lastErrorClass === "usage_limit" ? (
+                gt("Usage limit reached")
+              ) : (
+                gt("Error occurred")
+              )}
+            </div>
+          </div>
+        ) : null}
+        {limitResume?.kind === "failed" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <SquarePenIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt("Open the thread and send a message to continue.")}
             </div>
           </div>
         ) : null}
       </ThreadHoverCard>
     </ThreadHoverCardPopup>
   );
+}
+
+function UsageLimitResumesAt(props: { resumesAt: string }) {
+  const gt = useGT();
+  const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return gt("Resumes {time}", {
+    time: formatUpcomingTimestamp(props.resumesAt, timestampFormat, undefined, undefined, m),
+  });
 }
 
 function SnoozeMenuButton(props: {
@@ -628,7 +678,9 @@ type SidebarThreadRowProps = {
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
+  onPin: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
+  onArchive: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
 };
@@ -694,7 +746,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     onThreadClick,
     onUnsettle,
     onUnsnooze,
+    onPin,
     onUnpin,
+    onArchive,
     readOpensPullRequestsInRightPanel,
     renamingTitle,
     thread,
@@ -817,11 +871,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   className: "text-guest-foreground",
                 }
               : status === "limited"
-                ? {
-                    label: gt("Limited", { $context: "thread status: usage limited" }),
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
-                  }
+                ? deriveUsageLimitResumeState(thread)?.kind === "scheduled"
+                  ? {
+                      label: gt("Scheduled", {
+                        $context: "thread status: resumes automatically after a usage limit",
+                      }),
+                      icon: "waiting" as const,
+                      className: "text-warning-foreground",
+                    }
+                  : {
+                      label: gt("Limited", { $context: "thread status: usage limited" }),
+                      icon: "failed" as const,
+                      className: "text-warning-foreground",
+                    }
                 : status === "failed"
                   ? {
                       label: gt("Failed", { $context: "thread status" }),
@@ -962,6 +1024,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     event.stopPropagation();
     onUnpin(threadRef);
   };
+  const handlePinClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onPin(threadRef);
+  };
+  const handleArchiveClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onArchive(threadRef);
+  };
+  // Keeps a press on a row shortcut from starting a drag or a selection sweep.
+  const stopShortcutPointerDown = (event: ReactPointerEvent) => {
+    event.stopPropagation();
+  };
   const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
     onSnooze(threadRef, preset);
   };
@@ -1061,9 +1137,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
+  const settledFolderLabel =
+    (variant === "folder" || variant === "folder-multiline") && variantAction === "unsettle"
+      ? gt("Settled", { $context: "thread status" })
+      : null;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: topStatus?.label ?? null,
+    statusLabel: settledFolderLabel ?? topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1138,7 +1218,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     thread.environmentId,
     leaseLiveStatus ? thread.issues : undefined,
   );
-  const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
+  const issueStatus =
+    issueState && firstIssue
+      ? issueStatePresentation(issueState, firstIssue.tracker, messages)
+      : null;
   const IssueIcon = issueStatus?.Icon ?? IssueGlyph.issue;
   const issueLabel =
     issueCount === 1 && firstIssue
@@ -1254,6 +1337,53 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         className="size-3 shrink-0 text-muted-foreground/65"
       />
     )
+  ) : null;
+
+  // A pinned row already shows its unpin control, so the shortcut only offers pinning.
+  const showPinShortcut = props.pinningSupported && !props.isPinned;
+  const rowShortcuts = canOperateThread ? (
+    <>
+      {showPinShortcut ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt("Pin thread")}
+                onClick={handlePinClick}
+                onPointerDown={stopShortcutPointerDown}
+                className={ROW_SHORTCUT_BUTTON_CLASS_NAME}
+              />
+            }
+          >
+            <PinIcon aria-hidden className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipPopup side="top">
+            <T>Pin thread</T>
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt("Archive thread")}
+              // Archive rejects attached providers, as the thread menu does.
+              disabled={!threadRuntimeCanArchive(thread.runtime)}
+              onClick={handleArchiveClick}
+              onPointerDown={stopShortcutPointerDown}
+              className={ROW_SHORTCUT_BUTTON_CLASS_NAME}
+            />
+          }
+        >
+          <ArchiveIcon aria-hidden className="size-3.5" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          <T>Archive thread</T>
+        </TooltipPopup>
+      </Tooltip>
+    </>
   ) : null;
 
   const remoteMachineIcon =
@@ -1401,6 +1531,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   )}
                 >
+                  {rowShortcuts ? (
+                    <span className="pointer-events-none absolute inset-y-0 right-full flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:static group-focus-visible/sidebar-row:opacity-100">
+                      {rowShortcuts}
+                    </span>
+                  ) : null}
                   <span
                     className={cn(
                       "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
@@ -1434,6 +1569,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <T>Dismiss Woke notification</T>
                         </TooltipPopup>
                       </Tooltip>
+                    ) : settledFolderLabel !== null ? (
+                      <CircleCheckIcon aria-hidden className="size-3.5" />
                     ) : inFolder && topStatus ? (
                       // Folder rows have no status line, so the status takes the time slot.
                       <span
@@ -1601,7 +1738,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     className={cn(
                       isWokeStatus
                         ? "pointer-events-auto"
-                        : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                        : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0 group-focus-visible/sidebar-row:absolute group-focus-visible/sidebar-row:right-0 group-focus-visible/sidebar-row:opacity-0",
                       "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                       snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                     )}
@@ -1662,15 +1799,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                     )}
                   </span>
-                  {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
+                  {props.settlementSupported ||
+                  showSnoozeButton ||
+                  hasUnsentDraft ||
+                  rowShortcuts !== null ? (
                     <span
                       className={cn(
                         // Mouse clicks leave Settle focused; focus-within would pin controls over
-                        // the status label after the pointer leaves. Use focus-visible instead.
-                        "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
+                        // the status label after the pointer leaves. Use focus-visible instead,
+                        // on the row too, so a keyboard user sees what Tab reaches next.
+                        "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:static group-focus-visible/sidebar-row:opacity-100",
                         snoozeMenuOpen && "pointer-events-auto static opacity-100",
                       )}
                     >
+                      {rowShortcuts}
                       {hasUnsentDraft ? (
                         <Tooltip>
                           <TooltipTrigger

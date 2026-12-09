@@ -67,6 +67,18 @@ beforeEach(async () => {
 afterEach(async () => {
   await NodeFSP.rm(directory, { recursive: true, force: true });
 });
+// Upstream T3 Code installs its helper at this fixed path; the fork must never claim it.
+async function installUpstreamHelper() {
+  const upstream = NodePath.join(
+    paths.dataHome,
+    "t3code",
+    "hyprland-capture",
+    "t3-hyprland-snap-shot",
+  );
+  await NodeFSP.mkdir(NodePath.dirname(upstream), { recursive: true });
+  await NodeFSP.writeFile(upstream, "upstream helper", { mode: 0o755 });
+  return upstream;
+}
 it("installs offline at a stable executable path and probes only capabilities", async () => {
   await setup.perform("install-hyprland-helper");
   expect((await NodeFSP.stat(hyprlandCaptureExecutable(paths))).mode & 0o777).toBe(0o755);
@@ -76,6 +88,7 @@ it("installs offline at a stable executable path and probes only capabilities", 
   ]);
 });
 it("updates explicitly and removes only its helper", async () => {
+  const upstream = await installUpstreamHelper();
   await setup.perform("install-hyprland-helper");
   const unrelated = NodePath.join(paths.dataHome, "keep.txt");
   await NodeFSP.writeFile(unrelated, "keep");
@@ -86,6 +99,7 @@ it("updates explicitly and removes only its helper", async () => {
   await setup.perform("remove-hyprland-helper");
   expect((await setup.state()).status).toBe("not-installed");
   expect(await NodeFSP.readFile(unrelated, "utf8")).toBe("keep");
+  expect(await NodeFSP.readFile(upstream, "utf8")).toBe("upstream helper");
 });
 it("updates a helper left stale by an app update before capturing", async () => {
   await setup.perform("install-hyprland-helper");
@@ -95,11 +109,13 @@ it("updates a helper left stale by an app update before capturing", async () => 
   expect(await NodeFSP.readFile(hyprlandCaptureExecutable(paths), "utf8")).toBe("update");
   result.feedback?.close();
 });
-it("leaves first-time installation to explicit setup", async () => {
+it("leaves first-time installation to explicit setup, even beside upstream's helper", async () => {
+  const upstream = await installUpstreamHelper();
   await expect(captureHyprlandWindow(paths)).rejects.toBeInstanceOf(CaptureSetupRequiredError);
   await expect(NodeFSP.stat(hyprlandCaptureExecutable(paths))).rejects.toMatchObject({
     code: "ENOENT",
   });
+  expect(await NodeFSP.readFile(upstream, "utf8")).toBe("upstream helper");
 });
 it("does not overwrite a linked executable", async () => {
   const executable = hyprlandCaptureExecutable(paths);

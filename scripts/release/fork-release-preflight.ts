@@ -59,11 +59,14 @@ export async function run({
     is_prerelease: plan.isPrerelease,
     make_latest: plan.makeLatest,
     has_update_feed: plan.hasUpdateFeed,
+    manifest_platforms: plan.manifestPlatforms,
     publish: plan.publish,
-    require_signing: plan.requireSigning,
+    signing_platforms: plan.signingPlatforms.join(","),
+    mac_update_feed: plan.macUpdateFeed,
     distribution: plan.distribution,
     desktop_matrix: JSON.stringify({ include: plan.desktopTargets }),
     cli_matrix: JSON.stringify({ include: plan.cliTargets }),
+    has_cli_jobs: plan.cliTargets.length > 0,
     deploy_web: deployWeb,
   })) {
     core.setOutput(name, value);

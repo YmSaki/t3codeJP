@@ -6,15 +6,21 @@ you have permission to edit them. To opt in, turn on **Share anonymous usage tel
 **Settings > General > Telemetry**. The server uses this setting unless `T3CODE_TELEMETRY_ENABLED`
 overrides it. Set the variable to `true` to opt in or `false` to opt out before starting the server.
 A managed policy that disables telemetry takes precedence over both.
+When one of these, or the missing configuration below, means an environment sends differently from
+the saved preference, the telemetry setting says so for that environment.
 
-When enabled, the T3 Code server sends product usage events to T3 Code's own endpoint at
-`ingest.t3.codes`, associated with a hashed account or installation identifier. To count how many
-installations one person uses, the server also sends hashed identifiers for your T3 Connect, OpenAI,
-and Claude accounts when you are signed in, plus a random identifier for each device that connects.
-The endpoint keeps a copy of each event and forwards events to PostHog. Events include the provider,
-model, reasoning effort, permission mode, turn and request results, duration, release channel, and
-token counts when available. Child-agent token counts are reported separately from the main agent's.
-Model names are sent only when they appear in a provider's public model list.
+Before starting the server, set both `T3CODE_POSTHOG_KEY` and `T3CODE_POSTHOG_HOST`.
+If either is unset or contains only whitespace, the server sends no product usage events,
+even with the Settings toggle on or `T3CODE_TELEMETRY_ENABLED=true`.
+
+When enabled and configured, the server sends product usage events to the endpoint set by
+`T3CODE_POSTHOG_HOST`, associated with a hashed account or installation identifier. To count how
+many installations one person uses, the server also sends hashed identifiers for your T3 Connect,
+OpenAI, and Claude accounts when you are signed in, plus a random identifier for each device that
+connects. Events include the provider, model, reasoning effort, permission mode, turn and request
+results, duration, release channel, and token counts when available. Child-agent token counts are
+reported separately from the main agent's. Model names are sent only when they appear in a provider's
+public model list.
 
 Product events do not include prompts, responses, file contents, authentication tokens, conversation IDs,
 raw provider events, or child-agent output.
@@ -42,11 +48,14 @@ On macOS and Linux, export `T3CODE_TELEMETRY_ENABLED` in your shell profile (for
 and restart the desktop app. On Windows, set it as a user environment variable and restart the app.
 
 In a browser, including one opened by the `t3` CLI, relay tracing requires a build with tracing
-configured and a saved opt-in. If the browser has a primary environment, only that environment's
-**Share anonymous usage telemetry** setting counts. Tracing stays off while that setting is loading
-or if it is off. If there is no primary environment, any connected environment with the setting
-enabled can opt the browser in. The browser uses the saved setting independently of the server's
-environment variables and managed policy.
+configured. Only operations with an environment ID can be traced, while that environment is
+actively connected and settings received on the current connection enable **Share anonymous
+usage telemetry**, with no managed policy forbidding it. Turning it on for one environment never
+traces another environment. Disconnected or reconnecting environments and connections awaiting
+live settings stay untraced, even if cached or previous settings were on. Operations without an
+environment ID, such as listing linked environments, are never traced, even if every connected
+environment consents. The browser cannot see the server's `T3CODE_TELEMETRY_ENABLED` value;
+turn off the environment's telemetry toggle to stop its browser traces.
 
 ## Mobile app diagnostics
 

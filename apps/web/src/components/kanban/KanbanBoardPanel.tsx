@@ -138,7 +138,7 @@ function KanbanBoardView({
                             </div>
                             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                               <span className="truncate">
-                                {card.kind} · {card.sourceId}
+                                {card.kind === "issue" ? gt("Issue") : gt("Task")} · {card.sourceId}
                               </span>
                               <select
                                 aria-label={gt("Move card")}

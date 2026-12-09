@@ -23,6 +23,7 @@ import {
   type UsageSummary,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { getHiddenThreadTags } from "./threadTagFilter.ts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -647,16 +648,25 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
-    const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
-      ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
-      ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
-      ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
-      ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
-      ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
-      ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
-    }).pipe(
-      Stream.map((event): Update => (current) => {
-        const next = applyServerConfigProjection(current, event);
+    const configUpdates = subscribeDynamicWithSession(WS_METHODS.subscribeServerConfig, () =>
+      Effect.succeed({
+        ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
+        ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
+        ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+        ...(subscription.providerCatalogsOnDemand === true
+          ? { providerCatalogsOnDemand: true }
+          : {}),
+        ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
+        ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+      }),
+    ).pipe(
+      Stream.map(([session, event]): Update => (current) => {
+        const next = Option.map(applyServerConfigProjection(current, event), (projection) => ({
+          ...projection,
+          ...(event.type === "snapshot" || Option.getOrUndefined(current)?.session === session
+            ? { session }
+            : {}),
+        }));
         return fetchedCatalogs.length === 0
           ? next
           : Option.map(next, (projection) =>
@@ -841,6 +851,15 @@ export function hasFeatureFlag(
   return config?.featureFlags?.[flag] === true;
 }
 
+export function resolveLiveServerConfigValue(
+  projection: ServerConfigProjection | null,
+  session: RpcSession | null,
+): ServerConfig | null {
+  return session !== null && projection?.source === "live" && projection.session === session
+    ? projection.config
+    : null;
+}
+
 export function resolveServerConfigValue(
   projection: ServerConfigProjection | null,
   initialConfig: ServerConfig | null,
@@ -1000,6 +1019,29 @@ export function createServerEnvironmentAtoms<R, E>(
         Atom.setIdleTTL(5 * 60_000),
         Atom.withLabel(`environment-data:server:config-projection:${environmentId}`),
       ),
+  );
+  const currentSessionAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      followStreamInEnvironment(
+        environmentId,
+        Stream.unwrap(
+          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+            Effect.map((supervisor) => SubscriptionRef.changes(supervisor.session)),
+          ),
+        ),
+      ),
+      { initialValue: Option.none<RpcSession>() },
+    ),
+  );
+  const liveConfigValueAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      resolveLiveServerConfigValue(
+        AsyncResult.getOrElse(get(configProjectionFamily(environmentId)), () => null),
+        Option.getOrNull(
+          AsyncResult.getOrElse(get(currentSessionAtom(environmentId)), () => Option.none()),
+        ),
+      ),
+    ),
   );
   const configProjection = (target: {
     readonly environmentId: EnvironmentId;
@@ -1352,13 +1394,7 @@ export function createServerEnvironmentAtoms<R, E>(
     ),
   );
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const settings = get(settingsValueAtom(environmentId));
-      if (settings?.hideTaggedThreads !== true) return null;
-      // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
-      const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
-      return tags.length > 0 ? tags : null;
-    }).pipe(
+    Atom.make((get) => getHiddenThreadTags(get(settingsValueAtom(environmentId)))).pipe(
       // Trimming makes a new array on every settings push; keep equal lists stable.
       Atom.withEquality(
         (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>
@@ -1473,6 +1509,7 @@ export function createServerEnvironmentAtoms<R, E>(
   });
 
   return {
+    liveConfigValueAtom,
     configValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
