@@ -74,10 +74,6 @@
   "1861f909464425a6": "cambió el estado",
   "bd672d0adf5e6d9a": "Para escribir en este gestor de issues se necesita el permiso de escritura de control de versiones.",
   "bfe81d615f5f8f75": "Esta issue está fuera del ámbito de todos los proyectos, así que aquí es de solo lectura.",
-  "0363a16da353ce23": "No se pudo asociar el repositorio de esta issue con su proyecto, así que aquí es de solo lectura. Actualiza para volver a intentarlo.",
-  "16f18b581f4579fb": "Esta issue está bloqueada, así que solo los colaboradores pueden comentarla.",
-  "d5c610566fda774c": "El repositorio de esta issue está archivado, así que nadie puede comentarla.",
-  "2bb7c7bbbd4de4a2": "El gestor de issues no permite que tu cuenta comente esta issue.",
   "8b876f2953338661": "Aún no se sabe si está vinculada",
   "b8c2bbba2243b429": "Ya vinculada",
   "4f1ab8a69f4a85e5": "Esta app no está conectada a ella",
@@ -1879,28 +1875,7 @@
   "c2f0e285ba21bf0f": "Cerrar la vista previa flotante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} pestaña del navegador} other {Ver {count} pestañas del navegador}}",
   "50abaf3c0482c1fb": "Mira y controla las pestañas del navegador abiertas en este hilo",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Una pestaña abierta",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " pestañas abiertas"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
+  "d9f10dae7b8f9d3d": "{count, plural, one {Una pestaña abierta} other {{count} pestañas abiertas}}",
   "4d1f68ef069c7a0b": "Nueva pestaña",
   "9c149c8c50e58e4c": "Actualizar entornos",
   "d81626aad3a95cb2": "Inicia sesión en tu cuenta de T3 para configurar {product}.",
@@ -2108,28 +2083,7 @@
   "2301668017451371": "Conectando con el dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Mira y controla los dispositivos abiertos en este hilo",
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Un dispositivo abierto",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " dispositivos abiertos"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
+  "73ec280e00b2f83b": "{count, plural, one {Un dispositivo abierto} other {{count} dispositivos abiertos}}",
   "9ecbf9cadd5bbf7f": "Fallos al iniciar",
   "0bab38399ee6746c": "Registro de fallos no disponible",
   "be735b872d5ac200": "Los registros de fallos al iniciar solo se guardan en las compilaciones de la tienda y de TestFlight.",
@@ -3061,10 +3015,6 @@
   "ab8a2dbe399792fc": "Atender los comentarios",
   "fa9012d7acfe1205": "Resolver conflictos",
   "6e45b380d5850b5c": "Seguir la {term, select, mr {MR} cr {solicitud de cambios} other {PR}}",
-  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
-  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
-  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
-  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio.",
   "77c61ac22770f619": "Vídeo",
   "4276743ee60a3c62": "{count, plural, one {{count} comentario} other {{count} comentarios}}",
   "a5b611e6548652c1": "Línea anterior {line}",
@@ -4811,12 +4761,6 @@
   "bd39c2eea85979f7": "Solicitud",
   "37ffec8201f153c1": "Falló",
   "2277fa5e14ffd3b0": "Limitado",
-  "50ea7a7766f66224": "Programado",
-  "c22c98b363411b81": "Reanudado tras el límite de uso",
-  "82a6131f0df261d8": "No se pudo reanudar automáticamente: {reason}",
-  "10344ce5e3f94ae5": "Reanudación automática cancelada porque cambió el proveedor",
-  "0964b2c25d58a12d": "Reanudación automática cancelada porque el proveedor está desactivado para este proyecto",
-  "9cad9ee49fa37943": "Abre el hilo y envía un mensaje para continuar.",
   "6583fff72f2231e8": "Hecho",
   "bb58e9ed3a2d0e54": "Resolver",
   "474876386e3b8977": "Eliminar",
@@ -5548,7 +5492,24 @@
   "5b2b9f7296cddea8": "Bloques",
   "980ced59ef134a1a": "Sin trabajo de agentes este día.",
   "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}",
+  "ab94a098e562cedc": "Cerrar la barra de navegación",
+  "f2d004982f8d8538": "Contraer la barra de navegación",
+  "55d2990daffe13fd": "Expandir la barra de navegación",
   "8e96e844c031d3e0": "Complemento",
+  "0363a16da353ce23": "No se pudo asociar el repositorio de esta issue con su proyecto, así que aquí es de solo lectura. Actualiza para volver a intentarlo.",
+  "16f18b581f4579fb": "Esta issue está bloqueada, así que solo los colaboradores pueden comentarla.",
+  "d5c610566fda774c": "El repositorio de esta issue está archivado, así que nadie puede comentarla.",
+  "2bb7c7bbbd4de4a2": "El gestor de issues no permite que tu cuenta comente esta issue.",
+  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
+  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
+  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
+  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio.",
+  "50ea7a7766f66224": "Programado",
+  "c22c98b363411b81": "Reanudado tras el límite de uso",
+  "82a6131f0df261d8": "No se pudo reanudar automáticamente: {reason}",
+  "10344ce5e3f94ae5": "Reanudación automática cancelada porque cambió el proveedor",
+  "0964b2c25d58a12d": "Reanudación automática cancelada porque el proveedor está desactivado para este proyecto",
+  "9cad9ee49fa37943": "Abre el hilo y envía un mensaje para continuar.",
   "351164a9c0df0123": "Mínimo",
   "ed14c0b2455af7a8": "Bajo",
   "a79e4677c1019396": "Medio",

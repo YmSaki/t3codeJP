@@ -31,3 +31,23 @@ export function lowestRemainingLimit(
   }
   return lowest;
 }
+
+/**
+ * Starts Home's new chat. A start that is abandoned (null) or throws while the user is still on
+ * the page they clicked from hands over to the index page, which retries and offers Try again.
+ */
+export async function startHomeChat(options: {
+  readonly start: (() => Promise<unknown>) | null;
+  readonly isStillOnClickedPage: () => boolean;
+  readonly openIndex: () => void;
+}): Promise<void> {
+  let opened: unknown = null;
+  if (options.start) {
+    try {
+      opened = await options.start();
+    } catch {
+      opened = null;
+    }
+  }
+  if (opened === null && options.isStillOnClickedPage()) options.openIndex();
+}
