@@ -26,5 +26,9 @@ fun main() {
   gate.pendingDiscard()?.let(gate::didDiscard)
   check(!gate.canSend()) { "discardFailureClosesForRestOfLaunch" }
   check(!LaunchConsentGate().canSend()) { "restartNeverRetainsConsent" }
-  println("PASS nativeStartsClosed, confirmationWaitsForDiscard, opensOnlyAfterDiscard, staleDiscardCannotOpenNewConfirmation, discardFailureClosesForRestOfLaunch, restartNeverRetainsConsent")
+  println(
+    "PASS nativeStartsClosed, confirmationWaitsForDiscard, opensOnlyAfterDiscard, " +
+      "staleDiscardCannotOpenNewConfirmation, discardFailureClosesForRestOfLaunch, " +
+      "restartNeverRetainsConsent"
+  )
 }
