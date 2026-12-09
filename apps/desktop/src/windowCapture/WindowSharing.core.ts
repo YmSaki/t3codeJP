@@ -58,7 +58,7 @@ export function approveWindowShare(
   );
 }
 
-export function canReleaseWindowImage(
+export function canReleaseWindowObservation(
   shares: WindowShares,
   captured: WindowShares[number],
   now: number,

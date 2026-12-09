@@ -238,6 +238,17 @@ describe("check:changed", () => {
     });
   });
 
+  it("runs the Windows capture tests for helper changes and the full main check", () => {
+    const packages = readWorkspace();
+    const windowsCapture = (files: ReadonlyArray<string> | null, full = false) =>
+      decide(files, packages, full).outputs.windows_capture;
+    assert.isTrue(windowsCapture(["native/window-capture/src/elements.rs"]));
+    assert.isTrue(windowsCapture(["native/window-capture/Cargo.lock"]));
+    assert.isTrue(windowsCapture(["docs/user/outside-agents.md"], true));
+    assert.isTrue(windowsCapture(null));
+    assert.isFalse(windowsCapture(["native/kde-snap-shot/src/main.rs"]));
+  });
+
   it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
     const packages = readWorkspace();
     const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;

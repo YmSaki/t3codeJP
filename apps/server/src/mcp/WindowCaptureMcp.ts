@@ -1,4 +1,8 @@
-import type { WindowShareConnection } from "@t3tools/contracts";
+import {
+  WindowElementObservation,
+  type WindowObservationKind,
+  type WindowShareConnection,
+} from "@t3tools/contracts";
 import { McpSchema } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -6,11 +10,23 @@ import * as Schema from "effect/Schema";
 import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCaptureChannel.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
-export const toolName = "t3_window_screenshot";
-export const isWindowTool = (name: string) => name === toolName;
-const decodeParams = Schema.decodeUnknownOption(Schema.Struct({}), {
-  onExcessProperty: "error",
-});
+export const tools = [
+  {
+    operation: "capture",
+    name: "t3_window_screenshot",
+    description:
+      "Capture one screenshot of the T3 Code window shared with this connection. Ask the user to approve in the desktop app if prompted.",
+  },
+  {
+    operation: "observe",
+    name: "t3_window_elements",
+    description:
+      "Read the visible controls of the T3 Code window shared with this connection, including their names, roles, and states. Element references belong to this observation. Ask the user to approve in the desktop app if prompted.",
+  },
+] as const;
+export const isWindowTool = (name: string) => tools.some((tool) => tool.name === name);
+const decodeParams = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Never));
+const encodeObservation = Schema.encodeOption(Schema.fromJsonString(WindowElementObservation));
 
 export function windowShareConnection(
   scope: McpInvocationContext.McpInvocationScope | undefined,
@@ -41,6 +57,7 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
   capture: DesktopWindowCaptureChannel.DesktopWindowCaptureChannel["Service"],
   scope: McpInvocationContext.McpInvocationScope | undefined,
   payload: unknown,
+  operation: WindowObservationKind,
 ) {
   const connection = windowShareConnection(scope);
   if (!connection || !scope?.client) {
@@ -54,7 +71,7 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
       .replace(/[\p{C}]/gu, " ")
       .trim()
       .slice(0, 160) || "External MCP client";
-  const result = yield* capture.capture(connection, label);
+  const result = yield* capture.capture(connection, label, operation);
   switch (result._tag) {
     case "approval_required":
       return new McpSchema.CallToolResult({
@@ -79,6 +96,9 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
         "The shared window is unavailable. Restore the window or check the desktop connection.",
       );
     case "image":
+      if (operation !== "capture") {
+        return textResult("window_unavailable", "The element observation is unavailable.");
+      }
       return new McpSchema.CallToolResult({
         content: [
           {
@@ -88,5 +108,20 @@ export const handle = Effect.fn("WindowCaptureMcp.handle")(function* (
           },
         ],
       });
+    case "elements": {
+      if (operation !== "observe") {
+        return textResult("window_unavailable", "The screenshot is unavailable.");
+      }
+      const { observationId, truncated, elements } = result;
+      const structuredContent = { observationId, elements, truncated };
+      const text = encodeObservation(structuredContent);
+      if (Option.isNone(text)) {
+        return textResult("window_unavailable", "The element observation is unavailable.");
+      }
+      return new McpSchema.CallToolResult({
+        structuredContent,
+        content: [{ type: "text", text: text.value }],
+      });
+    }
   }
 });

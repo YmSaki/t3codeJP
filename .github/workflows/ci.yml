@@ -33,6 +33,7 @@ jobs:
       test_web: ${{ steps.detect.outputs.test_web }}
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
+      windows_capture: ${{ steps.detect.outputs.windows_capture }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
     steps:
@@ -608,6 +609,33 @@ jobs:
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
 
+  windows_capture:
+    name: Windows Capture
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.windows_capture != 'false' }}
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.cargo/
+            /native/window-capture/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: rustfmt
+
+      - name: Check Windows capture formatting
+        run: cargo fmt --manifest-path native/window-capture/Cargo.toml -- --check
+
+      - name: Test Windows capture helper
+        run: cargo test --locked --manifest-path native/window-capture/Cargo.toml
+
   mobile_native_static_analysis:
     name: Mobile Native Static Analysis
     needs: changes
@@ -682,6 +710,7 @@ jobs:
         test_web,
         test_server,
         rust,
+        windows_capture,
         mobile_native_static_analysis,
         release_smoke,
       ]

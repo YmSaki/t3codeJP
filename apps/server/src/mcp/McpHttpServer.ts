@@ -1511,26 +1511,28 @@ const layerWindowCapture = Layer.effectDiscard(
     const capture = yield* DesktopWindowCaptureChannel.DesktopWindowCaptureChannel;
     if (!capture.available) return;
     const server = yield* McpServer.McpServer;
-    yield* server.addTool({
-      annotations: Context.empty(),
-      tool: new McpSchema.Tool({
-        name: WindowCaptureMcp.toolName,
-        description:
-          "Capture one screenshot of the T3 Code window shared with this connection. Ask the user to approve in the desktop app if prompted.",
-        inputSchema: { type: "object", properties: {}, additionalProperties: false },
-        annotations: { readOnlyHint: true, destructiveHint: false },
-      }),
-      handle: (payload) =>
-        Effect.withFiber((fiber) =>
-          WindowCaptureMcp.handle(
-            capture,
-            Option.getOrUndefined(
-              Context.getOption(fiber.context, McpInvocationContext.McpInvocationContext),
+    for (const { name, description, operation } of WindowCaptureMcp.tools) {
+      yield* server.addTool({
+        annotations: Context.empty(),
+        tool: new McpSchema.Tool({
+          name,
+          description,
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          annotations: { readOnlyHint: true, destructiveHint: false },
+        }),
+        handle: (payload) =>
+          Effect.withFiber((fiber) =>
+            WindowCaptureMcp.handle(
+              capture,
+              Option.getOrUndefined(
+                Context.getOption(fiber.context, McpInvocationContext.McpInvocationContext),
+              ),
+              payload,
+              operation,
             ),
-            payload,
           ),
-        ),
-    });
+      });
+    }
   }),
 );
 

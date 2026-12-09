@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   approveWindowShare,
-  canReleaseWindowImage,
+  canReleaseWindowObservation,
   requestWindowShare,
   type WindowShares,
 } from "./WindowSharing.core.ts";
@@ -47,15 +47,15 @@ describe("window sharing", () => {
     const pending = requestWindowShare([], request, 0, 7);
     const active: WindowShares = approveWindowShare(pending, request.id, 1, 100);
     const grant = active[0]!;
-    expect(canReleaseWindowImage(active, grant, 300_099)).toBe(true);
-    expect(canReleaseWindowImage(active, grant, 300_100)).toBe(false);
-    expect(canReleaseWindowImage([], grant, 150)).toBe(false);
+    expect(canReleaseWindowObservation(active, grant, 300_099)).toBe(true);
+    expect(canReleaseWindowObservation(active, grant, 300_100)).toBe(false);
+    expect(canReleaseWindowObservation([], grant, 150)).toBe(false);
     const replacement = approveWindowShare(
       requestWindowShare([], { ...request, id: "replacement" }, 150, 7),
       "replacement",
       1,
       160,
     );
-    expect(canReleaseWindowImage(replacement, grant, 170)).toBe(false);
+    expect(canReleaseWindowObservation(replacement, grant, 170)).toBe(false);
   });
 });
