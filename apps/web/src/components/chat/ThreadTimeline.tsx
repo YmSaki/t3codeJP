@@ -3,13 +3,12 @@ import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
+import { resolveThreadSwitchTimeline, timelineHasEphemeralPreviewUrls } from "../ChatView.logic";
+import { MessagesTimeline } from "./MessagesTimeline";
 import {
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
-  resolveThreadSwitchTimeline,
-  timelineHasEphemeralPreviewUrls,
-} from "../ChatView.logic";
-import { MessagesTimeline } from "./MessagesTimeline";
+} from "./rememberedThreadTimelines";
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -45,7 +44,6 @@ export function ThreadTimeline({
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
-    activeThreadKey,
     nextEntries: entries,
     rememberedForActive: peekRememberedThreadTimeline<typeof entries>(activeThreadKey),
   });
