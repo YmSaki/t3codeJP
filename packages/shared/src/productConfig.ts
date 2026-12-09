@@ -180,6 +180,32 @@ export function parseForkOwnedOrigin(name: string, input: string): string {
   return url.origin;
 }
 
+/**
+ * The development rule for a runtime override: any host, IP, or port (a tailnet address or a LAN
+ * machine), still a bare origin outside upstream hosts, over one of `protocols`.
+ */
+export function parseDevelopmentOrigin(
+  name: string,
+  input: string,
+  protocols: ReadonlyArray<"http:" | "https:">,
+): string {
+  const url = URL.parse(input);
+  if (
+    !url ||
+    !protocols.some((protocol) => protocol === url.protocol) ||
+    url.username ||
+    url.password ||
+    url.href !== `${url.origin}/`
+  ) {
+    const schemes = protocols.map((protocol) => protocol.slice(0, -1).toUpperCase()).join(" or ");
+    throw new Error(`${name} must be an ${schemes} origin in development.`);
+  }
+  if (isUpstreamHost(url.hostname)) {
+    throw new Error(`${name} must not point at an upstream host.`);
+  }
+  return url.origin;
+}
+
 /** Returns the Clerk Frontend API hostname of a fork-owned publishable key. */
 export function parseForkClerkHostname(name: string, key: string): string {
   const encoded = /^pk_(?:live|test)_(.+)$/.exec(key)?.[1];

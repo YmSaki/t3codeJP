@@ -2,7 +2,11 @@ import { connectLoopbackRedirectUri, CONNECT_OAUTH_SCOPES } from "@t3tools/share
 import { hostedAppGenerateOrigin, hostedWeb } from "@t3tools/shared/hostedApp";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
-import { parseForkClerkHostname, parseForkOwnedOrigin } from "@t3tools/shared/productConfig";
+import {
+  parseDevelopmentOrigin,
+  parseForkClerkHostname,
+  parseForkOwnedOrigin,
+} from "@t3tools/shared/productConfig";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -34,21 +38,35 @@ function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+/** `vp run dev` always sets it; only then may a runtime override use a development origin. */
+const DEV_SERVER_URL = "VITE_DEV_SERVER_URL";
+
+type ParseOverride = (value: string, development: boolean) => string;
+
 /**
  * The one rule for a public value: a blank runtime value counts as unset, so the built-in value
- * applies; with neither, the service is disabled (null). Any value in effect must pass `parse`,
- * and a failure is an error, never a fallback to the built-in value.
+ * applies; with neither, the service is disabled (null). The value in effect must pass `parse`,
+ * or `parseOverride` when it is a runtime value, and a failure is an error, never a fallback to
+ * the built-in value.
  */
 function resolvePublicValue(
   runtimeValue: string | undefined,
   fallback: string,
   parse: (value: string) => string,
+  options: { readonly parseOverride?: ParseOverride; readonly development?: boolean } = {},
 ): string | null {
-  const value = runtimeValue?.trim() || fallback;
-  return value ? parse(value) : null;
+  const override = runtimeValue?.trim();
+  if (override) return (options.parseOverride ?? parse)(override, options.development === true);
+  return fallback ? parse(fallback) : null;
 }
 
 const parseRelayUrl = (value: string) => parseForkOwnedOrigin("T3CODE_RELAY_URL", value);
+
+// The relay stays HTTPS: CloudLink and every client refuse a relay origin that is not.
+const parseRelayOverride: ParseOverride = (value, development) =>
+  development
+    ? parseDevelopmentOrigin("T3CODE_RELAY_URL", value, ["https:"])
+    : parseRelayUrl(value);
 
 function parseClerkPublishableKey(value: string): string {
   parseForkClerkHostname("T3CODE_CLERK_PUBLISHABLE_KEY", value);
@@ -123,11 +141,19 @@ function makePublicValueConfig(
   name: string,
   fallback: string,
   parse: (value: string) => string = (value) => value,
+  parseOverride?: ParseOverride,
 ) {
-  return Config.option(Config.String(name)).pipe(
-    Config.mapEffect((runtimeValue) =>
+  return Config.all({
+    runtimeValue: Config.option(Config.String(name)),
+    devServerUrl: Config.option(Config.String(DEV_SERVER_URL)),
+  }).pipe(
+    Config.mapEffect(({ runtimeValue, devServerUrl }) =>
       Effect.try({
-        try: () => resolvePublicValue(Option.getOrUndefined(runtimeValue), fallback, parse),
+        try: () =>
+          resolvePublicValue(Option.getOrUndefined(runtimeValue), fallback, parse, {
+            ...(parseOverride ? { parseOverride } : {}),
+            development: Boolean(Option.getOrUndefined(devServerUrl)?.trim()),
+          }),
         catch: (cause) => invalidValue(errorMessage(cause)),
       }),
     ),
@@ -151,7 +177,7 @@ function requirePublicValue(name: string, config: Config.Config<string | null>) 
 export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   return requirePublicValue(
     "T3CODE_RELAY_URL",
-    makePublicValueConfig("T3CODE_RELAY_URL", fallback, parseRelayUrl),
+    makePublicValueConfig("T3CODE_RELAY_URL", fallback, parseRelayUrl, parseRelayOverride),
   );
 }
 
@@ -175,10 +201,16 @@ function parseHostedAppUrl(value: string): string {
   return parseForkOwnedOrigin("T3CODE_HOSTED_APP_URL", value);
 }
 
+const parseHostedAppOverride: ParseOverride = (value, development) =>
+  development
+    ? parseDevelopmentOrigin("T3CODE_HOSTED_APP_URL", value, ["http:", "https:"])
+    : parseHostedAppUrl(value);
+
 export const optionalHostedAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
   hostedAppGenerateOrigin ?? "",
   parseHostedAppUrl,
+  parseHostedAppOverride,
 );
 
 export const hostedAppUrlConfig = requirePublicValue(
@@ -195,7 +227,12 @@ const defaultAgentApprovalAppUrl =
 
 /** Null when hosted Web is disabled; an invalid override fails rather than using the built-in app. */
 export function makeAgentApprovalAppUrlConfig(fallback = defaultAgentApprovalAppUrl) {
-  return makePublicValueConfig("T3CODE_HOSTED_APP_URL", fallback, parseHostedAppUrl);
+  return makePublicValueConfig(
+    "T3CODE_HOSTED_APP_URL",
+    fallback,
+    parseHostedAppUrl,
+    parseHostedAppOverride,
+  );
 }
 
 export interface CloudCliOAuthConfig {
@@ -293,7 +330,10 @@ export function resolveCloudPublicConfigStatus(
 ): CloudPublicConfigStatus {
   try {
     const values = [
-      resolvePublicValue(env.T3CODE_RELAY_URL, fallback.relayUrl, parseRelayUrl),
+      resolvePublicValue(env.T3CODE_RELAY_URL, fallback.relayUrl, parseRelayUrl, {
+        parseOverride: parseRelayOverride,
+        development: Boolean(env[DEV_SERVER_URL]?.trim()),
+      }),
       resolvePublicValue(
         env.T3CODE_CLERK_PUBLISHABLE_KEY,
         fallback.clerkPublishableKey,
