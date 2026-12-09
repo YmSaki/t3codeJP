@@ -15,7 +15,9 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { startNewThreadFromContext } from "../../lib/chatThreadActions";
 import { cn } from "../../lib/utils";
 import { SidebarStageBackdrop, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { lowestRemainingLimit, resolveAppNavRailSection } from "./AppNavRail.logic";
@@ -130,6 +132,31 @@ function UsageLimitsRailItem({ active }: { readonly active: boolean }) {
   );
 }
 
+function HomeRailItem({ active }: { readonly active: boolean }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
+    useHandleNewThread();
+  return (
+    <RailItem
+      active={active}
+      icon={<HouseIcon />}
+      label={gt("Home")}
+      onClick={() => {
+        // A new chat in the open project, else the last used one; the index picks when neither exists.
+        void startNewThreadFromContext({
+          activeDraftThread,
+          activeThread: activeThread ?? undefined,
+          defaultProjectRef,
+          handleNewThread,
+        }).then((started) => {
+          if (!started) void navigate({ to: "/" });
+        });
+      }}
+    />
+  );
+}
+
 /** The stage backdrop spanning the rail and the thread list on wide layouts. */
 export function AppNavRailBackdrop() {
   const variant = useSidebarStageBackdropVariant(useEnvironmentIdentificationMode());
@@ -164,12 +191,7 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
         )}
       />
       <SidebarMenu className="flex-1 items-center">
-        <RailItem
-          active={section === "home"}
-          icon={<HouseIcon />}
-          label={gt("Home")}
-          onClick={() => void navigate({ to: "/" })}
-        />
+        <HomeRailItem active={section === "home"} />
         <RailItem
           active={section === "worklog"}
           icon={<CalendarDaysIcon />}
