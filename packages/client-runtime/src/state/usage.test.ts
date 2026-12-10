@@ -240,7 +240,7 @@ describe("reset credit failure text", () => {
     expect(resetCreditFailureText(AsyncResult.failure(Cause.die("Socket closed")))).toBe(
       "Socket closed",
     );
-    for (const cause of [Cause.fail({}), Cause.interrupt()]) {
+    for (const cause of [Cause.fail({}), Cause.die("  "), Cause.interrupt()]) {
       expect(resetCreditFailureText(AsyncResult.failure(cause))).toBe(
         "Could not use the reset credit.",
       );

@@ -27,11 +27,13 @@ export function resetCreditFailureText(
   resolve: MFunctionType = mFallback,
 ): string {
   // Squashing an interrupt-only cause invents Effect's own "All fibers interrupted" text.
-  const failed = Cause.hasFails(result.cause) || Cause.hasDies(result.cause);
-  return (
-    (failed ? errorDisplayMessage(squashAtomCommandFailure(result), resolve) : null) ??
-    resolve(msg("Could not use the reset credit."))
-  );
+  if (Cause.hasFails(result.cause) || Cause.hasDies(result.cause)) {
+    const reason = squashAtomCommandFailure(result);
+    if (typeof reason === "string" && reason.trim().length > 0) return reason;
+    const message = errorDisplayMessage(reason, resolve);
+    if (message !== null) return message;
+  }
+  return resolve(msg("Could not use the reset credit."));
 }
 
 /** One key per environment selection; JSON keeps an id containing a comma whole. */
