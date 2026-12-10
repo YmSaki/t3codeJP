@@ -2,12 +2,19 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { Artifact, ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  ArtifactStateConflictError,
+  type Artifact,
+  type ArtifactId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import {
   buildMarkdownRevisionPrompt,
   listTaskCheckboxes,
   toggleTaskCheckbox,
 } from "@t3tools/shared/markdownArtifact.core";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { FileCode2Icon, FileTextIcon, PanelRightOpenIcon, SendIcon } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +25,8 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+
+const isArtifactStateConflict = Schema.is(ArtifactStateConflictError);
 
 export interface ArtifactCardProps {
   readonly environmentId: EnvironmentId;
@@ -53,11 +62,13 @@ export function ArtifactCard(props: ArtifactCardProps) {
         content: toggled.markdown,
         author: "user",
         summary: gt("Toggled task #{number}", { number: index + 1 }),
+        expectedVersion: version.version,
       },
     });
     setIsBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const err = squashAtomCommandFailure(result);
+      if (isArtifactStateConflict(err)) artifactQuery.refresh();
       toastManager.add({
         type: "error",
         title: gt("Could not update checkbox"),

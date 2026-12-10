@@ -3,6 +3,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  ArtifactStateConflictError,
   type Artifact,
   type ArtifactId,
   type ArtifactVersionSummary,
@@ -23,6 +24,7 @@ import {
   listTaskCheckboxes,
   toggleTaskCheckbox,
 } from "@t3tools/shared/markdownArtifact.core";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckIcon,
@@ -50,6 +52,8 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 
+const isArtifactStateConflict = Schema.is(ArtifactStateConflictError);
+
 type ArtifactTab = "preview" | "source" | "state" | "diff";
 
 export interface ArtifactPanelProps {
@@ -75,7 +79,13 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
   const [activeTab, setActiveTab] = useState<ArtifactTab>("preview");
   const [fullscreen, setFullscreen] = useState(false);
 
-  const artifactQuery = useArtifact(props.environmentId, props.artifactId, selectedVersion);
+  const latestArtifactQuery = useArtifact(props.environmentId, props.artifactId);
+  const selectedArtifactQuery = useArtifact(
+    props.environmentId,
+    selectedVersion === undefined ? null : props.artifactId,
+    selectedVersion,
+  );
+  const artifactQuery = selectedVersion === undefined ? latestArtifactQuery : selectedArtifactQuery;
   const versionsQuery = useArtifactVersions(props.environmentId, props.artifactId);
   const commands = useArtifactCommands();
 
@@ -306,6 +316,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
         content: toggled.markdown,
         author: "user",
         summary: gt("Toggled task #{number}", { number: index + 1 }),
+        expectedVersion: version.version,
       },
     });
     setIsBusy(false);
@@ -314,13 +325,16 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      if (isArtifactStateConflict(error)) {
+        latestArtifactQuery.refresh();
+        versionsQuery.refresh();
+        setSelectedVersion(undefined);
+      }
       toastManager.add({
         type: "error",
         title: gt("Could not update checkbox"),
-        description: formatErrorDescription(
-          squashAtomCommandFailure(result),
-          gt("Failed to revise markdown artifact."),
-        ),
+        description: formatErrorDescription(error, gt("Failed to revise markdown artifact.")),
       });
     }
   };
