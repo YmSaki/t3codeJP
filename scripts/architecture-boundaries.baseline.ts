@@ -211,18 +211,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "apps/server/src/triage/TriageService.ts",
-    refs: { "app.t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#71"],
-  },
-  {
-    file: "apps/server/src/triage/triagePrompt.ts",
-    refs: { "app.t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#71"],
-  },
-  {
     file: "apps/web/src/branding.ts",
     refs: { "t3.codes": 1 },
     reason: HOSTED,
