@@ -2,7 +2,7 @@
 
 Product usage telemetry is off by default. With the default Settings scope, changing the telemetry
 toggle updates the saved preference on every connected environment where settings have loaded and
-you have permission to edit them. To opt in, turn on **Share anonymous usage telemetry** under
+you have permission to edit them. To opt in, turn on **Share usage telemetry** under
 **Settings > General > Telemetry**. The server uses this setting unless `T3CODE_TELEMETRY_ENABLED`
 overrides it. Set the variable to `true` to opt in or `false` to opt out before starting the server.
 A managed policy that disables telemetry takes precedence over both.
@@ -49,9 +49,9 @@ and restart the desktop app. On Windows, set it as a user environment variable a
 
 In a browser, including one opened by the `t3` CLI, relay tracing requires a build with tracing
 configured. Only operations with an environment ID can be traced, while that environment is
-actively connected and settings received on the current connection enable **Share anonymous
-usage telemetry**, with no managed policy forbidding it. Turning it on for one environment never
-traces another environment. Disconnected or reconnecting environments and connections awaiting
+actively connected and settings received on the current connection enable **Share usage telemetry**,
+with no managed policy forbidding it. Turning it on for one environment never traces another
+environment. Disconnected or reconnecting environments and connections awaiting
 live settings stay untraced, even if cached or previous settings were on. Operations without an
 environment ID, such as listing linked environments, are never traced, even if every connected
 environment consents. The browser cannot see the server's `T3CODE_TELEMETRY_ENABLED` value;

@@ -3076,6 +3076,7 @@
   "c646366e142ba05f": "El estado de WSL del escritorio no está disponible.",
   "228dcd284ea651b3": "No se pudo cargar el estado de WSL.",
   "b08d105dd2553f8d": "El proyecto no apareció en la app de escritorio.",
+  "c62318cea53a95ef": "{organization} desactivó la telemetría de uso. Ponte en contacto con el administrador de tu organización para cambiar esta política.",
   "d85822b18e9475df": "Gestionado por {organization}.",
   "a6dd531d58080010": "Conéctate a este servidor para comprobar las versiones.",
   "314cdccee9c14774": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
@@ -10755,7 +10756,7 @@
   "c7b0bcb64f48db85": "Formato de marca de tiempo",
   "e0315c1971520881": "Telemetry",
   "931e7e58e5aeffe1": "Reset telemetry preference to default",
-  "0d3eeb036704f076": "Share anonymous usage telemetry",
+  "fb68c69bc5b9c676": "Compartir telemetría de uso",
   "21846d2fd70b4f80": "{modifierLabel} + Enter para prompts de varias líneas",
   "761ac81a418bd87d": "{modifierLabel} + Enter siempre",
   "3a6fb236cd3f521b": "Muestra el Markdown con formato mientras escribes.",
@@ -10855,7 +10856,15 @@
   "3fc130f1e8170073": "El modo mantener también sale con dos pulsaciones rápidas.",
   "72c7fda6ae301e6d": "Con «Del sistema» se usa el idioma de tu navegador o sistema operativo.",
   "b9ebecdb8db71466": "Con «Del sistema» se usa el formato de hora de tu navegador o sistema operativo.",
-  "f0658ff0ab09a138": "Share anonymous product usage events (such as provider, model, and feature usage counts) to help improve T3 Code. No prompts, code, or file contents are collected.",
+  "f9c08f287edc1fec": [
+    "Envía eventos de uso, vinculados mediante ID con hash de instalación, dispositivo, T3 Connect, OpenAI y Claude, al destino de análisis de este servidor, cuyo operador los conserva. Sin prompts ni código.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Política de privacidad"
+    }
+  ],
   "62f8a7774dc1ffb7": "Poner en cola",
   "c711b55bc1500f08": "Redirigir",
   "e79128045796685d": "Panel lateral",
@@ -13165,7 +13174,6 @@
   "2bb7c7bbbd4de4a2": "El gestor de issues no permite que tu cuenta comente esta issue.",
   "3c8c24f0accf1245": "El gestor de issues no permite que tu cuenta comente esta issue",
   "de52cb856aa612b3": "Comentar en {provider}",
-  "65bb32493a692d20": "{organization} desactivó los datos de uso anónimos. Ponte en contacto con el administrador de tu organización para cambiar esta política.",
   "b72a38d28b89ca37": [
     "La telemetría de uso de T3CodeJP está desactivada de forma predeterminada y se puede activar opcionalmente. Para más detalles, consulta la",
     " ",

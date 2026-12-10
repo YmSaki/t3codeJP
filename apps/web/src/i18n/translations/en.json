@@ -3076,6 +3076,7 @@
   "c646366e142ba05f": "Desktop WSL state is unavailable.",
   "228dcd284ea651b3": "Failed to load WSL state.",
   "b08d105dd2553f8d": "The project did not appear in the desktop app.",
+  "c62318cea53a95ef": "{organization} turned off usage telemetry. Contact your organization administrator to change this policy.",
   "d85822b18e9475df": "Managed by {organization}.",
   "a6dd531d58080010": "Connect to this server to check releases.",
   "314cdccee9c14774": "This server does not support registry lookups. Update it before switching tracks.",
@@ -10767,7 +10768,7 @@
   "c7b0bcb64f48db85": "Timestamp format",
   "e0315c1971520881": "Telemetry",
   "931e7e58e5aeffe1": "Reset telemetry preference to default",
-  "0d3eeb036704f076": "Share anonymous usage telemetry",
+  "fb68c69bc5b9c676": "Share usage telemetry",
   "21846d2fd70b4f80": "{modifierLabel} + Enter for multiline prompts",
   "761ac81a418bd87d": "{modifierLabel} + Enter always",
   "3a6fb236cd3f521b": "Show formatted Markdown as you type.",
@@ -10867,7 +10868,15 @@
   "3fc130f1e8170073": "Hold mode also quits on two quick presses.",
   "72c7fda6ae301e6d": "System default follows your browser or OS language.",
   "b9ebecdb8db71466": "System default follows your browser or OS clock preference.",
-  "f0658ff0ab09a138": "Share anonymous product usage events (such as provider, model, and feature usage counts) to help improve T3 Code. No prompts, code, or file contents are collected.",
+  "f9c08f287edc1fec": [
+    "Sends usage events, linked by hashed install, device, T3 Connect, OpenAI, and Claude IDs, to this server's analytics destination, whose operator keeps them. No prompts or code.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Privacy policy"
+    }
+  ],
   "62f8a7774dc1ffb7": "Queue",
   "c711b55bc1500f08": "Steer",
   "e79128045796685d": "Side panel",
@@ -13179,7 +13188,6 @@
   "2bb7c7bbbd4de4a2": "The tracker does not let your account comment on this issue.",
   "3c8c24f0accf1245": "The tracker does not let your account comment on this issue",
   "de52cb856aa612b3": "Comment on {provider}",
-  "65bb32493a692d20": "{organization} turned off anonymous usage data. Contact your organization administrator to change this policy.",
   "b72a38d28b89ca37": [
     "T3CodeJP usage telemetry is off by default and can be enabled optionally. For details, see the",
     " ",

@@ -3077,6 +3077,7 @@
   "c646366e142ba05f": "Der WSL-Status des Desktops ist nicht verfügbar.",
   "228dcd284ea651b3": "Der WSL-Status konnte nicht geladen werden.",
   "b08d105dd2553f8d": "Das Projekt ist nicht in der Desktop-App erschienen.",
+  "c62318cea53a95ef": "{organization} hat die Nutzungstelemetrie deaktiviert. Wenden Sie sich an den Administrator Ihrer Organisation, um diese Richtlinie zu ändern.",
   "d85822b18e9475df": "Verwaltet von {organization}.",
   "a6dd531d58080010": "Verbinde dich mit diesem Server, um nach Releases zu suchen.",
   "314cdccee9c14774": "Dieser Server unterstützt keine Registry-Abfragen. Aktualisiere ihn, bevor du den Kanal wechselst.",
@@ -10758,7 +10759,7 @@
   "c7b0bcb64f48db85": "Zeitstempelformat",
   "e0315c1971520881": "Telemetry",
   "931e7e58e5aeffe1": "Reset telemetry preference to default",
-  "0d3eeb036704f076": "Share anonymous usage telemetry",
+  "fb68c69bc5b9c676": "Nutzungstelemetrie teilen",
   "21846d2fd70b4f80": "{modifierLabel} + Enter für mehrzeilige Prompts",
   "761ac81a418bd87d": "Immer {modifierLabel} + Enter",
   "3a6fb236cd3f521b": "Formatiertes Markdown beim Tippen anzeigen.",
@@ -10858,7 +10859,15 @@
   "3fc130f1e8170073": "Bei „Gedrückt halten“ beendet auch zweimaliges schnelles Drücken die App.",
   "72c7fda6ae301e6d": "Systemstandard folgt der Sprache deines Browsers oder Betriebssystems.",
   "b9ebecdb8db71466": "Systemstandard folgt dem Uhrzeitformat deines Browsers oder Betriebssystems.",
-  "f0658ff0ab09a138": "Share anonymous product usage events (such as provider, model, and feature usage counts) to help improve T3 Code. No prompts, code, or file contents are collected.",
+  "f9c08f287edc1fec": [
+    "Sendet Nutzungsereignisse, verknüpft über gehashte Installations-, Geräte-, T3-Connect-, OpenAI- und Claude-IDs, an das Analyseziel dieses Servers, dessen Betreiber sie speichert. Keine Prompts, kein Code.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Datenschutzerklärung"
+    }
+  ],
   "62f8a7774dc1ffb7": "Einreihen",
   "c711b55bc1500f08": "Umlenken",
   "e79128045796685d": "Seitenleiste",
@@ -13170,7 +13179,6 @@
   "2bb7c7bbbd4de4a2": "Der Tracker erlaubt deinem Konto nicht, dieses Issue zu kommentieren.",
   "3c8c24f0accf1245": "Der Tracker erlaubt deinem Konto nicht, dieses Issue zu kommentieren",
   "de52cb856aa612b3": "Auf {provider} kommentieren",
-  "65bb32493a692d20": "{organization} hat anonyme Nutzungsdaten deaktiviert. Wenden Sie sich an den Administrator Ihrer Organisation, um diese Richtlinie zu ändern.",
   "b72a38d28b89ca37": [
     "Die Nutzungstelemetrie von T3CodeJP ist standardmäßig ausgeschaltet und kann optional aktiviert werden. Weitere Informationen finden Sie in der",
     " ",

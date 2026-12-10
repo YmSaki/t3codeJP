@@ -3076,6 +3076,7 @@
   "c646366e142ba05f": "O estado do WSL do desktop não está disponível.",
   "228dcd284ea651b3": "Falha ao carregar o estado do WSL.",
   "b08d105dd2553f8d": "O projeto não apareceu no app para desktop.",
+  "c62318cea53a95ef": "{organization} desativou a telemetria de uso. Entre em contato com o administrador da sua organização para alterar esta política.",
   "d85822b18e9475df": "Gerenciado por {organization}.",
   "a6dd531d58080010": "Conecte-se a este servidor para verificar as versões.",
   "314cdccee9c14774": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
@@ -10757,7 +10758,7 @@
   "c7b0bcb64f48db85": "Formato de horário",
   "e0315c1971520881": "Telemetry",
   "931e7e58e5aeffe1": "Reset telemetry preference to default",
-  "0d3eeb036704f076": "Share anonymous usage telemetry",
+  "fb68c69bc5b9c676": "Compartilhar telemetria de uso",
   "21846d2fd70b4f80": "{modifierLabel} + Enter para prompts de várias linhas",
   "761ac81a418bd87d": "{modifierLabel} + Enter sempre",
   "3a6fb236cd3f521b": "Mostra o Markdown formatado enquanto você digita.",
@@ -10857,7 +10858,15 @@
   "3fc130f1e8170073": "O modo \"Manter pressionado\" também sai ao pressionar duas vezes rapidamente.",
   "72c7fda6ae301e6d": "\"Padrão do sistema\" usa o idioma do navegador ou do sistema operacional.",
   "b9ebecdb8db71466": "\"Padrão do sistema\" usa o formato de horário do navegador ou do sistema operacional.",
-  "f0658ff0ab09a138": "Share anonymous product usage events (such as provider, model, and feature usage counts) to help improve T3 Code. No prompts, code, or file contents are collected.",
+  "f9c08f287edc1fec": [
+    "Envia eventos de uso, vinculados por IDs com hash de instalação, dispositivo, T3 Connect, OpenAI e Claude, ao destino de análise deste servidor, cujo operador os guarda. Sem prompts nem código.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Política de privacidade"
+    }
+  ],
   "62f8a7774dc1ffb7": "Enfileirar",
   "c711b55bc1500f08": "Direcionar",
   "e79128045796685d": "Painel lateral",
@@ -13170,7 +13179,6 @@
   "2bb7c7bbbd4de4a2": "O rastreador não permite que sua conta comente nesta issue.",
   "3c8c24f0accf1245": "O rastreador não permite que sua conta comente nesta issue",
   "de52cb856aa612b3": "Comentar no {provider}",
-  "65bb32493a692d20": "{organization} desativou os dados de uso anônimos. Entre em contato com o administrador da sua organização para alterar esta política.",
   "b72a38d28b89ca37": [
     "A telemetria de uso do T3CodeJP está desativada por padrão e pode ser ativada opcionalmente. Para mais detalhes, consulte a",
     " ",

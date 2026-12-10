@@ -3076,6 +3076,7 @@
   "c646366e142ba05f": "L’état WSL de l’app desktop n’est pas disponible.",
   "228dcd284ea651b3": "Échec du chargement de l’état WSL.",
   "b08d105dd2553f8d": "Le projet n’est pas apparu dans l’app desktop.",
+  "c62318cea53a95ef": "{organization} a désactivé la télémétrie d'utilisation. Contactez l’administrateur de votre organisation pour modifier cette politique.",
   "d85822b18e9475df": "Géré par {organization}.",
   "a6dd531d58080010": "Connectez-vous à ce serveur pour vérifier les versions.",
   "314cdccee9c14774": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
@@ -10757,7 +10758,7 @@
   "c7b0bcb64f48db85": "Format de l’horodatage",
   "e0315c1971520881": "Telemetry",
   "931e7e58e5aeffe1": "Reset telemetry preference to default",
-  "0d3eeb036704f076": "Share anonymous usage telemetry",
+  "fb68c69bc5b9c676": "Partager la télémétrie d'utilisation",
   "21846d2fd70b4f80": "{modifierLabel} + Enter pour les prompts multilignes",
   "761ac81a418bd87d": "{modifierLabel} + Enter toujours",
   "3a6fb236cd3f521b": "Affiche le Markdown mis en forme pendant la saisie.",
@@ -10857,7 +10858,15 @@
   "3fc130f1e8170073": "En mode Appui long, un double appui rapide quitte aussi l’app.",
   "72c7fda6ae301e6d": "L’option Système suit la langue de votre navigateur ou de votre OS.",
   "b9ebecdb8db71466": "L’option Système suit le format de l’heure de votre navigateur ou de votre OS.",
-  "f0658ff0ab09a138": "Share anonymous product usage events (such as provider, model, and feature usage counts) to help improve T3 Code. No prompts, code, or file contents are collected.",
+  "f9c08f287edc1fec": [
+    "Envoie des événements d'utilisation, liés par des identifiants hachés d'installation, d'appareil, T3 Connect, OpenAI et Claude, à la destination d'analyse de ce serveur, dont l'opérateur les conserve. Aucun prompt ni code.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Politique de confidentialité"
+    }
+  ],
   "62f8a7774dc1ffb7": "File d’attente",
   "c711b55bc1500f08": "Réorienter",
   "e79128045796685d": "Panneau latéral",
@@ -13170,7 +13179,6 @@
   "2bb7c7bbbd4de4a2": "Le gestionnaire de tickets n’autorise pas votre compte à commenter ce ticket.",
   "3c8c24f0accf1245": "Le gestionnaire de tickets n’autorise pas votre compte à commenter ce ticket",
   "de52cb856aa612b3": "Commenter sur {provider}",
-  "65bb32493a692d20": "{organization} a désactivé les données d’utilisation anonymes. Contactez l’administrateur de votre organisation pour modifier cette politique.",
   "b72a38d28b89ca37": [
     "La télémétrie d’utilisation de T3CodeJP est désactivée par défaut et peut être activée si vous le souhaitez. Pour en savoir plus, consultez la",
     " ",

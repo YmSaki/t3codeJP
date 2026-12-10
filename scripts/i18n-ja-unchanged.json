@@ -149,5 +149,9 @@
     "T3 Code": "Product name"
   },
   "f48912705512b192": "Standard name or abbreviation used in Japanese",
-  "f862bba17e4eaf65": "Product or provider name"
+  "f862bba17e4eaf65": "Product or provider name",
+  "f9c08f287edc1fec": {
+    "Connect OpenAI": "Adjacent product and provider names",
+    "T3 Connect": "Product name"
+  }
 }

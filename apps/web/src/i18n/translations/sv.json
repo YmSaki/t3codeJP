@@ -3076,6 +3076,7 @@
   "c646366e142ba05f": "Skrivbordsappens WSL-status är inte tillgänglig.",
   "228dcd284ea651b3": "Det gick inte att läsa in WSL-statusen.",
   "b08d105dd2553f8d": "Projektet visades inte i skrivbordsappen.",
+  "c62318cea53a95ef": "{organization} har stängt av användningstelemetri. Kontakta organisationens administratör för att ändra denna policy.",
   "d85822b18e9475df": "Hanteras av {organization}.",
   "a6dd531d58080010": "Anslut till den här servern för att söka efter versioner.",
   "314cdccee9c14774": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
@@ -10765,7 +10766,7 @@
   "c7b0bcb64f48db85": "Format för tidsstämplar",
   "e0315c1971520881": "Telemetry",
   "931e7e58e5aeffe1": "Reset telemetry preference to default",
-  "0d3eeb036704f076": "Share anonymous usage telemetry",
+  "fb68c69bc5b9c676": "Dela användningstelemetri",
   "21846d2fd70b4f80": "{modifierLabel} + Enter för promptar på flera rader",
   "761ac81a418bd87d": "Alltid {modifierLabel} + Enter",
   "3a6fb236cd3f521b": "Visa formaterad Markdown medan du skriver.",
@@ -10865,7 +10866,15 @@
   "3fc130f1e8170073": "Läget Håll ned avslutar också vid två snabba tryck.",
   "72c7fda6ae301e6d": "Systemstandard följer webbläsarens eller operativsystemets språk.",
   "b9ebecdb8db71466": "Systemstandard följer webbläsarens eller operativsystemets klockinställning.",
-  "f0658ff0ab09a138": "Share anonymous product usage events (such as provider, model, and feature usage counts) to help improve T3 Code. No prompts, code, or file contents are collected.",
+  "f9c08f287edc1fec": [
+    "Skickar användningshändelser, kopplade via hashade installations-, enhets-, T3 Connect-, OpenAI- och Claude-ID:n, till serverns analysmål, vars operatör lagrar dem. Inga prompter eller kod.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Integritetspolicy"
+    }
+  ],
   "62f8a7774dc1ffb7": "Köa",
   "c711b55bc1500f08": "Styr om",
   "e79128045796685d": "Sidopanel",
@@ -13177,7 +13186,6 @@
   "2bb7c7bbbd4de4a2": "Ärendehanteraren låter inte ditt konto kommentera det här ärendet.",
   "3c8c24f0accf1245": "Ärendehanteraren låter inte ditt konto kommentera det här ärendet",
   "de52cb856aa612b3": "Kommentera på {provider}",
-  "65bb32493a692d20": "{organization} har stängt av anonym användningsdata. Kontakta organisationens administratör för att ändra denna policy.",
   "b72a38d28b89ca37": [
     "Användningstelemetri i T3CodeJP är avstängd som standard och kan aktiveras om du vill. Mer information finns i",
     " ",

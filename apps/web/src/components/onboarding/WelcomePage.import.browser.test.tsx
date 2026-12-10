@@ -867,12 +867,12 @@ it.each<{
     name: "managed policy",
     managedPolicy: managedTelemetryOff,
     telemetry: { source: "policy" },
-    notice: "Example Org は匿名の使用状況データを無効にしています。",
+    notice: "Example Org は利用統計を無効にしています。",
   },
   {
     name: "managed policy on an older server",
     managedPolicy: managedTelemetryOff,
-    notice: "Example Org は匿名の使用状況データを無効にしています。",
+    notice: "Example Org は利用統計を無効にしています。",
   },
 ])(
   "shows the Japanese usage-data disclosure for $name",

@@ -2,7 +2,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -34,7 +33,7 @@ import {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
+import { PRIVACY_POLICY_URL, PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -1295,8 +1294,17 @@ export function GeneralSettingsPanel() {
           {...setting("product-telemetry")}
           description={
             <T>
-              Share anonymous product usage events (such as provider, model, and feature usage
-              counts) to help improve T3 Code. No prompts, code, or file contents are collected.
+              Sends usage events, linked by hashed install, device, T3 Connect, OpenAI, and Claude
+              IDs, to this server's analytics destination, whose operator keeps them. No prompts or
+              code.{" "}
+              <a
+                className="underline underline-offset-2"
+                href={PRIVACY_POLICY_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                Privacy policy
+              </a>
             </T>
           }
           status={
@@ -1325,7 +1333,7 @@ export function GeneralSettingsPanel() {
                 const next = Boolean(checked);
                 updateSettings({ telemetryEnabled: next });
               }}
-              aria-label={gt("Share anonymous usage telemetry")}
+              aria-label={gt("Share usage telemetry")}
             />
           }
         />

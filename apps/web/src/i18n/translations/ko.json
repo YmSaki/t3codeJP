@@ -3075,6 +3075,7 @@
   "c646366e142ba05f": "데스크톱 WSL 상태를 사용할 수 없습니다.",
   "228dcd284ea651b3": "WSL 상태를 불러오지 못했습니다.",
   "b08d105dd2553f8d": "데스크톱 앱에 프로젝트가 나타나지 않았습니다.",
+  "c62318cea53a95ef": "{organization}에서 사용 원격 측정을 껐습니다. 이 정책을 변경하거나 해제하려면 조직 관리자에게 문의하세요.",
   "d85822b18e9475df": "{organization}에서 관리합니다.",
   "a6dd531d58080010": "릴리스를 확인하려면 이 서버에 연결하세요.",
   "314cdccee9c14774": "이 서버는 레지스트리 조회를 지원하지 않습니다. 트랙을 전환하기 전에 업데이트하세요.",
@@ -10712,7 +10713,7 @@
   "c7b0bcb64f48db85": "타임스탬프 형식",
   "e0315c1971520881": "Telemetry",
   "931e7e58e5aeffe1": "Reset telemetry preference to default",
-  "0d3eeb036704f076": "Share anonymous usage telemetry",
+  "fb68c69bc5b9c676": "사용 원격 측정 공유",
   "21846d2fd70b4f80": "여러 줄 프롬프트는 {modifierLabel} + Enter",
   "761ac81a418bd87d": "항상 {modifierLabel} + Enter",
   "3a6fb236cd3f521b": "입력하는 동안 서식이 적용된 Markdown을 표시합니다.",
@@ -10812,7 +10813,15 @@
   "3fc130f1e8170073": "길게 누르기 모드에서도 빠르게 두 번 누르면 종료됩니다.",
   "72c7fda6ae301e6d": "시스템 기본값은 브라우저 또는 OS 언어를 따릅니다.",
   "b9ebecdb8db71466": "시스템 기본값은 브라우저 또는 OS의 시간 형식 설정을 따릅니다.",
-  "f0658ff0ab09a138": "Share anonymous product usage events (such as provider, model, and feature usage counts) to help improve T3 Code. No prompts, code, or file contents are collected.",
+  "f9c08f287edc1fec": [
+    "해시된 설치·기기·T3 Connect·OpenAI·Claude ID로 연결된 사용 이벤트를 이 서버의 분석 대상으로 보내며, 데이터는 그 대상의 운영자가 보관합니다. 프롬프트와 코드는 보내지 않습니다.",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "개인정보처리방침"
+    }
+  ],
   "62f8a7774dc1ffb7": "대기열",
   "c711b55bc1500f08": "방향 조정",
   "e79128045796685d": "사이드 패널",
@@ -13114,7 +13123,6 @@
   "2bb7c7bbbd4de4a2": "트래커가 이 계정으로 이 이슈에 댓글을 다는 것을 허용하지 않습니다.",
   "3c8c24f0accf1245": "트래커가 이 계정으로 이 이슈에 댓글을 다는 것을 허용하지 않습니다",
   "de52cb856aa612b3": "{provider}에서 댓글 달기",
-  "65bb32493a692d20": "{organization}에서 익명 사용 데이터를 껐습니다. 이 정책을 변경하거나 해제하려면 조직 관리자에게 문의하세요.",
   "b72a38d28b89ca37": [
     "T3CodeJP 사용 통계는 기본적으로 꺼져 있으며 원하는 경우 활성화할 수 있습니다. 자세한 내용은",
     " ",
