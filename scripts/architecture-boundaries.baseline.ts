@@ -19,17 +19,7 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
   readonly imports: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly reason: string;
   readonly tracking?: Tracking;
-}> = [
-  {
-    edge: "@t3tools/provider-pi -> @t3tools/client-runtime",
-    imports: {
-      "packages/provider-pi/src/server/adapter.test.ts -> ../../../client-runtime/src/work-log/itemDetail.ts":
-        ["turnItemOutputText"],
-    },
-    reason:
-      "An adapter test reaches client-runtime internals by relative path; adapters must not depend on the client runtime.",
-  },
-];
+}> = [];
 
 const MARKETING = "Upstream marketing site content; the fork has no site of its own yet.";
 const HOSTED = "Upstream hosted web app, relay, or sign-in endpoint (fork isolation).";
