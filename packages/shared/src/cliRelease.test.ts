@@ -69,13 +69,14 @@ describe("cliRelease", () => {
         ]),
       },
     ];
-    expect(newestCliReleaseVersion(releases, "stable", "darwin-arm64")).toBe("1.0.0");
-    expect(newestCliReleaseVersion(releases, "stable", "win32-x64")).toBe("1.0.1");
-    expect(newestCliReleaseVersion(releases, "stable", "linux-arm64")).toBe("1.0.1");
+    const cli = (archive: CliArchivePlatformKey) => ({ installer: "cli" as const, archive });
+    expect(newestCliReleaseVersion(releases, "stable", cli("darwin-arm64"))).toBe("1.0.0");
+    expect(newestCliReleaseVersion(releases, "stable", cli("win32-x64"))).toBe("1.0.1");
+    expect(newestCliReleaseVersion(releases, "stable", cli("linux-arm64"))).toBe("1.0.1");
     expect(newestCliReleaseVersion(releases, "stable")).toBe("1.0.1");
     // A release whose assets are unknown cannot prove it has the archive.
     expect(
-      newestCliReleaseVersion([{ tag_name: "v1.0.1" }], "stable", "linux-x64"),
+      newestCliReleaseVersion([{ tag_name: "v1.0.1" }], "stable", cli("linux-x64")),
     ).toBeUndefined();
   });
 });

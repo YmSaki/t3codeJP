@@ -69,14 +69,19 @@ describe("environment release checks", () => {
         .join("")}</feed>`,
     );
   const linux = { os: "linux", arch: "x64" } as const;
+  const cli = {};
   const release = (
     version: string,
     keys: ReadonlyArray<CliArchivePlatformKey> = ["linux-x64"],
     draft = false,
+    feeds: ReadonlyArray<string> = [],
   ) => ({
     tag_name: `v${version}`,
     draft,
-    assets: keys.map((key) => ({ name: cliArchiveFileName(version, key) })),
+    assets: [
+      ...keys.map((key) => ({ name: cliArchiveFileName(version, key) })),
+      ...feeds.map((name) => ({ name })),
+    ],
   });
 
   it("keeps nightly and preview hosts on their channel, using the API only to confirm an update", async () => {
@@ -101,15 +106,15 @@ describe("environment release checks", () => {
       throw new Error(`Unexpected release request: ${url}`);
     });
     vi.stubGlobal("fetch", fetchRelease);
-    expect(await findEnvironmentUpdate("1.0.0-nightly.20260923.1", linux, signal)).toBe(
+    expect(await findEnvironmentUpdate("1.0.0-nightly.20260923.1", linux, cli, signal)).toBe(
       "1.0.0-nightly.20260924.2",
     );
-    expect(await findEnvironmentUpdate("1.0.0-preview.20260923.1", linux, signal)).toBe(
+    expect(await findEnvironmentUpdate("1.0.0-preview.20260923.1", linux, cli, signal)).toBe(
       "1.0.0-preview.20260924.3",
     );
     fetchRelease.mockClear();
-    expect(await findEnvironmentUpdate("1.0.0-nightly.20260924.2", linux, signal)).toBeNull();
-    expect(await findEnvironmentUpdate("1.0.0-preview.20260925.1", linux, signal)).toBeNull();
+    expect(await findEnvironmentUpdate("1.0.0-nightly.20260924.2", linux, cli, signal)).toBeNull();
+    expect(await findEnvironmentUpdate("1.0.0-preview.20260925.1", linux, cli, signal)).toBeNull();
     // Current hosts stay off the anonymous API quota shared by devices on the same network.
     expect(fetchRelease.mock.calls.map(([url]) => url)).toEqual([
       `${forkReleases}.atom`,
@@ -135,7 +140,7 @@ describe("environment release checks", () => {
         throw new Error(`Unexpected release request: ${url}`);
       }),
     );
-    expect(await findEnvironmentUpdate("1.0.0-preview.20260923.1", linux, signal)).toBe(
+    expect(await findEnvironmentUpdate("1.0.0-preview.20260923.1", linux, cli, signal)).toBe(
       "1.0.0-preview.20260924.3",
     );
   });
@@ -143,6 +148,13 @@ describe("environment release checks", () => {
   it("offers only a release with the environment's archive, checking assets the feeds omit", async () => {
     const windowsOnly = ["win32-x64", "win32-arm64", "linux-x64", "linux-arm64"] as const;
     const everywhere = [...windowsOnly, "darwin-arm64"] as const;
+    const windowsFeeds = (track: string) => [`${track}.yml`];
+    const allFeeds = (track: string) => [
+      ...windowsFeeds(track),
+      `${track}-mac.yml`,
+      `${track}-linux.yml`,
+      `${track}-linux-arm64.yml`,
+    ];
     const nightly = "1.0.1-nightly.20261001.1";
     const oldNightly = "1.0.0-nightly.20260930.1";
     const fetchRelease = vi.fn(async (url: string) => {
@@ -153,18 +165,23 @@ describe("environment release checks", () => {
           return feed(forkReleases, `v${nightly}`, `v${oldNightly}`);
         case `${forkIndex}&page=1`:
           return Response.json([
-            release(nightly, windowsOnly),
-            release("1.0.1", windowsOnly),
-            release(oldNightly, everywhere),
-            release("1.0.0", everywhere),
+            release(nightly, windowsOnly, false, windowsFeeds("nightly")),
+            release("1.0.1", windowsOnly, false, windowsFeeds("latest")),
+            release(oldNightly, everywhere, false, allFeeds("nightly")),
+            release("1.0.0", everywhere, false, allFeeds("latest")),
           ]);
         default:
           throw new Error(`Unexpected release request: ${url}`);
       }
     });
     vi.stubGlobal("fetch", fetchRelease);
-    const check = (version: string, os: ExecutionEnvironmentPlatformOs, arch: "arm64" | "x64") =>
-      findEnvironmentUpdate(version, { os, arch }, signal);
+    const check = (
+      version: string,
+      os: ExecutionEnvironmentPlatformOs,
+      arch: "arm64" | "x64",
+      capabilities: Parameters<typeof findEnvironmentUpdate>[2] = cli,
+    ) => findEnvironmentUpdate(version, { os, arch }, capabilities, signal);
+    const desktop = { serverSelfUpdate: "desktop-managed", desktopAppUpdate: true } as const;
 
     // No CLI archive is built for these, so no release can be confirmed for them.
     for (const [os, arch] of [
@@ -184,12 +201,26 @@ describe("environment release checks", () => {
       `${forkIndex}&page=1`,
     ]);
     expect(await check(oldNightly, "windows", "arm64")).toBe(nightly);
+
+    // A desktop app installs only what its own update feed lists, which a Windows-only release
+    // publishes for Windows alone. A WSL backend has no updater; its Windows app ships the archive.
+    expect(await check("1.0.0", "linux", "x64", desktop)).toBeNull();
+    expect(await check(oldNightly, "linux", "arm64", desktop)).toBeNull();
+    expect(await check("1.0.0", "windows", "x64", desktop)).toBe("1.0.1");
+    expect(await check(oldNightly, "windows", "arm64", desktop)).toBe(nightly);
+    expect(await check("1.0.0", "linux", "x64", { serverSelfUpdate: "desktop-managed" })).toBe(
+      "1.0.1",
+    );
+    // A preview desktop build follows the Stable feed, since preview releases publish none.
+    expect(await check("1.0.0-preview.20260929.1", "linux", "x64", desktop)).toBe("1.0.0");
   });
 
   it("reports failed checks instead of claiming the server is current", async () => {
     for (const status of [403, 429]) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
-      await expect(findEnvironmentUpdate("1.0.0", linux, signal)).rejects.toThrow(String(status));
+      await expect(findEnvironmentUpdate("1.0.0", linux, cli, signal)).rejects.toThrow(
+        String(status),
+      );
     }
     const upstreamReleases = "https://github.com/pingdotgg/t3code/releases";
     const upstreamNightly = "v1.0.0-nightly.20260924.2";
@@ -212,16 +243,16 @@ describe("environment release checks", () => {
       }
     });
     vi.stubGlobal("fetch", fetchRelease);
-    await expect(findEnvironmentUpdate("1.0.0", linux, signal)).rejects.toThrow("404");
-    await expect(findEnvironmentUpdate("1.0.0-nightly.20260923.1", linux, signal)).rejects.toThrow(
-      "No nightly release",
-    );
+    await expect(findEnvironmentUpdate("1.0.0", linux, cli, signal)).rejects.toThrow("404");
+    await expect(
+      findEnvironmentUpdate("1.0.0-nightly.20260923.1", linux, cli, signal),
+    ).rejects.toThrow("No nightly release");
     expect(fetchRelease.mock.calls.map(([url]) => url)).toEqual([
       `${forkReleases}/latest`,
       `${forkReleases}.atom`,
       `${forkIndex}&page=1`,
     ]);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: "invalid" })));
-    await expect(findEnvironmentUpdate("1.0.0", linux, signal)).rejects.toThrow();
+    await expect(findEnvironmentUpdate("1.0.0", linux, cli, signal)).rejects.toThrow();
   });
 });

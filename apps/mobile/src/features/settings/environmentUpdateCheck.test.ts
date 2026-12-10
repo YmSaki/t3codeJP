@@ -18,6 +18,7 @@ function stubHangingFetch() {
 const readEnvironment = async () => ({
   serverVersion: "0.0.40",
   platform: { os: "linux", arch: "x64" } as const,
+  capabilities: { repositoryIdentity: true },
 });
 
 function makeRegistry() {
