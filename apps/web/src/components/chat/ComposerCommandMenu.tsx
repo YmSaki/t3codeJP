@@ -24,6 +24,7 @@ import {
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
+  UsersRoundIcon,
   type LucideIcon,
 } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
@@ -364,6 +365,7 @@ const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {
   project: FolderIcon,
   personal: UserRoundIcon,
   system: SettingsIcon,
+  shared: UsersRoundIcon,
   other: PackageIcon,
 };
 
@@ -390,6 +392,10 @@ const SKILL_SOURCE_LABEL_BY_KIND: Record<
   system: {
     label: msg("System", { $context: "skill source badge" }),
     skillLabel: msg("System Skill"),
+  },
+  shared: {
+    label: msg("Shared", { $context: "skill source badge" }),
+    skillLabel: msg("Shared Skill"),
   },
   other: {
     label: msg("Provider", { $context: "skill source badge" }),
