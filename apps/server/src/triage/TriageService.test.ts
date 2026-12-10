@@ -10,6 +10,7 @@ import * as Queue from "effect/Queue";
 import { ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -59,6 +60,7 @@ const makeTriage = (
   Effect.gen(function* () {
     const git = yield* GitVcsDriver.GitVcsDriver;
     const commands: string[] = [];
+    const calls: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> = [];
     const triage = yield* Layer.build(TriageService.layer).pipe(
       Effect.map(Context.get(TriageService.TriageService)),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -66,6 +68,7 @@ const makeTriage = (
         execute: (input) => {
           const command = input.args[0] ?? "";
           commands.push(command);
+          calls.push({ command, args: input.args });
           return answer(command).pipe(
             Effect.map((stdout) => ({
               exitCode: ChildProcessSpawner.ExitCode(0),
@@ -78,8 +81,34 @@ const makeTriage = (
         },
       }),
     );
-    return { triage, commands };
+    return { triage, commands, calls };
   });
+
+it.effect("resolves and fetches triage source only from the release repository", () =>
+  Effect.gen(function* () {
+    const { triage, calls } = yield* makeTriage();
+    yield* triage.prepare({ client: {} });
+
+    const repositoryUrl = `https://github.com/${CLI_RELEASE_REPOSITORY}`;
+    const lsRemote = calls.find(({ command }) => command === "ls-remote");
+    const addRemote = calls.find(({ command, args }) => command === "remote" && args[1] === "add");
+    const fetch = calls.find(({ command }) => command === "fetch");
+
+    assert.isDefined(lsRemote);
+    assert.equal(lsRemote.args[1], repositoryUrl);
+    assert.isDefined(addRemote);
+    assert.deepEqual(addRemote.args, ["remote", "add", "origin", repositoryUrl]);
+    assert.isDefined(fetch);
+    assert.deepEqual(fetch.args, [
+      "fetch",
+      "--depth",
+      "1",
+      "--filter=blob:none",
+      "origin",
+      RELEASE_COMMIT,
+    ]);
+  }).pipe(Effect.provide(TestLayer)),
+);
 
 const readContext = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
