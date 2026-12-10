@@ -3,7 +3,7 @@ import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
-  type ProviderInstanceId,
+  ProviderInstanceId,
   type ServerProvider,
   type ServerProviderPlugin,
   type ServerProviderSkill,
@@ -132,12 +132,35 @@ export function resolveProviderSkillsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
 }
 
-export function resolveComposerPlugins(
+/** Only Codex reports plugins; other adapters never fill a snapshot's `plugins`. */
+export function providerReportsPlugins(
+  provider: ServerProvider | null,
+): provider is ServerProvider {
+  return provider?.driver === "codex" && provider.enabled && provider.installed;
+}
+
+export function resolveProviderPluginsForCwd(
   provider: ServerProvider | null,
   cwd: string | null,
 ): ReadonlyArray<ServerProviderPlugin> {
-  if (provider?.driver !== "codex" || !provider.enabled || !provider.installed) return [];
+  if (!providerReportsPlugins(provider)) return [];
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
+}
+
+export type ProviderPluginsRead = "pending" | "unsupported" | "unknown" | "failed" | "read";
+
+/** Whether `cwd`'s plugin list is known, and if not, why. */
+export function resolveProviderPluginsReadForCwd(
+  provider: ServerProvider,
+  cwd: string | null,
+): ProviderPluginsRead {
+  if (!providerReportsPlugins(provider)) return "unsupported";
+  const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (!snapshot || isProviderWorkspaceSnapshotPending(snapshot)) return "pending";
+  if (snapshot.pluginsStatus === "ready") return "read";
+  if (snapshot.pluginsStatus) return snapshot.pluginsStatus;
+  // Servers before `pluginsStatus` also sent `[]` when the read failed, so only a non-empty list is known.
+  return snapshot.plugins?.length ? "read" : "unknown";
 }
 
 export function searchComposerPlugins(
@@ -145,7 +168,7 @@ export function searchComposerPlugins(
   cwd: string | null,
   query: string,
 ) {
-  const plugins = resolveComposerPlugins(provider, cwd);
+  const plugins = resolveProviderPluginsForCwd(provider, cwd);
   const normalizedQuery = normalizeSearchQuery(query);
   if (!normalizedQuery) return plugins.slice(0, 15);
 
@@ -435,4 +458,43 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
     target: ProviderWorkspaceSnapshotRefreshTarget,
   ): Atom.Atom<ProviderWorkspaceSnapshotRefreshState> =>
     family({ environmentId: target.environmentId, instanceId: target.instanceId, cwd: target.cwd });
+}
+
+/** Keeps several providers' scans of one cwd alive while mounted; true while any still scans. */
+export function createProviderWorkspaceSnapshotsScanningAtomFamily(
+  refresh: ReturnType<typeof createProviderWorkspaceSnapshotRefreshAtomFamily>,
+) {
+  // Ids are joined so the family key stays a struct of strings.
+  const family = Atom.family(
+    (target: {
+      readonly environmentId: EnvironmentId;
+      readonly cwd: string;
+      readonly instanceIds: string;
+    }) =>
+      Atom.make((get) =>
+        target.instanceIds
+          .split("\n")
+          .filter((instanceId) => instanceId !== "")
+          .map((instanceId) =>
+            get(
+              refresh({
+                environmentId: target.environmentId,
+                instanceId: ProviderInstanceId.make(instanceId),
+                cwd: target.cwd,
+              }),
+            ),
+          )
+          .some(isProviderWorkspaceSnapshotScanning),
+      ),
+  );
+  return (target: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+  }): Atom.Atom<boolean> =>
+    family({
+      environmentId: target.environmentId,
+      cwd: target.cwd,
+      instanceIds: target.instanceIds.join("\n"),
+    });
 }

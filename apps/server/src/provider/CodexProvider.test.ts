@@ -5,6 +5,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -48,6 +49,7 @@ function makeFakeCodexAppServers(localPlugin: { root: string; icon: string; outs
       screenshotUrls: [],
     },
   };
+  const pluginRequestUnanswered = Deferred.makeUnsafe<void>();
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -94,16 +96,20 @@ function makeFakeCodexAppServers(localPlugin: { root: string; icon: string; outs
               }
               helper.requests.push({ method: frame.method, params: frame.params });
               if (frame.method === "plugin/installed") {
-                if (frame.params?.cwds[0] === "/old-codex") {
+                const failure = {
+                  "/old-codex": { code: -32601, message: "Method not found" },
+                  "/plugin-error": { code: -32603, message: "marketplace unavailable" },
+                }[frame.params?.cwds[0] ?? ""];
+                if (failure) {
                   return Queue.offer(
                     output,
                     new TextEncoder().encode(
-                      JSON.stringify({
-                        id: frame.id,
-                        error: { code: -32601, message: "Method not found" },
-                      }) + "\n",
+                      JSON.stringify({ id: frame.id, error: failure }) + "\n",
                     ),
                   );
+                }
+                if (frame.params?.cwds[0] === "/plugin-timeout") {
+                  return Deferred.succeed(pluginRequestUnanswered, undefined);
                 }
                 return respond(frame.id, {
                   marketplaces: [
@@ -167,7 +173,7 @@ function makeFakeCodexAppServers(localPlugin: { root: string; icon: string; outs
       });
     }),
   );
-  return { helpers, spawner };
+  return { helpers, spawner, pluginRequestUnanswered };
 }
 
 it.effect("reuses one Codex workspace helper per launch until it idles out", () =>
@@ -182,7 +188,11 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
     yield* fs.makeDirectory(root);
     yield* fs.writeFileString(icon, svg);
     yield* fs.writeFileString(outsideIcon, svg);
-    const { helpers, spawner } = makeFakeCodexAppServers({ root, icon, outsideIcon });
+    const { helpers, spawner, pluginRequestUnanswered } = makeFakeCodexAppServers({
+      root,
+      icon,
+      outsideIcon,
+    });
     const providerScope = yield* Scope.make();
     const probe = yield* makeCodexWorkspaceProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -246,6 +256,17 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
       ["skill-in-/old-codex"],
     );
     assert.deepStrictEqual(legacy.plugins, []);
+    assert.strictEqual(legacy.pluginsStatus, "unsupported");
+    assert.strictEqual((yield* read("/plugin-error")).pluginsStatus, "failed");
+    const timedOut = yield* read("/plugin-timeout").pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Deferred.await(pluginRequestUnanswered);
+    yield* TestClock.adjust("3 seconds");
+    const timedOutInventory = yield* Fiber.join(timedOut);
+    assert.deepStrictEqual(timedOutInventory.plugins, []);
+    assert.strictEqual(timedOutInventory.pluginsStatus, "failed");
+    assert.strictEqual(alpha.pluginsStatus, "ready");
 
     // Another home is another launch identity; the previous helper retires at once.
     assert.deepStrictEqual(yield* skillNames("/alpha", "/home-b"), ["skill-in-/alpha"]);

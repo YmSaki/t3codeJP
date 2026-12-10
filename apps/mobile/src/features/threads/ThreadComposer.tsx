@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
-import { resolveComposerPlugins } from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderPluginsForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   serializeComposerFileLink,
   serializeComposerPluginMention,
@@ -883,7 +883,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 references={{
                   environmentId: props.environmentId,
                   cwd: projectCwd,
-                  plugins: resolveComposerPlugins(selectedProviderStatus, projectCwd),
+                  plugins: resolveProviderPluginsForCwd(selectedProviderStatus, projectCwd),
                   onFolder: (path) => addFromComposerMenu(serializeComposerFileLink(path)),
                   onPlugin: (plugin) => addFromComposerMenu(serializeComposerPluginMention(plugin)),
                 }}
