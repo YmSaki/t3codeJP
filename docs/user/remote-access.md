@@ -3,6 +3,38 @@
 Connect a phone, browser, or another desktop app to T3 Code running on a different
 machine. That machine must stay running and reachable while you work.
 
+## Use a phone away from home with Tailscale
+
+In T3CodeJP, hosted web ([#49](https://github.com/YmSaki/t3codeJP/issues/49))
+and upstream T3 Connect ([#77](https://github.com/YmSaki/t3codeJP/issues/77))
+are disabled by default. The fork's native mobile app is not yet distributed
+([#50](https://github.com/YmSaki/t3codeJP/issues/50)). The current supported path
+from a phone is the bundled web client over Tailscale:
+
+1. Join your PC and phone to the same tailnet. Enable MagicDNS and
+   [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
+   for that tailnet.
+2. On the PC, set up **Settings → Environments → Share this PC → Tailscale
+   HTTPS**. Then create a pairing link for the Tailscale HTTPS address in
+   **Settings → Sharing & access** to show its QR code, or run
+   `t3 pair --tailscale` for an already-running server. See
+   [Tailscale HTTPS](#tailscale-https) for prerequisites and how to turn it off.
+3. Scan the QR code with your phone's camera and open the pairing URL in its
+   browser. This opens the web client bundled with your PC's server.
+4. When away from home, turn on Tailscale on your phone and reopen that web
+   client. Keep the PC and its T3CodeJP server running and connected to Tailscale.
+
+Tailscale HTTPS keeps this route private to your tailnet. Direct exposure through
+public HTTPS, such as a reverse proxy or Cloudflare Tunnel, is not recommended:
+protection against unauthorized pairing relies solely on the pairing token,
+without the tailnet's access restriction. Treat pairing URLs as passwords.
+
+Native FCM/APNs push notifications through Relay are unavailable in this fork
+([#77](https://github.com/YmSaki/t3codeJP/issues/77)). Web Push over Tailscale
+HTTPS is expected to work, but real-device verification on Android and an iOS
+Home Screen web app (PWA) is still pending. Do not rely on it for notifications
+yet.
+
 ## T3 Connect
 
 T3 Connect makes an environment available to your other devices without setting
