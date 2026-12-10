@@ -299,6 +299,43 @@ it("waits for nested work and retains the report across monitor acknowledgements
       "result_available",
     );
   }
+  const question = {
+    kind: "user_input" as const,
+    status: "pending" as const,
+    blocking: true as const,
+  };
+  for (const [runtimeRequests, runStatus, state] of [
+    [[question], "completed", "waiting_for_decision"],
+    [[question], "failed", "waiting_for_decision"],
+    // Stopping the run ends the wait.
+    [[question], "interrupted", "result_available"],
+    [[question], "cancelled", "result_available"],
+    [[{ ...question, status: "resolved" as const }], "completed", "result_available"],
+    [[{ ...question, status: "cancelled" as const }], "completed", "result_available"],
+    [
+      [{ kind: "user_input" as const, status: "pending" as const }],
+      "completed",
+      "result_available",
+    ],
+    [[{ ...question, kind: "command" as const }], "completed", "result_available"],
+  ] as const) {
+    assert.equal(
+      delegatedTaskProgress({
+        ...projection,
+        runs: [{ ...run, status: runStatus }],
+        runtimeRequests,
+      }).state,
+      state,
+    );
+  }
+  assert.equal(
+    delegatedTaskProgress({
+      ...projection,
+      runs: [{ ...run, status: "running" }],
+      runtimeRequests: [question],
+    }).state,
+    "working",
+  );
   for (const [awaited, state] of [
     [true, "waiting_for_children"],
     [false, "result_available"],
