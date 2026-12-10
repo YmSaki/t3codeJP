@@ -13173,6 +13173,7 @@
   "a7133a04c11b724c": "All conversations in {project}",
   "8e96e844c031d3e0": "Plugin",
   "4532ebb7ce1d3257": "No matching mentions.",
+  "0633b53faa378ff5": "This policy is inherited from the location shared with upstream T3 Code.",
   "0363a16da353ce23": "This issue's repository could not be matched to its project, so it is read-only here. Refresh to try again.",
   "16f18b581f4579fb": "This issue is locked, so only collaborators can comment on it.",
   "d5c610566fda774c": "This issue's repository is archived, so nobody can comment on it.",
