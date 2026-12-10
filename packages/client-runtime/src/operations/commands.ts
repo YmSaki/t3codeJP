@@ -1061,52 +1061,57 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
 
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {
+    let scopeId: CheckpointScopeId;
+    let checkpointId: CheckpointId;
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {
-      return yield* dispatch({
-        type: "checkpoint.rollback",
-        ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
-        commandId: yield* allocateCommandId(input),
-        threadId: input.threadId,
-        scopeId: CheckpointScopeId.make(input.scopeId),
-        checkpointId: CheckpointId.make(input.checkpointId),
-      });
-    }
-    const projection = yield* getProjection(input.threadId);
-    // A tracked repository's baseline also sits at ordinal zero; it follows the thread's rewind.
-    const repositoryScopeIds = repositoryCheckpointScopeIds(projection.checkpointScopes);
-    const checkpoint =
-      projection.checkpoints.find(
-        (candidate) => candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
-      ) ??
-      projection.checkpoints.findLast(
-        (candidate) =>
-          !repositoryScopeIds.has(candidate.scopeId) &&
-          (input.turnCount === 0
-            ? candidate.ordinalWithinScope === 0 && candidate.appRunOrdinal === null
-            : candidate.appRunOrdinal === input.turnCount),
-      );
-    if (
-      checkpoint === undefined ||
-      // Missing snapshots support conversation rewind only.
-      (checkpoint.status !== "ready" &&
-        !(input.restoreFiles === false && checkpoint.status === "missing"))
-    ) {
-      const target =
-        input.checkpointId === undefined
-          ? `run ordinal ${input.turnCount ?? "unknown"}`
-          : `checkpoint ${input.checkpointId}`;
-      return yield* new OrchestrationV2CheckpointUnavailableError({
-        threadId: input.threadId,
-        target,
-      });
+      scopeId = CheckpointScopeId.make(input.scopeId);
+      checkpointId = CheckpointId.make(input.checkpointId);
+    } else {
+      const projection = yield* getProjection(input.threadId);
+      if (input.checkpointId !== undefined) {
+        const checkpoint = projection.checkpoints.find(
+          (candidate) => candidate.id === input.checkpointId,
+        );
+        if (checkpoint === undefined) {
+          return yield* new OrchestrationV2CheckpointUnavailableError({
+            threadId: input.threadId,
+            target: `checkpoint ${input.checkpointId}`,
+          });
+        }
+        scopeId = checkpoint.scopeId;
+        checkpointId = checkpoint.id;
+      } else {
+        // A tracked repository's baseline also sits at ordinal zero; it follows the thread's rewind.
+        const repositoryScopeIds = repositoryCheckpointScopeIds(projection.checkpointScopes);
+        const checkpoint = projection.checkpoints.findLast(
+          (candidate) =>
+            !repositoryScopeIds.has(candidate.scopeId) &&
+            (input.turnCount === 0
+              ? candidate.ordinalWithinScope === 0 && candidate.appRunOrdinal === null
+              : candidate.appRunOrdinal === input.turnCount),
+        );
+        if (
+          checkpoint === undefined ||
+          // Missing snapshots support conversation rewind only.
+          (checkpoint.status !== "ready" &&
+            !(input.restoreFiles === false && checkpoint.status === "missing"))
+        ) {
+          return yield* new OrchestrationV2CheckpointUnavailableError({
+            threadId: input.threadId,
+            target: `run ordinal ${input.turnCount ?? "unknown"}`,
+          });
+        }
+        scopeId = checkpoint.scopeId;
+        checkpointId = checkpoint.id;
+      }
     }
     return yield* dispatch({
       type: "checkpoint.rollback",
       ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
-      scopeId: checkpoint.scopeId,
-      checkpointId: checkpoint.id,
+      scopeId,
+      checkpointId,
     });
   },
 );
