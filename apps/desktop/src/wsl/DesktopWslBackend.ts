@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as NetService from "@t3tools/shared/Net";
@@ -65,8 +66,13 @@ export const layer = Layer.effect(
     const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const net = yield* NetService.NetService;
+    const scope = yield* Scope.Scope;
     // Serialize bootstrap and IPC reconciles so concurrent reads cannot register competing WSL instances.
     const reconcileMutex = yield* Semaphore.make(1);
+    // A first start can download the WSL runtime for minutes. Reconcile must not wait on it, so a
+    // later settings change can stop the instance, which cancels that start.
+    const startInBackground = (instance: DesktopBackendPool.DesktopBackendInstance) =>
+      Effect.forkIn(instance.start, scope, { startImmediately: true }).pipe(Effect.asVoid);
 
     const preflightErrorRef = yield* Ref.make(Option.none<string>());
     const ownershipRefusedRef = yield* Ref.make(
@@ -150,7 +156,7 @@ export const layer = Layer.effect(
 
       yield* Option.match(instance, {
         onNone: () => Effect.void,
-        onSome: (registered) => registered.start,
+        onSome: startInBackground,
       });
     });
 
@@ -184,7 +190,7 @@ export const layer = Layer.effect(
           if (Option.isSome(refused) && refused.value === existingInstance.id) return;
           yield* logWslBackendInfo("retrying idle WSL backend", { id: existingInstance.id });
           yield* Ref.set(preflightErrorRef, Option.none());
-          yield* existingInstance.start;
+          yield* startInBackground(existingInstance);
         }
         return;
       }

@@ -130,7 +130,7 @@ jobs:
           set -euo pipefail
           node scripts/update-release-package-versions.ts "$APP_VERSION"
           vp run build:desktop:bundle
-          # Only the candidate ships the WSL payload. The baseline exercises the same NSIS identity.
+          # Only the candidate pins a WSL runtime. The baseline exercises the same NSIS identity.
           vp run dist:desktop:artifact --platform win --target nsis --arch x64 \
             --build-version "$APP_VERSION" --skip-build --output-dir validation-baseline --verbose
 

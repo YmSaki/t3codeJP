@@ -728,8 +728,14 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     });
   });
 
-  const start: Effect.Effect<void> = Effect.suspend(() =>
-    mutex.withPermits(1)(
+  // Resolving can download the WSL runtime for minutes; a stop requested after a start began must
+  // cancel it rather than wait on the mutex. Plain variables keep check-and-set free of yields.
+  let stopRequests = 0;
+  let cancelResolve: Deferred.Deferred<void> | undefined;
+
+  const start: Effect.Effect<void> = Effect.suspend(() => {
+    const stopRequestsAtStart = stopRequests;
+    return mutex.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* SubscriptionRef.get(state);
         if (Option.isSome(current.active)) {
@@ -748,14 +754,31 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             latest.ready ? { ...latest, ready: false } : latest,
           );
         }
-        const config = yield* spec.configResolve.pipe(
-          Effect.tapError((error) =>
-            logInstanceError("failed to generate desktop backend configuration", {
-              cause: error.message,
-            }),
-          ),
-          Effect.option,
-        );
+        const cancelled = yield* Deferred.make<void>();
+        const stoppedSinceStart = yield* Effect.sync(() => {
+          cancelResolve = cancelled;
+          return stopRequests !== stopRequestsAtStart;
+        });
+        const resolved = stoppedSinceStart
+          ? Option.none()
+          : yield* spec.configResolve.pipe(
+              Effect.tapError((error) =>
+                logInstanceError("failed to generate desktop backend configuration", {
+                  cause: error.message,
+                }),
+              ),
+              Effect.option,
+              Effect.asSome,
+              Effect.raceFirst(Deferred.await(cancelled).pipe(Effect.as(Option.none()))),
+            );
+        yield* Effect.sync(() => {
+          if (cancelResolve === cancelled) cancelResolve = undefined;
+        });
+        if (Option.isNone(resolved)) {
+          yield* logInstanceWarning("backend start cancelled by stop before it launched");
+          return;
+        }
+        const config = resolved.value;
         if (Option.isNone(config)) {
           if (current.desiredRunning) {
             yield* scheduleRestart("failed to generate desktop backend configuration");
@@ -1038,8 +1061,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           fiber: Option.some(fiber),
         }));
       }),
-    ),
-  ).pipe(Effect.withSpan("desktop.backendInstance.start", { attributes: { id: spec.id } }));
+    );
+  }).pipe(Effect.withSpan("desktop.backendInstance.start", { attributes: { id: spec.id } }));
 
   const scheduleRestart = Effect.fn("desktop.backendInstance.scheduleRestart")(function* (
     reason: string,
@@ -1110,6 +1133,11 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const stop = Effect.fn("desktop.backendInstance.stop")(function* (options?: {
     readonly timeout?: Duration.Duration;
   }) {
+    const resolving = yield* Effect.sync(() => {
+      stopRequests += 1;
+      return cancelResolve;
+    });
+    if (resolving !== undefined) yield* Deferred.succeed(resolving, undefined);
     const { active, restartFiber, notifyShutdown } = yield* mutex.withPermits(1)(
       Effect.gen(function* () {
         const result = yield* SubscriptionRef.modify(state, (latest) => {
