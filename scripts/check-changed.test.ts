@@ -62,7 +62,24 @@ describe("check:changed", () => {
     assert.include(packageReaderTests(affected), "scripts/architecture-boundaries.test.ts");
   });
 
-  // The release smoke runs the preflights from each workflow's pre-install checkout.
+  // A change the mapping does not recognize, or a diff that could not be read, runs every gate.
+  it.each([[null], [["tools/new-helper.sh"]], [[".github/actions/setup-ci-deps/action.yml"]]])(
+    "runs every Linux gate for the unknown change %j",
+    (files) => {
+      const { outputs } = decide(files, readWorkspace(), false);
+      const { test_packages, mobile_native, ...gates } = outputs;
+      assert.deepStrictEqual(
+        Object.values(gates),
+        Object.values(gates).map(() => true),
+      );
+      // Empty means every package.
+      assert.strictEqual(test_packages, "");
+      // The macOS lint runs only for native mobile sources, unless the diff is unreadable.
+      assert.strictEqual(mobile_native, files === null);
+    },
+  );
+
+  // scripts/workflow-contract.test.ts runs the preflights from each workflow's pre-install checkout.
   it.each([
     "scripts/release/fork-release-preflight.ts",
     "packages/shared/src/productConfig.ts",

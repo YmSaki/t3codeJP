@@ -112,6 +112,7 @@ jobs:
             await run({ github, context, core, env: process.env });
 
       - name: Require fork release signing configuration
+        id: signing
         if: steps.plan.outputs.signing_platforms != '' || steps.plan.outputs.mac_update_feed == 'true'
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}

@@ -23,7 +23,7 @@ Derive platform-specific settings (GitHub Releases, Electron builders, Expo/EAS 
 - Every external-service hostname (hosted Web, relay, the Clerk host in the publishable key, the mobile Clerk domain, passkey RP domains, and relay DNS zones) follows one rule in `productConfig.ts`: a canonical DNS name of two or more labels outside upstream hosts, with each label at most 63 bytes and the name at most 253. IP addresses in any notation, single-label names, and trailing dots fail; private DNS names and IDN A-labels (`xn--`) pass. Origin settings are URL-normalized first, so Unicode names become A-labels. Bare hostname settings are trimmed, must be ASCII before they are lowercased (some non-ASCII characters lowercase to ASCII), and are never IDN-converted. The rule checks syntax only; it does not make a host trusted for credentials.
 - Links separate generation from acceptance: `links.generate` is null without a hosted Web, and `links.accept` is the only place the upstream compatibility origins appear, so pasted upstream links still open. Provider-auth return targets use `links.authReturn`, which excludes them.
 - An unbuilt source tree resolves the empty configuration: no hosted Web, no Connect, upstream links accepted only.
-- Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. `scripts/release-smoke.ts` runs them from each workflow's sparse checkout.
+- Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. [Workflow verification](./workflow-verification.md) runs them from each workflow's sparse checkout.
 
 ### Runtime overrides
 
