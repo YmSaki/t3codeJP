@@ -8,6 +8,9 @@ overrides it. Set the variable to `true` to opt in or `false` to opt out before 
 A managed policy that disables telemetry takes precedence over both.
 When one of these, or the missing configuration below, means an environment sends differently from
 the saved preference, the telemetry setting says so for that environment.
+The setting also shows the host each environment sends to. You cannot turn it on while an
+environment it would change has no `T3CODE_POSTHOG_HOST` or runs a server too old to report one;
+pick a Settings scope without that environment instead. Turning it off always works.
 
 Before starting the server, set both `T3CODE_POSTHOG_KEY` and `T3CODE_POSTHOG_HOST`.
 If either is unset or contains only whitespace, the server sends no product usage events,
