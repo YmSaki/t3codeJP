@@ -7,14 +7,22 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestRef,
+  PullRequestWatchHandoff,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
+  BellIcon,
+  BellOffIcon,
   EyeIcon,
   EyeOffIcon,
   FileDiffIcon,
   GitBranchIcon,
   TriangleAlertIcon,
+  ZapIcon,
 } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
@@ -81,6 +89,12 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
 
+export interface ThreadDetailsPrWatch {
+  readonly mode: "holding" | PullRequestWatchHandoff;
+  readonly onStop: () => void;
+  readonly onHandOff: (handoff: PullRequestWatchHandoff) => void;
+}
+
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag === "Success" && result.value === null;
@@ -95,7 +109,7 @@ export function ThreadDetailsPrRow({
   label,
   onOpen,
   onActed,
-  onStopWatching,
+  watch,
   composerTarget,
 }: {
   environmentId: EnvironmentId;
@@ -107,7 +121,7 @@ export function ThreadDetailsPrRow({
   label: string;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: () => void;
-  onStopWatching?: (() => void) | undefined;
+  watch?: ThreadDetailsPrWatch | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
@@ -453,44 +467,79 @@ export function ThreadDetailsPrRow({
               }
             : null;
 
-  const watching =
-    onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
-  const watchControl = (part: "secondary" | "icon") =>
-    watching ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ThreadDetailsControl
-              type="button"
-              variant="ghost"
-              size="sm"
-              part={part}
-              className="group/watch"
-              aria-label={gt("Stop watching #{number}", { number })}
-              onClick={onStopWatching}
-            />
-          }
-        >
-          <EyeIcon
-            aria-hidden
-            className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
-          />
-          <EyeOffIcon
-            aria-hidden
-            className={cn(
-              part === "icon" ? "size-3.5" : "size-4",
-              "hidden group-hover/watch:block",
+  const watching = watch !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
+  const watchControl = (part: "secondary" | "icon") => {
+    if (!watching) return null;
+    const iconSize = part === "icon" ? "size-3.5" : "size-4";
+    const [ShownIcon, StopIcon] =
+      watch.mode === "holding" ? [EyeIcon, EyeOffIcon] : [BellIcon, BellOffIcon];
+    return (
+      <>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ThreadDetailsControl
+                type="button"
+                variant="ghost"
+                size="sm"
+                part={part}
+                className="group/watch"
+                aria-label={gt("Stop watching #{number}", { number })}
+                onClick={watch.onStop}
+              />
+            }
+          >
+            <ShownIcon aria-hidden className={cn(iconSize, "group-hover/watch:hidden")} />
+            <StopIcon aria-hidden className={cn(iconSize, "hidden group-hover/watch:block")} />
+          </TooltipTrigger>
+          <TooltipPopup side="top">
+            {watch.mode === "holding" ? (
+              <T>
+                Watching: the agent wakes when checks finish, someone comments, or the branch
+                conflicts. Click to stop.
+              </T>
+            ) : watch.mode === "notify" ? (
+              <T>
+                Handed back to you: new comments and reviews wait here until you send them. Click to
+                stop.
+              </T>
+            ) : (
+              <T>Handed back to you: new comments and reviews start the agent. Click to stop.</T>
             )}
-          />
-        </TooltipTrigger>
-        <TooltipPopup side="top">
-          <T>
-            Watching: the agent wakes when checks finish, someone comments, or the branch conflicts.
-            Click to stop.
-          </T>
-        </TooltipPopup>
-      </Tooltip>
-    ) : null;
+          </TooltipPopup>
+        </Tooltip>
+        {watch.mode === "holding" ? null : (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  part={part}
+                  aria-label={gt("Start the agent on new comments for #{number}", { number })}
+                  aria-pressed={watch.mode === "resume"}
+                  onClick={() => watch.onHandOff(watch.mode === "resume" ? "notify" : "resume")}
+                />
+              }
+            >
+              <ZapIcon
+                aria-hidden
+                className={cn(iconSize, watch.mode === "resume" ? "" : "opacity-40")}
+              />
+            </TooltipTrigger>
+            <TooltipPopup side="top">
+              {watch.mode === "resume" ? (
+                <T>New comments and reviews start the agent. Click to only notify.</T>
+              ) : (
+                <T>New comments and reviews only notify. Click to start the agent on them.</T>
+              )}
+            </TooltipPopup>
+          </Tooltip>
+        )}
+      </>
+    );
+  };
 
   // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
   const openRow = (text: string, part: "row" | "primary", wrap = false) => (

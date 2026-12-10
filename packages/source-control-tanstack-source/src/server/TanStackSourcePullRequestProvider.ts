@@ -812,6 +812,7 @@ export const make = Effect.gen(function* () {
         path: `${base}/issues/${input.number}/comments`,
         body: { body: input.body },
       });
+      return undefined;
     }),
 
     updateComment: Effect.fn("TanStackSourcePullRequestProvider.updateComment")(function* (input) {

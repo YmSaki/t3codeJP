@@ -373,25 +373,40 @@ review is terminal. An open or unsynced link keeps it active.
 
 Ask the agent to watch, monitor, or babysit a pull request and it calls `watch_pull_request`. While
 the thread is active, the server checks the pull request every two minutes and wakes the agent when a
-check fails or waits for a maintainer's approval, the required checks pass, the other checks finish after a failure, someone else comments or reviews, or the branch starts to
+check fails or waits for a maintainer's approval, the required checks pass, the other checks finish after a failure, new feedback arrives (comments, reviews of any kind including "Comment" and "Request changes", line comments, replies, and edits), or the branch starts to
 conflict. On github.com it also wakes the agent, with GitHub's reason, when the merge queue drops
 the pull request without merging it. Threads in a project that watch the same pull request share one check. On GitHub, a check
 first asks whether anything changed and reads the pull request only when it did, which keeps
-watching inside GitHub's rate limit. By default, posts from the account watching the PR do not wake it. When the pull
+watching inside GitHub's rate limit. Comments the thread itself posted, through T3 Code's pull
+request tools or `gh` and `glab` commands it ran, are not sent back to it. Posts from the same account made
+elsewhere, by you or by another thread, are delivered. When the pull
 request merges or closes, watching ends, and the agent is woken once unless it merged or closed the
 pull request itself with the host's CLI. A reopened pull request needs a new watch. Watching also ends after 10 wakes in a row that bring only comments, after 8
 failed reads in a row, or when you press Stop on the thread. A rate limit only pauses watching.
+If a Repo Monitor rule would send a pull request comment to a thread that was already watching
+the pull request when the comment was posted, the monitor skips it; its log shows a skipped
+duplicate.
 Settling or archiving a thread also ends all its watches. Unsettle the thread before starting a new
 watch. Watching a pull request again does not repeat check or conflict news its last
 watch already reported; unlinking the pull request clears that. Subagents cannot watch pull requests; the thread that delegated to them does. To start or stop
 it yourself, use the row menu in the **Linked items** panel. In the thread details card, a
 watched pull request shows an eye; click it to stop watching.
 
-Under **Settings → Labs**, enable **Detect my posts in repositories I own** to receive new
-comments and reviews from the monitoring GitHub account on PRs that merge into repositories the
-account owns directly. **Detect my posts in all repositories** also covers PRs targeting other or
-organization-owned repositories. When both are on, all watched GitHub PRs are eligible. Turning
-off the all-repositories setting restores the saved ownership-only setting.
+When the agent hands the work back to you, the pull request stays subscribed. New comments and
+reviews still reach the thread. While the thread is idle they wait in its queue until you send
+them; while it runs they are queued after the run, as before the hand-back. To start the agent on
+them automatically, turn on the bolt next to the pull request's bell in the thread details (web), or
+choose **Start the agent on new comments** in the pull request's menu (mobile). Stopping the watch
+(**Stop watching** on mobile), settling or stopping the thread, or a merged or closed pull request
+ends the subscription. The limit of 10 comment-only updates in a row applies only while the agent is
+started on them. A thread with a handed-back
+subscription is not settled automatically.
+
+Under **Settings → Labs**, enable **Detect my posts in repositories I own** to also receive the
+comments and reviews the thread posted itself, on PRs that merge into repositories the monitoring
+GitHub account owns directly. **Detect my posts in all repositories** also covers PRs targeting
+other or organization-owned repositories. When both are on, all watched GitHub PRs are eligible.
+Turning off the all-repositories setting restores the saved ownership-only setting.
 
 A watched thread counts as working while the pull request still has checks running, so it stays in
 the **Working** section, including after the agent pushes a fix. Once every check has finished,

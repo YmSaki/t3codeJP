@@ -32,6 +32,7 @@ import {
   pullRequestConflict,
   pullRequestStatus,
 } from "../pull-requests/pullRequestStatus";
+import { pullRequestWatchMode } from "@t3tools/contracts";
 
 export function useLinkedPullRequestLines(
   thread: EnvironmentThreadShell | null,
@@ -81,7 +82,8 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           messages,
         )
       : null;
-  const watching = open && link.watch !== undefined;
+  const watchMode = open ? pullRequestWatchMode(link.watch) : null;
+  const watching = watchMode !== null;
   const additions = snapshot?.additions ?? 0;
   const deletions = snapshot?.deletions ?? 0;
   const term = changeRequestTermKind(
@@ -113,7 +115,13 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
               size: stack.size,
             })
           : undefined,
-        watching ? gt("watching") : undefined,
+        watchMode === "holding"
+          ? gt("watching")
+          : watchMode === "notify"
+            ? gt("handed back, notifying")
+            : watchMode === "resume"
+              ? gt("handed back, starting the agent")
+              : undefined,
         checks === null
           ? undefined
           : snapshot?.checksState === "passing"
@@ -177,7 +185,11 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
             </View>
           ) : null}
           {watching ? (
-            <SymbolView name="eye" size={13} tintColorClassName="accent-foreground-muted" />
+            <SymbolView
+              name={watchMode === "holding" ? "eye" : "bell"}
+              size={13}
+              tintColorClassName="accent-foreground-muted"
+            />
           ) : null}
           {checks ? (
             <SymbolView name={checks.icon} size={13} tintColorClassName={checks.tint} />

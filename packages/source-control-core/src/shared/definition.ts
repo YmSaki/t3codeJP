@@ -1,5 +1,6 @@
 import {
   type PullRequestAction,
+  type PullRequestCommentKind,
   type PullRequestReviewVerdict,
   type RepositoryIdentity,
   secretSetting,
@@ -314,6 +315,15 @@ export interface SourceControlDefinition {
    * sends T3 no notification of its own. Absent for a host with no such CLI.
    */
   readonly changeRequestCloseCommand?: RegExp;
+  /**
+   * CLI commands that post or edit a remark on a change request, with the kinds each makes
+   * (absent: any), so a watch can tell the thread's own posts apart. Groups `number` and
+   * `repository` name the target; the earliest listed pattern that matches a command wins.
+   */
+  readonly changeRequestPostCommands?: ReadonlyArray<{
+    readonly pattern: RegExp;
+    readonly kinds?: ReadonlyArray<PullRequestCommentKind>;
+  }>;
   /**
    * Matches a shell command that opens a change request with this host's CLI and prints its URL
    * on a line of its own. Absent for a host with no such CLI.

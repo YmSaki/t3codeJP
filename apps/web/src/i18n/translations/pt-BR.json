@@ -4337,6 +4337,11 @@
     }
   ],
   "159ddd0d146a0f22": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito. Clique para parar.",
+  "eaab522c49ea0bea": "Iniciar o agente com novos comentários de #{number}",
+  "251662d00a55d918": "Devolvido a você: novos comentários e revisões aguardam aqui até você enviá-los. Clique para parar.",
+  "9067143a1d63ca80": "Devolvido a você: novos comentários e revisões iniciam o agente. Clique para parar.",
+  "48362b862abee389": "Novos comentários e revisões iniciam o agente. Clique para apenas notificar.",
+  "32e172c8917821f8": "Novos comentários e revisões apenas notificam. Clique para iniciar o agente com eles.",
   "1cbc8b5db51b4c77": "Mesclar",
   "a3d040c4ef4fc6e9": "Acima do ritmo",
   "b16fdf56b16d99c9": "No ritmo",

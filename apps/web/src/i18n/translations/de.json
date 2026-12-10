@@ -4340,6 +4340,11 @@
     }
   ],
   "159ddd0d146a0f22": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat. Klicke zum Beenden.",
+  "eaab522c49ea0bea": "Agent bei neuen Kommentaren zu #{number} starten",
+  "251662d00a55d918": "An dich zurückgegeben: Neue Kommentare und Reviews warten hier, bis du sie sendest. Klicke zum Beenden.",
+  "9067143a1d63ca80": "An dich zurückgegeben: Neue Kommentare und Reviews starten den Agenten. Klicke zum Beenden.",
+  "48362b862abee389": "Neue Kommentare und Reviews starten den Agenten. Klicke, um nur zu benachrichtigen.",
+  "32e172c8917821f8": "Neue Kommentare und Reviews benachrichtigen nur. Klicke, um den Agenten dafür zu starten.",
   "1cbc8b5db51b4c77": "Mergen",
   "a3d040c4ef4fc6e9": "Über dem Tempo",
   "b16fdf56b16d99c9": "Im Tempo",

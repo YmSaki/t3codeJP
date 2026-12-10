@@ -269,6 +269,11 @@ export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
   `This PR is already ${state}, so there is nothing to watch. Report that and end your turn.`;
 
+export const handedOffWatchNext = (handoff: "notify" | "resume") =>
+  handoff === "notify"
+    ? "This thread no longer works on the PR. New comments and reviews wait in it until the user sends them. End your turn."
+    : "This thread no longer works on the PR. The user chose to have new comments and reviews start a turn here. End your turn.";
+
 export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
   source: ThreadPullRequestLinkSource,
@@ -391,7 +396,7 @@ const WatchPullRequestInput = Schema.Struct({
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        'How long this thread stays working. Omit to keep it; a new watch starts at "checks". "checks": until checks finish, for a PR you hand back. "merged": until merge, close or unwatch, when you act on it yourself, e.g. merging after approval.',
     }),
   ),
 });
@@ -412,8 +417,11 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
-  parameters: PullRequestTargetInput,
+  description: "Hand a PR back to the user, or end its news with stop: true.",
+  parameters: Schema.Struct({
+    ...PullRequestTargetInput.fields,
+    stop: Schema.optional(Schema.Boolean),
+  }),
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
   dependencies: watchDependencies,

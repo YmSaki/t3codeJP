@@ -313,6 +313,14 @@ export function decodePullRequestJson(
     : Result.fail(decoded.failure);
 }
 
+const decodePostedComment = decodeJsonResult(Schema.Struct({ id: Schema.Int }));
+
+/** The reader's id (`PullRequestComment.id`) for the comment a `POST .../comments` created. */
+export function postedCommentId(raw: string): string | undefined {
+  const decoded = decodePostedComment(raw);
+  return Result.isSuccess(decoded) ? String(decoded.success.id) : undefined;
+}
+
 export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
   const decoded = decodeViewer(raw);
   return Result.isSuccess(decoded)

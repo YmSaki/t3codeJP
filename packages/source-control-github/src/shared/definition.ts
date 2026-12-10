@@ -32,6 +32,21 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
+// `gh api` writes when it names a method, sends fields, or runs a GraphQL mutation.
+// Every GraphQL call is a POST, so only a mutation posts; REST fields post unless sent as GET.
+const GH_API_WRITE = String.raw`(?:(?=[^\n;&|]*\bgraphql\b)(?=[^\n;&|]*\bmutation\b)|(?![^\n;&|]*\bgraphql\b)(?![^\n;&|]*?(?:-X|--method)[\s=]*GET\b)[^\n;&|]*?(?:\s(?:-X|--method)[\s=]*(?:POST|PATCH)\b|\s(?:-[fF]|--(?:raw-)?field|--input)\s))`;
+// A `gh api` write to `repos/<owner>/<repo>/<path>`, naming the repository and pull request.
+const ghApiWriteTo = (path: string) =>
+  new RegExp(
+    String.raw`\bgh\s+api\b(?=[^\n;&|]*\brepos/(?<repository>[^/\s]+/[^/\s]+)/${path})${GH_API_WRITE}`,
+    "u",
+  );
+const ghGraphqlMutation = (name: string) =>
+  new RegExp(
+    String.raw`\bgh\s+api\s+graphql\b(?=[^\n;&|]*\bmutation\b)(?=[^\n;&|]*\b${name}\b)`,
+    "u",
+  );
+
 function isGitHubHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
@@ -130,6 +145,34 @@ export const definition = defineSourceControl({
   ] as const),
   checkoutCommand: ({ number }) => `gh pr checkout ${number}`,
   changeRequestCloseCommand: /\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b/u,
+  changeRequestPostCommands: [
+    { pattern: /\bgh\s+(?:pr|issue)\s+comment\b/u, kinds: ["issue-comment"] },
+    { pattern: /\bgh\s+pr\s+review\b/u, kinds: ["review"] },
+    {
+      pattern: ghApiWriteTo(String.raw`issues/(?<number>\d+)/comments\b`),
+      kinds: ["issue-comment"],
+    },
+    // Also a reply, `pulls/<n>/comments/<id>/replies`.
+    {
+      pattern: ghApiWriteTo(String.raw`pulls/(?<number>\d+)/comments\b`),
+      kinds: ["review-comment"],
+    },
+    {
+      pattern: ghApiWriteTo(String.raw`pulls/(?<number>\d+)/reviews\b`),
+      kinds: ["review", "review-comment"],
+    },
+    // GraphQL names node IDs, not numbers, so only the mutation tells what it posts.
+    { pattern: ghGraphqlMutation("addComment"), kinds: ["issue-comment"] },
+    {
+      pattern: ghGraphqlMutation("addPullRequestReview(?:Comment|Thread|ThreadReply)"),
+      kinds: ["review-comment"],
+    },
+    {
+      pattern: ghGraphqlMutation("(?:add|submit)PullRequestReview"),
+      kinds: ["review", "review-comment"],
+    },
+    { pattern: new RegExp(String.raw`\bgh\s+api\b${GH_API_WRITE}`, "u") },
+  ],
   // `new` is gh's alias for `create`.
   changeRequestCreateCommand: /\bgh\s+pr\s+(?:create|new)\b/u,
   authorProfileUrl: (login, repositoryUrl) =>

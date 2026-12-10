@@ -531,6 +531,21 @@ describe("derivePendingBackgroundWork kinds", () => {
         ],
       });
       expect(backgroundWorkHoldsCompletion(untilMerged)).toBe(true);
+
+      // Handed back, the watch only keeps the thread subscribed, even while checks run.
+      const handedBack = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [
+          {
+            ...link(1, { state: "open" }),
+            watch: { ...watch, checksPending: true, until: "merged" as const, handoff: "notify" },
+          },
+        ],
+      });
+      expect(handedBack).toHaveLength(1);
+      expect(backgroundWorkHoldsCompletion(handedBack)).toBe(false);
     });
 
     it("lists no watch while a run is active", () => {

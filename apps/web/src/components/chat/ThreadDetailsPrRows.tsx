@@ -1,10 +1,12 @@
 import { pipe } from "effect/Function";
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
-import type {
-  EnvironmentId,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
-  VcsStatusResult,
+import {
+  type EnvironmentId,
+  type PullRequestWatchHandoff,
+  pullRequestWatchMode,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -34,21 +36,21 @@ import {
   useThreadDisplayedPullRequest,
 } from "../ThreadStatusIndicators";
 
-import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
+import { ThreadDetailsPrRow, type ThreadDetailsPrWatch } from "./ThreadDetailsPrRow";
 
 function ThreadDetailsPrLinkRow({
   environmentId,
   link,
   onOpen,
   onActed,
-  onStopWatching,
+  watch,
   composerTarget,
 }: {
   environmentId: EnvironmentId;
   link: ThreadPullRequestLink;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: (() => void) | undefined;
-  onStopWatching?: (() => void) | undefined;
+  watch?: ThreadDetailsPrWatch | undefined;
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const m = useMessages();
@@ -73,7 +75,7 @@ function ThreadDetailsPrLinkRow({
       project={project}
       label={`#${link.number}${link.snapshot === null ? "" : `: ${link.snapshot.title}`}`}
       onOpen={onOpen}
-      onStopWatching={onStopWatching}
+      watch={watch}
       composerTarget={composerTarget}
       {...(onActed ? { onActed } : {})}
     />
@@ -93,22 +95,28 @@ function ThreadDetailsPrRows({
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  const stopWatching = (link: ThreadPullRequestLink | null) =>
-    link?.watch === undefined
-      ? undefined
-      : () =>
-          void watch({
-            environmentId: threadRef.environmentId,
-            input: {
-              threadId: threadRef.threadId,
-              host: link.host,
-              repository: link.repository,
-              number: link.number,
-              watching: false,
-            },
-          });
-  const currentRow = <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />;
+  const setWatch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
+  const watchOf = (link: ThreadPullRequestLink | null): ThreadDetailsPrWatch | undefined => {
+    const mode = pullRequestWatchMode(link?.watch);
+    if (link === null || mode === null) return undefined;
+    const send = (change: { watching: boolean; handoff?: PullRequestWatchHandoff }) =>
+      void setWatch({
+        environmentId: threadRef.environmentId,
+        input: {
+          threadId: threadRef.threadId,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          ...change,
+        },
+      });
+    return {
+      mode,
+      onStop: () => send({ watching: false }),
+      onHandOff: (handoff) => send({ watching: true, handoff }),
+    };
+  };
+  const currentRow = <ThreadDetailsPrRow {...row} watch={watchOf(currentLink)} />;
   const rest =
     currentLink === null
       ? []
@@ -129,7 +137,7 @@ function ThreadDetailsPrRows({
               link={link}
               onOpen={(event) => onOpenLink(event, link.url)}
               onActed={row.onActed}
-              onStopWatching={stopWatching(link)}
+              watch={watchOf(link)}
               composerTarget={row.composerTarget}
             />
           ))}

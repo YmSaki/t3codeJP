@@ -684,7 +684,7 @@ it.effect(
               : {
                   data: {
                     repository: { pullRequest: { id: "PR_1" } },
-                    addComment: { clientMutationId: null },
+                    addComment: { commentEdge: null },
                   },
                 };
             return HttpClientResponse.fromWeb(
@@ -796,6 +796,60 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(variablesOf("mutation UpdatePullRequest")).toEqual([
         { pullRequestId: "PR_7", maintainerCanModify: false },
       ]);
+    }),
+  );
+
+  // A watch knows the thread's own posts by these, so they must be the node IDs the reader keys by.
+  it.effect("answers each post with the node IDs of the remarks it made", () =>
+    Effect.gen(function* () {
+      let inlineRead: ApiAnswer = Effect.succeed(
+        output(encodeJson([{ node_id: "PRRC_1" }, { node_id: "PRRC_2" }])),
+      );
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind === "rest") {
+          return call.method === "POST"
+            ? Effect.succeed(output(encodeJson({ id: 5, node_id: "PRR_5" })))
+            : call.path.endsWith("reviews/5/comments?per_page=100")
+              ? inlineRead
+              : Effect.succeed(output("{}"));
+        }
+        if (matches(call, NODE_ID_QUERY))
+          return Effect.succeed(output(encodeJson(nodeIdAnswer("PR_7"))));
+        if (matches(call, "AddComment")) {
+          return Effect.succeed(
+            output(encodeJson({ data: { addComment: { commentEdge: { node: { id: "IC_1" } } } } })),
+          );
+        }
+        return Effect.succeed(
+          output(
+            encodeJson({
+              data: { addPullRequestReviewThreadReply: { comment: { id: "PRRC_3" } } },
+            }),
+          ),
+        );
+      });
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect(yield* api.commentOnPullRequest({ ...pullRequestInput, body: "Thanks." })).toEqual([
+        "IC_1",
+      ]);
+      expect(
+        yield* api.replyToReviewThread({ ...pullRequestInput, threadId: "PRRT_1", body: "Done." }),
+      ).toEqual(["PRRC_3"]);
+      const review = {
+        ...pullRequestInput,
+        verdict: "request-changes" as const,
+        body: "Two things.",
+        comments: [
+          { path: "a.ts", position: { kind: "added" as const, newLine: 1 }, body: "Why?" },
+        ],
+      };
+      expect(yield* api.submitReview({ ...review, comments: [] })).toEqual(["PRR_5"]);
+      expect(yield* api.submitReview(review)).toEqual(["PRR_5", "PRRC_1", "PRRC_2"]);
+      // The review is on the host either way, so a failed read loses only the inline IDs.
+      inlineRead = Effect.fail(
+        new GitHubRequestPolicy.GitHubApiNotFoundError({ host: "github.com", operation: "x" }),
+      );
+      expect(yield* api.submitReview(review)).toEqual(["PRR_5"]);
     }),
   );
 

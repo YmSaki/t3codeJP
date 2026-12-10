@@ -4337,6 +4337,11 @@
     }
   ],
   "159ddd0d146a0f22": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos. Haz clic para dejar de seguir.",
+  "eaab522c49ea0bea": "Iniciar el agente con los nuevos comentarios de #{number}",
+  "251662d00a55d918": "Devuelto a ti: los nuevos comentarios y revisiones esperan aquí hasta que los envíes. Haz clic para dejar de seguir.",
+  "9067143a1d63ca80": "Devuelto a ti: los nuevos comentarios y revisiones inician el agente. Haz clic para dejar de seguir.",
+  "48362b862abee389": "Los nuevos comentarios y revisiones inician el agente. Haz clic para solo notificar.",
+  "32e172c8917821f8": "Los nuevos comentarios y revisiones solo notifican. Haz clic para iniciar el agente con ellos.",
   "1cbc8b5db51b4c77": "Fusionar",
   "a3d040c4ef4fc6e9": "Por encima del ritmo",
   "b16fdf56b16d99c9": "Al ritmo",

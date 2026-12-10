@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 
 import {
   BUILT_IN_SOURCE_CONTROL_DRIVER_LIST,
+  changeRequestPostBy,
   changeRequestsClosedBy,
   sourceControlDefinitions,
 } from "./sourceControlDefinitions.ts";
@@ -76,4 +77,80 @@ it.each([
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
   expect(closed === "any" ? closed : [...closed]).toEqual(expected);
+});
+
+const comment = ["issue-comment"];
+const review = ["review"];
+const inline = ["review-comment"];
+const pr19 = { number: 19 };
+const or19 = { number: 19, repository: "o/r" };
+it.each([
+  ['gh pr comment 19 --body "Fixed."', { kinds: comment, pullRequest: pr19 }],
+  ['gh pr comment --body "Fixes #20" 19', { kinds: comment, pullRequest: pr19 }],
+  ["gh pr review 19 --approve", { kinds: review, pullRequest: pr19 }],
+  ['gh issue comment 19 --body "Fixed."', { kinds: comment, pullRequest: pr19 }],
+  [
+    "gh pr comment https://github.com/o/r/pull/19 -b done",
+    { kinds: comment, pullRequest: { ...or19, host: "github.com" } },
+  ],
+  ["gh pr review 19 -R o/r --approve", { kinds: review, pullRequest: or19 }],
+  // Anything but a plain OWNER/REPO may name another repository than it reads as.
+  ["gh pr comment --repo=ghe.example.com/o/r 19 -b done", { kinds: comment, pullRequest: pr19 }],
+  ["glab mr note 19 -R group/sub/project -m done", { kinds: comment, pullRequest: pr19 }],
+  ["gh pr comment 19 -R https://github.com/o/r -b done", { kinds: comment, pullRequest: pr19 }],
+  ['gh pr comment 19 -R "$REPO" -b done', { kinds: comment, pullRequest: pr19 }],
+  [
+    "gh api repos/$OWNER/$REPO/issues/19/comments -f body=Done",
+    { kinds: comment, pullRequest: pr19 },
+  ],
+  [
+    "gh api repos/:owner/:repo/issues/19/comments -f body=Done",
+    { kinds: comment, pullRequest: pr19 },
+  ],
+  ['/bin/zsh -lc "gh pr comment --edit-last -b done"', { kinds: comment }],
+  ["gh pr comment 19 -b done && gh pr review 20 --approve", { kinds: [...comment, ...review] }],
+  ["gh api repos/o/r/pulls/19/comments -f body=Done", { kinds: inline, pullRequest: or19 }],
+  [
+    "gh api repos/o/r/pulls/19/comments/5/replies -f body=Done",
+    { kinds: inline, pullRequest: or19 },
+  ],
+  [
+    "gh api repos/{owner}/{repo}/issues/19/comments -f body=Done",
+    { kinds: comment, pullRequest: pr19 },
+  ],
+  [
+    "gh api --method=POST /repos/o/r/pulls/19/reviews --input review.json",
+    { kinds: [...review, ...inline], pullRequest: or19 },
+  ],
+  [
+    "gh api repos/o/r/pulls/19/reviews --input review.json",
+    { kinds: [...review, ...inline], pullRequest: or19 },
+  ],
+  [
+    "gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'",
+    { kinds: comment },
+  ],
+  [
+    "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {}) { comment { id } } }'",
+    { kinds: inline },
+  ],
+  [
+    "gh api graphql -f query='mutation { submitPullRequestReview(input: {}) { clientMutationId } }'",
+    { kinds: [...review, ...inline] },
+  ],
+  ["gh api -X PATCH repos/o/r/issues/comments/5 --field body=x", {}],
+  [
+    "gh api graphql -f query='mutation { resolveReviewThread(input: {}) { clientMutationId } }'",
+    {},
+  ],
+  ['glab mr note 7 -m "Fixed."', { kinds: comment, pullRequest: { number: 7 } }],
+  ["gh pr view 19 --comments", undefined],
+  ["gh api repos/o/r/pulls/19/comments", undefined],
+  ["gh api repos/o/r/pulls/19/comments --paginate; echo -f", undefined],
+  ["gh pr checks 19", undefined],
+  ["gh api graphql -f query='query { repository { pullRequest { reviewThreads } } }'", undefined],
+  ["gh api -X GET search/issues -f q=is:pr", undefined],
+  ["gh api --method GET repos/o/r/pulls -F per_page=100", undefined],
+] as const)("%s posts %j", (command, posted) => {
+  expect(changeRequestPostBy(command)).toEqual(posted);
 });

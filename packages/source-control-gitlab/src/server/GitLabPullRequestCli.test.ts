@@ -1128,15 +1128,16 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
   it.effect("sends a comment body over stdin, never in argv", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output("")));
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(JSON.stringify({ id: 101 }))));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
-      yield* cli.commentOnMergeRequest({
+      const postedIds = yield* cli.commentOnMergeRequest({
         cwd: "/w",
         repository: "acme/web",
         number: 7,
         body: "true",
       });
+      expect(postedIds).toEqual(["101"]);
 
       const call = mockedExecute.mock.calls[0];
       assert.isDefined(call);
@@ -1152,6 +1153,27 @@ layer("GitLabPullRequestCli.layer", (it) => {
       ]);
       expect(call[0].stdin).toBe('{"body":"true"}');
     }),
+  );
+
+  it.effect(
+    "returns the reader's note id for a reply, and nothing when the response is unreadable",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute
+          .mockReturnValueOnce(Effect.succeed(output(JSON.stringify({ id: 301 }))))
+          .mockReturnValueOnce(Effect.succeed(output("")));
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+        const reply = {
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+          discussionId: "d1",
+          body: "ok",
+        };
+
+        expect(yield* cli.replyToDiscussion(reply)).toEqual(["301"]);
+        expect(yield* cli.replyToDiscussion(reply)).toBeUndefined();
+      }),
   );
 
   it.effect("reads one diff page and hands back the cursor for the next", () =>
@@ -1742,10 +1764,18 @@ layer("GitLabPullRequestCli.layer", (it) => {
           ),
         ),
       );
+      for (const created of [
+        { notes: [{ id: 201 }] },
+        { notes: [{ id: 202 }, { id: 299 }] },
+        { notes: [{ id: 203 }] },
+        { id: 204 },
+      ]) {
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(JSON.stringify(created))));
+      }
       mockedExecute.mockReturnValue(Effect.succeed(output("{}")));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
-      yield* cli.submitReview({
+      const postedIds = yield* cli.submitReview({
         cwd: "/w",
         repository: "acme/web",
         number: 7,
@@ -1801,6 +1831,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
       expect(JSON.parse(callAt(4).stdin ?? "").position).not.toHaveProperty("line_range");
       expect(argsOfCall(5)[1]).toContain("/notes");
       expect(argsOfCall(6)[1]).toContain("/approve");
+      // Each discussion's first note and the summary note, as the reader's String(note.id).
+      expect(postedIds).toEqual(["201", "202", "203", "204"]);
     }),
   );
 
