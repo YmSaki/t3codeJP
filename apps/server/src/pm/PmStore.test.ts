@@ -95,6 +95,24 @@ it.layer(testLayer)("PmStore", (it) => {
       expect(afterCancel).toHaveLength(1);
       expect(afterCancel[0]?.status).toBe("cancelled");
       expect(afterCancel[0]?.pendingQuestions).toEqual([]);
+      const initialized = yield* store.initializeWorkerConfig({
+        threadId: workerThreadId,
+        metaProjectId: "meta-1",
+        delegationDepth: 1,
+      });
+      expect(
+        yield* store.initializeWorkerConfig({
+          threadId: workerThreadId,
+          metaProjectId: "meta-1",
+          delegationDepth: 1,
+        }),
+      ).toEqual(initialized);
+      expect(
+        (yield* store
+          .initializeWorkerConfig({ threadId: workerThreadId, metaProjectId: "changed" })
+          .pipe(Effect.flip))._tag,
+      ).toBe("PmStoreError");
+      expect(yield* store.getConfig(workerThreadId)).toEqual(initialized);
     }),
   );
 });

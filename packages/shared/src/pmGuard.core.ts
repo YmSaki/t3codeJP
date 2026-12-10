@@ -222,6 +222,8 @@ export function evaluateDispatchBatch(input: {
   readonly delegatedTurnCount: number;
   readonly items: ReadonlyArray<PmGuardBatchItem>;
   readonly maxDelegationDepth?: number;
+  /** Workers elsewhere run in that project's checkout; only this environment can isolate them in a worktree. */
+  readonly localEnvironmentId?: EnvironmentId | undefined;
 }): PmGuardBatchDecision {
   const batchGate = [
     evaluateKillSwitch(input.killSwitch, input.requester.threadId),
@@ -264,6 +266,21 @@ export function evaluateDispatchBatch(input: {
       allowedTargets: input.policy.allowedTargets,
     });
     if (!target.ok) return target;
+    const worktreeCapable =
+      input.localEnvironmentId === undefined ||
+      target.value.environmentId === input.localEnvironmentId;
+    if (!worktreeCapable && input.policy.requireWorktreeIsolation) {
+      return reject(
+        "worktree_required",
+        `Linked environment ${target.value.environmentId} runs workers in that project's checkout, so it cannot meet this PM's worktree requirement. Turn off requireWorktreeIsolation in the PM policy to dispatch there.`,
+      );
+    }
+    if (!worktreeCapable && item.useWorktree === true) {
+      return reject(
+        "target_not_allowed",
+        `Linked environment ${target.value.environmentId} cannot isolate workers in a worktree; omit useWorktree or set it to false.`,
+      );
+    }
     const concurrency = evaluateConcurrency(activeWorkers, input.policy.maxConcurrentWorkers);
     if (!concurrency.ok) return concurrency;
     const turns = evaluateDelegatedTurnBudget(delegatedTurns, input.policy.maxDelegatedTurns);

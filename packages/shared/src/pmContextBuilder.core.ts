@@ -7,6 +7,8 @@ import type {
 } from "@t3tools/contracts";
 
 export const PM_CONTEXT_TAG = "t3_pm_context";
+// User-written, so it travels apart from the role guidelines and cannot pose as them.
+export const PM_HANDBOOK_TAG = "t3_meta_project_handbook";
 
 export type PmWorkerStatus =
   | "queued"
@@ -81,6 +83,8 @@ export type PmContextDelivery =
   | {
       readonly mode: "system";
       readonly systemContext: string;
+      /** The Meta-Project handbook, which `systemContext` leaves out. */
+      readonly handbook: string | null;
       readonly inlinePrefix: null;
       readonly promptText: string;
       readonly directEditSuppressed: boolean;
@@ -88,6 +92,7 @@ export type PmContextDelivery =
   | {
       readonly mode: "inline";
       readonly systemContext: null;
+      readonly handbook: string | null;
       readonly inlinePrefix: string;
       readonly promptText: string;
       readonly directEditSuppressed: boolean;
@@ -130,10 +135,11 @@ function renderPmContextMarkdown(
     "# PM Role Guidelines",
     "- You are the Project Manager (PM) thread coordinating work across repositories and environments.",
     "- Break goals into scoped worker briefs with explicit completion criteria and verification commands.",
+    "- Dispatch and track workers with `pm_build_worker_brief`, `pm_dispatch_batch`, `pm_board_status` and `pm_stop_all_workers`.",
     `- Concurrency budget: ${activeCount}/${board.policy.maxConcurrentWorkers} active workers. Delegated turns used: ${board.delegatedTurnCount}/${board.policy.maxDelegatedTurns}.`,
     board.policy.requireWorktreeIsolation
-      ? "- Worktree isolation is required for every dispatched worker."
-      : "- Worktree isolation is optional for dispatched workers.",
+      ? "- Worktree isolation is required for every dispatched worker, so workers can only go to this environment; linked environments cannot isolate them."
+      : "- Worktree isolation is optional for dispatched workers; workers in linked environments run in that project's checkout.",
   ];
   if (directEditSuppressed) {
     lines.push(
@@ -162,13 +168,10 @@ function renderPmContextMarkdown(
         );
       }
     }
-    const handbook = metaProject.handbookMarkdown?.trim() ?? "";
-    if (handbook !== "") {
-      lines.push("", "### Handbook", handbook);
-    }
   }
 
-  lines.push("", `## Worker Board (as of ${board.generatedAt})`);
+  // No timestamp: an unchanged board renders the same text, so providers that dedupe context skip it.
+  lines.push("", "## Worker Board");
   if (board.workers.length === 0) {
     lines.push("No workers have been dispatched yet.");
   } else {
@@ -199,19 +202,25 @@ export function buildPmContext(input: PmContextBuildInput): PmContextDelivery {
   const markdown = renderPmContextMarkdown(input);
   const directEditSuppressed = isDirectEditSuppressed(input.board.policy, input.providerDriver);
   const userPrompt = input.userPrompt ?? "";
+  const handbook = input.metaProject?.handbookMarkdown?.trim() || null;
   if (input.supportsSystemContext) {
     return {
       mode: "system",
       systemContext: markdown,
+      handbook,
       inlinePrefix: null,
       promptText: userPrompt,
       directEditSuppressed,
     };
   }
-  const inlinePrefix = wrapInlinePmContext(markdown);
+  const inlinePrefix =
+    handbook === null
+      ? wrapInlinePmContext(markdown)
+      : `${wrapInlinePmContext(markdown)}\n\n<${PM_HANDBOOK_TAG}>\n${handbook}\n</${PM_HANDBOOK_TAG}>`;
   return {
     mode: "inline",
     systemContext: null,
+    handbook,
     inlinePrefix,
     promptText: prependInlinePmContext(inlinePrefix, userPrompt),
     directEditSuppressed,

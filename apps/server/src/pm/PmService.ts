@@ -43,6 +43,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import * as PmStore from "./PmStore.ts";
 
@@ -72,6 +74,7 @@ export interface PmWorkerLaunchRequest {
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
   readonly promptPack: WorkerBriefPromptPack;
+  readonly initializeWorker?: (threadId: ThreadId) => Effect.Effect<void, PmDispatchError>;
 }
 
 export interface PmWorkerLaunchResponse {
@@ -101,6 +104,8 @@ export interface PmServiceOptions {
   readonly launchWorker?: PmWorkerLauncher | undefined;
   readonly stopWorker?: PmWorkerStopper | undefined;
   readonly resolveMetaProject?: PmMetaProjectResolver | undefined;
+  /** The environment whose workers can run in a worktree; unset applies no such limit. */
+  readonly localEnvironmentId?: EnvironmentId | undefined;
 }
 
 export interface PmDispatchBatchOptions {
@@ -122,6 +127,10 @@ export interface PmStopAllWorkersResult {
 export class PmService extends Context.Service<
   PmService,
   {
+    readonly workerRegistrations: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly environmentId: EnvironmentId;
+    }>;
     readonly setThreadRole: (input: {
       readonly threadId: ThreadId;
       readonly role: ThreadRole;
@@ -214,6 +223,10 @@ const notConfigured = (what: "launcher" | "stopper") =>
 /** @public */
 export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmServiceOptions) {
   const store = yield* PmStore.PmStore;
+  const registrations = yield* Queue.unbounded<{
+    readonly threadId: ThreadId;
+    readonly environmentId: EnvironmentId;
+  }>();
   const dispatchLocks = new Map<ThreadId, { semaphore: Semaphore.Semaphore; users: number }>();
   const withDispatchLock = Effect.fn("PmService.withDispatchLock")(function* <A, E, R>(
     threadId: ThreadId,
@@ -404,6 +417,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
         activeWorkerCount,
         delegatedTurnCount: config.delegatedTurnCount,
         items: uniqueItems.filter((item) => !replayed.has(item.clientKey)),
+        localEnvironmentId: serviceOptions?.localEnvironmentId,
       });
 
       const itemsByKey = new Map(uniqueItems.map((item) => [item.clientKey, item]));
@@ -440,6 +454,11 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           excerpts: options?.excerptsByClientKey?.[item.clientKey],
           budget: options?.budget,
         });
+        const workerConfig = {
+          metaProjectId: config.metaProjectId,
+          delegationDepth: config.delegationDepth + 1,
+          policy: config.policy,
+        };
         const launched = yield* launcher({
           commandId: CommandId.make(
             `command:pm-worker:${NodeCrypto.createHash("sha256")
@@ -457,6 +476,15 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           useWorktree: accepted.useWorktree,
           brief: item.brief,
           promptPack,
+          initializeWorker: Effect.fn("PmService.initializeWorker")(function* (threadId: ThreadId) {
+            yield* store
+              .initializeWorkerConfig({ ...workerConfig, threadId })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new PmDispatchError({ clientKey: item.clientKey, cause }),
+                ),
+              );
+          }),
         });
         yield* store.recordWorkerLaunch(
           {
@@ -474,11 +502,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
             turnCount: 1,
             brief: item.brief,
           },
-          {
-            metaProjectId: config.metaProjectId,
-            delegationDepth: config.delegationDepth + 1,
-            policy: config.policy,
-          },
+          workerConfig,
         );
         dispatched.set(accepted.clientKey, {
           clientKey: accepted.clientKey,
@@ -486,6 +510,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           environmentId: accepted.environmentId,
           projectId: accepted.projectId,
           useWorktree: accepted.useWorktree,
+        });
+        yield* Queue.offer(registrations, {
+          threadId: launched.workerThreadId,
+          environmentId: accepted.environmentId,
         });
       }
 
@@ -562,6 +590,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   });
 
   return PmService.of({
+    workerRegistrations: Stream.fromQueue(registrations),
     setThreadRole,
     getConfig,
     setKillSwitch,

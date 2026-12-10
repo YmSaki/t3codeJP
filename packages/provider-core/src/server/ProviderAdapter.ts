@@ -578,8 +578,11 @@ export interface ProviderAdapterV2TurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+  /** Delivered as quoted untrusted input only by the `APP_CONTEXT_DRIVERS` adapters; others drop it. */
   readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
 }
+
+export const APP_CONTEXT_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<
   ProviderAdapterV2TurnInput,
