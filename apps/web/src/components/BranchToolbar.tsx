@@ -25,9 +25,10 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import { isCheckoutDraft, useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
+import { useEnvironments } from "../state/environments";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvironmentOption,
@@ -656,6 +657,11 @@ export const BranchToolbar = memo(function BranchToolbar({
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
   const threadRef = scopeThreadRef(environmentId, threadId);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
+  const chosenDraft = useComposerDraftStore((store) => {
+    const draft = draftId ? store.getDraftSession(draftId) : null;
+    return draft != null && isCheckoutDraft(draft) && draft.promotedTo == null;
+  });
+  const { environments } = useEnvironments();
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
@@ -717,6 +723,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
     canPickEnvironment: hasMultipleEnvironments,
+    chosenDraft,
+    knownEnvironmentCount: environments.length,
   });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);

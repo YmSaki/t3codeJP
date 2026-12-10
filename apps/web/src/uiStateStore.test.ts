@@ -13,6 +13,7 @@ import {
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
+  useUiStateStore,
 } from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
@@ -20,6 +21,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
+    sidebarScopeCheckoutKeys: [],
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
     defaultAdvertisedEndpointKey: null,
@@ -151,6 +153,7 @@ describe("parsePersistedState", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      sidebarScopeCheckoutKeys: [],
       pullRequestMergeMethod: "merge",
       threadChangedFilesExpandedById: {
         "environment:thread-1": {
@@ -264,6 +267,7 @@ describe("uiStateStore persistence", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
+      sidebarScopeCheckoutKeys: [],
       threadChangedFilesExpansionVersion: 2,
       threadChangedFilesExpandedById: {
         "environment:thread-1": {
@@ -278,15 +282,31 @@ describe("uiStateStore persistence", () => {
     });
   });
 
-  it("restores the sidebar project scope across reloads", () => {
+  it("restores the sidebar project scope and its checkout narrowing across reloads", () => {
     const keys = ["github.com/pingdotgg/t3code", "github.com/pingdotgg/uploadthing"];
-    persistState(makeUiState({ sidebarProjectScopeKeys: keys }));
+    const checkoutKeys = ["local:t3code"];
+    persistState(
+      makeUiState({ sidebarProjectScopeKeys: keys, sidebarScopeCheckoutKeys: checkoutKeys }),
+    );
 
     const persisted = JSON.parse(
       localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
     ) as PersistedUiState;
 
-    expect(parsePersistedState(persisted).sidebarProjectScopeKeys).toEqual(keys);
+    expect(parsePersistedState(persisted)).toMatchObject({
+      sidebarProjectScopeKeys: keys,
+      sidebarScopeCheckoutKeys: checkoutKeys,
+    });
+  });
+
+  it("drops a checkout narrowing whenever the scope changes without one", () => {
+    useUiStateStore.getState().setSidebarProjectScopeKeys(["web"], ["local:web"]);
+    expect(useUiStateStore.getState().sidebarScopeCheckoutKeys).toEqual(["local:web"]);
+    useUiStateStore.getState().setSidebarProjectScopeKeys(["web"]);
+    expect(useUiStateStore.getState()).toMatchObject({
+      sidebarProjectScopeKeys: ["web"],
+      sidebarScopeCheckoutKeys: [],
+    });
   });
 
   it("keeps a single-project scope readable by older clients", () => {

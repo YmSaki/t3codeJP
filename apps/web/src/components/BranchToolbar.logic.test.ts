@@ -20,6 +20,7 @@ import {
   resolveLockedWorkspaceLabel,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
+  shouldShowEnvironmentIndicator,
   isBranchHoldCurrent,
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
@@ -454,4 +455,28 @@ describe("resolveConfirmedSelectedRef", () => {
       expected,
     );
   });
+});
+
+describe("shouldShowEnvironmentIndicator", () => {
+  const primary = { isPrimary: true };
+  it.each([
+    ["a machine the draft can switch to", primary, true, false, 1, true],
+    ["another machine's checkout", { isPrimary: false }, false, false, 1, true],
+    ["this machine's checkout left to automatic", primary, false, false, 2, false],
+    ["this machine's checkout chosen when it is the only machine", primary, false, true, 1, false],
+    ["this machine's checkout chosen among several machines", primary, false, true, 2, true],
+    ["no known checkout", null, false, true, 2, false],
+  ] as const)(
+    "%s",
+    (_label, activeEnvironment, canPickEnvironment, chosenDraft, knownEnvironmentCount, shown) => {
+      expect(
+        shouldShowEnvironmentIndicator({
+          activeEnvironment,
+          canPickEnvironment,
+          chosenDraft,
+          knownEnvironmentCount,
+        }),
+      ).toBe(shown);
+    },
+  );
 });

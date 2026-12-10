@@ -52,7 +52,6 @@ const state = vi.hoisted(() => ({
     >(),
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
   releaseUploads: vi.fn(),
-  clearDraft: vi.fn(),
   toast: vi.fn(),
 }));
 
@@ -220,7 +219,11 @@ function setup() {
   });
   state.delete.mockResolvedValue(AsyncResult.success(undefined));
   state.confirm.mockResolvedValue(true);
-  useComposerDraftStore.setState({ clearProjectDraftThreadId: state.clearDraft });
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
 }
 
 function projectKey() {
@@ -424,7 +427,6 @@ describe("project settings permissions", () => {
       input: { projectId: state.projects[0]!.id, force: true },
     });
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
-    expect(state.clearDraft).toHaveBeenCalledOnce();
     expect(screen.router.state.location.href).toBe(initialHref);
   });
 
@@ -461,6 +463,11 @@ describe("project settings permissions", () => {
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {
     setup();
+    const draftId = DraftId.make("draft-kept");
+    const draftProjectRef = scopeProjectRef(primaryId, state.projects[0]!.id);
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId("github.com/example/shared-repo", draftProjectRef, draftId);
     const confirmed = deferred<boolean>();
     state.confirm.mockReturnValueOnce(confirmed.promise);
     await using screen = await mountPanel();
@@ -475,7 +482,10 @@ describe("project settings permissions", () => {
     await expectProjectAccessDeniedToast("Failed to remove project");
     expect(state.delete).not.toHaveBeenCalled();
     expect(state.releaseUploads).not.toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      environmentId: draftProjectRef.environmentId,
+      projectId: draftProjectRef.projectId,
+    });
   });
 
   it("refreshes workspaces for an entry already removed when a later removal fails", async () => {
