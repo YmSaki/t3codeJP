@@ -36,6 +36,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as AgentProfileService from "../agentProfile/AgentProfileService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -343,6 +344,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
         Layer.mock(GitVcsDriver.GitVcsDriver)({}),
         Layer.mock(ServerSettings.ServerSettingsService)({}),
         Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(AgentProfileService.AgentProfileService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-http-server-test-" }),
         NodeCrypto.layer,
@@ -707,8 +709,13 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
     const wait = yield* Effect.flip(
       callTool("t3_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
     );
+    // Profile instructions do not reach turns yet, so a launch cannot claim one.
+    const profileLaunch = yield* Effect.flip(
+      callTool("t3_thread_launch", { title: "Repro", agentProfile: { name: "reviewer" } }),
+    );
 
     expect(calls).toEqual([]);
+    expect(profileLaunch.message).toContain('Unknown argument "agentProfile"');
     expect(launch.message).toContain('Unknown argument "prompt"');
     expect(wait.message).toContain('Unknown argument "timeout"');
   }).pipe(Effect.provide(layerRecordingTools(calls)));
