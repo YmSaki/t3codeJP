@@ -26,13 +26,12 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 import { resolveTelemetryStatus } from "./telemetryStatus.core.ts";
-
-interface BufferedAnalyticsEvent {
-  readonly uuid: string;
-  readonly event: string;
-  readonly properties?: Readonly<Record<string, unknown>>;
-  readonly capturedAt: string;
-}
+import {
+  enqueueEvent,
+  type BufferedAnalyticsEvent,
+  type BufferState,
+  type OwnerObservation,
+} from "./analyticsBuffer.core.ts";
 
 interface DeliveryState {
   readonly failedBatch: ReadonlyArray<BufferedAnalyticsEvent>;
@@ -53,10 +52,6 @@ const SHUTDOWN_FLUSH_TIMEOUT = "1 second";
 // The waiting batch holds newer events back; `maxBufferedEvents` bounds them meanwhile.
 const MAX_BATCH_RETRY_MS = 30 * 60_000;
 const RETRY_BASE_DELAY_MS = 2_000;
-// Clients can report any number of owner ids; past this many per observer, new ones
-// are not sent. Each observer has its own cap, so client reports never crowd out the
-// server's own.
-const MAX_RECORDED_OWNERS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 // These statuses reject the batch itself; unlike 408/429, retrying cannot help.
 const REJECTED_BATCH_STATUSES = new Set([400, 401, 413]);
@@ -101,12 +96,13 @@ export class AnalyticsService extends Context.Service<
     /**
      * Records `install.owner_observed` for each owner of this install that the
      * server read itself or a connecting client reported. Each owner is sent once
-     * per server process, so reconnects and repeated reads are free.
+     * per server process, so reconnects and repeated reads are free. `owners` runs
+     * only while telemetry is on, so nothing is read or remembered while it is off.
      */
-    readonly recordOwners: (
-      owners: ReadonlyArray<TelemetryOwner>,
+    readonly recordOwners: <R>(
+      owners: Effect.Effect<ReadonlyArray<TelemetryOwner>, never, R>,
       observedBy: "server" | "client",
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<void, never, R>;
   }
 >()("t3/telemetry/AnalyticsService") {}
 
@@ -182,9 +178,18 @@ export const make = Effect.gen(function* () {
   });
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const { distinctId, installId } = yield* getTelemetryIdentity;
+  // Resolved on first use while telemetry is on, so an opted-out install never creates its id.
+  const telemetryIdentity = yield* Effect.cached(
+    Effect.provideContext(
+      getTelemetryIdentity,
+      yield* Effect.context<Effect.Services<typeof getTelemetryIdentity>>(),
+    ),
+  );
   const crypto = yield* SecureRandom.SecureRandom;
-  const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
+  const bufferRef = yield* Ref.make<BufferState>({
+    events: [],
+    owners: { server: new Set(), client: new Set() },
+  });
   const deliveryRef = yield* Ref.make<DeliveryState>({
     failedBatch: [],
     batchAttempts: 0,
@@ -192,9 +197,6 @@ export const make = Effect.gen(function* () {
     failures: 0,
     retryAt: 0,
   });
-  const recordedOwnersRef = yield* Ref.make<
-    Readonly<Record<"server" | "client", ReadonlySet<string>>>
-  >({ server: new Set(), client: new Set() });
   // The background flush and the shutdown flush must not send the same batch at once.
   const flushLock = yield* Semaphore.make(1);
   const clientType = serverConfig.mode === "desktop" ? "desktop-app" : "cli-web-client";
@@ -205,38 +207,30 @@ export const make = Effect.gen(function* () {
     uuid: string,
     event: string,
     properties?: Readonly<Record<string, unknown>>,
+    owner?: OwnerObservation,
   ) =>
     Effect.flatMap(DateTime.now, (now) =>
-      Ref.modify(bufferRef, (current) => {
-        const appended = [
-          ...current,
+      Ref.modify(bufferRef, (current) =>
+        enqueueEvent(
+          current,
           {
             uuid,
             event,
             ...(properties ? { properties } : {}),
             capturedAt: DateTime.formatIso(now),
-          } satisfies BufferedAnalyticsEvent,
-        ];
-
-        const next =
-          appended.length > telemetryConfig.maxBufferedEvents
-            ? appended.slice(appended.length - telemetryConfig.maxBufferedEvents)
-            : appended;
-
-        return [
-          {
-            size: next.length,
-            dropped: next.length !== appended.length,
-          } as const,
-          next,
-        ] as const;
-      }),
+          },
+          telemetryConfig.maxBufferedEvents,
+          owner,
+        ),
+      ),
     );
 
   const sendBatch = Effect.fn("AnalyticsService.sendBatch")(function* (
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
-    if (!(yield* telemetryEnabled) || !distinctId) return;
+    if (!(yield* telemetryEnabled)) return;
+    const { distinctId, installId } = yield* telemetryIdentity;
+    if (!distinctId) return;
 
     const payload = {
       api_key: posthogKey,
@@ -273,8 +267,8 @@ export const make = Effect.gen(function* () {
   });
 
   const takeBatch = Ref.modify(bufferRef, (current) => {
-    const nextBatch = current.slice(0, telemetryConfig.flushBatchSize);
-    return [nextBatch, current.slice(nextBatch.length)] as const;
+    const nextBatch = current.events.slice(0, telemetryConfig.flushBatchSize);
+    return [nextBatch, { ...current, events: current.events.slice(nextBatch.length) }] as const;
   });
 
   // Back off even after dropping rejected batches so bad API keys cannot drain the queue in a tight loop.
@@ -346,46 +340,42 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
-    function* (event, properties) {
-      if (!(yield* telemetryEnabled) || !distinctId) return;
+  const record = Effect.fn("AnalyticsService.record")(function* (
+    event: string,
+    properties?: Readonly<Record<string, unknown>>,
+    owner?: OwnerObservation,
+  ) {
+    if (!(yield* telemetryEnabled) || !(yield* telemetryIdentity).distinctId) return;
 
-      // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
-      const uuid = yield* Effect.exit(crypto.uuidV7());
-      if (Exit.isFailure(uuid)) return;
+    // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
+    const uuid = yield* Effect.exit(crypto.uuidV7());
+    if (Exit.isFailure(uuid)) return;
+    if (!(yield* telemetryEnabled)) return;
 
-      const enqueueResult = yield* enqueueBufferedEvent(uuid.value, event, properties);
-      if (enqueueResult.dropped) {
-        yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
-          size: enqueueResult.size,
-          event,
-        });
-      }
-    },
-  );
+    const enqueueResult = yield* enqueueBufferedEvent(uuid.value, event, properties, owner);
+    if (enqueueResult.dropped) {
+      yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
+        size: enqueueResult.size,
+        event,
+      });
+    }
+  });
 
   const recordOwners: AnalyticsService["Service"]["recordOwners"] = Effect.fn(
     "AnalyticsService.recordOwners",
-  )((owners, observedBy) =>
-    Effect.forEach(
-      owners,
-      ({ source, ownerId }) =>
-        Ref.modify(recordedOwnersRef, (recorded) => {
-          const key = `${source}:${ownerId}`;
-          const seen = recorded[observedBy];
-          return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
-            ? [false, recorded]
-            : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
-        }).pipe(
-          Effect.flatMap((isNew) =>
-            isNew
-              ? record("install.owner_observed", { ownerSource: source, ownerId, observedBy })
-              : Effect.void,
-          ),
-        ),
-      { discard: true },
-    ),
-  );
+  )(function* <R>(
+    owners: Effect.Effect<ReadonlyArray<TelemetryOwner>, never, R>,
+    observedBy: "server" | "client",
+  ) {
+    if (!(yield* telemetryEnabled)) return;
+    for (const { source, ownerId } of yield* owners) {
+      yield* record(
+        "install.owner_observed",
+        { ownerSource: source, ownerId, observedBy },
+        { key: `${source}:${ownerId}`, observedBy },
+      );
+    }
+  });
 
   yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
     disableYield: true,

@@ -74,10 +74,6 @@
   "1861f909464425a6": "ändrade status",
   "bd672d0adf5e6d9a": "Att skriva till den här ärendehanteraren kräver skrivomfånget för versionshantering.",
   "bfe81d615f5f8f75": "Det här ärendet ligger utanför alla projekts eget omfång, så det är skrivskyddat här.",
-  "0363a16da353ce23": "Det här ärendets repository kunde inte matchas mot sitt projekt, så det är skrivskyddat här. Uppdatera för att försöka igen.",
-  "16f18b581f4579fb": "Det här ärendet är låst, så bara medarbetare kan kommentera det.",
-  "d5c610566fda774c": "Det här ärendets repository är arkiverat, så ingen kan kommentera det.",
-  "2bb7c7bbbd4de4a2": "Ärendehanteraren låter inte ditt konto kommentera det här ärendet.",
   "8b876f2953338661": "Det är ännu inte känt om den är länkad",
   "b8c2bbba2243b429": "Redan länkad",
   "4f1ab8a69f4a85e5": "Den här appen är inte ansluten till den",
@@ -1879,28 +1875,7 @@
   "c2f0e285ba21bf0f": "Stäng svävande förhandsvisning",
   "2f38f2e60ed18790": "{count, plural, =1 {Visa webbläsaren} one {Visa {count} webbläsarflik} other {Visa {count} webbläsarflikar}}",
   "50abaf3c0482c1fb": "Följ och styr webbläsarflikar som är öppna i den här tråden",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "En flik öppen",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " flikar öppna"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
+  "d9f10dae7b8f9d3d": "{count, plural, one {En flik öppen} other {{count} flikar öppna}}",
   "4d1f68ef069c7a0b": "Ny flik",
   "9c149c8c50e58e4c": "Uppdatera miljöer",
   "d81626aad3a95cb2": "Logga in på ditt T3-konto för att konfigurera {product}.",
@@ -2108,28 +2083,7 @@
   "2301668017451371": "Ansluter till enheten...",
   "763b01de7b957db6": "{count, plural, =1 {Visa enheten} one {Visa {count} enhet} other {Visa {count} enheter}}",
   "1fce83f5af71f632": "Följ och styr enheter som är öppna i den här tråden",
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "En enhet öppen",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " enheter öppna"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
+  "73ec280e00b2f83b": "{count, plural, one {En enhet öppen} other {{count} enheter öppna}}",
   "9ecbf9cadd5bbf7f": "Krascher vid start",
   "0bab38399ee6746c": "Kraschloggen är inte tillgänglig",
   "be735b872d5ac200": "Poster om krascher vid start sparas bara i App Store- och TestFlight-versioner.",
@@ -3067,10 +3021,6 @@
   "ab8a2dbe399792fc": "Åtgärda feedback",
   "fa9012d7acfe1205": "Lös konflikter",
   "6e45b380d5850b5c": "Bevaka {term, select, mr {MR} cr {ändringsbegäran} other {PR}}",
-  "4c407be0b218ac5e": "Upptäck mina inlägg i repon jag äger",
-  "098bdbe23184d2a1": "Inkludera inlägg från det bevakande GitHub-kontot när det direkt äger mållagret för PR:en.",
-  "eec2d25b83d205e4": "Upptäck mina inlägg i alla repon",
-  "02fd31185f5f02a6": "Inkludera inlägg från det bevakande GitHub-kontot i alla bevakade GitHub-PR:er, oavsett vem som äger repot.",
   "77c61ac22770f619": "Video",
   "4276743ee60a3c62": "{count, plural, one {{count} kommentar} other {{count} kommentarer}}",
   "a5b611e6548652c1": "Gammal rad {line}",
@@ -4818,12 +4768,6 @@
   "bd39c2eea85979f7": "Förfrågan",
   "37ffec8201f153c1": "Misslyckades",
   "2277fa5e14ffd3b0": "Begränsad",
-  "50ea7a7766f66224": "Schemalagd",
-  "c22c98b363411b81": "Återupptogs efter användningsgränsen",
-  "82a6131f0df261d8": "Automatisk återupptagning misslyckades: {reason}",
-  "10344ce5e3f94ae5": "Automatisk återupptagning avbröts eftersom leverantören ändrades",
-  "0964b2c25d58a12d": "Automatisk återupptagning avbröts eftersom leverantören är avstängd för det här projektet",
-  "9cad9ee49fa37943": "Öppna tråden och skicka ett meddelande för att fortsätta.",
   "6583fff72f2231e8": "Klar",
   "bb58e9ed3a2d0e54": "Markera som klar",
   "474876386e3b8977": "Ta bort",
@@ -5554,7 +5498,24 @@
   "5b2b9f7296cddea8": "Block",
   "980ced59ef134a1a": "Inget agentarbete den här dagen.",
   "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
+  "ab94a098e562cedc": "Stäng navigeringsfältet",
+  "f2d004982f8d8538": "Fäll ihop navigeringsfältet",
+  "55d2990daffe13fd": "Fäll ut navigeringsfältet",
   "8e96e844c031d3e0": "Insticksprogram",
+  "0363a16da353ce23": "Det här ärendets repository kunde inte matchas mot sitt projekt, så det är skrivskyddat här. Uppdatera för att försöka igen.",
+  "16f18b581f4579fb": "Det här ärendet är låst, så bara medarbetare kan kommentera det.",
+  "d5c610566fda774c": "Det här ärendets repository är arkiverat, så ingen kan kommentera det.",
+  "2bb7c7bbbd4de4a2": "Ärendehanteraren låter inte ditt konto kommentera det här ärendet.",
+  "4c407be0b218ac5e": "Upptäck mina inlägg i repon jag äger",
+  "098bdbe23184d2a1": "Inkludera inlägg från det bevakande GitHub-kontot när det direkt äger mållagret för PR:en.",
+  "eec2d25b83d205e4": "Upptäck mina inlägg i alla repon",
+  "02fd31185f5f02a6": "Inkludera inlägg från det bevakande GitHub-kontot i alla bevakade GitHub-PR:er, oavsett vem som äger repot.",
+  "50ea7a7766f66224": "Schemalagd",
+  "c22c98b363411b81": "Återupptogs efter användningsgränsen",
+  "82a6131f0df261d8": "Automatisk återupptagning misslyckades: {reason}",
+  "10344ce5e3f94ae5": "Automatisk återupptagning avbröts eftersom leverantören ändrades",
+  "0964b2c25d58a12d": "Automatisk återupptagning avbröts eftersom leverantören är avstängd för det här projektet",
+  "9cad9ee49fa37943": "Öppna tråden och skicka ett meddelande för att fortsätta.",
   "351164a9c0df0123": "Minimal",
   "ed14c0b2455af7a8": "Låg",
   "a79e4677c1019396": "Medel",
@@ -5569,5 +5530,8 @@
   "ebf33274ee2bbd52": "Insticksprogram",
   "7a709deb4103b08b": "Resonemangsnivå",
   "7e7e33152d5176f9": "Avancerade inställningar",
-  "02dafe1ec9a9f053": "Avancerade inställningar"
+  "02dafe1ec9a9f053": "Avancerade inställningar",
+  "ae23b684ff5aa6bd": "Uppgiftslista",
+  "cd9e0573b4527cba": "Inte påbörjad",
+  "9756b09ffd8a55c6": "Pågår"
 }

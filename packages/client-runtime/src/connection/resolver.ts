@@ -104,7 +104,11 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
         environmentId: target.environmentId,
         label: target.label,
         httpBaseUrl: target.httpBaseUrl,
-        socketUrl: primarySocketUrl(target, presentation.metadata, yield* readClientOwnerParams),
+        socketUrl: primarySocketUrl(
+          target,
+          presentation.metadata,
+          yield* readClientOwnerParams(target.environmentId),
+        ),
         httpAuthorization: null,
         target,
       } satisfies PreparedConnection;

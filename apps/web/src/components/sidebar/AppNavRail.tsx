@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { CalendarDaysIcon, ChartNoAxesColumnIcon, HouseIcon, SettingsIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -15,10 +15,12 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import { cn } from "../../lib/utils";
 import { SidebarStageBackdrop, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
-import { lowestRemainingLimit, resolveAppNavRailSection } from "./AppNavRail.logic";
+import { lowestRemainingLimit, resolveAppNavRailSection, startHomeChat } from "./AppNavRail.logic";
 
 function RailItem({
   active,
@@ -130,6 +132,36 @@ function UsageLimitsRailItem({ active }: { readonly active: boolean }) {
   );
 }
 
+function HomeRailItem({ active }: { readonly active: boolean }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const router = useRouter();
+  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
+    useHandleNewThread();
+  return (
+    <RailItem
+      active={active}
+      icon={<HouseIcon />}
+      label={gt("Home")}
+      onClick={() => {
+        const clickedPath = router.state.location.pathname;
+        // The open thread or draft project, else the last used one.
+        const projectRef = resolveThreadActionProjectRef({
+          activeDraftThread,
+          activeThread: activeThread ?? undefined,
+          defaultProjectRef,
+          handleNewThread,
+        });
+        void startHomeChat({
+          start: projectRef ? () => handleNewThread(projectRef) : null,
+          isStillOnClickedPage: () => router.state.location.pathname === clickedPath,
+          openIndex: () => void navigate({ to: "/" }),
+        });
+      }}
+    />
+  );
+}
+
 /** The stage backdrop spanning the rail and the thread list on wide layouts. */
 export function AppNavRailBackdrop() {
   const variant = useSidebarStageBackdropVariant(useEnvironmentIdentificationMode());
@@ -164,12 +196,7 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
         )}
       />
       <SidebarMenu className="flex-1 items-center">
-        <RailItem
-          active={section === "home"}
-          icon={<HouseIcon />}
-          label={gt("Home")}
-          onClick={() => void navigate({ to: "/" })}
-        />
+        <HomeRailItem active={section === "home"} />
         <RailItem
           active={section === "worklog"}
           icon={<CalendarDaysIcon />}

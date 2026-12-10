@@ -25,6 +25,13 @@ export function containsSecretReference(value: unknown): boolean {
   return Object.values(value).some(containsSecretReference);
 }
 
+/** Every reference anywhere in `value`, such as all the secrets a settings document names. */
+export function secretReferencesIn(value: unknown): ReadonlyArray<SecretReference> {
+  if (value === null || typeof value !== "object") return [];
+  if (isSecretReference(value)) return [value];
+  return Object.values(value).flatMap(secretReferencesIn);
+}
+
 /** The literal a credential setting holds, or `""` when it names a secret instead. */
 export function settingsSecretLiteral(value: SettingsSecretValue | undefined): string {
   return typeof value === "string" ? value : "";
