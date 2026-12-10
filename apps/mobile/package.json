@@ -182,9 +182,11 @@
         "react-native-screens",
         "react-native-reanimated",
         "@react-native-menu/menu",
+        "expo-app-metrics",
         "expo-audio",
         "expo-video",
         "expo-network",
+        "expo-observe",
         "expo-sharing"
       ],
       "ios": {

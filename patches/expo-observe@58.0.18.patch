@@ -1,0 +1,58 @@
+diff --git a/android/src/main/java/expo/modules/observe/ObserveModule.kt b/android/src/main/java/expo/modules/observe/ObserveModule.kt
+index f6fd70e..aa91ffa 100644
+--- a/android/src/main/java/expo/modules/observe/ObserveModule.kt
++++ b/android/src/main/java/expo/modules/observe/ObserveModule.kt
+@@ -33,7 +33,9 @@ class ObserveModule : Module() {
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+ 
+-  private lateinit var observabilityManager: ObservabilityManager
++  // Null without an EAS project id: there is nowhere to send, so Observe stays inactive as on iOS
++  // instead of throwing from OnCreate and stopping the app from starting.
++  private var observabilityManager: ObservabilityManager? = null
+   private lateinit var appMetricsModule: AppMetricsModule
+ 
+   private var lastIntegrations: Map<String, Any?> = emptyMap()
+@@ -48,16 +50,20 @@ class ObserveModule : Module() {
+         appMetricsModule = checkNotNull(appContext.registry.getModule<AppMetricsModule>()) {
+           "AppMetricsModule is required by ObserveModule. Make sure expo-app-metrics is installed."
+         }
+-        val sessionManager = appMetricsModule.sessionManager
+-        observabilityManager = ObservabilityManager(
+-          context,
+-          appContext.service<ConstantsInterface>(),
+-          sessionManager = sessionManager
+-        )
++        val constants = appContext.service<ConstantsInterface>()
++        if (getManifest(constants)?.projectId != null) {
++          observabilityManager = ObservabilityManager(
++            context,
++            constants,
++            sessionManager = appMetricsModule.sessionManager
++          )
++        } else {
++          Log.w(OBSERVE_TAG, "No EAS project id in the manifest; Observe will not dispatch.")
++        }
+       }
+ 
+       OnActivityEntersBackground {
+-        observabilityManager.scheduleBackgroundDispatch()
++        observabilityManager?.scheduleBackgroundDispatch()
+       }
+ 
+       Constant("clientId") {
+@@ -65,9 +71,11 @@ class ObserveModule : Module() {
+       }
+ 
+       AsyncFunction("dispatchEvents") Coroutine { ->
+-        observabilityManager.dispatchUnsentMetrics()
+-        observabilityManager.dispatchUnsentLogs()
+-        observabilityManager.dispatchUnsentSpans()
++        observabilityManager?.let {
++          it.dispatchUnsentMetrics()
++          it.dispatchUnsentLogs()
++          it.dispatchUnsentSpans()
++        }
+       }
+ 
+       Function("configure") { config: Config ->
