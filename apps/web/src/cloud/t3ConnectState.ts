@@ -3,6 +3,7 @@ import type {
   RelayManagedEndpoint,
   RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { parseUrl } from "@t3tools/shared/url";
 
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
@@ -18,6 +19,18 @@ export function isManagedTunnelActive(
   );
 }
 
+export function isCloudLinkForAccount(
+  linkState: EnvironmentCloudLinkStateResult,
+  accountId: string | null,
+) {
+  return (
+    linkState.linked &&
+    linkState.linkRevoked !== true &&
+    accountId !== null &&
+    linkState.cloudUserId === accountId
+  );
+}
+
 /**
  * Whether reaching `desired` links or relinks the environment, which needs `relay:configure`.
  * Unlinking and preference changes on the current link only need `relay:write`.
@@ -26,13 +39,29 @@ export function cloudChangeReplacesLink(
   linkState: EnvironmentCloudLinkStateResult,
   relayProviderKind: RelayManagedEndpointProviderKind | undefined,
   desired: { readonly managedTunnel: boolean; readonly publish: boolean },
+  accountId: string | null,
 ) {
   return (
     (desired.managedTunnel || desired.publish) &&
-    (!linkState.linked ||
-      linkState.linkRevoked === true ||
+    (!isCloudLinkForAccount(linkState, accountId) ||
       isManagedTunnelActive(linkState, relayProviderKind) !== desired.managedTunnel)
   );
+}
+
+export function resolveCloudPublishPlan(
+  linkState: EnvironmentCloudLinkStateResult | null,
+  relayProviderKind: RelayManagedEndpointProviderKind | undefined,
+  desired: { readonly managedTunnel: boolean; readonly publish: boolean },
+  configuredRelayUrl: string | null,
+  accountId: string | null,
+) {
+  if (linkState === null || accountId === null || (!desired.managedTunnel && !desired.publish))
+    return null;
+  const replacesLink = cloudChangeReplacesLink(linkState, relayProviderKind, desired, accountId);
+  const relayUrl = replacesLink
+    ? configuredRelayUrl
+    : normalizeSecureRelayUrl(linkState.relayUrl ?? "");
+  return relayUrl === null ? null : { replacesLink, relayUrl };
 }
 
 // The URL ends up in commands people paste into a shell, so only plain DNS names pass.
