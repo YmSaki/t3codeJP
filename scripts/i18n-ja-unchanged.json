@@ -15,6 +15,9 @@
     "agent device": "Command-line tool name (agent-device)"
   },
   "15903f7ea6a43f95": "Layout for values already supplied by the caller",
+  "16d657e5243b12c1": {
+    "T3 Code": "Product name"
+  },
   "1a43da596ae632af": "Product or provider name",
   "1a6679bbe62703b2": "Product or provider name",
   "1e4a72dbba811f3d": "Named appearance option",
@@ -27,6 +30,9 @@
   "25f5b6b352b36e7c": {
     "MR": "Standard abbreviation for merge request in Japanese",
     "PR": "Standard abbreviation for pull request in Japanese"
+  },
+  "28988b067c83383c": {
+    "Codex Claude": "Agent product names"
   },
   "2e7a6dca2e27d9f5": "Standard name or abbreviation used in Japanese",
   "302d4a8ec8a13479": {
@@ -133,6 +139,7 @@
   "e148604db412abfb": "Named appearance option",
   "e16b0b9b490c8bc7": "Layout for values already supplied by the caller",
   "e2ac72154fb9456e": "Standard name or abbreviation used in Japanese",
+  "e374560884a7e12b": "Layout for values already supplied by the caller",
   "e3f71f55334725a4": "Product or provider name",
   "eadafc8408e122aa": {
     "T3 Chat": "Product name"
