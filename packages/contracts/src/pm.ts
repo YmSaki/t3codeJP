@@ -112,6 +112,7 @@ export const PmDispatchBatchItem = Schema.Struct({
   target: Schema.optional(PmTarget),
   brief: WorkerContextBrief,
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
   runtimeMode: Schema.optional(RuntimeMode),
   useWorktree: Schema.optional(Schema.Boolean),
 });
@@ -211,11 +212,15 @@ export class PmDispatchRejectedError extends Schema.TaggedError<PmDispatchReject
 
 export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDispatchError", {
   clientKey: Schema.optional(TrimmedNonEmptyString),
+  /** What the caller can fix, written by the PM dispatch from its own values, never copied from `cause`. */
+  detail: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return this.clientKey === undefined
-      ? "PM dispatch failed."
-      : `PM dispatch failed for '${this.clientKey}'.`;
+    const failed =
+      this.clientKey === undefined
+        ? "PM dispatch failed"
+        : `PM dispatch failed for '${this.clientKey}'`;
+    return this.detail === undefined ? `${failed}.` : `${failed}: ${this.detail}`;
   }
 }

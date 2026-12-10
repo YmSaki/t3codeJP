@@ -2189,7 +2189,9 @@ it.effect("replays a server-allocated launch", () =>
         message: "Only once",
         workspace: { type: "worktree", baseRef: "main" },
       });
+      assert.isNull(yield* launches.acceptedLaunch(rest));
       const first = yield* launches.launch(rest);
+      assert.equal(yield* launches.acceptedLaunch(rest), first.threadId);
       // One commit holds the thread and its first run, so no client sees the thread idle between.
       const launchCommits = yield* threads
         .streamStoredEventsFrom({ threadId: first.threadId })
@@ -2226,6 +2228,13 @@ it.effect("replays a server-allocated launch", () =>
             stored.event.type === "run.updated",
         ),
         Stream.runHead,
+      );
+      // An accepted receipt of another command type names no launch to replay.
+      assert.isNull(
+        yield* launches.acceptedLaunch({
+          ...rest,
+          commandId: CommandId.make(`${rest.commandId}:release`),
+        }),
       );
       const settled = yield* launches.launch(rest);
       assert.equal(settled.threadId, first.threadId);
@@ -2774,6 +2783,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
               }),
             ),
           ),
+        acceptedLaunch: launches.acceptedLaunch,
         checkWorktreeBase: launches.checkWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
         retryPreparation: launches.retryPreparation,

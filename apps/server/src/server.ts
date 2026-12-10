@@ -922,6 +922,7 @@ const layerPm = PmRuntimeWiring.layer.pipe(
   Layer.provide(layerPmStore),
   Layer.provide(layerMetaProject),
   Layer.provide(layerRemoteDelegation),
+  Layer.provide(layerPeerStack),
 );
 const layerArtifact = ArtifactRuntimeWiring.layer.pipe(Layer.provide(ArtifactStore.layer));
 const layerRepoMonitorSnapshotSource = RepoMonitorRuntimeWiring.snapshotSourceLayer.pipe(

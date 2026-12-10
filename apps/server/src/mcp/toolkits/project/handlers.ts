@@ -7,7 +7,6 @@ import {
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
-  type ServerProvider,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
@@ -188,23 +187,29 @@ const access = Effect.gen(function* () {
 });
 
 /** Settings, not the project record, hold the default model and actions that new threads use. */
-const withSavedProjectSettings = Effect.gen(function* () {
-  const settings = yield* ServerSettings.ServerSettingsService.pipe(
-    Effect.flatMap((service) => service.getSettings),
-    Effect.mapError(unavailable),
-  );
-  return (project: ProjectRecord) => {
-    const resolved = resolveProjectSettings(settings, project.id, project);
-    return {
-      ...project,
-      defaultModelSelection:
-        resolved.sources.defaultModelSelection === "project"
-          ? resolved.settings.defaultModelSelection
-          : null,
-      scripts: resolveProjectScripts(settings, project),
-    };
+const readSettings = ServerSettings.ServerSettingsService.pipe(
+  Effect.flatMap((service) => service.getSettings),
+  Effect.mapError(unavailable),
+);
+
+const savedProjectSettings = (
+  settings: Effect.Success<typeof readSettings>,
+  project: ProjectRecord,
+) => {
+  const resolved = resolveProjectSettings(settings, project.id, project);
+  return {
+    ...project,
+    defaultModelSelection:
+      resolved.sources.defaultModelSelection === "project"
+        ? resolved.settings.defaultModelSelection
+        : null,
+    scripts: resolveProjectScripts(settings, project),
   };
-});
+};
+
+const withSavedProjectSettings = readSettings.pipe(
+  Effect.map((settings) => (project: ProjectRecord) => savedProjectSettings(settings, project)),
+);
 
 // The project is already committed, so a failed Settings read must not report the create as failed.
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
@@ -309,41 +314,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               );
         if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree")
           yield* assertProjectWorktree(project.workspaceRoot, input.workspaceStrategy.worktreePath);
-        if (!replaying && input.modelSelection !== undefined) {
-          const { instanceId, model } = input.modelSelection;
-          const registry = yield* ProviderRegistry.ProviderRegistry;
-          // The thread runs in this folder, whose own provider config can add models.
-          const cwd =
+        if (!replaying && input.modelSelection !== undefined)
+          yield* OrchestrationMcp.requireWorkspaceModel(
+            input.modelSelection,
             input.workspaceStrategy?.type === "existing_worktree"
               ? input.workspaceStrategy.worktreePath
-              : project?.workspaceRoot;
-          const requireModel = (
-            providers: ReadonlyArray<ServerProvider>,
-          ): Effect.Effect<void, OrchestratorMcpFailure> => {
-            const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
-              (candidate) => candidate.instanceId === instanceId,
-            );
-            return provider === undefined
-              ? Effect.void
-              : OrchestrationMcp.requireAdvertisedModel(provider, model);
-          };
-          const checked = requireModel(yield* registry.getProviders);
-          yield* cwd === undefined
-            ? checked
-            : checked.pipe(
-                Effect.catchIf(
-                  (error) => error.code === "model_unavailable",
-                  () =>
-                    Project.ProjectService.pipe(
-                      Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
-                      Effect.flatMap((scanCwd) =>
-                        registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
-                      ),
-                      Effect.flatMap(requireModel),
-                    ),
-                ),
-              );
-        }
+              : project?.workspaceRoot,
+          );
         const projectSettings =
           replaying || project === undefined
             ? undefined
@@ -516,7 +493,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message: "The project was not found.",
         });
-      return (yield* withSavedProjectSettings)(result.value);
+      const settings = yield* readSettings;
+      return {
+        ...savedProjectSettings(settings, result.value),
+        effectiveDefaultModelSelection: resolveProjectSettings(
+          settings,
+          result.value.id,
+          result.value,
+        ).settings.defaultModelSelection,
+      };
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(

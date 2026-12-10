@@ -1247,7 +1247,49 @@ it.effect("reading a project shows the default model and actions saved in Settin
 
     expect(read.at(-1)?.result).toMatchObject({
       defaultModelSelection: overrideModel,
+      effectiveDefaultModelSelection: overrideModel,
       scripts: overrideScripts,
+    });
+  }),
+);
+
+it.effect("reading a project without its own default model reports the Settings default", () =>
+  Effect.gen(function* () {
+    const settingsModel = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-sonnet",
+    };
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const dependencies = Layer.mergeAll(
+      harness.dependencies,
+      ServerSettings.layerTest({ defaultModelSelection: settingsModel }),
+      Layer.mock(Project.ProjectService)({
+        getById: (projectId) =>
+          Effect.succeedSome({
+            id: projectId,
+            title: "Client target",
+            workspaceRoot: "/projects/client-target",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            deletedAt: null,
+          }),
+      }),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+
+    const read = yield* toolkit
+      .handle("t3_project_read", { projectId: harness.projectId })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(read.at(-1)?.result).toMatchObject({
+      defaultModelSelection: null,
+      effectiveDefaultModelSelection: settingsModel,
     });
   }),
 );

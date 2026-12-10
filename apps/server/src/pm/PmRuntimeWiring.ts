@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   MetaProjectId,
+  type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
   PmDispatchError,
@@ -9,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,28 +22,58 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as OrchestrationMcp from "../mcp/OrchestratorMcpService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as PmService from "./PmService.ts";
+import {
+  adoptPmWorkerProjectDefault,
+  decidePmWorkerModelSelection,
+} from "./pmWorkerModelSelection.core.ts";
 
 export interface PmRuntimeDeps {
   readonly hereEnvironmentId: EnvironmentId;
   readonly threads: Pick<
     ThreadManagement.ThreadManagementServiceShape,
-    "getThreadRecords" | "dispatch"
+    "getThreadRecords" | "getThreadShell" | "dispatch"
   >;
-  readonly threadLaunch: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
-  readonly remote: Pick<RemoteDelegation.RemoteDelegation["Service"], "delegate" | "cancel">;
+  readonly threadLaunch: Pick<
+    ThreadLaunch.ThreadLaunchService["Service"],
+    "launch" | "acceptedLaunch"
+  >;
+  readonly remote: Pick<
+    RemoteDelegation.RemoteDelegation["Service"],
+    "delegate" | "acceptedDelegation" | "cancel"
+  >;
   readonly metaProjects: Pick<MetaProjectService.MetaProjectService["Service"], "get">;
+  readonly projects: ProjectService.ProjectService["Service"];
+  readonly serverSettings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
+  readonly providerRegistry: ProviderRegistry.ProviderRegistry["Service"];
+  readonly forwarding: Pick<PeerForwarding.PeerForwarding["Service"], "call">;
 }
 
-const dispatchError = (cause: unknown, clientKey?: string) =>
-  new PmDispatchError({ ...(clientKey === undefined ? {} : { clientKey }), cause });
+const dispatchError = (cause: unknown, clientKey?: string, detail?: string) =>
+  new PmDispatchError({
+    ...(clientKey === undefined ? {} : { clientKey }),
+    ...(detail === undefined ? {} : { detail }),
+    cause,
+  });
 
-const failWith = (message: string, clientKey?: string) =>
-  Effect.fail(dispatchError(new Error(message), clientKey));
+const failWith = (detail: string, clientKey?: string) =>
+  Effect.fail(
+    new PmDispatchError({
+      ...(clientKey === undefined ? {} : { clientKey }),
+      detail,
+      cause: new Error(detail),
+    }),
+  );
 
 /** A linked environment is driven as the PM thread's MCP caller, so it needs that caller's live scope. */
 const requirePmCallerScope = Effect.fn("PmRuntimeWiring.requirePmCallerScope")(function* (
@@ -88,19 +120,84 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       .getThreadRecords(pmThreadId, ["subagents"])
       .pipe(Effect.mapError((cause) => dispatchError(cause, clientKey)));
 
+  const targetProject = Effect.fn("PmRuntimeWiring.targetProject")(function* (
+    request: PmService.PmWorkerLaunchRequest,
+  ) {
+    const project = yield* deps.projects
+      .getById(request.projectId)
+      .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+    if (Option.isNone(project)) {
+      return yield* failWith(`Project ${request.projectId} was not found.`, request.clientKey);
+    }
+    return project.value;
+  });
+
+  const newWorkerModelSelection = Effect.fn("PmRuntimeWiring.newWorkerModelSelection")(function* (
+    request: PmService.PmWorkerLaunchRequest,
+    pmSelection: ModelSelection,
+  ) {
+    const initial = decidePmWorkerModelSelection({
+      pmSelection,
+      providerInstanceId: request.providerInstanceId,
+      model: request.model,
+    });
+    if (initial.type === "selected") {
+      if (request.model === null) return initial.modelSelection;
+      const project = yield* targetProject(request);
+      yield* OrchestrationMcp.requireWorkspaceModel(
+        initial.modelSelection,
+        project.workspaceRoot,
+      ).pipe(
+        Effect.provideService(ProviderRegistry.ProviderRegistry, deps.providerRegistry),
+        Effect.provideService(ProjectService.ProjectService, deps.projects),
+        // The check's own wording, with its model hints, stays in `cause`.
+        Effect.mapError((error) =>
+          error.code === "model_unavailable"
+            ? new PmDispatchError({
+                clientKey: request.clientKey,
+                detail: `Model ${initial.modelSelection.model} is not available on provider ${initial.modelSelection.instanceId} in the target project. orchestrator_capabilities lists its models.`,
+                cause: error,
+              })
+            : dispatchError(error, request.clientKey),
+        ),
+      );
+      return initial.modelSelection;
+    }
+    const project = yield* targetProject(request);
+    const settings = yield* deps.serverSettings.getSettings.pipe(
+      Effect.mapError((cause) => dispatchError(cause, request.clientKey)),
+    );
+    const decision = adoptPmWorkerProjectDefault(
+      initial,
+      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+    );
+    if (decision.type === "rejected") return yield* failWith(decision.reason, request.clientKey);
+    return decision.modelSelection;
+  });
+
   const launchLocal = Effect.fn("PmRuntimeWiring.launchLocal")(function* (
     request: PmService.PmWorkerLaunchRequest,
   ) {
     const { thread: pm } = yield* pmRecords(request.pmThreadId, request.clientKey);
-    if (
-      request.providerInstanceId !== null &&
-      request.providerInstanceId !== pm.modelSelection.instanceId
-    ) {
+    // A retry of an accepted launch keeps the model it started with, even if the default changed since.
+    const acceptedThreadId = yield* threadLaunch
+      .acceptedLaunch({ commandId: request.commandId, projectId: request.projectId })
+      .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+    const accepted =
+      acceptedThreadId === null
+        ? null
+        : yield* threads
+            .getThreadShell(acceptedThreadId)
+            .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+    const replayed = accepted !== null && accepted.deletedAt === null ? accepted : null;
+    if (replayed !== null && replayed.projectId !== request.projectId) {
       return yield* failWith(
-        `Worker provider ${request.providerInstanceId} differs from the PM thread's ${pm.modelSelection.instanceId}, and no model is known for it.`,
+        `Worker thread ${replayed.id} was launched in project ${replayed.projectId}, not ${request.projectId}.`,
         request.clientKey,
       );
     }
+    const modelSelection =
+      replayed?.modelSelection ?? (yield* newWorkerModelSelection(request, pm.modelSelection));
     const runtimeMode = yield* resolveRuntimeMode(pm.runtimeMode, request.runtimeMode).pipe(
       Effect.mapError((cause) => dispatchError(cause, request.clientKey)),
     );
@@ -110,7 +207,7 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
         projectId: request.projectId,
         title: request.title,
         titleRenamed: true,
-        modelSelection: pm.modelSelection,
+        modelSelection,
         runtimeMode,
         interactionMode: pm.interactionMode,
         workspaceStrategy: request.useWorktree
@@ -151,6 +248,48 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       ...scope,
       requestNamespace: `pm:${request.pmThreadId}`,
     };
+    // A retry takes the task it already delegated before resolving anything that may have changed since.
+    const recorded = yield* remote
+      .acceptedDelegation(pmScope, request.commandId)
+      .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+    if (recorded?.remoteChild !== undefined) {
+      if (recorded.remoteChild.environmentId !== request.environmentId) {
+        return yield* failWith(
+          `Worker task ${recorded.id} was launched in ${recorded.remoteChild.environmentId}, not ${request.environmentId}.`,
+          request.clientKey,
+        );
+      }
+      return { workerThreadId: recorded.remoteChild.threadId, status: "running" } as const;
+    }
+    const { thread: pm } = yield* pmRecords(request.pmThreadId, request.clientKey);
+    const initial = decidePmWorkerModelSelection({
+      pmSelection: pm.modelSelection,
+      providerInstanceId: request.providerInstanceId,
+      model: request.model,
+    });
+    // An explicit model or the PM's own provider goes as asked; that side checks and inherits it.
+    const adopted =
+      initial.type === "selected"
+        ? null
+        : adoptPmWorkerProjectDefault(
+            initial,
+            (yield* deps.forwarding
+              .call(pmScope, ProjectToolkit.tools.t3_project_read, request.environmentId, {
+                projectId: request.projectId,
+              })
+              .pipe(
+                Effect.mapError((cause) =>
+                  dispatchError(
+                    cause,
+                    request.clientKey,
+                    `Could not read project ${request.projectId} in ${request.environmentId} to find its default model. Pass a model for ${initial.instanceId}.`,
+                  ),
+                ),
+              )).effectiveDefaultModelSelection,
+          );
+    if (adopted?.type === "rejected") return yield* failWith(adopted.reason, request.clientKey);
+    const model = adopted === null ? request.model : adopted.modelSelection.model;
+    const options = adopted?.modelSelection.options;
     const { taskId } = yield* remote
       .delegate(pmScope, {
         clientRequestId: request.commandId,
@@ -162,11 +301,23 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
           ...(request.providerInstanceId === null
             ? {}
             : { providerInstanceId: request.providerInstanceId }),
+          ...(model === null ? {} : { model }),
+          ...(options === undefined ? {} : { options }),
         },
         ...(request.runtimeMode === undefined ? {} : { runtimeMode: request.runtimeMode }),
         mode: "async",
       })
-      .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+      .pipe(
+        Effect.mapError((cause) =>
+          dispatchError(
+            cause,
+            request.clientKey,
+            cause.code === "model_unavailable"
+              ? `Model ${model ?? pm.modelSelection.model} is not available on provider ${request.providerInstanceId ?? pm.modelSelection.instanceId} in project ${request.projectId} in ${request.environmentId}. orchestrator_capabilities with environmentId ${request.environmentId} lists its models.`
+              : undefined,
+          ),
+        ),
+      );
     const { subagents } = yield* pmRecords(request.pmThreadId, request.clientKey);
     const workerThreadId = subagents.find((task) => task.id === taskId)?.remoteChild?.threadId;
     if (workerThreadId === undefined) {
@@ -231,6 +382,10 @@ export const layer = Layer.unwrap(
       threadLaunch: yield* ThreadLaunch.ThreadLaunchService,
       remote: yield* RemoteDelegation.RemoteDelegation,
       metaProjects: yield* MetaProjectService.MetaProjectService,
+      projects: yield* ProjectService.ProjectService,
+      serverSettings: yield* ServerSettings.ServerSettingsService,
+      providerRegistry: yield* ProviderRegistry.ProviderRegistry,
+      forwarding: yield* PeerForwarding.PeerForwarding,
     });
     return PmService.makeLayer(options);
   }),

@@ -438,7 +438,7 @@ function antigravitySuffixedModel(provider: ServerProvider, model: string) {
 }
 
 /** A folder's own provider config can add models that only its workspace snapshot lists. */
-export const withWorkspaceModels = (
+const withWorkspaceModels = (
   providers: ReadonlyArray<ServerProvider>,
   cwd: string | undefined,
 ): ReadonlyArray<ServerProvider> =>
@@ -454,7 +454,7 @@ export const withWorkspaceModels = (
 const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
 
 /** A provider that lists no models accepts any slug. */
-export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
+const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
   if (provider.models.length === 0 || advertisedModel(provider, model) !== undefined) {
     return Effect.void;
   }
@@ -471,6 +471,39 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
+
+/** A named model for a thread in `cwd`, whose own provider config can add models. An unregistered instance passes. */
+export const requireWorkspaceModel = Effect.fn("OrchestratorMcp.requireWorkspaceModel")(function* (
+  modelSelection: Pick<ModelSelection, "instanceId" | "model">,
+  cwd: string | undefined,
+) {
+  const { instanceId, model } = modelSelection;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const requireModel = (
+    providers: ReadonlyArray<ServerProvider>,
+  ): Effect.Effect<void, OrchestratorMcpFailure> => {
+    const provider = withWorkspaceModels(providers, cwd).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    return provider === undefined ? Effect.void : requireAdvertisedModel(provider, model);
+  };
+  const checked = requireModel(yield* registry.getProviders);
+  yield* cwd === undefined
+    ? checked
+    : checked.pipe(
+        Effect.catchIf(
+          (error) => error.code === "model_unavailable",
+          () =>
+            ProjectService.ProjectService.pipe(
+              Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
+              Effect.flatMap((scanCwd) =>
+                registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+              ),
+              Effect.flatMap(requireModel),
+            ),
+        ),
+      );
+});
 
 function providerConstraints(
   provider: ServerProvider | undefined,
