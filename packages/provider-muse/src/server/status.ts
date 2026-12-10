@@ -23,9 +23,9 @@ import {
   parseCliVersionResult,
   providerModelsFromSettings,
   providerProbeEnvironment,
-  spawnAndCollect,
   type ProviderProbeResult,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { spawnAndCollect } from "@t3tools/shared/spawnAndCollect";
 
 const MUSE_PRESENTATION = {
   displayName: "Muse Code",
