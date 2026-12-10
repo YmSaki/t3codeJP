@@ -81,6 +81,7 @@ export * from "./pm.ts";
 export * from "./threadHandoff.ts";
 export * from "./artifact.ts";
 export * from "./repoMonitor.ts";
+export * from "./sessionMonitor.ts";
 export * from "./worklog.ts";
 export * from "./selfHost.ts";
 export * from "./kanban.ts";

@@ -560,6 +560,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       case "command":
         return "command";
       case "monitor":
+      case "session_monitor":
         return "eye";
       case "background_task":
       case "system":

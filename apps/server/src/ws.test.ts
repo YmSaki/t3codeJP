@@ -111,6 +111,7 @@ import * as WebPushService from "./push/WebPushService.ts";
 import * as MetaProjectService from "./metaProject/MetaProjectService.ts";
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmService from "./pm/PmService.ts";
+import * as SessionMonitorService from "./sessionMonitor/SessionMonitorService.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
 import * as ArtifactService from "./artifact/ArtifactService.ts";
 import * as RepoMonitorService from "./repoMonitor/RepoMonitorService.ts";
@@ -899,6 +900,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WebPushService.WebPushService)({}),
   Layer.mock(MetaProjectService.MetaProjectService)({}),
   Layer.mock(PmService.PmService)({}),
+  Layer.mock(SessionMonitorService.SessionMonitorService)({}),
   Layer.mock(ThreadHandoffService.ThreadHandoffService)({}),
   Layer.mock(GithiveKanbanService.GithiveKanbanService)({}),
   Layer.mock(ArtifactService.ArtifactService)({}),

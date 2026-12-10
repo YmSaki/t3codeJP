@@ -13164,6 +13164,46 @@
   "a7133a04c11b724c": "Toutes les conversations dans {project}",
   "8e96e844c031d3e0": "Plugin",
   "4532ebb7ce1d3257": "Aucune mention correspondante.",
+  "b151df26a16d5bd4": "Arrêter le moniteur de session",
+  "0cc18bb558f81f82": "Surveiller cette session",
+  "23220fc3e2809655": "Impossible de démarrer le moniteur de session",
+  "e50e2e9b4dbdfcaa": "Impossible d'arrêter le moniteur de session",
+  "dfc4e89d44241fde": "Le moniteur de session surveille cette session",
+  "72ee01fe2ab43568": "{count, plural, one {Moniteur de session : {count} constat ouvert} other {Moniteur de session : {count} constats ouverts}}",
+  "f5f145b33e2a9380": "Arrêt...",
+  "0977e47956799f3d": "Arrêter",
+  "0cc6e0e05bc68d3a": "Le moniteur n'a pas pu lire l'activité la plus récente.",
+  "b9296e46dc68b1f0": "Non vérifié",
+  "4fb1957cf85af2d2": "Résolu : le head a changé",
+  "cb123d6877f38f22": "Résolu : préoccupation levée",
+  "c27210c18e2bdf4a": "Résolu : vérification terminée",
+  "200a4f8b8732bb65": "Vérifiez que le correctif est poussé avant que la revue continue.",
+  "54351517a6700382": "Lisez le résultat de la vérification avant que ce travail continue.",
+  "704c9efcb1b4fb3c": [
+    "La revue de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " a démarré sur ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " alors qu'une préoccupation sur ce head est ouverte."
+  ],
+  "c6c1f1e251168346": [
+    "Le travail sur ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " a démarré avant la fin de sa vérification."
+  ],
+  "fee5a54e73b1e7ca": "{count, plural, one {{count} enregistrement n’a pas pu être lu ; le travail qu’il contient n’est donc pas vérifié.} other {{count} enregistrements n’ont pas pu être lus ; le travail qu’ils contiennent n’est donc pas vérifié.}}",
   "0363a16da353ce23": "Le dépôt de ce ticket n’a pas pu être associé à son projet ; il est donc en lecture seule ici. Actualisez pour réessayer.",
   "16f18b581f4579fb": "Ce ticket est verrouillé ; seuls les collaborateurs peuvent le commenter.",
   "d5c610566fda774c": "Le dépôt de ce ticket est archivé ; personne ne peut le commenter.",

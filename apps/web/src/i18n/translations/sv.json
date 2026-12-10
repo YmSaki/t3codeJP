@@ -13171,6 +13171,46 @@
   "a7133a04c11b724c": "Alla konversationer i {project}",
   "8e96e844c031d3e0": "Insticksprogram",
   "4532ebb7ce1d3257": "Inga matchande omnämnanden.",
+  "b151df26a16d5bd4": "Stoppa sessionsövervakning",
+  "0cc18bb558f81f82": "Övervaka den här sessionen",
+  "23220fc3e2809655": "Det gick inte att starta sessionsövervakningen",
+  "e50e2e9b4dbdfcaa": "Det gick inte att stoppa sessionsövervakningen",
+  "dfc4e89d44241fde": "Sessionsövervakningen bevakar den här sessionen",
+  "72ee01fe2ab43568": "{count, plural, one {Sessionsövervakning: {count} öppet fynd} other {Sessionsövervakning: {count} öppna fynd}}",
+  "f5f145b33e2a9380": "Stoppar...",
+  "0977e47956799f3d": "Stoppa",
+  "0cc6e0e05bc68d3a": "Övervakningen kunde inte läsa den senaste aktiviteten.",
+  "b9296e46dc68b1f0": "Ej verifierat",
+  "4fb1957cf85af2d2": "Löst: head har flyttats",
+  "cb123d6877f38f22": "Löst: farhågan undanröjd",
+  "c27210c18e2bdf4a": "Löst: kontrollen klar",
+  "200a4f8b8732bb65": "Kontrollera att rättningen är pushad innan granskningen fortsätter.",
+  "54351517a6700382": "Läs kontrollens resultat innan det här arbetet fortsätter.",
+  "704c9efcb1b4fb3c": [
+    "Granskning av ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " startade på ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " medan en farhåga om det head är öppen."
+  ],
+  "c6c1f1e251168346": [
+    "Arbete med ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " startade innan dess kontroll var klar."
+  ],
+  "fee5a54e73b1e7ca": "{count, plural, one {{count} post kunde inte läsas, så arbetet i den är overifierat.} other {{count} poster kunde inte läsas, så arbetet i dem är overifierat.}}",
   "0363a16da353ce23": "Det här ärendets repository kunde inte matchas mot sitt projekt, så det är skrivskyddat här. Uppdatera för att försöka igen.",
   "16f18b581f4579fb": "Det här ärendet är låst, så bara medarbetare kan kommentera det.",
   "d5c610566fda774c": "Det här ärendets repository är arkiverat, så ingen kan kommentera det.",

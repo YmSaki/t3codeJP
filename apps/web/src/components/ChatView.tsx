@@ -401,6 +401,8 @@ import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
+import { SessionMonitorLine } from "./chat/SessionMonitorLine";
+import { useSessionMonitor } from "../state/sessionMonitors";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
@@ -867,6 +869,7 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
+  const sessionMonitor = useSessionMonitor(environmentId, isServerThread ? threadId : null);
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -3336,6 +3339,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
+    !sessionMonitor &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns ? null : (
       <>
@@ -3357,6 +3361,14 @@ export default function ChatView(props: ChatViewProps) {
           goal={goalNow}
         />
         {threadStatusLine}
+        {sessionMonitor ? (
+          <SessionMonitorLine
+            environmentId={environmentId}
+            threadId={threadId}
+            monitor={sessionMonitor}
+            pullRequests={visiblePullRequests}
+          />
+        ) : null}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
