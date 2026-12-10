@@ -43,6 +43,7 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
   const command = yield* HostProcess.ExecutablePath;
   const isExecutable = yield* HostProcess.IsExecutable;
   const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
+  const profileDir = (yield* HostProcess.Environment).T3CODE_STARTUP_PROFILE_DIR;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
   const entry = yield* path
     .fromFileUrl(
@@ -52,6 +53,7 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
   return {
     command,
     args: [...(isExecutable ? [] : [entry]), "__cursor-sdk-worker"],
+    ...(profileDir === undefined ? {} : { env: { T3CODE_STARTUP_PROFILE_DIR: profileDir } }),
     ...(providerProcesses.register === undefined
       ? {}
       : { registerProcess: providerProcesses.register }),

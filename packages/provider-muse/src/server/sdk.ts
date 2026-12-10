@@ -12,6 +12,10 @@ import {
 import type { RuntimeMode } from "@t3tools/contracts";
 import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  isReservedProviderEnvironmentName,
+  withoutReservedProviderEnvironment,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -69,8 +73,11 @@ export function makeMuseEnvironment(
   return {
     ...Object.fromEntries(
       Object.keys(environment)
-        .filter((key) => key.toUpperCase() !== "META_API_KEY")
-        .map((key) => [key, environment[key]]),
+        .filter(
+          (name) =>
+            name.toUpperCase() !== "META_API_KEY" && !isReservedProviderEnvironmentName(name),
+        )
+        .map((name) => [name, environment[name]]),
     ),
     MUSE_NO_AUTO_UPDATE: "1",
   };
@@ -115,7 +122,7 @@ export const museLaunch = Effect.fn("museLaunch")(function* (
   environment?: NodeJS.ProcessEnv,
 ): Effect.fn.Return<MuseLaunch> {
   if ((yield* HostProcess.Platform) !== "win32") return { command: binaryPath, args: [] };
-  const env = environment ?? (yield* HostProcess.Environment);
+  const env = withoutReservedProviderEnvironment(environment ?? (yield* HostProcess.Environment));
   const resolveExecutable = yield* SpawnExecutableResolution;
   const resolved = resolveExecutable(binaryPath, "win32", env) ?? binaryPath;
   if (!/\.(?:cmd|bat)$/i.test(resolved)) return { command: resolved, args: [] };
@@ -174,7 +181,10 @@ export async function createMuseSdkHost(
     command: launch.command,
     args: [...launch.args, ...(options.launchArgs ?? []), ...museServeArgs(options)],
     ...(options.cwd ? { cwd: options.cwd } : {}),
-    env: options.environment ?? makeMuseEnvironment(),
+    env:
+      options.environment === undefined
+        ? makeMuseEnvironment()
+        : withoutReservedProviderEnvironment(options.environment),
     shutdownTimeoutMs: 10_000,
     ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
   });
@@ -227,7 +237,11 @@ export const createMuseSdkHostEffect = Effect.fn("createMuseSdkHostEffect")(func
   options: Omit<MuseSdkHostOptions, "signal">,
   createHost: typeof createMuseSdkHost = createMuseSdkHost,
 ) {
-  const native = options.launch ?? (yield* museLaunch(options.binaryPath, options.environment));
+  const environment =
+    options.environment === undefined
+      ? makeMuseEnvironment(yield* HostProcess.Environment)
+      : withoutReservedProviderEnvironment(options.environment);
+  const native = options.launch ?? (yield* museLaunch(options.binaryPath, environment));
   // The Muse SDK hands libuv the cwd and the PATH search, which freeze the server while a
   // mount under either hangs; `env` does both in the child.
   const throughEnv =
@@ -237,8 +251,8 @@ export const createMuseSdkHostEffect = Effect.fn("createMuseSdkHostEffect")(func
   const { cwd: _enteredByEnv, ...withoutCwd } = options;
   const hostOptions =
     throughEnv === undefined
-      ? { ...options, launch: native }
-      : { ...withoutCwd, launch: throughEnv };
+      ? { ...options, environment, launch: native }
+      : { ...withoutCwd, environment, launch: throughEnv };
   let startup: Promise<MuseSdkHost> | undefined;
   return yield* Effect.tryPromise({
     try: (signal) => {

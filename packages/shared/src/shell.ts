@@ -1080,13 +1080,10 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
     return { command, executable: command, args: [...args], shell: false };
   }
 
-  const hostEnvironment = yield* HostProcess.Environment;
   const env =
-    options.env === undefined
-      ? hostEnvironment
-      : options.extendEnv
-        ? { ...hostEnvironment, ...options.env }
-        : options.env;
+    options.extendEnv === true
+      ? { ...(yield* HostProcess.Environment), ...options.env }
+      : (options.env ?? (options.extendEnv === false ? {} : yield* HostProcess.Environment));
   const resolveExecutable = yield* SpawnExecutableResolution;
   if (isMacosGit) {
     const git = yield* resolveMacosGit(env, resolveExecutable);

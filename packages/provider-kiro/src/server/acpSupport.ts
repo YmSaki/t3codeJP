@@ -83,7 +83,7 @@ export function buildKiroAcpSpawnInput(
     command: settings?.binaryPath || "kiro-cli",
     args: [...KIRO_ACP_ARGS],
     cwd,
-    ...(environment === undefined ? {} : { env: environment }),
+    ...(environment === undefined ? {} : { env: environment, extendEnv: false }),
   };
 }
 
