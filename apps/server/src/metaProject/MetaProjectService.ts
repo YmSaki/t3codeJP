@@ -74,8 +74,32 @@ export interface MetaProjectEnvironmentSnapshot {
   readonly rollupThreads?: ReadonlyArray<RollupThreadInput> | undefined;
 }
 
+export interface MetaProjectLocalSnapshotOptions {
+  readonly includeForgeItems?: boolean | undefined;
+  /** `false` skips the thread read; the snapshot then lists projects only. */
+  readonly includeThreads?: boolean | undefined;
+  /**
+   * With `requestedThreads`, the threads to read: these projects' plus the named ones, each kept
+   * only in its own environment. Both absent reads every project's threads.
+   */
+  readonly requestedMembers?:
+    | ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly projectId: ProjectId;
+      }>
+    | undefined;
+  readonly requestedThreads?:
+    | ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+      }>
+    | undefined;
+}
+
 export interface MetaProjectDataSourceShape {
-  readonly getLocalSnapshot?: (() => Effect.Effect<MetaProjectEnvironmentSnapshot>) | undefined;
+  readonly getLocalSnapshot?:
+    | ((options?: MetaProjectLocalSnapshotOptions) => Effect.Effect<MetaProjectEnvironmentSnapshot>)
+    | undefined;
   readonly fetchRemoteEnvironmentSnapshot?:
     | ((
         environmentId: EnvironmentId,
@@ -229,10 +253,11 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     "MetaProjectService.collectSnapshotsForMetaProjects",
   )(function* (
     metaProjects: ReadonlyArray<MetaProject>,
+    localOptions: MetaProjectLocalSnapshotOptions = { includeForgeItems: false },
   ): Effect.fn.Return<ReadonlyArray<MetaProjectEnvironmentSnapshot>> {
     const localSnapshot =
       dataSource.getLocalSnapshot !== undefined
-        ? yield* dataSource.getLocalSnapshot()
+        ? yield* dataSource.getLocalSnapshot(localOptions)
         : yield* readDefaultLocalSnapshot;
 
     const snapshots: MetaProjectEnvironmentSnapshot[] = [localSnapshot];
@@ -501,7 +526,11 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
 
     if (targetMeta === null) return null;
 
-    const snapshots = yield* collectSnapshotsForMetaProjects([targetMeta]);
+    // The context names repositories only, so no thread or forge read.
+    const snapshots = yield* collectSnapshotsForMetaProjects([targetMeta], {
+      includeForgeItems: false,
+      includeThreads: false,
+    });
     const envLabelById = new Map<EnvironmentId, string>();
     const physicalProjectByKey = new Map<string, MetaProjectPhysicalProjectInput>();
 
@@ -548,7 +577,19 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
   const getRollup: MetaProjectServiceShape["getRollup"] = Effect.fn("MetaProjectService.getRollup")(
     function* (input) {
       const { metaProject } = yield* get({ metaProjectId: input.metaProjectId });
-      const snapshots = yield* collectSnapshotsForMetaProjects([metaProject]);
+      // Forge reads cost API quota, so only the rollup asks for them; the tree stays SQLite-only.
+      // Its threads are read for its members and links only, so other projects cannot crowd them out.
+      const snapshots = yield* collectSnapshotsForMetaProjects([metaProject], {
+        includeForgeItems: true,
+        requestedMembers: metaProject.members.map((m) => ({
+          environmentId: m.environmentId,
+          projectId: m.projectId,
+        })),
+        requestedThreads: metaProject.threadLinks.map((link) => ({
+          environmentId: link.environmentId,
+          threadId: link.threadId,
+        })),
+      });
 
       const memberProjectKeys = new Set<string>(
         metaProject.members.map((m) => `${m.environmentId}\u0000${m.projectId}`),
