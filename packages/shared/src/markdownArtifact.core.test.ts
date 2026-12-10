@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildMarkdownDocumentRevisionPrompt,
   buildMarkdownRevisionPrompt,
   buildUnifiedDiff,
   extractLineSelection,
   listTaskCheckboxes,
+  listMarkdownLines,
   normalizeLineRange,
+  resolveRenderedSelection,
   toggleTaskCheckbox,
 } from "./markdownArtifact.core.ts";
 
@@ -119,12 +122,122 @@ describe("line selections", () => {
     expect(normalizeLineRange(markdown, { startLine: 1.5, endLine: 2 })).toBeNull();
   });
 
+  it.each(["\n", "\r\n", "\r"])("keeps displayed lines selectable with trailing %j", (eol) => {
+    const content = `one${eol}two${eol}`;
+    const lines = listMarkdownLines(content);
+    expect(lines).toEqual(["one", "two"]);
+    expect(
+      extractLineSelection(content, { startLine: lines.length, endLine: lines.length }),
+    ).toEqual({
+      startLine: 2,
+      endLine: 2,
+      text: "two",
+    });
+    expect(
+      normalizeLineRange(content, { startLine: lines.length + 1, endLine: lines.length + 1 }),
+    ).toBeNull();
+  });
+
   it("extracts the selected lines", () => {
     expect(extractLineSelection(markdown, { startLine: 2, endLine: 3 })).toEqual({
       startLine: 2,
       endLine: 3,
       text: "two\nthree",
     });
+  });
+
+  it("finds the source lines of a rendered selection, failing closed when they are ambiguous", () => {
+    const source = "# Plan\n\nSame line\n\n- item **bold** text\n\nSame line\n\n- [ ] task\n";
+    const renderedNodes = [
+      "Plan",
+      "\n",
+      "Same line",
+      "\n",
+      "item ",
+      "bold",
+      " text",
+      "\n",
+      "Same line",
+      "\n",
+      "task",
+      "\n",
+    ];
+    const rendered = renderedNodes.join("");
+    const at = (nodeText: string, occurrence: number, offset: number) => {
+      let nodeStart = -1;
+      for (let seen = 0; seen < occurrence; seen++) {
+        nodeStart = rendered.indexOf(nodeText, nodeStart + 1);
+      }
+      return { nodeText, nodeStart, offset };
+    };
+    for (const newline of ["\n", "\r\n"]) {
+      const resolve = (start: ReturnType<typeof at>, end: ReturnType<typeof at>) =>
+        resolveRenderedSelection(source.replaceAll("\n", newline), renderedNodes, start, end);
+
+      expect(resolve(at("Same line", 2, 0), at("Same line", 2, 9))).toEqual({
+        startLine: 7,
+        endLine: 7,
+        text: "Same line",
+      });
+      expect(resolve(at("item ", 1, 0), at("bold", 1, 4))?.startLine).toBe(5);
+      expect(resolve(at("Plan", 1, 0), at("Same line", 1, 4))).toMatchObject({
+        startLine: 1,
+        endLine: 3,
+      });
+      for (const paragraph of ["Edit this paragraph.", "Edit this\nparagraph."]) {
+        const boundary = { nodeText: paragraph, nodeStart: "Heading\n".length };
+        expect(
+          resolveRenderedSelection(
+            `# Heading\n\n${paragraph}`.replaceAll("\n", newline),
+            ["Heading", "\n", paragraph],
+            { ...boundary, offset: 0 },
+            { ...boundary, offset: paragraph.length },
+          ),
+        ).toEqual({
+          startLine: 3,
+          endLine: paragraph.includes("\n") ? 4 : 3,
+          text: paragraph,
+        });
+      }
+    }
+    const repeated = { nodeText: "to be or not to be", nodeStart: 0 };
+    expect(
+      resolveRenderedSelection(
+        "to be or not to be\n",
+        [repeated.nodeText],
+        { ...repeated, offset: 13 },
+        { ...repeated, offset: 18 },
+      ),
+    ).toBeNull();
+    expect(
+      resolveRenderedSelection("Same\n\n[link](Same)\n", ["Same", "\n", "link"], at("Same", 1, 0), {
+        nodeText: "Same",
+        nodeStart: 0,
+        offset: 4,
+      }),
+    ).toBeNull();
+    for (const linked of [
+      "[a](url)**b**\n\nab\n\n[x](ab)",
+      "[a][first]**b**\n\nab\n\n[x][last]\n\n[first]: url\n[last]: ab",
+      "[a]**b**\n\nab\n\n[x]\n\n[a]: url\n[x]: ab",
+    ]) {
+      expect(
+        resolveRenderedSelection(
+          linked,
+          ["a", "b", "\n", "ab", "\n", "x"],
+          { nodeText: "ab", nodeStart: 3, offset: 0 },
+          { nodeText: "ab", nodeStart: 3, offset: 2 },
+        ),
+      ).toBeNull();
+    }
+    expect(
+      resolveRenderedSelection(
+        "Same\n\nS&#97;me\n\n[link](https://example.com/Same)\n",
+        ["Same", "\n", "Same", "\n", "link", "\n"],
+        { nodeText: "Same", nodeStart: 5, offset: 0 },
+        { nodeText: "Same", nodeStart: 5, offset: 4 },
+      ),
+    ).toBeNull();
   });
 });
 
@@ -168,6 +281,24 @@ describe("buildMarkdownRevisionPrompt", () => {
         ],
       }),
     ).toBeNull();
+  });
+
+  it("asks for a whole-document revision without quoting the document", () => {
+    expect(
+      buildMarkdownDocumentRevisionPrompt({
+        title: "Spec",
+        artifactId: "artifact-1",
+        comment: "  Make it shorter ",
+      }),
+    ).toBe(
+      [
+        'Revise the markdown artifact "Spec" (id: artifact-1) as requested below.',
+        "Read its current version first, then save the result as a new version of the artifact.",
+        "",
+        "Request: Make it shorter",
+      ].join("\n"),
+    );
+    expect(buildMarkdownDocumentRevisionPrompt({ title: "Spec", comment: "   " })).toBeNull();
   });
 });
 

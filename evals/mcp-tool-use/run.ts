@@ -54,6 +54,7 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { ArtifactToolkit } from "../../apps/server/src/mcp/toolkits/artifact/tools.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
@@ -492,6 +493,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   ThreadChangedFilesToolkit,
   ThreadToolkit,
   AttachmentToolkit,
+  ArtifactToolkit,
   ProjectToolkit,
   EnvironmentToolkit,
   ThemeToolkit,
