@@ -1,11 +1,12 @@
-import { isUpstreamHost, resolveProductConfig } from "../../packages/shared/src/productConfig.ts";
+import {
+  parseForkOwnedHostname,
+  resolveProductConfig,
+} from "../../packages/shared/src/productConfig.ts";
 import type { ActionsCore, Environment } from "./githubScript.ts";
 
-const ZONE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
-
 function forkZone(env: Environment, name: string): string {
-  const zone = env[name]?.trim().toLowerCase() ?? "";
-  if (!ZONE.test(zone) || isUpstreamHost(zone)) {
+  const zone = parseForkOwnedHostname(env[name] ?? "");
+  if (!zone) {
     throw new Error("Set both relay DNS zones to fork-owned Cloudflare zones.");
   }
   return zone;

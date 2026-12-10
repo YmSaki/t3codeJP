@@ -23,6 +23,7 @@ const forkOriginViolations = [
   "https://relay.example.test:8443",
   "https://localhost",
   "https://relay.example.test///",
+  "https://2130706433",
 ];
 
 it.effect("accepts only secure relay URL overrides outside the upstream hosts", () =>
@@ -139,6 +140,7 @@ it.effect(
         ["http://localhost:5733", "http://localhost:5733"],
         ["http://127.0.0.1:5733/", "http://127.0.0.1:5733"],
         ["http://[::1]:5733", "http://[::1]:5733"],
+        ["http://2130706433:5733", "http://127.0.0.1:5733"],
       ] as const) {
         assert.deepEqual(yield* hostedApp(value), Result.succeed(origin), value);
       }
@@ -156,6 +158,12 @@ it.effect(
         "http://localhost:5733/#hash",
         "http://user:password@localhost:5733",
         "http://localhost.example.test",
+        "https://127.0.0.1",
+        "https://[::1]",
+        "http://127.0.0.2:5733",
+        "http://0.0.0.0:5733",
+        "http://192.168.1.10:5733",
+        "http://[::ffff:127.0.0.1]:5733",
       ]) {
         assert.include(
           failureMessage(yield* hostedApp(value)),
@@ -164,6 +172,61 @@ it.effect(
         );
       }
     }),
+);
+
+it.effect("lets a dev server point overrides at tailnet, LAN, and single-label hosts", () =>
+  Effect.gen(function* () {
+    const dev = { VITE_DEV_SERVER_URL: "http://localhost:5733" };
+    const relay = (value: string) =>
+      makeRelayUrlConfig("https://embedded.example.test").pipe(
+        provideEnv({ ...dev, T3CODE_RELAY_URL: value }),
+        Effect.result,
+      );
+    const hostedApp = (value: string) =>
+      hostedAppUrlConfig.pipe(provideEnv({ ...dev, T3CODE_HOSTED_APP_URL: value }), Effect.result);
+
+    for (const value of [
+      "https://100.101.102.103:8443",
+      "https://devbox:8443",
+      "https://devbox.tail1234.ts.net:8443",
+      "https://[fd7a:115c:a1e0::1]",
+    ]) {
+      assert.deepEqual(yield* relay(value), Result.succeed(value), value);
+    }
+    for (const value of [
+      "http://100.101.102.103:8787",
+      "https://relay.t3.codes",
+      "https://devbox:8443/path",
+    ]) {
+      assert.include(failureMessage(yield* relay(value)), "T3CODE_RELAY_URL must", value);
+    }
+
+    for (const value of [
+      "http://100.101.102.103:5733",
+      "http://devbox:5733",
+      "http://192.168.1.10:5733",
+      "https://devbox.tail1234.ts.net",
+    ]) {
+      assert.deepEqual(yield* hostedApp(value), Result.succeed(value), value);
+    }
+    for (const value of [
+      "https://app.t3.codes",
+      "http://devbox:5733/nested",
+      "http://user:password@devbox:5733",
+      "ftp://devbox",
+    ]) {
+      assert.include(failureMessage(yield* hostedApp(value)), "T3CODE_HOSTED_APP_URL must", value);
+    }
+
+    const status = (env: Record<string, string>) =>
+      resolveCloudPublicConfigStatus(env, {
+        relayUrl: "https://relay.embedded.example.test",
+        clerkPublishableKey: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+        clerkCliOAuthClientId: "oauth_client_embedded",
+      })._tag;
+    assert.equal(status({ ...dev, T3CODE_RELAY_URL: "https://devbox:8443" }), "configured");
+    assert.equal(status({ T3CODE_RELAY_URL: "https://devbox:8443" }), "invalid");
+  }),
 );
 
 it.effect("rejects upstream or malformed Clerk publishable key overrides", () =>
