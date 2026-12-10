@@ -96,6 +96,21 @@ const sameTarget = (left: PmGuardTarget, right: PmGuardTarget): boolean =>
 const describeTarget = (target: PmGuardTarget): string =>
   `${target.environmentId}/${target.projectId}`;
 
+/**
+ * Whether a delegated worker runs in a worktree. A PM's policy decides it on every entry point
+ * it delegates through; any other thread keeps what it asked for, undefined meaning its default.
+ */
+export function resolvePmWorkerIsolation(
+  requester: { readonly role: PmThreadRole; readonly requireWorktreeIsolation: boolean },
+  requested: boolean | undefined,
+): PmGuardResult<boolean | undefined> {
+  if (requester.role !== "pm") return ok(requested);
+  if (requester.requireWorktreeIsolation && requested === false) {
+    return reject("worktree_required", "This PM's policy requires each worker in a worktree.");
+  }
+  return ok(requested ?? requester.requireWorktreeIsolation);
+}
+
 export function evaluateKillSwitch(
   state: PmKillSwitchState,
   threadId: ThreadId,
@@ -255,9 +270,11 @@ export function evaluateDispatchBatch(input: {
     if (duplicate) {
       return reject("duplicate_client_key", `clientKey "${item.clientKey}" repeats in the batch.`);
     }
-    if (input.policy.requireWorktreeIsolation && item.useWorktree === false) {
-      return reject("worktree_required", "This PM's policy requires each worker in a worktree.");
-    }
+    const isolation = resolvePmWorkerIsolation(
+      { role: "pm", requireWorktreeIsolation: input.policy.requireWorktreeIsolation },
+      item.useWorktree,
+    );
+    if (!isolation.ok) return isolation;
     const target = resolveDispatchTarget({
       request: item,
       members: input.members,
@@ -272,7 +289,7 @@ export function evaluateDispatchBatch(input: {
       clientKey: item.clientKey,
       environmentId: target.value.environmentId,
       projectId: target.value.projectId,
-      useWorktree: item.useWorktree ?? input.policy.requireWorktreeIsolation,
+      useWorktree: isolation.value === true,
     });
   };
 

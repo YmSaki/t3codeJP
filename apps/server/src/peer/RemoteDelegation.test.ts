@@ -9,6 +9,7 @@ import {
   type ModelSelection,
   NodeId,
   type OrchestrationV2Run,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestratorMcpThreadReadInput,
   ProjectId,
   ProviderDriverKind,
@@ -26,12 +27,15 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { layerDelegationIsolation } from "../pm/PmService.testkit.ts";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
@@ -80,6 +84,10 @@ import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
+const boxDefaultBranchCommit = "1111111111111111111111111111111111111111";
+const decodeStoredWorkspaceStrategy = Schema.decodeUnknownExit(
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+);
 const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.4" };
@@ -109,6 +117,11 @@ interface BoxThread {
   readonly delegatedFrom: Ref.Ref<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>;
   /** The model and modes it was launched with. */
   readonly launchedWith: Ref.Ref<LaunchedWith | null>;
+  readonly launchedWorkspace: Ref.Ref<ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | null>;
+  /** The default branch commit the box fixes a worktree launch on, or why it cannot. */
+  readonly defaultBase: Ref.Ref<
+    Effect.Effect<{ readonly commitSha: string }, ThreadLaunch.ThreadLaunchDefaultBaseError>
+  >;
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
@@ -168,6 +181,12 @@ const makeBoxThread = Effect.gen(function* () {
     ),
     delegatedFrom: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>(null),
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
+    launchedWorkspace: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | null>(
+      null,
+    ),
+    defaultBase: yield* Ref.make<
+      Effect.Effect<{ readonly commitSha: string }, ThreadLaunch.ThreadLaunchDefaultBaseError>
+    >(Effect.succeed({ commitSha: boxDefaultBranchCommit })),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
@@ -528,10 +547,13 @@ const boxToolkitLayer = (thread: BoxThread) => {
       ),
   });
   const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+    pinDefaultWorktreeBase: () => Effect.flatten(Ref.get(thread.defaultBase)),
+    checkWorktreeBase: () => Effect.void,
     launch: (input) =>
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>
           Ref.set(thread.launched, input.threadId!).pipe(
+            Effect.andThen(Ref.set(thread.launchedWorkspace, input.workspaceStrategy)),
             Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
             Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
             Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
@@ -577,7 +599,9 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(NodeCrypto.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
-    Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+    Layer.provide(
+      Layer.merge(layerDelegationIsolation(), Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+    ),
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -674,6 +698,8 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  /** Threads here that are PMs, with their worktree policy. */
+  pmThreads?: ReadonlyMap<ThreadId, { readonly requireWorktreeIsolation: boolean }>,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -699,6 +725,7 @@ const makeLaptop = (
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provide(layerDelegationIsolation(pmThreads)),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
@@ -1333,7 +1360,7 @@ it.effect("a task naming another driver there never runs its model on the parent
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("refuses worktree isolation for a task there before launching anything", () =>
+it.effect("isolates a task there in a worktree from the box's own default branch", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
@@ -1345,15 +1372,96 @@ it.effect("refuses worktree isolation for a task there before launching anything
       const a = yield* makeLaptop(database, offers);
       yield* linkTo(a.links, b, "auto");
       yield* seedParent(a);
+      const delegate = (clientRequestId: string) =>
+        a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId },
+          isolation: "worktree",
+          clientRequestId,
+        });
 
-      const result = yield* a.call("delegate_task", {
+      yield* Ref.set(
+        thread.defaultBase,
+        Effect.fail(
+          new ThreadLaunch.ThreadLaunchDefaultBaseError({
+            projectId: boxProject,
+            projectTitle: "Box",
+            workspaceRoot: "/box",
+            reason: "it has no remote",
+          }),
+        ),
+      );
+      const unresolved = yield* delegate("no-base");
+      expect(unresolved.isError).toBe(true);
+      expect(JSON.stringify(unresolved.content)).toContain("it has no remote");
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toEqual([]);
+
+      yield* Ref.set(thread.defaultBase, Effect.succeed({ commitSha: boxDefaultBranchCommit }));
+      const isolated = yield* delegate("isolated");
+      expect(isolated.isError).toBe(false);
+      expect(yield* Ref.get(thread.launchedWorkspace)).toEqual({
+        type: "worktree",
+        baseRef: boxDefaultBranchCommit,
+        startFromOrigin: false,
+        pinned: true,
+      });
+      // A box without this change decodes the request with the stored strategy and refuses it.
+      expect(Exit.isFailure(decodeStoredWorkspaceStrategy({ type: "worktree" }))).toBe(true);
+
+      // An ordinary thread that names no isolation still shares that project's checkout.
+      const shared = yield* a.call("delegate_task", {
         task: "Run the suite on the box.",
         target: { environmentId: box.environmentId },
-        isolation: "worktree",
+        clientRequestId: "shared",
       });
-      expect(result.isError).toBe(true);
-      expect(JSON.stringify(result.content)).toContain("isolation");
+      expect(shared.isError).toBe(false);
+      expect(yield* Ref.get(thread.launchedWorkspace)).toEqual({ type: "root" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("holds a PM thread's delegate_task there to its worktree policy", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(
+        database,
+        offers,
+        undefined,
+        undefined,
+        new Map([[parentThreadId, { requireWorktreeIsolation: true }]]),
+      );
+      yield* linkTo(a.links, b, "auto");
+      yield* seedParent(a);
+
+      const shared = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId },
+        isolation: "shared",
+        clientRequestId: "pm-shared",
+      });
+      expect(shared.isError).toBe(true);
+      expect(JSON.stringify(shared.content)).toContain("requires each worker in a worktree");
       expect(yield* Ref.get(thread.launched)).toBeNull();
+
+      const omitted = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId },
+        clientRequestId: "pm-omitted",
+      });
+      expect(omitted.isError).toBe(false);
+      expect(yield* Ref.get(thread.launchedWorkspace)).toEqual({
+        type: "worktree",
+        baseRef: boxDefaultBranchCommit,
+        startFromOrigin: false,
+        pinned: true,
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
