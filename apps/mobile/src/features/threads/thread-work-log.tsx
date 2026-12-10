@@ -1,6 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
+import { WorkChecklistSteps } from "./ThreadWorkChecklist";
 import {
   WorkLogLabel,
   WorkLogBlock,
@@ -1037,7 +1038,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? shownItem.exitCode
       : null;
   const fullDetail =
-    expanded && !reasoning && !call && !row.workEntry.questionAnswer
+    expanded &&
+    shownItem.type !== "todo_list" &&
+    !reasoning &&
+    !call &&
+    !row.workEntry.questionAnswer
       ? fetchedItem && !isRead
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
@@ -1292,7 +1297,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             className="max-h-60"
             contentContainerStyle={{ paddingRight: 8 }}
           >
-            {reasoning ? (
+            {shownItem.type === "todo_list" ? (
+              <WorkChecklistSteps steps={shownItem.steps} />
+            ) : reasoning ? (
               props.renderReasoning(reasoning.text)
             ) : call ? (
               [
