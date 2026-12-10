@@ -610,6 +610,10 @@ export interface AcpAdapterV2Flavor {
   ) => AcpAdapterV2SubagentUpdate | undefined;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
+  readonly extractToolChecklist?: (
+    toolCall: AcpToolCallState,
+    previous: AcpToolCallState | undefined,
+  ) => Extract<AcpPlanUpdate, { kind: "items" }> | undefined;
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
   readonly extractProposedPlanMarkdown?: (toolCall: AcpToolCallState) => string | undefined;
   readonly extractBackgroundTaskId?: (toolCall: AcpToolCallState) => string | undefined;
@@ -6280,7 +6284,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
+                  const toolCallId = event.toolCall.toolCallId;
+                  const extractChecklist = flavor.extractToolChecklist;
+                  const previous = extractChecklist && context.tools.get(toolCallId);
                   yield* emitTool(context, event.toolCall, undefined, event.rawPayload);
+                  const toolCall = extractChecklist && context.tools.get(toolCallId);
+                  if (toolCall && extractChecklist) {
+                    const checklist = extractChecklist(toolCall, previous);
+                    if (checklist) yield* emitPlan(context, checklist, false);
+                  }
                 } else if (event._tag === "PlanUpdated") {
                   yield* emitPlan(context, event.payload, update.sessionUpdate !== "plan");
                 } else if (event._tag === "NoticeReceived") {

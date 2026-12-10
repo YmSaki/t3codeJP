@@ -56,6 +56,7 @@ import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import type { ProjectThreadCount } from "@t3tools/client-runtime/state/threads";
 import type { MetaProjectAppearancePreference } from "./MetaProjectDialog";
+import { metaProjectRoleLabel } from "./metaProjectCopy";
 
 export interface MetaProjectRepositoryRef {
   readonly environmentId: EnvironmentId;
@@ -243,7 +244,7 @@ function DraggableRepositoryRow(props: {
 
       {props.role !== undefined ? (
         <Badge variant="outline" size="sm">
-          {props.role}
+          {metaProjectRoleLabel(props.role, gt)}
         </Badge>
       ) : null}
 

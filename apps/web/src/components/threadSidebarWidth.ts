@@ -1,6 +1,8 @@
 export const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
-const THREAD_SIDEBAR_DEFAULT_WIDTH = 16 * 16;
-const THREAD_SIDEBAR_MIN_WIDTH = 13 * 16;
+// Widths include the 3rem nav rail left of the thread list.
+const APP_NAV_RAIL_WIDTH = 3 * 16;
+const THREAD_SIDEBAR_DEFAULT_WIDTH = 16 * 16 + APP_NAV_RAIL_WIDTH;
+const THREAD_SIDEBAR_MIN_WIDTH = 13 * 16 + APP_NAV_RAIL_WIDTH;
 export const THREAD_MAIN_CONTENT_MIN_WIDTH = 40 * 16;
 
 export function resolveThreadSidebarMinimumWidth(brandWidth: number): number {
