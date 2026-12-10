@@ -4,15 +4,20 @@ import {
   DeviceToolVersions,
   deviceToolInstallMessage,
   type SshDeviceHostConfig,
+  SshRegistrationBlockReason,
+  type SshRegistrationResolution,
 } from "@t3tools/contracts";
 import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
 import { SshCommandError } from "@t3tools/ssh/errors";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NetService from "@t3tools/shared/Net";
+import * as DateTime from "effect/DateTime";
 import { waitForHttpReady } from "@t3tools/shared/httpReadiness";
 import * as Digest from "effect/crypto/Digest";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -26,7 +31,25 @@ import * as ServerConfig from "../config.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import {
+  activateRegistration,
+  canForgetRegistrations,
+  markRegistrationStopped,
+  planLaunch,
+  resolveRegistrations,
+  reportedFailure,
+  retirementBlock,
+  type SshRegistration,
+  SshRegistrationLedger,
+  type SshRegistrationTarget,
+  SshStopReport,
+} from "./sshDeviceRegistrations.core.ts";
+import {
+  SSH_DEVICE_ROOT,
+  quoteRemoteArg,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+} from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
 
@@ -68,6 +91,46 @@ export class SshConnectError extends Schema.TaggedError<SshConnectError>()("SshC
 }
 export const isSshConnectError = Schema.is(SshConnectError);
 
+/** The host cannot tell which registrations it started, or could not stop an earlier one. */
+export class SshRegistrationError extends Schema.TaggedError<SshRegistrationError>()(
+  "SshRegistrationError",
+  {
+    reason: Schema.Union([
+      SshRegistrationBlockReason,
+      Schema.Literals(["environment_id_unreadable", "ledger_unreadable", "ledger_unwritable"]),
+    ]),
+    host: Schema.String,
+    /** The local file for record failures; the remote state directory for an earlier registration. */
+    path: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    const state = `~/${this.path}`;
+    switch (this.reason) {
+      case "environment_id_unreadable":
+        return `Could not read this environment's ID at ${this.path}, so SSH device hosts cannot tell which devices they started. Restart T3 Code so it can recreate the ID.`;
+      case "ledger_unreadable":
+        return `The record of what this environment started on ${this.host}, at ${this.path}, could not be read. Fix or remove it.`;
+      case "ledger_unwritable":
+        return `The record of what this environment started on ${this.host}, at ${this.path}, could not be written.`;
+      case "state_dir_changed":
+        return `This environment's data folder moved since it last started devices on ${this.host}. In Settings, take over the earlier devices to stop them, or start separately to leave them running.`;
+      case "unmatched":
+        return `Earlier devices on ${this.host} in ${state} record another environment's hub, so they were left running. Check them, then discard them in Settings.`;
+      case "missing_executable":
+        return `An earlier agent-device daemon on ${this.host} is still running, but its CLI is no longer installed, so it cannot be stopped safely. Stop it on the host (state in ${state}), or discard it in Settings.`;
+      case "untrusted_executable":
+        return `An earlier agent-device daemon on ${this.host} records a CLI outside T3 Code's tools folder, so it was not run. Stop the daemon on the host (state in ${state}), or discard it in Settings.`;
+      case "stop_failed":
+        return `An earlier device hub or agent-device daemon on ${this.host} did not stop. Retry, stop it on the host (state in ${state}), or discard it in Settings.`;
+      case "locked":
+        return `Another operation holds the earlier devices on ${this.host} in ${state}. Retry when it finishes.`;
+    }
+  }
+}
+export const isSshRegistrationError = Schema.is(SshRegistrationError);
+
 const Probe = Schema.Struct({
   nodePath: Schema.String,
   tools: Schema.optional(DeviceToolVersions),
@@ -84,8 +147,12 @@ const Started = Schema.Struct({
     serveSimCli: Schema.NullOr(Schema.String),
   }),
 });
+type SshHostSummary = Extract<DeviceHostSummary, { readonly kind: "local" | "ssh" }>;
 const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe));
 const decodeStarted = Schema.decodeUnknownEffect(Schema.fromJsonString(Started));
+const decodeStopReport = Schema.decodeUnknownEffect(Schema.fromJsonString(SshStopReport));
+const decodeLedger = Schema.decodeUnknownEffect(Schema.fromJsonString(SshRegistrationLedger));
+const encodeLedger = Schema.encodeSync(Schema.fromJsonString(SshRegistrationLedger));
 const targetFor = (config: SshDeviceHostConfig) => ({
   alias: config.target,
   hostname: config.target,
@@ -103,13 +170,14 @@ const bootstrap = (
   config: SshDeviceHostConfig,
   owner: string,
   mode: "probe" | "start" | "agent-start" | "stop-agent" | "stop",
+  root = SSH_DEVICE_ROOT,
 ) =>
   runSshCommand(targetFor(config), {
     preHostArgs: identityArgs(config),
     remoteCommandArgs: commandArgs(
       'command -v node >/dev/null 2>&1 || { echo "Node is missing from the non-interactive SSH PATH" >&2; exit 1; }; exec node',
     ),
-    stdin: remoteDeviceScript(owner, mode),
+    stdin: remoteDeviceScript(root, owner, mode),
     timeoutMs: mode === "start" || mode === "agent-start" ? 1_300_000 : 45_000,
   }).pipe(
     Effect.mapError(
@@ -195,12 +263,24 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
   });
 });
 
-const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) {
+export const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) {
   const fs = yield* FileSystem.FileSystem;
   const server = yield* ServerConfig.ServerConfig;
-  const environmentId = yield* fs
-    .readFileString(server.environmentIdPath)
-    .pipe(Effect.orElseSucceed(() => server.stateDir));
+  const environmentId = yield* fs.readFileString(server.environmentIdPath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new DeviceHost.DeviceHostError({
+          hostId,
+          step: "reading environment id",
+          cause: new SshRegistrationError({
+            reason: "environment_id_unreadable",
+            host: hostId,
+            path: server.environmentIdPath,
+            cause,
+          }),
+        }),
+    ),
+  );
   const digest = yield* Digest.Digest;
   const owner = yield* digest
     .digest(
@@ -209,6 +289,84 @@ const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) 
     )
     .pipe(Effect.map(Hex.encode), Effect.orDie);
   return owner.slice(0, 24);
+});
+
+const ledgerPathFor = Effect.fn("SshDeviceHost.ledgerPathFor")(function* (hostId: string) {
+  const path = yield* Path.Path;
+  const server = yield* ServerConfig.ServerConfig;
+  return path.join(server.stateDir, "device", "ssh", `${hostId}.json`);
+});
+
+/** A missing ledger is empty; an unreadable one is an error, never an empty list. */
+const readLedger = Effect.fn("SshDeviceHost.readLedger")(function* (hostId: string, host: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const ledgerPath = yield* ledgerPathFor(hostId);
+  const unreadable = (cause: unknown) =>
+    new DeviceHost.DeviceHostError({
+      hostId,
+      step: "reading registrations",
+      cause: new SshRegistrationError({
+        reason: "ledger_unreadable",
+        host,
+        path: ledgerPath,
+        cause,
+      }),
+    });
+  const text = yield* fs.readFileString(ledgerPath).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeedNone,
+    ),
+    Effect.mapError(unreadable),
+  );
+  if (Option.isNone(text)) return [] satisfies ReadonlyArray<SshRegistration>;
+  const ledger = yield* decodeLedger(text.value).pipe(Effect.mapError(unreadable));
+  return ledger.registrations;
+});
+
+const updateLedger = Effect.fn("SshDeviceHost.updateLedger")(function* (
+  hostId: string,
+  host: string,
+  update: (registrations: ReadonlyArray<SshRegistration>) => ReadonlyArray<SshRegistration>,
+) {
+  const registrations = yield* readLedger(hostId, host);
+  const next = update(registrations);
+  if (next === registrations) return;
+  const ledgerPath = yield* ledgerPathFor(hostId);
+  yield* writeFileStringAtomically({
+    filePath: ledgerPath,
+    contents: encodeLedger({ registrations: next }),
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new DeviceHost.DeviceHostError({
+          hostId,
+          step: "recording registrations",
+          cause: new SshRegistrationError({
+            reason: "ledger_unwritable",
+            host,
+            path: ledgerPath,
+            cause,
+          }),
+        }),
+    ),
+  );
+});
+
+/** Drops a removed host's ledger once nothing it recorded may still run. */
+export const forgetRegistrations = Effect.fn("SshDeviceHost.forgetRegistrations")(function* (
+  hostId: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const registrations = yield* readLedger(hostId, hostId);
+  if (!canForgetRegistrations(registrations)) {
+    return yield* Effect.logWarning(
+      "Kept the record of an SSH device host whose devices may still run",
+      { hostId },
+    );
+  }
+  yield* fs.remove(yield* ledgerPathFor(hostId), { force: true });
 });
 
 export const probe = Effect.fn("SshDeviceHost.probe")(function* (
@@ -237,7 +395,7 @@ export const probe = Effect.fn("SshDeviceHost.probe")(function* (
     agentDeviceInstalled:
       value.tools?.agent.installedVersions.includes(value.tools.agent.requiredVersion) ?? false,
     platforms: value.platforms,
-  } satisfies DeviceHostSummary;
+  } satisfies SshHostSummary;
 });
 
 export const make = Effect.fn("SshDeviceHost.make")(function* (
@@ -259,7 +417,6 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   const digest = yield* Digest.Digest;
   const parentScope = yield* Scope.Scope;
   const ssh = yield* resolveSshCommand;
-  const owner = yield* ownerFor(config.id);
   const provide = <A, E>(
     effect: Effect.Effect<
       A,
@@ -280,7 +437,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     );
   const lock = yield* Semaphore.make(1);
   let stopped = false;
-  let activated = false;
+  /** The registration this instance started, once its launch gate passed. */
+  let registered: SshRegistrationTarget | null = null;
+  let block: SshRegistrationBlockReason | undefined;
   let wantsAgent = false;
   let ready:
     | (DeviceHost.DeviceHostReady & {
@@ -288,7 +447,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       })
     | null = null;
   let connectionScope: Scope.Closeable | null = null;
-  let summary: DeviceHostSummary = {
+  let summary: SshHostSummary = {
     id: config.id,
     label: config.label,
     kind: "ssh",
@@ -297,33 +456,125 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     platforms: [],
   };
 
-  const run: DeviceHost.DeviceHostReady["run"] = (command, args, options) =>
-    provide(
-      runSshCommand(targetFor(config), {
-        preHostArgs: identityArgs(config),
-        // Match the hub cwd so relative executables and PATH entries resolve identically.
-        remoteCommandArgs: commandArgs(
-          `cd "$HOME/.t3/device/hosts/${owner}" && exec ${[command, ...args].map(quoteRemoteArg).join(" ")}`,
-        ),
-        keepErrorOutputTail: true,
-        ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
-        ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  const withBlock = (value: SshHostSummary): SshHostSummary =>
+    block === undefined ? value : { ...value, registrationBlock: block };
+  const registrationTarget = provide(ownerFor(config.id)).pipe(
+    Effect.map((owner): SshRegistrationTarget => ({
+      target: config.target,
+      port: config.port ?? null,
+      root: SSH_DEVICE_ROOT,
+      owner,
+      stateDir: server.stateDir,
+    })),
+  );
+  const blocked = (reason: SshRegistrationBlockReason, registration: SshRegistrationTarget) => {
+    block = reason;
+    return new DeviceHost.DeviceHostError({
+      hostId: config.id,
+      step: "stopping earlier devices",
+      cause: new SshRegistrationError({
+        reason,
+        host: config.target,
+        path: `${registration.root}/hosts/${registration.owner}`,
       }),
-    ).pipe(
-      Effect.map((result) => ({ ...result, code: 0 })),
-      Effect.catch((error) =>
-        Effect.succeed({
-          stdout: "stdout" in error ? (error.stdout ?? "") : "",
-          stderr: error.message,
-          code: "exitCode" in error ? (error.exitCode ?? 127) : 127,
-        }),
+    });
+  };
+  const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+  const stopRegistration = (registration: SshRegistrationTarget) =>
+    provide(bootstrap(config, registration.owner, "stop", registration.root)).pipe(
+      Effect.flatMap((result) => decodeStopReport(result.stdout.trim())),
+      Effect.mapError((cause) =>
+        cause._tag === "DeviceHostError"
+          ? cause
+          : new DeviceHost.DeviceHostError({
+              hostId: config.id,
+              step: "reading stop result",
+              cause,
+            }),
       ),
     );
+  /**
+   * Nothing new starts while an earlier registration of this environment on the same host may
+   * still run: each is stopped and verified first, and any doubt refuses the launch.
+   */
+  const launchGate = Effect.fn("SshDeviceHost.launchGate")(function* () {
+    block = undefined;
+    const target = yield* registrationTarget;
+    const plan = planLaunch(yield* provide(readLedger(config.id, config.target)), target);
+    if (plan._tag === "Blocked") return yield* blocked(plan.reason, target);
+    // Every registration gets its stop attempt, so a discard only forgets the ones that failed.
+    const failures: Array<{
+      reason: SshRegistrationBlockReason;
+      registration: SshRegistrationTarget;
+    }> = [];
+    for (const registration of plan.registrations) {
+      const reason = yield* stopRegistration(registration).pipe(
+        Effect.map(retirementBlock),
+        Effect.catchTags({
+          DeviceHostError: (error) =>
+            Effect.logWarning("Earlier SSH devices did not report a stop", {
+              hostId: config.id,
+              error,
+            }).pipe(Effect.as("stop_failed" as const)),
+        }),
+      );
+      if (reason !== null) {
+        yield* Effect.logWarning("Could not stop earlier SSH devices", {
+          hostId: config.id,
+          root: registration.root,
+          owner: registration.owner,
+          reason,
+        });
+        failures.push({ reason, registration });
+        continue;
+      }
+      const now = yield* nowIso;
+      yield* provide(
+        updateLedger(config.id, config.target, (registrations) =>
+          markRegistrationStopped(registrations, registration, now),
+        ),
+      );
+    }
+    const failure = reportedFailure(failures);
+    if (failure) return yield* blocked(failure.reason, failure.registration);
+    const now = yield* nowIso;
+    yield* provide(
+      updateLedger(config.id, config.target, (registrations) =>
+        activateRegistration(registrations, target, now),
+      ),
+    );
+    return target;
+  });
+
+  const runIn =
+    (registration: SshRegistrationTarget): DeviceHost.DeviceHostReady["run"] =>
+    (command, args, options) =>
+      provide(
+        runSshCommand(targetFor(config), {
+          preHostArgs: identityArgs(config),
+          // Match the hub cwd so relative executables and PATH entries resolve identically.
+          remoteCommandArgs: commandArgs(
+            `cd "$HOME/${registration.root}/hosts/${registration.owner}" && exec ${[command, ...args].map(quoteRemoteArg).join(" ")}`,
+          ),
+          keepErrorOutputTail: true,
+          ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
+          ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        }),
+      ).pipe(
+        Effect.map((result) => ({ ...result, code: 0 })),
+        Effect.catch((error) =>
+          Effect.succeed({
+            stdout: "stdout" in error ? (error.stdout ?? "") : "",
+            stderr: error.message,
+            code: "exitCode" in error ? (error.exitCode ?? 127) : 127,
+          }),
+        ),
+      );
 
   const platformAvailability: DeviceHost.DeviceHost["Service"]["platformAvailability"] = (
     platform,
   ) =>
-    provide(probe(config, owner)).pipe(
+    provide(probe(config)).pipe(
       Effect.map((value) => {
         summary = { ...summary, platforms: value.platforms };
         return value.platforms.find((p) => p.platform === platform)!;
@@ -339,8 +590,13 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     DeviceHost.DeviceHostReady & { agentDevice?: DeviceHost.DeviceHostAgentReady["agentDevice"] },
     DeviceHost.DeviceHostError
   > {
-    activated = true;
-    const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
+    // A reconnect restarts the registration this instance already cleared to run.
+    const registration = registered ?? (yield* launchGate());
+    registered = registration;
+    const run = runIn(registration);
+    const result = yield* provide(
+      bootstrap(config, registration.owner, wantsAgent ? "agent-start" : "start"),
+    );
     yield* onStatus("starting");
     const remote = yield* decodeStarted(result.stdout.trim()).pipe(
       Effect.mapError(
@@ -567,7 +823,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       Effect.gen(function* () {
         stopped = false;
         if (ready) return ready;
-        summary = yield* provide(probe(config, owner));
+        summary = yield* provide(probe(config));
         yield* onPhase(
           summary.hubInstalled ? "starting" : "installing",
           summary.hubInstalled
@@ -587,10 +843,47 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ready = null;
       if (connectionScope) yield* Scope.close(connectionScope, Exit.void);
       connectionScope = null;
-      if (activated) yield* provide(bootstrap(config, owner, "stop")).pipe(Effect.ignore);
-      activated = false;
+      const registration = registered;
+      registered = null;
       wantsAgent = false;
+      if (!registration) return;
+      // Only a verified stop retires the record; otherwise the next launch stops it again.
+      yield* stopRegistration(registration).pipe(
+        Effect.flatMap((report) =>
+          retirementBlock(report) === null
+            ? Effect.flatMap(nowIso, (now) =>
+                provide(
+                  updateLedger(config.id, config.target, (registrations) =>
+                    markRegistrationStopped(registrations, registration, now),
+                  ),
+                ),
+              )
+            : Effect.logWarning("SSH devices did not stop", { hostId: config.id, report }),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not stop SSH devices", { hostId: config.id, cause }),
+        ),
+      );
     }),
+  );
+  const resolveRegistrationsOf = (resolution: SshRegistrationResolution) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        const target = yield* registrationTarget;
+        const now = yield* nowIso;
+        yield* provide(
+          updateLedger(config.id, config.target, (registrations) =>
+            resolveRegistrations(registrations, target, resolution, now),
+          ),
+        );
+        yield* Effect.logInfo("Resolved earlier SSH devices", { hostId: config.id, resolution });
+        block = undefined;
+      }),
+    );
+  const stopAgentProcess = registrationTarget.pipe(
+    Effect.flatMap((target) =>
+      provide(bootstrap(config, (registered ?? target).owner, "stop-agent")),
+    ),
   );
   const changeAgent = (enabled: boolean) =>
     lock.withPermit(
@@ -602,15 +895,14 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         const previousScope = connectionScope;
         connectionScope = null;
         if (previousScope) yield* Scope.close(previousScope, Exit.void);
-        if (!enabled) yield* provide(bootstrap(config, owner, "stop-agent"));
+        if (!enabled) yield* stopAgentProcess;
         return yield* connect().pipe(
           Effect.onError(() =>
             Effect.gen(function* () {
               const failedScope = connectionScope;
               connectionScope = null;
               if (failedScope) yield* Scope.close(failedScope, Exit.void);
-              if (enabled)
-                yield* provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore);
+              if (enabled) yield* stopAgentProcess.pipe(Effect.ignore);
             }),
           ),
         );
@@ -620,13 +912,12 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   return {
     id: config.id,
     label: config.label,
-    summary: Effect.sync(() => summary),
-    inspect: provide(probe(config, owner)).pipe(
-      Effect.tap((value) =>
-        Effect.sync(() => {
-          summary = value;
-        }),
-      ),
+    summary: Effect.sync(() => withBlock(summary)),
+    inspect: provide(probe(config)).pipe(
+      Effect.map((value) => {
+        summary = value;
+        return withBlock(value);
+      }),
     ),
     current: Effect.sync(() => ready),
     ensureReady,
@@ -656,5 +947,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     stopAgent: changeAgent(false).pipe(Effect.asVoid, Effect.ignore),
     stop,
     platformAvailability,
-  } satisfies DeviceHost.DeviceHost["Service"];
+    resolveRegistrations: resolveRegistrationsOf,
+  } satisfies DeviceHost.DeviceHost["Service"] & {
+    readonly resolveRegistrations: (
+      resolution: SshRegistrationResolution,
+    ) => Effect.Effect<void, DeviceHost.DeviceHostError>;
+  };
 });

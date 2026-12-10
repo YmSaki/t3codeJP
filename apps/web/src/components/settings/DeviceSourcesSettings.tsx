@@ -16,6 +16,7 @@ import {
   type ServerSettingsPatch,
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
+  type SshRegistrationResolution,
 } from "@t3tools/contracts";
 import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
 
@@ -168,6 +169,7 @@ export function DeviceSourcesSettings(props: {
   const projectScope = scope.kind === "project" || scope.kind === "checkout";
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
+  const resolveRegistrations = useAtomCommand(deviceEnvironment.resolveRegistrations);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
   const label = (environment: (typeof environments)[number]) =>
@@ -443,6 +445,33 @@ export function DeviceSourcesSettings(props: {
     const host = group.host;
     const holders = new Set(group.members.map((member) => member.environmentId));
     const testing = group.members.some((member) => testingHosts.has(member.host.id));
+    // Each environment keeps its own record of what it started, so each settles its own block.
+    const blocked = group.members.flatMap((held) => {
+      const summary = active
+        .find((member) => member.environmentId === held.environmentId)
+        ?.state?.hosts.find((candidate) => candidate.id === held.host.id);
+      return summary && "registrationBlock" in summary && summary.registrationBlock
+        ? [
+            {
+              environmentId: held.environmentId,
+              hostId: held.host.id,
+              reason: summary.registrationBlock,
+            },
+          ]
+        : [];
+    });
+    const moved = blocked.filter((entry) => entry.reason === "state_dir_changed");
+    // A held lock clears on its own; Retry is the way out, not forgetting a live helper.
+    const stuck = blocked.filter(
+      (entry) => entry.reason !== "state_dir_changed" && entry.reason !== "locked",
+    );
+    const settle = (entries: typeof blocked, resolution: SshRegistrationResolution) => {
+      for (const entry of entries)
+        void resolveRegistrations({
+          environmentId: entry.environmentId,
+          input: { hostId: entry.hostId, resolution },
+        });
+    };
     rows.push({
       key: `ssh:${host.id}:${group.members.map((member) => member.environmentId).join(",")}`,
       shared: true,
@@ -480,9 +509,26 @@ export function DeviceSourcesSettings(props: {
         () =>
           setEditing({ kind: "ssh", host, original: host, ...(grouped ? {} : { only: holders }) }),
         () => void saveSsh(host, true, host, holders),
-        <MenuItem onClick={() => void testSsh(group)}>
-          <T>Test connection</T>
-        </MenuItem>,
+        <>
+          <MenuItem onClick={() => void testSsh(group)}>
+            <T>Test connection</T>
+          </MenuItem>
+          {moved.length > 0 ? (
+            <>
+              <MenuItem onClick={() => settle(moved, "adopt")}>
+                <T>Take over earlier devices</T>
+              </MenuItem>
+              <MenuItem onClick={() => settle(moved, "separate")}>
+                <T>Start separately</T>
+              </MenuItem>
+            </>
+          ) : null}
+          {stuck.length > 0 ? (
+            <MenuItem onClick={() => settle(stuck, "discard")}>
+              <T>Discard earlier devices</T>
+            </MenuItem>
+          ) : null}
+        </>,
       ),
     });
   }

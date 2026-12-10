@@ -18,12 +18,17 @@ fi
 if [ -n "$JAVA_HOME" ]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 `;
 
+/** Where device state and tools live on an SSH host, relative to the remote HOME. */
+export const SSH_DEVICE_ROOT = ".t3/device";
+
 /** Runs on the host and returns host-local paths. */
 export const remoteDeviceScript = (
+  rootPath: string,
   owner: string,
   mode: "probe" | "start" | "agent-start" | "stop-agent" | "stop",
 ) =>
   `
+const rootPath = ${JSON.stringify(rootPath)};
 const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
@@ -36,7 +41,7 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
-const root = path.join(os.homedir(), '.t3', 'device');
+const root = path.join(os.homedir(), rootPath);
 const state = path.join(root, 'hosts', owner);
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
@@ -70,18 +75,41 @@ const versions = () => {
   };
   return result.hub && result.agent ? result : undefined;
 };
+const hubRunning = hub => {
+  const command = run('ps', ['-p', String(hub.pid), '-o', 'command=']).stdout || '';
+  return command.includes(hub.entryPath) && command.includes(String(hub.port));
+};
 const stopHub = hub => {
   if (!hub || hub.owner !== owner) return;
-  const command = run('ps', ['-p', String(hub.pid), '-o', 'command=']).stdout || '';
-  if (command.includes(hub.entryPath) && command.includes(String(hub.port))) {
+  if (hubRunning(hub)) {
     try { process.kill(hub.pid, 'SIGTERM'); } catch {}
   }
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const alive = pid => Number.isSafeInteger(pid) && pid > 0 && maintenanceAlive(pid);
+const stopped = async running => {
+  const deadline = Date.now() + 5000;
+  while (running()) {
+    if (Date.now() > deadline) return false;
+    await sleep(100);
+  }
+  return true;
+};
+// Only a completed install of this root's tools may run; a record naming any other path is never executed.
+const trustedAgent = entryPath => {
+  const tools = path.join(root, 'tools');
+  const entry = typeof entryPath === 'string' && entryPath ? entryPath : path.join(tools, 'agent-device@' + agentVersion, 'node_modules', 'agent-device', 'bin', 'agent-device.mjs');
+  const dir = path.relative(tools, entry).split(path.sep)[0];
+  const version = dir.startsWith('agent-device@') ? dir.slice('agent-device@'.length) : '';
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version) || entry !== path.join(tools, dir, 'node_modules', 'agent-device', 'bin', 'agent-device.mjs')) return { reason: 'untrusted_executable' };
+  if (!fs.existsSync(entry)) return { reason: 'missing_executable' };
+  try { if (fs.readFileSync(path.join(tools, dir, '.install-complete'), 'utf8').trim() === version) return { entry }; } catch {}
+  return { reason: 'untrusted_executable' };
+};
 const healthy = async (port, route) => { try { return (await fetch('http://127.0.0.1:' + port + route, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
 const port = () => new Promise((resolve, reject) => { const server = net.createServer(); server.once('error', reject); server.listen(0, '127.0.0.1', () => { const value = server.address().port; server.close(() => resolve(value)); }); });
-async function acquireLock(lock, complete = () => false) {
-  const deadline = Date.now() + 600000;
+async function acquireLock(lock, complete = () => false, waitMs = 600000) {
+  const deadline = Date.now() + waitMs;
   const token = process.pid + ':' + require('node:crypto').randomUUID();
   const owner = () => { try { return fs.readlinkSync(lock); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
   while (true) {
@@ -102,7 +130,7 @@ async function acquireLock(lock, complete = () => false) {
           continue;
         }
       }
-      if (Date.now() > deadline) throw Error('Device operation is locked at ' + lock + '. Check the other installer before removing the lock.');
+      if (Date.now() > deadline) throw Object.assign(Error('Device operation is locked at ' + lock + '. Check the other installer before removing the lock.'), { code: 'ELOCKED' });
       await sleep(500);
     }
   }
@@ -132,7 +160,45 @@ async function install(name, version, entry) {
     release();
   }
 }
+const hubFile = path.join(state, 'hub.json');
+const daemonFile = path.join(state, 'daemon.json');
+const agentFile = path.join(state, 'agent.json');
+const hostLock = path.join(state, 'runtime.lock');
+// A running daemon outlives its deleted CLI, so without a trusted CLI only a recorded pid that is gone counts as stopped.
+const stopDaemon = async () => {
+  const daemon = read(daemonFile);
+  if (!daemon) return 'absent';
+  const agent = trustedAgent(read(agentFile)?.entryPath);
+  const gone = () => Number.isSafeInteger(daemon.pid) && daemon.pid > 0 && !alive(daemon.pid);
+  if (agent.entry) {
+    if (run(process.execPath, [agent.entry, 'daemon', 'stop', '--state-dir', state], { timeout: 15000 }).status !== 0 && !gone()) return 'stop_failed';
+    if (!await stopped(() => alive(daemon.pid))) return 'stop_failed';
+  } else if (!gone()) {
+    return agent.reason;
+  }
+  fs.rmSync(daemonFile, { force: true });
+  return 'stopped';
+};
+// Stops this owner's hub and daemon and reports what it verified, without creating state for an owner that never ran.
+async function stopRegistration() {
+  if (!fs.existsSync(state)) return { hub: 'absent', agent: 'absent' };
+  let release;
+  try { release = await acquireLock(hostLock, () => false, 3000); }
+  catch (error) { if (error.code === 'ELOCKED') return { locked: true }; throw error; }
+  try {
+    const hub = read(hubFile);
+    if (hub && hub.owner !== owner) return { unmatched: true };
+    let hubResult = 'absent';
+    if (hub) {
+      stopHub(hub);
+      hubResult = await stopped(() => hubRunning(hub)) ? 'stopped' : 'stop_failed';
+      if (hubResult === 'stopped') fs.rmSync(hubFile, { force: true });
+    }
+    return { hub: hubResult, agent: await stopDaemon() };
+  } finally { release(); }
+}
 (async () => {
+  if (mode === 'stop') { console.log(JSON.stringify(await stopRegistration())); return; }
   const ios = process.platform === 'darwin' && run('xcrun', ['simctl', 'help']).status === 0;
   // The SSH shell setup chose ANDROID_HOME, so later commands use the SDK accepted here.
   const sdk = process.env.ANDROID_HOME;
@@ -164,35 +230,13 @@ async function install(name, version, entry) {
   }
   fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
-  const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
   try {
-  const hubFile = path.join(state, 'hub.json');
-  const daemonFile = path.join(state, 'daemon.json');
-  const agentFile = path.join(state, 'agent.json');
-  const stopAgent = () => {
-    const entry = read(agentFile)?.entryPath || path.join(root, 'tools', 'agent-device@' + agentVersion, 'node_modules', 'agent-device', 'bin', 'agent-device.mjs');
-    if (fs.existsSync(entry)) return run(process.execPath, [entry, 'daemon', 'stop', '--state-dir', state]).status === 0;
-    // A running daemon outlives its deleted CLI, so without one only a recorded pid that is gone counts as stopped.
-    const pid = read(daemonFile)?.pid;
-    return Number.isSafeInteger(pid) && pid > 0 && !maintenanceAlive(pid);
-  };
-  if (mode === 'stop' || mode === 'stop-agent') {
-    const hub = read(hubFile);
-    if (mode === 'stop' && hub && hub.owner === owner) {
-      stopHub(hub);
-      fs.rmSync(hubFile, { force: true });
-    }
-    stopAgent();
-    return;
-  }
+  if (mode === 'stop-agent') { await stopDaemon(); return; }
   // A start without agent tools means the server holds no claims, so a daemon still here is
   // orphaned. Agent access was turned off while the tunnel was down, or a server crashed.
   // Close skips the release when start returns no endpoint, so the claims must end here.
-  if (mode === 'start' && read(daemonFile)) {
-    if (!stopAgent()) throw Error('Could not stop the agent-device daemon in ' + state);
-    fs.rmSync(daemonFile, { force: true });
-  }
+  if (mode === 'start' && !['absent', 'stopped'].includes(await stopDaemon())) throw Error('Could not stop the agent-device daemon in ' + state);
   if (!ios && !android) throw Error(platforms.map(p => p.reason).join(' '));
   fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   const hubEntry = await install('expo-device-hub', hubVersion, 'dist/server/cli.mjs');
@@ -239,9 +283,7 @@ async function install(name, version, entry) {
   const previousAgent = read(agentFile)?.entryPath;
   let daemon = read(daemonFile);
   if (daemon && (previousAgent !== agentEntry || !await healthy(daemon.httpPort, '/health'))) {
-    const stopped = run(process.execPath, [previousAgent || agentEntry, 'daemon', 'stop', '--state-dir', state]);
-    if (stopped.status !== 0) throw Error('Could not stop the previous agent-device version.');
-    fs.rmSync(daemonFile, { force: true });
+    if (await stopDaemon() !== 'stopped') throw Error('Could not stop the previous agent-device version.');
     daemon = null;
   }
   if (!daemon) {
