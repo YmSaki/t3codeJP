@@ -9538,10 +9538,6 @@
   "0be6b2546df12f66": "Stoppa",
   "7dbd7e8943e8931f": "Öppnar mikrofonen…",
   "efa31f38b611e912": "Kunde inte spela upp inspelningen. Försök spela in igen.",
-  "0cebac0a2a6bdc99": "iPhone och iPad",
-  "d797c9687a256a50": "Anslut till din server från din telefon eller surfplatta.",
-  "c21858dee1b62639": "Länk till {store}",
-  "cdcdc54a444a3636": "Skanna med telefonens kamera.",
   "73da41e93823fd71": [
     "Vi rekommenderar inte att du hanterar flera ",
     {
@@ -13240,6 +13236,7 @@
   "4cd23223fba652a3": "På en annan dator i samma Tailscale-nätverk öppnar du engångslänken eller klistrar in den i Lägg till miljö för att visa och styra trådar.",
   "880ae6fdaeccb857": "Försök konfigurera igen",
   "a873207f8485c1f7": "Starta om och försök igen",
+  "2480f7a1bd24cd5e": "Forkens mobilappar distribueras ännu inte. Öppna serverns parkopplingsadress i webbläsaren på din telefon eller surfplatta för att använda den medföljande webbklienten.",
   "cdb4f5dccb6476c3": "{completed}/{total} slutförda",
   "ae23b684ff5aa6bd": "Uppgiftslista",
   "cd9e0573b4527cba": "Inte påbörjad",
