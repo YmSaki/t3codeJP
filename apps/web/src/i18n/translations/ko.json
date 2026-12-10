@@ -12890,6 +12890,8 @@
   "3a6843c7bf048bcb": "Tokens (In / Out)",
   "add95983618d9f5e": "Estimated Cost",
   "06ec475662209e90": "Open Thread",
+  "c0feb1fcb4f2c077": "이번 실행의 결과",
+  "548e71b1ee3bc7be": "이 스레드에 연결됨",
   "da65e63c394a441d": "Worklog Statistics",
   "e4c48d5154864ad5": "Parallel agent runtime, concurrency, cost, and project distribution for this range.",
   "09eb531aa3df82b9": "Parallel Total",

@@ -1,4 +1,17 @@
-import { type EnvironmentId, type IcalFeedId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type IcalFeedId,
+  type ScopedThreadRef,
+  ThreadId,
+  type ThreadIssueLink,
+  type ThreadPullRequestLink,
+  threadIssueKeyOf,
+} from "@t3tools/contracts";
+import {
+  threadPullRequestKeyOf,
+  threadPullRequestsOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import { partitionWorklogThreadLinks } from "@t3tools/client-runtime/worklog-thread-links";
 import { formatWorklogDurationLabel } from "@t3tools/shared/icalGenerator.core";
 import {
   type MergedWorklogCoreBlock,
@@ -18,8 +31,11 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { type Ref, useState } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 
+import { IssueGlyph, IssueStateGlyph } from "~/components/issue/issuePresentation";
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { PullRequestStateGlyph } from "~/components/pullRequest/pullRequestPresentation";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -40,7 +56,11 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Separator } from "~/components/ui/separator";
+import { useQuietThreadShell } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useLinkedIssueDetail } from "~/state/issues";
+import { orchestrationEnvironment } from "~/state/orchestration";
+import { useEnvironmentQuery } from "~/state/query";
 import {
   buildIcalSubscriptionUrl,
   type EnvironmentWorklogStatus,
@@ -104,7 +124,13 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
   const shortCode = target ? getAgentShortCode(target.provider) : "";
   const environmentId = target?.queriedEnvironmentId ?? target?.environmentId ?? "";
   const environmentLabel = props.environmentLabels.get(environmentId) ?? environmentId;
-  const threadId = target?.threadId ?? null;
+  const threadRef: ScopedThreadRef | null =
+    target?.threadId != null && environmentId.length > 0
+      ? {
+          environmentId: EnvironmentId.make(environmentId),
+          threadId: ThreadId.make(target.threadId),
+        }
+      : null;
   const durationMs = props.block?.durationMs ?? props.slice?.durationMs ?? 0;
 
   const statusBadgeVariant =
@@ -229,29 +255,152 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
           </div>
         ) : null}
 
-        {threadId !== null && environmentId.length > 0 ? (
-          <div className="pt-2">
-            <Button
-              className="w-full"
-              variant="default"
-              onClick={() => {
-                props.onClose();
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: {
-                    environmentId: environmentId as EnvironmentId,
-                    threadId,
-                  },
-                });
-              }}
-            >
-              <ExternalLinkIcon className="size-4" />
-              {gt("Open Thread")}
-            </Button>
-          </div>
+        {threadRef ? (
+          <>
+            <WorklogThreadLinks
+              threadRef={threadRef}
+              window={
+                props.block
+                  ? { startMs: props.block.startedAtMs, endMs: props.block.endedAtMs }
+                  : { startMs: props.slice!.sliceStartMs, endMs: props.slice!.sliceEndMs }
+              }
+            />
+            <div className="pt-2">
+              <Button
+                className="w-full"
+                variant="default"
+                onClick={() => {
+                  props.onClose();
+                  void navigate({ to: "/$environmentId/$threadId", params: threadRef });
+                }}
+              >
+                <ExternalLinkIcon className="size-4" />
+                {gt("Open Thread")}
+              </Button>
+            </div>
+          </>
         ) : null}
       </div>
     </section>
+  );
+}
+
+function WorklogThreadLinks(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly window: { readonly startMs: number; readonly endMs: number };
+}) {
+  const gt = useGT();
+  const liveShell = useQuietThreadShell(props.threadRef);
+  // The live shell list leaves out older settled threads, which most worklog history is.
+  const family = useEnvironmentQuery(
+    liveShell === null
+      ? orchestrationEnvironment.threadFamily({
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId },
+        })
+      : null,
+  ).data;
+  const storedShell = family?.threads.find((thread) => thread.id === props.threadRef.threadId);
+  const links = partitionWorklogThreadLinks(
+    liveShell ??
+      (storedShell
+        ? { pullRequests: threadPullRequestsOf(storedShell), issues: storedShell.issues }
+        : null),
+    props.window,
+  );
+  const pullRequestRow = (link: ThreadPullRequestLink) => (
+    <WorklogLinkRow
+      key={threadPullRequestKeyOf(link)}
+      url={link.url}
+      glyph={
+        link.snapshot ? (
+          <PullRequestStateGlyph state={link.snapshot.state} isDraft={link.snapshot.isDraft} />
+        ) : (
+          <PullRequestGlyph.pullRequest
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        )
+      }
+      reference={`${link.repository} #${link.number}`}
+      title={link.snapshot?.title}
+    />
+  );
+  return (
+    <>
+      {links.runPullRequests.length > 0 ? (
+        <WorklogLinkGroup title={gt("From this run")}>
+          {links.runPullRequests.map(pullRequestRow)}
+        </WorklogLinkGroup>
+      ) : null}
+      {links.issues.length + links.threadPullRequests.length > 0 ? (
+        <WorklogLinkGroup title={gt("Linked to this thread")}>
+          {links.issues.map((link) => (
+            <WorklogIssueLinkRow
+              key={threadIssueKeyOf(link)}
+              environmentId={props.threadRef.environmentId}
+              link={link}
+            />
+          ))}
+          {links.threadPullRequests.map(pullRequestRow)}
+        </WorklogLinkGroup>
+      ) : null}
+    </>
+  );
+}
+
+function WorklogLinkGroup(props: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="text-xs font-medium text-muted-foreground">{props.title}</div>
+      <div className="space-y-1.5">{props.children}</div>
+    </div>
+  );
+}
+
+function WorklogIssueLinkRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly link: ThreadIssueLink;
+}) {
+  const detail = useLinkedIssueDetail(props.environmentId, props.link);
+  return (
+    <WorklogLinkRow
+      url={props.link.url}
+      glyph={
+        detail ? (
+          <IssueStateGlyph state={detail.state} tracker={detail.tracker} />
+        ) : (
+          <IssueGlyph.issue aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        )
+      }
+      reference={`${props.link.scope} ${props.link.displayKey}`}
+      title={detail?.title ?? props.link.title}
+    />
+  );
+}
+
+function WorklogLinkRow(props: {
+  readonly url: string;
+  readonly glyph: ReactNode;
+  readonly reference: string;
+  readonly title: string | undefined;
+}) {
+  return (
+    <a
+      href={props.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+    >
+      {props.glyph}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-mono text-xs text-muted-foreground">
+          {props.reference}
+        </span>
+        {props.title ? <span className="block truncate">{props.title}</span> : null}
+      </span>
+      <ExternalLinkIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+    </a>
   );
 }
 
