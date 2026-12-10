@@ -314,9 +314,11 @@ from **+ → Plugins**, or type `@` and its name. Both menus list enabled plugin
 installed in the environment where the thread runs.
 
 The logo at the right of a skill or plugin identifies its provider. With another
-provider selected, you can choose a Claude Code or Antigravity skill from the
-same project's `@` menu. Sending the message runs that skill in a child thread
-using its own provider and returns the result to the parent conversation.
+provider selected, you can choose a Codex, Claude Code, Antigravity, Cursor, Grok,
+or OpenCode skill from the same project's `@` menu. Sending the message runs that
+skill in a child thread using its own provider and returns the result to the
+parent conversation. OpenCode skills can run this way only with OpenCode 2.x;
+sending an OpenCode 1.x skill this way shows an error and starts no child thread.
 
 The slash menu also includes skills unless you turn off **Settings → Chat →
 Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
