@@ -13236,5 +13236,14 @@
   "b1f0c247105f19b6": "Der ausgewählte Rechner kann diesen PM-Arbeitsbereich nicht auflösen. Wähle einen Rechner, auf dem der Arbeitsbereich Projekte enthält. Dein Entwurf wurde beibehalten.",
   "8230df5e8e5170e8": "Nutzungslimits: noch {percent} % bei {provider}",
   "a68537ab07ed5194": "Noch {percent} % bei {provider}",
-  "8d7d95fc8f2ba79e": "App-Navigation"
+  "8d7d95fc8f2ba79e": "App-Navigation",
+  "3514e9abb7178ade": "Fensterfreigabe",
+  "c8fb8a671a3736a0": "Fenster zur Ansicht freigegeben",
+  "b898527a2ad39e17": "Anfrage zur Fensteransicht",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Verbindungscode {code}",
+  "e87f090d73dd3d7c": "Dieses Fenster freigeben",
+  "2b2947d34178313c": "Freigabe beenden",
+  "63505f517af0f8f2": "Ablehnen",
+  "421ef35d9b2f2e1e": "Die Fensterfreigabe konnte nicht aktualisiert werden."
 }

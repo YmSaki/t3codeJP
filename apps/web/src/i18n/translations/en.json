@@ -13245,5 +13245,14 @@
   "b1f0c247105f19b6": "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept.",
   "8230df5e8e5170e8": "Usage limits: {percent}% left on {provider}",
   "a68537ab07ed5194": "{percent}% left on {provider}",
-  "8d7d95fc8f2ba79e": "App navigation"
+  "8d7d95fc8f2ba79e": "App navigation",
+  "3514e9abb7178ade": "Window sharing",
+  "c8fb8a671a3736a0": "Window shared for viewing",
+  "b898527a2ad39e17": "Window viewing request",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Connection code {code}",
+  "e87f090d73dd3d7c": "Share this window",
+  "2b2947d34178313c": "Stop sharing",
+  "63505f517af0f8f2": "Decline",
+  "421ef35d9b2f2e1e": "Could not update window sharing."
 }

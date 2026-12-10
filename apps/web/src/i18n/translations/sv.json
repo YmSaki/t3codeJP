@@ -13243,5 +13243,14 @@
   "b1f0c247105f19b6": "Den valda datorn kan inte hitta den här PM-arbetsytan. Välj en dator där arbetsytan har projekt. Ditt utkast har sparats.",
   "8230df5e8e5170e8": "Användningsgränser: {percent} % kvar hos {provider}",
   "a68537ab07ed5194": "{percent} % kvar hos {provider}",
-  "8d7d95fc8f2ba79e": "Appnavigering"
+  "8d7d95fc8f2ba79e": "Appnavigering",
+  "3514e9abb7178ade": "Fönsterdelning",
+  "c8fb8a671a3736a0": "Fönstret delas för visning",
+  "b898527a2ad39e17": "Begäran om att visa fönstret",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Anslutningskod {code}",
+  "e87f090d73dd3d7c": "Dela det här fönstret",
+  "2b2947d34178313c": "Sluta dela",
+  "63505f517af0f8f2": "Avböj",
+  "421ef35d9b2f2e1e": "Det gick inte att uppdatera fönsterdelningen."
 }

@@ -247,6 +247,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.PICK_PROJECT_FAVICON_CHANNEL, initialPath),
   pickThemeFiles: () => ipcRenderer.invoke(IpcChannels.PICK_THEME_FILES_CHANNEL, undefined),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),
+  windowCapture: {
+    list: () => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_LIST_CHANNEL),
+    approve: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_APPROVE_CHANNEL, id),
+    stop: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_STOP_CHANNEL, id),
+    onChanged: (listener) => {
+      const handler = (_event: unknown, shares: Parameters<typeof listener>[0]) => listener(shares);
+      ipcRenderer.on(IpcChannels.WINDOW_CAPTURE_CHANGED_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.WINDOW_CAPTURE_CHANGED_CHANNEL, handler);
+    },
+  },
   showContextMenu: (items, position, source) =>
     ipcRenderer.invoke(IpcChannels.CONTEXT_MENU_CHANNEL, {
       items,

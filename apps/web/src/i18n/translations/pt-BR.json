@@ -13236,5 +13236,14 @@
   "b1f0c247105f19b6": "A máquina selecionada não consegue resolver este espaço de trabalho PM. Escolha uma máquina onde o espaço de trabalho tenha projetos. Seu rascunho foi mantido.",
   "8230df5e8e5170e8": "Limites de uso: {percent}% restantes no {provider}",
   "a68537ab07ed5194": "{percent}% restantes no {provider}",
-  "8d7d95fc8f2ba79e": "Navegação do app"
+  "8d7d95fc8f2ba79e": "Navegação do app",
+  "3514e9abb7178ade": "Compartilhamento de janela",
+  "c8fb8a671a3736a0": "Janela compartilhada para visualização",
+  "b898527a2ad39e17": "Solicitação para visualizar a janela",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Código de conexão {code}",
+  "e87f090d73dd3d7c": "Compartilhar esta janela",
+  "2b2947d34178313c": "Parar de compartilhar",
+  "63505f517af0f8f2": "Recusar",
+  "421ef35d9b2f2e1e": "Não foi possível atualizar o compartilhamento da janela."
 }

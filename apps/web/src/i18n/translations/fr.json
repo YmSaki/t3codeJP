@@ -13236,5 +13236,14 @@
   "b1f0c247105f19b6": "La machine sélectionnée ne peut pas résoudre cet espace de travail PM. Choisissez une machine où cet espace contient des projets. Votre brouillon a été conservé.",
   "8230df5e8e5170e8": "Limites d’utilisation : {percent} % restants sur {provider}",
   "a68537ab07ed5194": "{percent} % restants sur {provider}",
-  "8d7d95fc8f2ba79e": "Navigation de l’app"
+  "8d7d95fc8f2ba79e": "Navigation de l’app",
+  "3514e9abb7178ade": "Partage de fenêtre",
+  "c8fb8a671a3736a0": "Fenêtre partagée pour consultation",
+  "b898527a2ad39e17": "Demande de consultation de la fenêtre",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Code de connexion {code}",
+  "e87f090d73dd3d7c": "Partager cette fenêtre",
+  "2b2947d34178313c": "Arrêter le partage",
+  "63505f517af0f8f2": "Refuser",
+  "421ef35d9b2f2e1e": "Impossible de mettre à jour le partage de la fenêtre."
 }

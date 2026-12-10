@@ -13231,5 +13231,14 @@
   "b1f0c247105f19b6": "La máquina seleccionada no puede resolver este espacio de trabajo de PM. Elige una máquina donde el espacio de trabajo tenga proyectos. Se ha conservado tu borrador.",
   "8230df5e8e5170e8": "Límites de uso: queda un {percent} % en {provider}",
   "a68537ab07ed5194": "Queda un {percent} % en {provider}",
-  "8d7d95fc8f2ba79e": "Navegación de la app"
+  "8d7d95fc8f2ba79e": "Navegación de la app",
+  "3514e9abb7178ade": "Compartir ventana",
+  "c8fb8a671a3736a0": "Ventana compartida para ver",
+  "b898527a2ad39e17": "Solicitud para ver la ventana",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Código de conexión {code}",
+  "e87f090d73dd3d7c": "Compartir esta ventana",
+  "2b2947d34178313c": "Dejar de compartir",
+  "63505f517af0f8f2": "Rechazar",
+  "421ef35d9b2f2e1e": "No se pudo actualizar el uso compartido de la ventana."
 }
