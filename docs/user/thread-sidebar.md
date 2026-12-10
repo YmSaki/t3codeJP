@@ -135,6 +135,16 @@ rename a thread, regenerate its title, or link and unlink a pull request. These 
 appear on web, desktop, and mobile without requiring the originating browser to remain
 open.
 
+### Find threads that need you or are working
+
+On web and desktop, **Needs you and working** above the thread list names every thread that
+waits for your approval or answer, then every thread that is working. Each row shows the status
+and the project, so you can tell them apart without opening a project folder; click a row to
+open the thread. A thread that only waits on background work reads **Waiting** and is never
+listed as needing you. Click the heading to fold the working threads; threads that need you stay
+listed. Snoozed and settled threads are left out, and a project filter applies here too. Each
+thread keeps its usual row further down.
+
 ### Fold working threads (beta)
 
 Threads that are working or waiting on work they will resume from move into a collapsed
