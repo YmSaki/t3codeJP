@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import { Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
+import { mobileDevClient } from "../../apps/mobile/app-identity.core.mts";
 import { CASES, type MobileBehaviorCase } from "./cases.ts";
 import { APP_ID, DeviceError, makeDevice, SCHEME } from "./device.ts";
 import { freePort, startEnvironment, uuid } from "./environment.ts";
@@ -53,7 +54,7 @@ const startMetro = Effect.fn("run.startMetro")(function* (host: string, out: str
           stdio: ["ignore", log, log],
           env: {
             ...process.env,
-            APP_VARIANT: "development",
+            APP_VARIANT: mobileDevClient.variant,
             CI: "1",
             // Lazily fetched chunks sometimes arrive broken on pool emulators and throw SyntaxErrors.
             EXPO_NO_METRO_LAZY: "1",
