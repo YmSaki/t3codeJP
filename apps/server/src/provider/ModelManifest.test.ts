@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { type ManagedPolicyDocument, ProviderDriverKind } from "@t3tools/contracts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +10,10 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 
@@ -528,7 +532,7 @@ describe("ModelManifest service", () => {
       const service = yield* ModelManifest.make.pipe(
         Effect.provideService(ServerSettings.ServerSettingsService, {
           ...settings,
-          getSettings: Effect.die("settings unreadable"),
+          getTrustedSettings: Effect.die("settings unreadable"),
         }),
       );
       assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
@@ -547,4 +551,55 @@ describe("ModelManifest service", () => {
       ),
     );
   });
+
+  it.effect("keeps a malformed settings file from enabling fetch under a locked ON policy", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* fs.writeFileString(config.settingsPath, '{"enableProviderUpdateChecks": tru');
+      yield* settings.start;
+
+      // The policy still shapes effective settings, but cannot make an unreadable file trusted.
+      assert.isTrue((yield* settings.getSettings).enableProviderUpdateChecks);
+
+      let fetchCount = 0;
+      const service = yield* ModelManifest.make.pipe(
+        Effect.provide(
+          layerHttpClient(() => {
+            fetchCount += 1;
+            return Response.json(REMOTE_MANIFEST);
+          }),
+        ),
+      );
+      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.deepStrictEqual(yield* service.forceRefresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.strictEqual(fetchCount, 0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        ServerSettings.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(
+            ManagedPolicy.layerTest({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: {
+                enableProviderUpdateChecks: { value: true, locked: true },
+              },
+            } satisfies ManagedPolicyDocument),
+          ),
+          Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+          Layer.provideMerge(
+            Layer.fresh(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "model-manifest-malformed-managed-settings-test",
+              }),
+            ),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
 });
