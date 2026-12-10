@@ -14,21 +14,32 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { Route } from "./_chat.worklog";
 
 vi.mock("~/state/environments", () => ({ usePrimaryEnvironmentId: () => null }));
-vi.mock("~/state/worklog", () => ({
-  buildIcalSubscriptionUrl: () => "",
-  useMultiEnvironmentWorklog: () => state.worklog,
-  useWorklogIcalFeeds: () => ({ feeds: [], isPending: false }),
-}));
+vi.mock("~/state/worklog", async () => {
+  const { useState } = await import("react");
+  return {
+    buildIcalSubscriptionUrl: () => "",
+    useMultiEnvironmentWorklog: () => {
+      const [snapshot, setSnapshot] = useState(state.worklog);
+      const refresh = () => setSnapshot(state.worklog);
+      return { ...snapshot!, refresh };
+    },
+    useWorklogIcalFeeds: () => ({ feeds: [], isPending: false }),
+  };
+});
 
 const state = vi.hoisted(() => ({
   worklog: null as ReturnType<typeof setup> | null,
 }));
 
-function setup(storedEnvironmentId = "env-1", queriedEnvironmentId = "env-1") {
+function setup(
+  storedEnvironmentId = "env-1",
+  queriedEnvironmentId = "env-1",
+  status: "running" | "completed" = "completed",
+) {
   const merged = mergeEnvironmentWorklogs({
     timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     entriesByEnvironment: [
@@ -46,7 +57,7 @@ function setup(storedEnvironmentId = "env-1", queriedEnvironmentId = "env-1") {
             threadRole: "worker",
             provider: ProviderDriverKind.make("codex"),
             title: TrimmedNonEmptyString.make("Selected work"),
-            status: "completed",
+            status,
             startedAt: "2026-12-03T13:00:00.000Z",
             endedAt: "2026-12-03T13:30:00.000Z",
             durationMs: NonNegativeInt.make(1_800_000),
@@ -197,4 +208,33 @@ it("opens backfilled work in its queried connection on Web and Desktop", async (
   await screen.getByRole("button", { name: "[cx] 22:00 Selected work" }).click();
   await screen.getByRole("button", { name: "Open Thread", exact: true }).click();
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/env-a/thread-1"));
+});
+
+it("discovers a new run from an empty current period and shows its completion without reopening", async () => {
+  await using _clock = await setTokyoClock("2026-12-03T13:42:00.000Z");
+  const populated = setup();
+  state.worklog = {
+    ...populated,
+    merged: { ...populated.merged, entries: [], blocks: [], dayLayouts: {}, dailySummaries: [] },
+  };
+  const WorklogPage = Route.options.component!;
+  // The shared clock arms its timer during the first render.
+  using _timers = fakeTimers();
+  await using screen = await render(<WorklogPage />);
+  await expect.element(screen.getByText("No daily records.")).toBeVisible();
+
+  const mergeRun = (status: "running" | "completed") => setup("env-1", "env-1", status);
+  mergeRun("running");
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  const record = screen.getByRole("button", { name: "[cx] 22:00 Selected work" });
+  await expect.element(record).toBeVisible();
+  await record.click();
+  const detail = screen.getByRole("region", { name: "Selected work", exact: true });
+  await expect.element(detail.getByText("Running", { exact: true })).toBeVisible();
+  await expect.element(detail.getByText("Elapsed", { exact: true })).toBeVisible();
+
+  mergeRun("completed");
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await expect.element(detail.getByText("Completed", { exact: true })).toBeVisible();
+  await expect.element(detail.getByText("Elapsed", { exact: true })).not.toBeInTheDocument();
 });

@@ -1,4 +1,4 @@
-import { minuteTickToEpochMs } from "@t3tools/client-runtime/clock";
+import { minuteTick, minuteTickToEpochMs } from "@t3tools/client-runtime/clock";
 import {
   buildWorklogWindowRange,
   shiftWorklogAnchorMs,
@@ -27,7 +27,7 @@ import {
   FilterIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -179,7 +179,19 @@ function WorklogCalendarPage() {
     mode,
     gapToleranceMinutes,
     filter,
+    nowMs,
   });
+  const includesNow =
+    Date.parse(windowRange.sinceIso) <= nowMs && nowMs < Date.parse(windowRange.untilIso);
+  const hasRunningEntry = worklog.merged.entries.some((entry) => entry.status === "running");
+  const shouldRefresh = includesNow || hasRunningEntry;
+  const refreshWorklog = worklog.refresh;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs can start or finish on the server without a push; refresh the current period even when its initial snapshot is empty.
+  useEffect(
+    () => (shouldRefresh ? minuteTick.subscribe(refreshWorklog) : undefined),
+    [shouldRefresh, refreshWorklog],
+  );
 
   const blocksById = new Map<string, MergedWorklogCoreBlock>();
   for (const block of worklog.merged.blocks) {
@@ -546,6 +558,7 @@ function WorklogCalendarPage() {
                 key={selectedSlice.sliceId}
                 ref={detailRef}
                 block={selectedBlock}
+                entries={worklog.merged.entries}
                 environmentLabels={environmentLabels}
                 slice={selectedSlice}
                 timeZone={timeZone}
