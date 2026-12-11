@@ -657,15 +657,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3 command", () => {
-  it.each(mirrorCases)(
+  it.each([
+    ...mirrorCases.map((mirror) => ({ ...mirror, unicode: false })),
+    { name: "without a query (Unicode paths)", query: "", fragment: "", unicode: true },
+  ])(
     "installs and reuses a checked archive $name in a bracketed home",
-    async ({ query, fragment }) => {
+    async ({ query, fragment, unicode }) => {
       const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-brackets-"));
-      const home = NodePath.join(root, "home[t3]");
+      const [homeName, siblingName, binName] = unicode
+        ? ["home[日本語]", "home日", "bin[日本語]"]
+        : ["home[t3]", "homet", "bin[t3]"];
+      const home = NodePath.join(root, homeName);
       const versions = NodePath.join(home, "runtime", "versions");
       const target = NodePath.join(versions, "1.2.3");
-      const sibling = NodePath.join(root, "homet", "runtime", "versions", "1.2.3");
-      const binDir = NodePath.join(root, "bin[t3]");
+      const sibling = NodePath.join(root, siblingName, "runtime", "versions", "1.2.3");
+      const binDir = NodePath.join(root, binName);
+      const shim = NodePath.join(binDir, "t3.cmd");
       const stem = `t3-1.2.3-win32-${HostProcess.Architecture.defaultValue()}`;
       const archiveName = `${stem}.zip`;
       const requests: string[] = [];
@@ -759,18 +766,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
         expect(await NodeFSP.readFile(NodePath.join(target, ".install-complete"), "utf8")).toBe(
           "1.2.3",
         );
-        const command = NodeChildProcess.spawnSync(
-          process.env.ComSpec ?? "cmd.exe",
-          ["/d", "/s", "/c", `""${NodePath.join(binDir, "t3.cmd")}" --version"`],
-          { encoding: "utf8", windowsVerbatimArguments: true, cwd: NodeOS.tmpdir() },
+        expect(await NodeFSP.readFile(shim, "utf8")).toBe(
+          `@echo off\r\n"${NodePath.join(target, "t3.exe")}" %*`,
         );
-        expect(command.status, command.stdout + command.stderr).toBe(0);
-        expect(command.stdout.trim()).toBe(process.version);
+        // cmd.exe reads batch files using its active code page.
+        if (!unicode) {
+          const command = NodeChildProcess.spawnSync(
+            process.env.ComSpec ?? "cmd.exe",
+            ["/d", "/s", "/c", `""${shim}" --version"`],
+            { encoding: "utf8", windowsVerbatimArguments: true, cwd: NodeOS.tmpdir() },
+          );
+          expect(command.status, command.stdout + command.stderr).toBe(0);
+          expect(command.stdout.trim()).toBe(process.version);
+        }
         const downloaded = requests.length;
         const reused = await install();
         expect(reused.code, reused.output).toBe(0);
         expect(reused.output).toContain("already downloaded");
         expect(requests).toHaveLength(downloaded);
+        expect(await NodeFSP.readFile(NodePath.join(home, "runtime", "launchers"), "utf8")).toBe(
+          `${shim}\r\n`,
+        );
         expect(await NodeFSP.readdir(versions)).toEqual(["1.2.3"]);
         expect(await NodeFSP.readFile(NodePath.join(sibling, ".install-complete"), "utf8")).toBe(
           "other install",
