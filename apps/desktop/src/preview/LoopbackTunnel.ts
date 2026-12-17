@@ -309,6 +309,22 @@ export class LoopbackTunnel extends Context.Service<
   }
 >()("@t3tools/desktop/preview/LoopbackTunnel") {}
 
+// An IPv6-only server leaves 127.0.0.1:remotePort free. Hold it while asking for a free port.
+export const bindAwayFromRemotePort = <A extends { readonly localPort: number }, E>(
+  remotePort: number,
+  bind: Effect.Effect<A, E>,
+) =>
+  NodeSocketServer.make({ port: remotePort, host: "127.0.0.1" }).pipe(
+    Effect.ignore,
+    Effect.andThen(bind),
+    Effect.scoped,
+    Effect.catch(() => bind),
+    Effect.filterOrFail(
+      (bound) => bound.localPort !== remotePort,
+      () => "PortAlreadyServedOverIpv6" as const,
+    ),
+  );
+
 const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -521,18 +537,18 @@ const make = Effect.gen(function* () {
       }
       const scope = yield* Scope.fork(listenerScope);
       const bind = (port: number) =>
-        NodeSocketServer.make({ port, host: "127.0.0.1" }).pipe(Scope.provide(scope));
-      // An IPv6-only server leaves 127.0.0.1:remotePort free, so the kernel could hand that very
-      // port to a port-0 bind. Hold it (if we can) until the bind has picked another.
-      const bindAwayFromRemotePort = NodeSocketServer.make({
-        port: remotePort,
-        host: "127.0.0.1",
-      }).pipe(Effect.ignore, Effect.andThen(bind(0)), Effect.scoped);
-      const server = yield* (
-        (yield* servedOverIpv6(remotePort)) ? bindAwayFromRemotePort : bind(remotePort)
+        NodeSocketServer.make({ port, host: "127.0.0.1" }).pipe(
+          Scope.provide(scope),
+          Effect.map((server) => ({
+            server,
+            localPort: (server.address as NetAddress.InetAddress).port,
+          })),
+        );
+      const { server, localPort } = yield* (
+        (yield* servedOverIpv6(remotePort))
+          ? bindAwayFromRemotePort(remotePort, bind(0))
+          : bind(remotePort).pipe(Effect.catch(() => bind(0)))
       ).pipe(
-        // Taken here, or privileged: any free port still reaches the environment's.
-        Effect.catch(() => bind(0)),
         Effect.onError(() => Scope.close(scope, Exit.void)),
         Effect.mapError(
           (cause) => new LoopbackTunnelForwardError({ environmentId, port: remotePort, cause }),
@@ -542,7 +558,7 @@ const make = Effect.gen(function* () {
       const forward = {
         environmentId,
         remotePort,
-        localPort: (server.address as NetAddress.InetAddress).port,
+        localPort,
       };
       forwarded.set(forwardKey(environmentId, remotePort), { forward, scope });
       yield* announceForwards;
