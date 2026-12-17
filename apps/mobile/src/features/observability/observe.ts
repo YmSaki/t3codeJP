@@ -29,8 +29,9 @@ export const crashReportsOptedIn = (preferences: { readonly crashReportsEnabled?
 
 let latestConfiguration = 0;
 
-function configureDispatching(enabled: boolean) {
+function configureDispatching(enabled: boolean, restoreConsent = false) {
   Observe.configure({
+    ...(restoreConsent ? { restoreConsent: true } : {}),
     dispatchingEnabled: crashReportingAvailable && enabled,
     ...(typeof appVariant === "string" ? { environment: appVariant } : {}),
   });
@@ -53,7 +54,8 @@ export const savedCrashReportSettingApplied: Promise<void> = crashReportingAvail
       .then(
         async (preferences) => {
           if (latestConfiguration !== 0 || !crashReportsOptedIn(preferences)) return;
-          await setCrashReportsEnabled(true);
+          configureDispatching(true, true);
+          await Observe.dispatchEvents();
         },
         (error: unknown) =>
           console.warn("[observe] could not read the crash report setting", error),

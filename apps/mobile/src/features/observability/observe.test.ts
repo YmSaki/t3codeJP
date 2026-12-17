@@ -74,6 +74,7 @@ describe("crash report dispatching", () => {
     await observe.savedCrashReportSettingApplied;
 
     expect(dispatchingStates()).toEqual([false, true]);
+    expect(mocks.configure.mock.calls.at(-1)?.[0]).toMatchObject({ restoreConsent: true });
     const enabledAt = mocks.configure.mock.invocationCallOrder[1]!;
     expect(mocks.dispatchEvents.mock.invocationCallOrder[0]).toBeGreaterThan(enabledAt);
   });
@@ -97,6 +98,7 @@ describe("crash report dispatching", () => {
     await observe.setCrashReportsEnabled(true);
 
     expect(dispatchingStates().at(-1)).toBe(true);
+    expect(mocks.configure.mock.calls.at(-1)?.[0]).not.toHaveProperty("restoreConsent");
     const enabledAt = mocks.configure.mock.invocationCallOrder.at(-1)!;
     expect(mocks.dispatchEvents.mock.invocationCallOrder[0]).toBeGreaterThan(enabledAt);
   });
