@@ -7,6 +7,7 @@ import {
   type ModelSelection,
   NodeId,
   OrchestratorMcpFailure,
+  type OrchestratorMcpThreadReadResult,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
   PmDispatchError,
@@ -233,6 +234,10 @@ const makeHarness = () => {
       refreshWorkspaceSnapshot: () => Effect.succeed([claudeProvider]),
     } as unknown as ProviderRegistry.ProviderRegistry["Service"],
     forwarding: {
+      readThread: (_scope, _environmentId, input) =>
+        Effect.succeed({
+          thread: { threadId: input.threadId, projectId: delegated[0]?.target.projectId },
+        } as OrchestratorMcpThreadReadResult),
       call: ((
         _scope: unknown,
         tool: { name: string },
@@ -648,6 +653,19 @@ it.layer(pmLayer)("PM dispatch through the launch wiring", (it) => {
       const members = [{ environmentId: there, projectId: apiProject, role: "api", name: "api" }];
 
       yield* service.dispatchBatch(batch, { members }).pipe(pmScopeFor(retryPm), Effect.flip);
+      const otherTarget = { environmentId: there, projectId };
+      const mismatch = yield* service
+        .dispatchBatch(
+          { ...batch, items: batch.items.map((item) => ({ ...item, target: otherTarget })) },
+          { members: [...members, { ...otherTarget, role: "web", name: "web" }] },
+        )
+        .pipe(pmScopeFor(retryPm), Effect.flip);
+      expect(mismatch.message).toContain(
+        `was launched in project ${apiProject}, not ${projectId}.`,
+      );
+      expect(harness.delegated).toHaveLength(1);
+      expect((yield* service.getBoardSnapshot(retryPm)).workers).toEqual([]);
+
       harness.setRemoteProjectRead({ effectiveDefaultModelSelection: null });
       const retried = yield* service.dispatchBatch(batch, { members }).pipe(pmScopeFor(retryPm));
 

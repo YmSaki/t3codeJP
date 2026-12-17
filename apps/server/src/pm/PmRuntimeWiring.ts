@@ -56,7 +56,7 @@ export interface PmRuntimeDeps {
   readonly projects: ProjectService.ProjectService["Service"];
   readonly serverSettings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
   readonly providerRegistry: ProviderRegistry.ProviderRegistry["Service"];
-  readonly forwarding: Pick<PeerForwarding.PeerForwarding["Service"], "call">;
+  readonly forwarding: Pick<PeerForwarding.PeerForwarding["Service"], "call" | "readThread">;
 }
 
 const dispatchError = (cause: unknown, clientKey?: string, detail?: string) =>
@@ -248,7 +248,7 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       ...scope,
       requestNamespace: `pm:${request.pmThreadId}`,
     };
-    // A retry takes the task it already delegated before resolving anything that may have changed since.
+    // Recover the original target before resolving model defaults that may have changed since.
     const recorded = yield* remote
       .acceptedDelegation(pmScope, request.commandId)
       .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
@@ -256,6 +256,21 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
       if (recorded.remoteChild.environmentId !== request.environmentId) {
         return yield* failWith(
           `Worker task ${recorded.id} was launched in ${recorded.remoteChild.environmentId}, not ${request.environmentId}.`,
+          request.clientKey,
+        );
+      }
+      // The delegation records the environment and thread, but only the peer knows its project.
+      const { thread } = yield* deps.forwarding
+        .readThread(pmScope, request.environmentId, {
+          threadId: recorded.remoteChild.threadId,
+          limit: 1,
+          runLimit: 1,
+          maxCharsPerItem: 1,
+        })
+        .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
+      if (thread.projectId !== request.projectId) {
+        return yield* failWith(
+          `Worker thread ${thread.threadId} was launched in project ${thread.projectId}, not ${request.projectId}.`,
           request.clientKey,
         );
       }
