@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
@@ -104,6 +107,7 @@ vi.mock("react-native", () => ({
   },
 }));
 
+import { mobilePreferencesAtom, saveMobilePreferences } from "../state/preferences";
 import { loadPreferences, savePreferencesPatch } from "../persistence/imperative";
 
 describe("mobile connection storage", () => {
@@ -148,7 +152,7 @@ describe("mobile connection storage", () => {
   });
 
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
-    mocks.setDatabaseFailures(true, true);
+    mocks.setDatabaseFailures(false, true);
     await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });
     const fallback = JSON.parse(mocks.getStoredValue("t3code.preferences.fallback") ?? "") as {
       readonly payload: string;
@@ -199,6 +203,47 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it.effect("keeps confirmed consent when an unrelated save cannot read SecureStore", () =>
+    Effect.gen(function* () {
+      const saved = { crashReportsEnabled: true, baseFontSize: 17 };
+      yield* Effect.promise(() => savePreferencesPatch(saved));
+      vi.stubGlobal("__DEV__", true);
+      const registry = AtomRegistry.make();
+      const unmount = registry.mount(mobilePreferencesAtom);
+      try {
+        const observe = yield* Effect.promise(() => import("../features/observability/observe"));
+        yield* Effect.promise(() => observe.savedCrashReportSettingApplied);
+        yield* AtomRegistry.getResult(registry, mobilePreferencesAtom, { suspendOnWaiting: true });
+        expect(mocks.configure).toHaveBeenLastCalledWith(
+          expect.objectContaining({ dispatchingEnabled: true }),
+        );
+
+        mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
+        const result = yield* Effect.result(
+          saveMobilePreferences.run(registry, { baseFontSize: 19 }),
+        );
+        expect(result._tag).toBe("Failure");
+        expect(AsyncResult.getOrElse(registry.get(mobilePreferencesAtom), () => ({}))).toEqual(
+          saved,
+        );
+        expect(mocks.configure).toHaveBeenLastCalledWith(
+          expect.objectContaining({ dispatchingEnabled: true }),
+        );
+      } finally {
+        unmount();
+        registry.dispose();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+
+      expect(yield* Effect.promise(loadPreferences)).toEqual(saved);
+      expect(yield* Effect.promise(() => savePreferencesPatch({ baseFontSize: 19 }))).toEqual({
+        ...saved,
+        baseFontSize: 19,
+      });
+    }),
+  );
+
   it("keeps dispatch closed when a saved opt-out in SecureStore cannot be read", async () => {
     await savePreferencesPatch({ crashReportsEnabled: true, baseFontSize: 19 });
     mocks.setDatabaseFailures(false, true);
@@ -211,12 +256,15 @@ describe("mobile connection storage", () => {
     try {
       const observe = await import("../features/observability/observe");
       await observe.savedCrashReportSettingApplied;
+      mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
+      await expect(savePreferencesPatch({ baseFontSize: 20 })).rejects.toThrow();
       expect(mocks.configure.mock.calls.map(([config]) => config.dispatchingEnabled)).toEqual([
         false,
       ]);
       expect(mocks.dispatchEvents).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
+      vi.resetModules();
     }
     await expect(loadPreferences()).resolves.toEqual({
       baseFontSize: 19,
@@ -232,6 +280,7 @@ describe("mobile connection storage", () => {
     try {
       await savePreferencesPatch({ crashReportsEnabled: false });
       mocks.setDatabaseFailures(true, true);
+      await expect(savePreferencesPatch({ baseFontSize: 20 })).rejects.toThrow();
       await expect(loadPreferences()).resolves.toEqual({
         baseFontSize: 17,
         crashReportsEnabled: false,

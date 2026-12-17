@@ -607,23 +607,32 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    if (parsed === null) return {};
-    const preferences = sanitizePreferences(parsed);
-    return !storesReadable && preferences.crashReportsEnabled === true
-      ? { ...preferences, crashReportsEnabled: false }
-      : preferences;
+    return { preferences: sanitizePreferences(parsed ?? {}), storesReadable };
   });
 
   const load = lock
     .withPermits(1)(loadUnlocked)
-    .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
+    .pipe(
+      Effect.map(({ preferences, storesReadable }) =>
+        !storesReadable && preferences.crashReportsEnabled === true
+          ? { ...preferences, crashReportsEnabled: false }
+          : preferences,
+      ),
+      Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })),
+    );
 
   const update = Effect.fn("MobilePreferencesStore.update")(
     (transform: (current: Preferences) => Partial<Preferences>) =>
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const current = yield* loadUnlocked;
+            const { preferences: current, storesReadable } = yield* loadUnlocked;
+            // Every patch replaces the full payload and can erase a newer choice in the other store.
+            if (!storesReadable) {
+              return yield* new MobilePreferencesSaveError({
+                cause: new Error("Could not verify the latest mobile preferences."),
+              });
+            }
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
