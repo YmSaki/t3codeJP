@@ -557,6 +557,12 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     const storedPreferences = Option.isSome(storedJson)
       ? parsePayload(storedJson.value.payload)
       : null;
+    // Either store can hold a newer opt-out. Do not promote a stale copy during a partial read.
+    const storesReadable =
+      databaseAvailable &&
+      fallbackResult._tag === "Success" &&
+      (fallbackJson === null || fallback !== null) &&
+      (Option.isNone(storedJson) || storedPreferences !== null);
     const fallbackIsNewer =
       fallback !== null &&
       (storedPreferences === null ||
@@ -566,11 +572,11 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     if (fallbackIsNewer) {
       parsed = fallback.preferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
-      if (databaseAvailable) yield* saveJson(fallback.payload, fallback.updatedAt);
+      if (storesReadable) yield* saveJson(fallback.payload, fallback.updatedAt);
     } else if (storedPreferences !== null && Option.isSome(storedJson)) {
       parsed = storedPreferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
-      if (fallbackJson !== null) {
+      if (storesReadable && fallbackJson !== null) {
         yield* secureStorage
           .removeItem(PREFERENCES_FALLBACK_KEY)
           .pipe(
@@ -587,7 +593,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
-      if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
+      if (legacyJson !== null && legacyPreferences !== null && storesReadable) {
         yield* saveJson(legacyJson);
         yield* secureStorage
           .removeItem(PREFERENCES_KEY)
@@ -601,7 +607,11 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    if (parsed === null) return {};
+    const preferences = sanitizePreferences(parsed);
+    return !storesReadable && preferences.crashReportsEnabled === true
+      ? { ...preferences, crashReportsEnabled: false }
+      : preferences;
   });
 
   const load = lock

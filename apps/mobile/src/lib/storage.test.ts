@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => {
   let loadPreferencesFails = false;
   let savePreferencesFails = false;
   return {
+    configure: vi.fn<(config: { dispatchingEnabled: boolean }) => void>(),
+    dispatchEvents: vi.fn(async () => {}),
     clear: () => {
       values.clear();
       preferencesJson = null;
@@ -88,7 +90,11 @@ vi.mock("expo-crypto", () => ({
 }));
 
 vi.mock("expo-constants", () => ({
-  default: { expoConfig: { extra: {} } },
+  default: { expoConfig: { extra: { relay: { url: "https://relay.test" } } } },
+}));
+
+vi.mock("expo-observe", () => ({
+  Observe: { configure: mocks.configure, dispatchEvents: mocks.dispatchEvents },
 }));
 
 vi.mock("react-native", () => ({
@@ -191,6 +197,48 @@ describe("mobile connection storage", () => {
       pullRequestSavedViews: [validView],
       issueSavedViews: [validIssueView],
     });
+  });
+
+  it("keeps dispatch closed when a saved opt-out in SecureStore cannot be read", async () => {
+    await savePreferencesPatch({ crashReportsEnabled: true, baseFontSize: 19 });
+    mocks.setDatabaseFailures(false, true);
+    await expect(savePreferencesPatch({ crashReportsEnabled: false })).resolves.toMatchObject({
+      crashReportsEnabled: false,
+    });
+    mocks.setDatabaseFailures(false, false);
+    mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
+    vi.stubGlobal("__DEV__", true);
+    try {
+      const observe = await import("../features/observability/observe");
+      await observe.savedCrashReportSettingApplied;
+      expect(mocks.configure.mock.calls.map(([config]) => config.dispatchingEnabled)).toEqual([
+        false,
+      ]);
+      expect(mocks.dispatchEvents).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await expect(loadPreferences()).resolves.toEqual({
+      baseFontSize: 19,
+      crashReportsEnabled: false,
+    });
+  });
+
+  it("does not restore an older fallback opt-in while SQLite is unavailable", async () => {
+    mocks.setDatabaseFailures(false, true);
+    await savePreferencesPatch({ crashReportsEnabled: true, baseFontSize: 17 });
+    mocks.setDatabaseFailures(false, false);
+    mocks.deleteItemAsync.mockRejectedValue(new Error("cannot remove fallback"));
+    try {
+      await savePreferencesPatch({ crashReportsEnabled: false });
+      mocks.setDatabaseFailures(true, true);
+      await expect(loadPreferences()).resolves.toEqual({
+        baseFontSize: 17,
+        crashReportsEnabled: false,
+      });
+    } finally {
+      mocks.deleteItemAsync.mockReset();
+    }
   });
 
   it("reconciles fallback preferences after SQLite recovers", async () => {
