@@ -100,6 +100,7 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  expo-observe: 58.0.18
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   "@vitest/browser": 5.0.5
@@ -112,7 +113,6 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.11
   expo-network: 58.0.4
-  expo-observe: 58.0.18
   "@clerk/expo-native-components": 0.4.4
   "@cursor/sdk": 1.4.2
   expo-sharing: 58.0.22
@@ -232,6 +232,7 @@ packageExtensions:
       vite-plus: "catalog:"
 
 patchedDependencies:
+  expo-observe@58.0.18: patches/expo-observe@58.0.18.patch
   react-native-image-viewing@0.2.2: patches/react-native-image-viewing@0.2.2.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
@@ -241,14 +242,13 @@ patchedDependencies:
   expo-audio@58.0.11: patches/expo-audio@58.0.11.patch
   expo-video@58.0.13: patches/expo-video@58.0.13.patch
   expo-network@58.0.4: patches/expo-network@58.0.4.patch
-  # Android: a build without an EAS project id keeps Observe inactive, as iOS does, instead of
-  # throwing from the module's OnCreate and stopping the app from starting.
-  expo-observe@58.0.18: patches/expo-observe@58.0.18.patch
   "@clerk/expo-native-components@0.4.4": patches/@clerk__expo-native-components@0.4.4.patch
   "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
   "@effect/vitest@4.1.5": patches/@effect__vitest@4.1.5.patch
   expo-sharing@58.0.22: patches/expo-sharing@58.0.22.patch
   expo-widgets@58.0.27: patches/expo-widgets@58.0.27.patch
+  # Render from the selected locale while Android persists it across the native bridge.
+  gt-react-native@11.4.18: patches/gt-react-native@11.4.18.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
   "@expo/ui@58.0.27": patches/@expo__ui@58.0.27.patch

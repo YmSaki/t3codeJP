@@ -1,0 +1,153 @@
+{
+  "0226edfcba8db105": "Layout for values already supplied by the caller",
+  "02d9667ff2c8e0b8": "Issue is the established Japanese UI term and only the separator is localized",
+  "0835bf90f7895d7a": "Example repository keyword, label or account value",
+  "08427653b6d2118d": "Named appearance option",
+  "0b3768657d3d4e30": "Key name and standard confirmation label",
+  "0e9e6cd5d99cadf1": "Unit and value formatting",
+  "0eb8cb19daf61b59": "Unit and value formatting",
+  "122398bf85e299f5": "Standard name or abbreviation used in Japanese",
+  "13300e8565fbd665": "Layout for values already supplied by the caller",
+  "1505e983a4f9b08d": {
+    "T3 Code": "Product name"
+  },
+  "151f86b6dcd56244": {
+    "agent device": "Command-line tool name (agent-device)"
+  },
+  "15903f7ea6a43f95": "Layout for values already supplied by the caller",
+  "1a43da596ae632af": "Product or provider name",
+  "1a6679bbe62703b2": "Product or provider name",
+  "1e4a72dbba811f3d": "Named appearance option",
+  "204ac030de627c0a": "Standard name or abbreviation used in Japanese",
+  "21cccc35740378d2": "Layout for values already supplied by the caller",
+  "221ad7ff2e9f5452": {
+    "T3 Connect": "Product name"
+  },
+  "23fbc551faa10aac": "Standard name or abbreviation used in Japanese",
+  "25f5b6b352b36e7c": {
+    "MR": "Standard abbreviation for merge request in Japanese",
+    "PR": "Standard abbreviation for pull request in Japanese"
+  },
+  "2e7a6dca2e27d9f5": "Standard name or abbreviation used in Japanese",
+  "302d4a8ec8a13479": {
+    "T3 Code": "Product name"
+  },
+  "3260b22f72f7effb": "Layout for values already supplied by the caller",
+  "33194f3e1b80f838": {
+    "T3 Code": "Product name"
+  },
+  "3328503592789bed": "Named appearance option",
+  "3476687eaa175b32": "Build channel name",
+  "3683040758069062": {
+    "T3 Code": "Product name"
+  },
+  "38fedf9df8ac5394": "Example pairing code",
+  "391f43ef06ab0614": "Layout for values already supplied by the caller",
+  "3a89b4f7d4aa76ca": "Layout for values already supplied by the caller",
+  "3b06efe927b51386": "Named appearance option",
+  "3b969d1b0381a986": "Layout for values already supplied by the caller",
+  "3cc1ab7bcab4622e": "Example repository keyword, label or account value",
+  "3e7cd48f17545cfd": "Product or provider name",
+  "4244ad5e8e097a55": {
+    "T3 Code": "Product name"
+  },
+  "468d32c6b30df608": "Standard name or abbreviation used in Japanese",
+  "48e6b0d45baaf193": "Layout for values already supplied by the caller",
+  "4f0521edaa977249": "Literal file paths or glob examples",
+  "50636d18a34472f2": "Version or pull request identifier",
+  "51b13910182fe61d": "Unit and value formatting",
+  "5a78fd0a1d8e9945": "Unit and value formatting",
+  "5be3259dc52851fc": "Version or pull request identifier",
+  "5eb95ce376bce294": "Layout for values already supplied by the caller",
+  "61aa0109862ff7ca": "Build channel name",
+  "65964946aced5181": "Standard name or abbreviation used in Japanese",
+  "66ec488b74aefbb2": "Literal file paths or glob examples",
+  "68b989c06486c4e0": "Standard name or abbreviation used in Japanese",
+  "69dc1b9968c66243": {
+    "T3 Code": "Product name"
+  },
+  "73da41e93823fd71": {
+    "T3 Code": "Product name"
+  },
+  "787b3fff435313e4": {
+    "op CLI": "1Password command-line tool name"
+  },
+  "7a37a2e282601c98": "Example repository keyword, label or account value",
+  "7cd227412920d2ed": "Example repository keyword, label or account value",
+  "7f76b2cee0b477c7": {
+    "ms": "Millisecond unit"
+  },
+  "807d5b4fc4d41cc6": "Layout for values already supplied by the caller",
+  "82583b5a529f0ee4": "Layout for values already supplied by the caller",
+  "826cb862b4a11fb3": "Layout for values already supplied by the caller",
+  "88f84178edbb7f57": "Unit and value formatting",
+  "89ad3085151e0607": "Layout for values already supplied by the caller",
+  "8e551e83aa1b35ca": "Standard name or abbreviation used in Japanese",
+  "8ee1c3cf1d0b5692": "Standard name or abbreviation used in Japanese",
+  "8f8f31363cbae72f": {
+    "T3 Code": "Product name"
+  },
+  "9200c1b85dc2eb60": "Standard name or abbreviation used in Japanese",
+  "94ebdc088ba805b3": "Layout for values already supplied by the caller",
+  "9d1893839b7b4881": "Build channel name",
+  "a1190e56375f2032": "Layout for values already supplied by the caller",
+  "a242fe71fb5f579e": "Unit and value formatting",
+  "a29b52836275e0b3": "Standard name or abbreviation used in Japanese",
+  "a6eeff30440d26a2": "Issue is the established Japanese UI term and only the separator is localized",
+  "a7d6c6076a72a924": "Product or provider name",
+  "ac298836b1483a1a": {
+    "t3.chat": "Service hostname"
+  },
+  "ac9e85e35d103d39": "Layout for values already supplied by the caller",
+  "b0b5de2fdc9514b5": "Product or provider name",
+  "b2bc6bd92ea24e5c": "Unit and value formatting",
+  "b2c5419d306bbc16": "Standard name or abbreviation used in Japanese",
+  "b50f44cd6c5c9bfa": {
+    "T3 Chat": "Product name"
+  },
+  "b6e5b31255e011c5": "Key name and standard confirmation label",
+  "b8366d1d16d38d54": {
+    "Whoosh": "Sound name"
+  },
+  "b922f4a5b6f53dff": "Standard name or abbreviation used in Japanese",
+  "b93dc3faeb8d9b2e": "Layout for values already supplied by the caller",
+  "bdb3f19ad674d592": "Layout for values already supplied by the caller",
+  "bf14b3522e13a2c3": "Standard name or abbreviation used in Japanese",
+  "c6e67d2a213f4e8d": {
+    "T3 Connect": "Product name"
+  },
+  "c80e4bb3201efd71": "Named appearance option",
+  "c95f71b09b6a1b77": "Unit and value formatting",
+  "caaba3154aaea948": "Issue is the established Japanese UI term for a tracker item",
+  "ce6a3933a976ac7e": {
+    "Simlock": "Product name",
+    "T3 Code": "Product name"
+  },
+  "d2e2dd39875fcb5e": "Example repository keyword, label or account value",
+  "d5365c5e28a18442": "Layout for values already supplied by the caller",
+  "d783af11f0615e84": {
+    "T3 Code": "Product name"
+  },
+  "d8e83802e474db8a": "Layout for values already supplied by the caller",
+  "dbb59e5ea67a59e9": "Product or provider name",
+  "e148604db412abfb": "Named appearance option",
+  "e16b0b9b490c8bc7": "Layout for values already supplied by the caller",
+  "e2ac72154fb9456e": "Standard name or abbreviation used in Japanese",
+  "e3f71f55334725a4": "Product or provider name",
+  "eadafc8408e122aa": {
+    "T3 Chat": "Product name"
+  },
+  "eb630eef24d5c30a": "Standard name or abbreviation used in Japanese",
+  "ec7623deed751c05": {
+    "T3 Connect": "Product name"
+  },
+  "ee028b4f46a2c336": "Standard name or abbreviation used in Japanese",
+  "f0297ec79e896a13": "Layout for values already supplied by the caller",
+  "f09fcc6f699685ba": "Unit and value formatting",
+  "f0d17e01e015a031": "Product or provider name",
+  "f264722f7ad117ad": {
+    "T3 Code": "Product name"
+  },
+  "f48912705512b192": "Standard name or abbreviation used in Japanese",
+  "f862bba17e4eaf65": "Product or provider name"
+}

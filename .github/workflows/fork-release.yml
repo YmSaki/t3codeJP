@@ -62,7 +62,6 @@ jobs:
       has_update_feed: ${{ steps.plan.outputs.has_update_feed }}
       manifest_platforms: ${{ steps.plan.outputs.manifest_platforms }}
       publish: ${{ steps.plan.outputs.publish }}
-      require_signing: ${{ steps.plan.outputs.require_signing }}
       distribution: ${{ steps.plan.outputs.distribution }}
       desktop_matrix: ${{ steps.plan.outputs.desktop_matrix }}
       cli_matrix: ${{ steps.plan.outputs.cli_matrix }}
@@ -113,7 +112,7 @@ jobs:
             await run({ github, context, core, env: process.env });
 
       - name: Require fork release signing configuration
-        if: steps.plan.outputs.require_signing == 'true'
+        if: steps.plan.outputs.signing_platforms != '' || steps.plan.outputs.mac_update_feed == 'true'
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -131,9 +130,11 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
           T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
-          DISTRIBUTION: ${{ steps.plan.outputs.distribution }}
+          T3CODEJP_MAC_UPDATE_SIGNING_KEY: ${{ secrets.T3CODEJP_MAC_UPDATE_SIGNING_KEY }}
+          SIGNING_PLATFORMS: ${{ steps.plan.outputs.signing_platforms }}
+          MAC_UPDATE_FEED: ${{ steps.plan.outputs.mac_update_feed }}
         run: |
-          node -e 'require("./.github/scripts/fork-release-policy.cjs").assertForkReleaseSigningConfiguration(process.env, { distribution: process.env.DISTRIBUTION })'
+          node -e 'const { SIGNING_PLATFORMS: p, MAC_UPDATE_FEED: f } = process.env; require("./.github/scripts/fork-release-policy.cjs").assertForkReleaseSigningConfiguration(process.env, { platforms: p ? p.split(",") : [], macUpdateFeed: f === "true" })'
 
   build_bundle:
     name: Build fork JavaScript bundle
@@ -303,19 +304,19 @@ jobs:
       matrix: ${{ fromJSON(needs.preflight.outputs.desktop_matrix) }}
     uses: ./.github/workflows/release-desktop.yml
     secrets:
-      CSC_LINK: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'mac' && secrets.CSC_LINK || '' }}
-      CSC_KEY_PASSWORD: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'mac' && secrets.CSC_KEY_PASSWORD || '' }}
-      APPLE_API_KEY: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'mac' && secrets.APPLE_API_KEY || '' }}
-      APPLE_API_KEY_ID: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'mac' && secrets.APPLE_API_KEY_ID || '' }}
-      APPLE_API_ISSUER: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'mac' && secrets.APPLE_API_ISSUER || '' }}
-      MACOS_PROVISIONING_PROFILE: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'mac' && secrets.MACOS_PROVISIONING_PROFILE || '' }}
-      AZURE_TENANT_ID: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'win' && secrets.AZURE_TENANT_ID || '' }}
-      AZURE_CLIENT_ID: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'win' && secrets.AZURE_CLIENT_ID || '' }}
-      AZURE_CLIENT_SECRET: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'win' && secrets.AZURE_CLIENT_SECRET || '' }}
-      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || '' }}
-      AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME || '' }}
-      AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME || '' }}
-      AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME || '' }}
+      CSC_LINK: ${{ matrix.require_signing && matrix.platform == 'mac' && secrets.CSC_LINK || '' }}
+      CSC_KEY_PASSWORD: ${{ matrix.require_signing && matrix.platform == 'mac' && secrets.CSC_KEY_PASSWORD || '' }}
+      APPLE_API_KEY: ${{ matrix.require_signing && matrix.platform == 'mac' && secrets.APPLE_API_KEY || '' }}
+      APPLE_API_KEY_ID: ${{ matrix.require_signing && matrix.platform == 'mac' && secrets.APPLE_API_KEY_ID || '' }}
+      APPLE_API_ISSUER: ${{ matrix.require_signing && matrix.platform == 'mac' && secrets.APPLE_API_ISSUER || '' }}
+      MACOS_PROVISIONING_PROFILE: ${{ matrix.require_signing && matrix.platform == 'mac' && secrets.MACOS_PROVISIONING_PROFILE || '' }}
+      AZURE_TENANT_ID: ${{ matrix.require_signing && matrix.platform == 'win' && secrets.AZURE_TENANT_ID || '' }}
+      AZURE_CLIENT_ID: ${{ matrix.require_signing && matrix.platform == 'win' && secrets.AZURE_CLIENT_ID || '' }}
+      AZURE_CLIENT_SECRET: ${{ matrix.require_signing && matrix.platform == 'win' && secrets.AZURE_CLIENT_SECRET || '' }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ matrix.require_signing && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || '' }}
+      AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ matrix.require_signing && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME || '' }}
+      AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ matrix.require_signing && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME || '' }}
+      AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ matrix.require_signing && matrix.platform == 'win' && secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME || '' }}
     with:
       label: ${{ matrix.label }}
       runner: ${{ matrix.runner }}
@@ -332,8 +333,8 @@ jobs:
       ref: ${{ needs.preflight.outputs.ref }}
       release_channel: ${{ needs.preflight.outputs.release_channel }}
       linux_executable_name: t3codejp
-      require_signing: ${{ needs.preflight.outputs.require_signing == 'true' }}
-      skip_windows_signing_tools: ${{ needs.preflight.outputs.require_signing != 'true' }}
+      require_signing: ${{ matrix.require_signing }}
+      skip_windows_signing_tools: ${{ !matrix.require_signing }}
       relay_client_tracing: false
       clerk_publishable_key: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
       clerk_jwt_template: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}

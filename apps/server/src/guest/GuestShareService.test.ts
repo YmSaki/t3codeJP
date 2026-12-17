@@ -133,6 +133,7 @@ const layerAnalytics = Layer.effectContext(
           record: (event, properties) =>
             Ref.update(recorded, (events) => [...events, { event, ...properties }]),
           flush: Effect.void,
+          status: Effect.succeed({ source: "settings" }),
           recordOwners: () => Effect.void,
         }),
       ),
