@@ -40,6 +40,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { layerDelegationIsolation } from "../pm/PmService.testkit.ts";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -90,6 +91,7 @@ const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 const encodeThreadList = Schema.encodeEffect(OrchestratorMcpThreadListResult);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  Layer.provide(layerDelegationIsolation()),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -2822,6 +2824,95 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect.each([
+    { caller: "pm", isolation: undefined, expected: "worktree" },
+    { caller: "pm", isolation: "worktree", expected: "worktree" },
+    { caller: "pm", isolation: "shared", expected: "invalid_request" },
+    { caller: "standard", isolation: undefined, expected: "shared" },
+    { caller: "standard", isolation: "shared", expected: "shared" },
+  ] as const)(
+    "applies the PM worktree policy to a $caller thread's local delegate_task asking $isolation",
+    ({ caller, isolation, expected }) =>
+      Effect.gen(function* () {
+        const parentCommit = "2222222222222222222222222222222222222222";
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: () => Effect.succeed(parentProjection([])),
+            dispatch: (command) =>
+              Effect.sync(() => dispatched.push(command)).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      cause: new Error("captured"),
+                    }) as never,
+                  ),
+                ),
+              ),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedSome({ title: "Repo", workspaceRoot: "/repo" } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(
+            layerDelegationIsolation(
+              caller === "pm"
+                ? new Map([[parentThreadId, { requireWorktreeIsolation: true }]])
+                : new Map(),
+            ),
+          ),
+          Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+          Layer.provide(
+            Layer.mock(GitVcsDriver.GitVcsDriver)({
+              resolveCommit: () => Effect.succeed({ commitSha: parentCommit } as never),
+            }),
+          ),
+          Layer.provide(layerDependencies),
+        );
+        const error = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, {
+              task: "Summarize the diff.",
+              mode: "async",
+              ...(isolation === undefined ? {} : { isolation }),
+            })
+            .pipe(Effect.flip);
+        }).pipe(Effect.provide(layerService));
+        if (expected === "invalid_request") {
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, "requires each worker in a worktree");
+          assert.deepEqual(dispatched, []);
+          return;
+        }
+        const request = dispatched.find((command) => command.type === "delegated_task.request");
+        assert.deepEqual(
+          request?.type === "delegated_task.request" ? request.workspaceStrategy : null,
+          expected === "worktree"
+            ? { type: "worktree", baseRef: parentCommit, startFromOrigin: false, pinned: true }
+            : undefined,
+        );
+      }),
+  );
+
+  it.effect.each([
     { failingType: "thread.create", prefix: "Unable to create thread 1: " },
     { failingType: "message.dispatch", prefix: "Unable to start thread 1: " },
     {
@@ -3146,6 +3237,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ServerSettings.layerTest(),
         );
         const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(layerDelegationIsolation()),
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               prepareRun: (input) =>
@@ -3951,6 +4043,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       saved: ScheduledTask = tasks[0]!,
     ) =>
       OrchestratorMcpService.layer.pipe(
+        Layer.provide(layerDelegationIsolation()),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(
           Layer.mock(GitVcsDriver.GitVcsDriver)({
@@ -4186,6 +4279,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       } = { project: existing.modelSelection },
     ) =>
       OrchestratorMcpService.layer.pipe(
+        Layer.provide(layerDelegationIsolation()),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)(git)),
         Layer.provide(

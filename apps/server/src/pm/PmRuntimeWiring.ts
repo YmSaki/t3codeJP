@@ -134,13 +134,6 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
   const launchRemote = Effect.fn("PmRuntimeWiring.launchRemote")(function* (
     request: PmService.PmWorkerLaunchRequest,
   ) {
-    // A task there runs in that project's checkout; RemoteDelegation cannot isolate it in a worktree.
-    if (request.useWorktree) {
-      return yield* failWith(
-        `Worktree isolation is not supported for workers in linked environment ${request.environmentId}.`,
-        request.clientKey,
-      );
-    }
     const scope = yield* requirePmCallerScope(
       request.pmThreadId,
       "Launching a worker",
@@ -164,6 +157,7 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
             : { providerInstanceId: request.providerInstanceId }),
         },
         ...(request.runtimeMode === undefined ? {} : { runtimeMode: request.runtimeMode }),
+        ...(request.useWorktree ? { isolation: "worktree" } : {}),
         mode: "async",
       })
       .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));

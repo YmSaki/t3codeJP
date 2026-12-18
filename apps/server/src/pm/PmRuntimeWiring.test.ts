@@ -199,13 +199,6 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
     expect(noCaller).toBeInstanceOf(PmDispatchError);
     expect(harness.delegated).toEqual([]);
 
-    const worktree = yield* options.launchWorker!({ ...remoteRequest, useWorktree: true }).pipe(
-      pmScope,
-      Effect.flip,
-    );
-    expect(worktree).toBeInstanceOf(PmDispatchError);
-    expect(harness.delegated).toEqual([]);
-
     const launched = yield* options.launchWorker!(remoteRequest).pipe(pmScope);
     expect(launched.workerThreadId).toBe(remoteWorker);
     expect(harness.delegateScopes[0]?.requestNamespace).toBe(`pm:${pmThreadId}`);
@@ -217,6 +210,13 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
         mode: "async",
       },
     ]);
+    expect(harness.delegated[0]).not.toHaveProperty("isolation");
+
+    const worktree = yield* options.launchWorker!({ ...remoteRequest, useWorktree: true }).pipe(
+      pmScope,
+    );
+    expect(worktree.workerThreadId).toBe(remoteWorker);
+    expect(harness.delegated[1]).toMatchObject({ isolation: "worktree" });
 
     const stop = {
       pmThreadId,
