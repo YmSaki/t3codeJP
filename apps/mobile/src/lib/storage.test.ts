@@ -203,45 +203,55 @@ describe("mobile connection storage", () => {
     });
   });
 
-  it.effect("keeps confirmed consent when an unrelated save cannot read SecureStore", () =>
-    Effect.gen(function* () {
-      const saved = { crashReportsEnabled: true, baseFontSize: 17 };
-      yield* Effect.promise(() => savePreferencesPatch(saved));
-      vi.stubGlobal("__DEV__", true);
-      const registry = AtomRegistry.make();
-      const unmount = registry.mount(mobilePreferencesAtom);
-      try {
-        const observe = yield* Effect.promise(() => import("../features/observability/observe"));
-        yield* Effect.promise(() => observe.savedCrashReportSettingApplied);
-        yield* AtomRegistry.getResult(registry, mobilePreferencesAtom, { suspendOnWaiting: true });
-        expect(mocks.configure).toHaveBeenLastCalledWith(
-          expect.objectContaining({ dispatchingEnabled: true }),
-        );
+  it.effect.each([true, false])(
+    "keeps confirmed consent across a failed save (initial read fails: %s)",
+    (readFails) =>
+      Effect.gen(function* () {
+        const saved = { crashReportsEnabled: true, baseFontSize: 17 };
+        yield* Effect.promise(() => savePreferencesPatch(saved));
+        vi.stubGlobal("__DEV__", true);
+        const registry = AtomRegistry.make();
+        let unmount: (() => void) | undefined;
+        try {
+          const observe = yield* Effect.promise(() => import("../features/observability/observe"));
+          yield* Effect.promise(() => observe.savedCrashReportSettingApplied);
+          if (readFails)
+            mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
+          unmount = registry.mount(mobilePreferencesAtom);
+          const shown = yield* AtomRegistry.getResult(registry, mobilePreferencesAtom, {
+            suspendOnWaiting: true,
+          });
+          expect(shown).toEqual({ ...saved, crashReportsEnabled: !readFails });
+          expect(observe.getCrashReportsEnabled()).toBe(true);
+          expect(mocks.configure).toHaveBeenLastCalledWith(
+            expect.objectContaining({ dispatchingEnabled: true }),
+          );
 
-        mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
-        const result = yield* Effect.result(
-          saveMobilePreferences.run(registry, { baseFontSize: 19 }),
-        );
-        expect(result._tag).toBe("Failure");
-        expect(AsyncResult.getOrElse(registry.get(mobilePreferencesAtom), () => ({}))).toEqual(
-          saved,
-        );
-        expect(mocks.configure).toHaveBeenLastCalledWith(
-          expect.objectContaining({ dispatchingEnabled: true }),
-        );
-      } finally {
-        unmount();
-        registry.dispose();
-        vi.unstubAllGlobals();
-        vi.resetModules();
-      }
+          mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
+          const result = yield* Effect.result(
+            saveMobilePreferences.run(registry, { baseFontSize: 19 }),
+          );
+          expect(result._tag).toBe("Failure");
+          expect(AsyncResult.getOrElse(registry.get(mobilePreferencesAtom), () => ({}))).toEqual(
+            shown,
+          );
+          expect(observe.getCrashReportsEnabled()).toBe(true);
+          expect(mocks.configure).toHaveBeenLastCalledWith(
+            expect.objectContaining({ dispatchingEnabled: true }),
+          );
+        } finally {
+          unmount?.();
+          registry.dispose();
+          vi.unstubAllGlobals();
+          vi.resetModules();
+        }
 
-      expect(yield* Effect.promise(loadPreferences)).toEqual(saved);
-      expect(yield* Effect.promise(() => savePreferencesPatch({ baseFontSize: 19 }))).toEqual({
-        ...saved,
-        baseFontSize: 19,
-      });
-    }),
+        expect(yield* Effect.promise(loadPreferences)).toEqual(saved);
+        expect(yield* Effect.promise(() => savePreferencesPatch({ baseFontSize: 19 }))).toEqual({
+          ...saved,
+          baseFontSize: 19,
+        });
+      }),
   );
 
   it("keeps dispatch closed when a saved opt-out in SecureStore cannot be read", async () => {

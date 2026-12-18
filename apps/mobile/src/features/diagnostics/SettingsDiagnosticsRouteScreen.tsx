@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -19,7 +19,8 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   crashReportingAvailable,
-  crashReportsOptedIn,
+  getCrashReportsEnabled,
+  subscribeCrashReports,
   setCrashReportsEnabled,
 } from "../observability/observe";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
@@ -165,7 +166,7 @@ function CrashReportsSetting() {
   const [saving, setSaving] = useState(false);
   const gt = useGT();
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
-  const enabled = AsyncResult.isSuccess(preferences) && crashReportsOptedIn(preferences.value);
+  const enabled = useSyncExternalStore(subscribeCrashReports, getCrashReportsEnabled);
 
   const change = (value: boolean) => {
     setSaving(true);

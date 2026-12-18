@@ -95,11 +95,18 @@ describe("crash report dispatching", () => {
     const observe = await launch({ relayUrl: "https://relay.test", saved: Promise.resolve({}) });
     await observe.savedCrashReportSettingApplied;
 
+    const changes: boolean[] = [];
+    const unsubscribe = observe.subscribeCrashReports(() =>
+      changes.push(observe.getCrashReportsEnabled()),
+    );
     await observe.setCrashReportsEnabled(true);
 
     expect(dispatchingStates().at(-1)).toBe(true);
     expect(mocks.configure.mock.calls.at(-1)?.[0]).not.toHaveProperty("restoreConsent");
     const enabledAt = mocks.configure.mock.invocationCallOrder.at(-1)!;
+    await observe.setCrashReportsEnabled(false);
+    unsubscribe();
+    expect(changes).toEqual([true, false]);
     expect(mocks.dispatchEvents.mock.invocationCallOrder[0]).toBeGreaterThan(enabledAt);
   });
 
