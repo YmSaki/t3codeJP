@@ -422,6 +422,7 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
                   messages: [],
                   subagents,
                   providerThreads: [],
+                  runtimeRequests: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
             ),
         }),

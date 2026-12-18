@@ -854,7 +854,7 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     input: { readonly taskIds: ReadonlyArray<NodeId>; readonly windowSize: number },
   ) => Effect.Effect<
-    ProjectionRecords<"runs" | "messages" | "subagents" | "providerThreads"> & {
+    ProjectionRecords<"runs" | "messages" | "subagents" | "providerThreads" | "runtimeRequests"> & {
       readonly runsFloor: OrchestrationV2Run | undefined;
     },
     ProjectionStoreV2Error
@@ -873,6 +873,11 @@ export interface ProjectionStoreV2Shape {
     },
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly getUnreadableThreadIds: () => Effect.Effect<
+    ReadonlyArray<ThreadId>,
+    ProjectionStoreV2Error
+  >;
+  /** Undeleted threads with an unanswered blocking question, to deliver again after a restart. */
+  readonly getBlockingQuestionThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
   >;
@@ -1830,7 +1835,7 @@ function pendingRuntimeRequestSummary(
     id: request.id,
     kind: request.kind,
     createdAt: request.createdAt,
-    blocking: request.responseCapability.type !== "message",
+    blocking: request.responseCapability.type !== "message" || request.blocking === true,
   };
 }
 
@@ -5351,6 +5356,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const getBlockingQuestionThreadIds = Effect.fn("ProjectionStore.getBlockingQuestionThreadIds")(
+      function* () {
+        const rows = yield* sql<{ readonly thread_id: string }>`
+          SELECT DISTINCT request.thread_id
+          FROM orchestration_v2_projection_runtime_requests AS request
+          JOIN orchestration_v2_projection_threads AS thread
+            ON thread.thread_id = request.thread_id
+          WHERE request.status = 'pending' AND request.kind = 'user_input'
+            AND thread.deleted_at IS NULL
+            AND CASE WHEN json_valid(request.payload_json)
+              THEN json_extract(request.payload_json, '$.blocking') IS 1
+              ELSE 0 END
+          ORDER BY request.thread_id
+        `.pipe(Effect.mapError(controlReadError(ThreadId.make("thread:blocking-questions"))));
+        return rows.map((row) => ThreadId.make(row.thread_id));
+      },
+    );
+
     const getUnreadableThreadIds = Effect.fn("ProjectionStore.getUnreadableThreadIds")(
       function* () {
         const actualThreadIds = new Set<ThreadId>();
@@ -6623,8 +6646,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           Effect.gen(function* () {
             const records = yield* getThreadRecords(
               threadId,
-              ["messages", "subagents", "providerThreads"],
-              { messageRoles: ["user"], delegatedTaskMessagesOnly: true },
+              ["messages", "subagents", "providerThreads", "runtimeRequests"],
+              {
+                messageRoles: ["user"],
+                delegatedTaskMessagesOnly: true,
+                runtimeRequestStatuses: ["pending"],
+              },
             );
             // Spells migration 84's order and predicate so the window walks that index.
             const windowRows = yield* sql<PayloadRow & { readonly completed_at: string | null }>`
@@ -10017,6 +10044,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
+      getBlockingQuestionThreadIds: readOnReader(getBlockingQuestionThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),
       getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
       getTimelinePage: readOnReader(getTimelinePage),
