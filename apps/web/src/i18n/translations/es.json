@@ -10856,8 +10856,8 @@
   "3fc130f1e8170073": "El modo mantener también sale con dos pulsaciones rápidas.",
   "72c7fda6ae301e6d": "Con «Del sistema» se usa el idioma de tu navegador o sistema operativo.",
   "b9ebecdb8db71466": "Con «Del sistema» se usa el formato de hora de tu navegador o sistema operativo.",
-  "f9c08f287edc1fec": [
-    "Envía eventos de uso, vinculados mediante ID con hash de instalación, dispositivo, T3 Connect, OpenAI y Claude, al destino de análisis de este servidor, cuyo operador los conserva. Sin prompts ni código.",
+  "5adfc55cde72e6e3": [
+    "Comparte el uso de funciones y modelos. Para contar instalaciones por persona se vinculan eventos por ID de instalación y dispositivo y, al iniciar sesión, el hash del ID de T3 Connect. Sin prompts ni código.",
     " ",
     {
       "t": "a",

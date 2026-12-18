@@ -1294,8 +1294,8 @@ export function GeneralSettingsPanel() {
           {...setting("product-telemetry")}
           description={
             <T>
-              Sends usage events, linked by hashed install, device, T3 Connect, OpenAI, and Claude
-              IDs, to this server's analytics destination, whose operator keeps them. No prompts or
+              Share feature and model usage. To count installs per person, events are linked by
+              installation and device IDs and, when signed in, a hashed T3 Connect ID. No prompts or
               code.{" "}
               <a
                 className="underline underline-offset-2"

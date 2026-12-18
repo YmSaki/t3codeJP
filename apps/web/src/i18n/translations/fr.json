@@ -10858,8 +10858,8 @@
   "3fc130f1e8170073": "En mode Appui long, un double appui rapide quitte aussi l’app.",
   "72c7fda6ae301e6d": "L’option Système suit la langue de votre navigateur ou de votre OS.",
   "b9ebecdb8db71466": "L’option Système suit le format de l’heure de votre navigateur ou de votre OS.",
-  "f9c08f287edc1fec": [
-    "Envoie des événements d'utilisation, liés par des identifiants hachés d'installation, d'appareil, T3 Connect, OpenAI et Claude, à la destination d'analyse de ce serveur, dont l'opérateur les conserve. Aucun prompt ni code.",
+  "5adfc55cde72e6e3": [
+    "Partagez l’usage des fonctions et modèles. Pour compter les installations par personne, les événements sont liés par les identifiants d’installation et d’appareil et, après connexion, par le hachage de l’identifiant T3 Connect. Ni prompts ni code.",
     " ",
     {
       "t": "a",

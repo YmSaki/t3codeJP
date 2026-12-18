@@ -10868,8 +10868,8 @@
   "3fc130f1e8170073": "Hold mode also quits on two quick presses.",
   "72c7fda6ae301e6d": "System default follows your browser or OS language.",
   "b9ebecdb8db71466": "System default follows your browser or OS clock preference.",
-  "f9c08f287edc1fec": [
-    "Sends usage events, linked by hashed install, device, T3 Connect, OpenAI, and Claude IDs, to this server's analytics destination, whose operator keeps them. No prompts or code.",
+  "5adfc55cde72e6e3": [
+    "Share feature and model usage. To count installs per person, events are linked by installation and device IDs and, when signed in, a hashed T3 Connect ID. No prompts or code.",
     " ",
     {
       "t": "a",

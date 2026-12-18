@@ -10858,8 +10858,8 @@
   "3fc130f1e8170073": "O modo \"Manter pressionado\" também sai ao pressionar duas vezes rapidamente.",
   "72c7fda6ae301e6d": "\"Padrão do sistema\" usa o idioma do navegador ou do sistema operacional.",
   "b9ebecdb8db71466": "\"Padrão do sistema\" usa o formato de horário do navegador ou do sistema operacional.",
-  "f9c08f287edc1fec": [
-    "Envia eventos de uso, vinculados por IDs com hash de instalação, dispositivo, T3 Connect, OpenAI e Claude, ao destino de análise deste servidor, cujo operador os guarda. Sem prompts nem código.",
+  "5adfc55cde72e6e3": [
+    "Compartilhe o uso de recursos e modelos. Para contar instalações por pessoa, os eventos são vinculados pelos IDs da instalação e do dispositivo e, após o login, pelo hash do ID do T3 Connect. Sem prompts ou código.",
     " ",
     {
       "t": "a",

@@ -10866,8 +10866,8 @@
   "3fc130f1e8170073": "Läget Håll ned avslutar också vid två snabba tryck.",
   "72c7fda6ae301e6d": "Systemstandard följer webbläsarens eller operativsystemets språk.",
   "b9ebecdb8db71466": "Systemstandard följer webbläsarens eller operativsystemets klockinställning.",
-  "f9c08f287edc1fec": [
-    "Skickar användningshändelser, kopplade via hashade installations-, enhets-, T3 Connect-, OpenAI- och Claude-ID:n, till serverns analysmål, vars operatör lagrar dem. Inga prompter eller kod.",
+  "5adfc55cde72e6e3": [
+    "Dela användning av funktioner och modeller. För att räkna installationer per person kopplas händelser ihop via installations- och enhets-ID samt vid inloggning ett hashat T3 Connect-ID. Inga promptar eller kod.",
     " ",
     {
       "t": "a",
