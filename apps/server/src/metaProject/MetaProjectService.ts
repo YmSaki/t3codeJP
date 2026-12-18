@@ -145,6 +145,8 @@ export interface MetaProjectServiceShape {
     readonly projectId?: ProjectId | undefined;
     readonly format?: MetaProjectContextFormat | undefined;
     readonly maxChars?: number | undefined;
+    /** False skips asking linked environments for their projects; their members show stored labels. */
+    readonly includeLinkedEnvironments?: boolean | undefined;
   }) => Effect.Effect<MetaProjectSharedContextResult | null, MetaProjectError>;
   readonly getRollup: (input: {
     readonly metaProjectId: MetaProjectId;
@@ -229,6 +231,7 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
     "MetaProjectService.collectSnapshotsForMetaProjects",
   )(function* (
     metaProjects: ReadonlyArray<MetaProject>,
+    includeLinkedEnvironments = true,
   ): Effect.fn.Return<ReadonlyArray<MetaProjectEnvironmentSnapshot>> {
     const localSnapshot =
       dataSource.getLocalSnapshot !== undefined
@@ -236,7 +239,7 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
         : yield* readDefaultLocalSnapshot;
 
     const snapshots: MetaProjectEnvironmentSnapshot[] = [localSnapshot];
-    if (dataSource.fetchRemoteEnvironmentSnapshot === undefined) {
+    if (!includeLinkedEnvironments || dataSource.fetchRemoteEnvironmentSnapshot === undefined) {
       return snapshots;
     }
 
@@ -501,7 +504,10 @@ export const makeWithDataSource = Effect.fn("MetaProjectService.makeWithDataSour
 
     if (targetMeta === null) return null;
 
-    const snapshots = yield* collectSnapshotsForMetaProjects([targetMeta]);
+    const snapshots = yield* collectSnapshotsForMetaProjects(
+      [targetMeta],
+      input.includeLinkedEnvironments,
+    );
     const envLabelById = new Map<EnvironmentId, string>();
     const physicalProjectByKey = new Map<string, MetaProjectPhysicalProjectInput>();
 

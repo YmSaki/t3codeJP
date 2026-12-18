@@ -192,6 +192,14 @@ it.effect(
       expect(sharedContext?.text).toContain("**[frontend] Web App** [current]");
       expect(sharedContext?.text).toContain("**[backend] API Service**");
 
+      const localContext = yield* service.getSharedContext({
+        environmentId: envLocal,
+        projectId: projWeb,
+        includeLinkedEnvironments: false,
+      });
+      expect(localContext?.text).toContain("**[frontend] Web App** [current]");
+      expect(localContext?.text).toContain("**[backend] proj-api**");
+
       const rollup = yield* service.getRollup({ metaProjectId: mpCore });
       expect(rollup.pullRequests).toHaveLength(1);
       expect(rollup.pullRequests[0]?.title).toBe("Feat: Shared Rollup (Updated)");

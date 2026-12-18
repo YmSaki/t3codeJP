@@ -209,6 +209,48 @@ describe("evaluateDispatchBatch", () => {
     ]);
   });
 
+  it("rejects linked-environment targets a worktree policy or request cannot be met on", () => {
+    const required = evaluateDispatchBatch({
+      ...baseBatch,
+      activeWorkerCount: 0,
+      delegatedTurnCount: 0,
+      localEnvironmentId: envLocal,
+      items: [
+        { clientKey: "remote", targetRepoRole: "backend" },
+        { clientKey: "local", targetRepoName: "web" },
+      ],
+    });
+    expect(required.accepted).toEqual([
+      { clientKey: "local", environmentId: envLocal, projectId: projWeb, useWorktree: true },
+    ]);
+    expect(required.rejected.map((entry) => [entry.clientKey, entry.reason])).toEqual([
+      ["remote", "worktree_required"],
+    ]);
+
+    const optional = evaluateDispatchBatch({
+      ...baseBatch,
+      policy: { ...policy, requireWorktreeIsolation: false },
+      activeWorkerCount: 0,
+      delegatedTurnCount: 0,
+      localEnvironmentId: envLocal,
+      items: [
+        { clientKey: "remote-default", targetRepoRole: "backend" },
+        { clientKey: "remote-worktree", targetRepoRole: "backend", useWorktree: true },
+      ],
+    });
+    expect(optional.accepted).toEqual([
+      {
+        clientKey: "remote-default",
+        environmentId: envRemote,
+        projectId: projApi,
+        useWorktree: false,
+      },
+    ]);
+    expect(optional.rejected.map((entry) => [entry.clientKey, entry.reason])).toEqual([
+      ["remote-worktree", "target_not_allowed"],
+    ]);
+  });
+
   it("stops when the delegated turn ceiling is reached before concurrency", () => {
     const decision = evaluateDispatchBatch({
       ...baseBatch,
