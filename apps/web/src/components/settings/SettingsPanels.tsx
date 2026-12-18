@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { NotificationSettings } from "./NotificationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
@@ -866,15 +867,19 @@ export function GeneralSettingsPanel() {
   // Project scopes list one target per checkout; telemetry is decided per environment.
   const telemetryTargets = [
     ...new Map(scope.targets.map((target) => [target.environmentId, target])).values(),
-  ].map((target) => ({
-    environmentId: target.environmentId,
-    label: target.label,
-    savedEnabled: target.settings.telemetryEnabled,
-    config:
-      scope.connectedEnvironments.find(
-        (environment) => environment.environmentId === target.environmentId,
-      )?.serverConfig ?? undefined,
-  }));
+  ].map((target) => {
+    const environment = scope.connectedEnvironments.find(
+      (entry) => entry.environmentId === target.environmentId,
+    );
+    return {
+      environmentId: target.environmentId,
+      label: environment
+        ? settingsScopeEnvironmentLabel(environment, scope.connectedEnvironments)
+        : target.label,
+      savedEnabled: target.settings.telemetryEnabled,
+      config: environment?.serverConfig ?? undefined,
+    };
+  });
   const telemetryNotes = telemetryOverrideNotes(telemetryTargets, m);
   const telemetryRecipients = telemetryRecipientNotes(telemetryTargets, m);
   const telemetryEnableBlocked = telemetryRecipients.some((note) => note.blocked);

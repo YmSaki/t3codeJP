@@ -40,7 +40,7 @@ describe("telemetryRecipientNotes", () => {
     {
       name: "known host",
       targets: [target(false, { source: "settings", recipientHost: "eu.i.posthog.com" })],
-      notes: [{ text: "Usage data goes to eu.i.posthog.com.", blocked: false }],
+      notes: [{ text: "Usage data destination: eu.i.posthog.com.", blocked: false }],
     },
     {
       name: "no host configured",
@@ -76,7 +76,7 @@ describe("telemetryRecipientNotes", () => {
         target(false, { source: "unconfigured", recipientHost: null }, "VPS"),
       ],
       notes: [
-        { text: "Laptop: Usage data goes to eu.i.posthog.com.", blocked: false },
+        { text: "Laptop: Usage data destination: eu.i.posthog.com.", blocked: false },
         {
           text: "VPS: Usage data can't be turned on until T3CODE_POSTHOG_HOST is set.",
           blocked: true,

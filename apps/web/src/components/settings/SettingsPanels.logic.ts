@@ -179,7 +179,7 @@ export function telemetryRecipientNotes(
     const host = telemetryRecipientHost(config?.telemetry);
     const text =
       host !== undefined
-        ? resolve(msg("Usage data goes to {host}.", { host }))
+        ? resolve(msg("Usage data destination: {host}.", { host }))
         : config?.telemetry?.recipientHost === null
           ? resolve(msg("Usage data can't be turned on until T3CODE_POSTHOG_HOST is set."))
           : resolve(
