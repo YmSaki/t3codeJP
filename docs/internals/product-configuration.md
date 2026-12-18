@@ -33,7 +33,7 @@ An empty or whitespace-only override counts as unset, so the built-in value appl
 
 ## Product identity
 
-- Shared product identity (product name, slug, desktop app ID, default home directory, and URL schemes) is owned by [productIdentity.ts](../../packages/shared/src/productIdentity.ts).
+- Shared product identity (product name, slug, desktop app ID, default home directory, URL schemes, and privacy policy URL) is owned by [productIdentity.ts](../../packages/shared/src/productIdentity.ts).
 - Generated platform manifests and build outputs (Electron, Expo, installers) are derived artifacts, never a second source of truth. Verify parity with the source definition in build or unit tests.
 - Never infer product identity, update targets, or isolation boundaries from UI display labels or Git repository names.
 

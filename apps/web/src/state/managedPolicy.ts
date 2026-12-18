@@ -41,7 +41,7 @@ export function managedTelemetryOffMessage(
   return policy?.limits?.telemetry === false
     ? resolve(
         msg(
-          "{organization} turned off anonymous usage data. Contact your organization administrator to change this policy.",
+          "{organization} turned off usage telemetry. Contact your organization administrator to change this policy.",
           {
             organization: policy.organization,
           },

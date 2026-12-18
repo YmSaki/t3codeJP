@@ -117,7 +117,7 @@ describe("telemetryOverrideNotes", () => {
       name: "policy",
       targets: [target(true, { source: "policy" })],
       notes: [
-        "Example Corp turned off anonymous usage data. Contact your organization administrator to change this policy.",
+        "Example Corp turned off usage telemetry. Contact your organization administrator to change this policy.",
       ],
     },
     {
@@ -136,7 +136,7 @@ describe("telemetryOverrideNotes", () => {
       name: "one of several environments",
       targets: [target(true, { source: "settings" }), target(true, { source: "policy" }, "VPS")],
       notes: [
-        "VPS: Example Corp turned off anonymous usage data. Contact your organization administrator to change this policy.",
+        "VPS: Example Corp turned off usage telemetry. Contact your organization administrator to change this policy.",
       ],
     },
   ])("$name", ({ targets, notes }) => {

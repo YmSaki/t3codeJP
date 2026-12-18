@@ -169,12 +169,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "apps/marketing/src/pages/privacy-policy.astro",
-    refs: { "app.t3.codes": 3, "t3.codes": 4 },
-    reason: MARKETING,
-    tracking: ["#57", "#137"],
-  },
-  {
     file: "apps/marketing/src/pages/security-policy.astro",
     refs: { "app.t3.codes": 2, "t3.codes": 6 },
     reason: MARKETING,
@@ -191,12 +185,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     refs: { "app.t3.codes": 1 },
     reason: MARKETING,
     tracking: ["#137"],
-  },
-  {
-    file: "apps/mobile/src/features/settings/lib/legal-document-url.ts",
-    refs: { "t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#57", "#137"],
   },
   {
     file: "apps/server/src/policy/policyTemplates.ts",
