@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -19,7 +20,9 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 
 import {
   isTelemetrySending,
@@ -222,15 +225,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
           yield* analytics.recordOwners(
-            Array.from({ length: 1_001 }, (_, index) => ({
-              source: "device" as const,
-              ownerId: index.toString(16).padStart(64, "0"),
-            })),
+            Effect.succeed(
+              Array.from({ length: 1_001 }, (_, index) => ({
+                source: "device" as const,
+                ownerId: index.toString(16).padStart(64, "0"),
+              })),
+            ),
             "client",
           );
           // The event buffer also holds 1,000, so send the client events first.
           yield* analytics.flush;
-          yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
+          yield* analytics.recordOwners(
+            Effect.succeed([{ source: "connect", ownerId: "a".repeat(64) }]),
+            "server",
+          );
         }),
       );
       const owners = batches.flat().map((event) => event.properties.observedBy);
@@ -238,6 +246,111 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.equal(owners.filter((observedBy) => observedBy === "client").length, 1_000);
       assert.equal(owners.filter((observedBy) => observedBy === "server").length, 1);
     }),
+  );
+
+  it.effect.each([
+    { install: "a new install", existingAnonymousId: undefined },
+    { install: "an existing install", existingAnonymousId: "existing-anonymous-id" },
+  ])(
+    "keeps no identity or owners while off and records only later observations in $install",
+    ({ existingAnonymousId }) =>
+      Effect.gen(function* () {
+        const batches: Array<ReadonlyArray<SentEvent>> = [];
+        const client = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            if (request.body._tag === "Uint8Array") {
+              const body = yield* decodeSentBatch(new TextDecoder().decode(request.body.body)).pipe(
+                Effect.orDie,
+              );
+              batches.push(body.batch);
+            }
+            return yield* respondWithStatus(204)(request);
+          }),
+        );
+        let ownerReads = 0;
+        const owners = Effect.sync(() => {
+          ownerReads += 1;
+          return [{ source: "connect", ownerId: "a".repeat(64) }] as const;
+        });
+
+        yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const settings = yield* ServerSettings.ServerSettingsService;
+          if (existingAnonymousId !== undefined) {
+            yield* fileSystem.writeFileString(config.anonymousIdPath, existingAnonymousId);
+          }
+          const analytics = yield* AnalyticsService.make;
+
+          yield* analytics.recordOwners(owners, "server");
+          yield* analytics.record("test.off");
+          yield* analytics.flush;
+          assert.equal(ownerReads, 0);
+          assert.equal(
+            yield* fileSystem.exists(config.anonymousIdPath),
+            existingAnonymousId !== undefined,
+          );
+
+          yield* settings.updateSettings({ telemetryEnabled: true });
+          const acquiring = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const pending = yield* analytics
+            .recordOwners(
+              Effect.gen(function* () {
+                yield* Deferred.succeed(acquiring, undefined);
+                yield* Deferred.await(release);
+                return yield* owners;
+              }),
+              "server",
+            )
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(acquiring);
+          yield* settings.updateSettings({ telemetryEnabled: false });
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(pending);
+          yield* analytics.flush;
+          assert.deepEqual(batches, []);
+
+          yield* settings.updateSettings({ telemetryEnabled: true });
+          yield* Effect.all(
+            [analytics.recordOwners(owners, "server"), analytics.recordOwners(owners, "server")],
+            { concurrency: "unbounded" },
+          );
+          yield* analytics.record("test.on");
+          yield* analytics.flush;
+
+          const anonymousId = yield* fileSystem.readFileString(config.anonymousIdPath);
+          assert.equal(anonymousId, existingAnonymousId ?? anonymousId);
+          const sent = batches.flat();
+          assert.deepEqual(
+            sent.map((event) => event.event),
+            ["install.owner_observed", "test.on"],
+          );
+          assert.isTrue(sent.every((event) => event.distinct_id === hashTelemetryId(anonymousId)));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              ServerConfig.ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-telemetry-toggle-",
+              }),
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  T3CODE_POSTHOG_KEY: "phc_test_key",
+                  T3CODE_POSTHOG_HOST: "http://localhost",
+                }),
+              ),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Architecture, "x64"),
+              Layer.succeed(HttpClient.HttpClient, client),
+              ManagedPolicy.layerTest(),
+              // Defaults stand in for settings saved before the telemetry key existed.
+              ServerSettings.ServerSettingsService.layerTest(),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+      }),
   );
 
   it.effect("keeps a failed batch through a 20-minute outage and sends it once after", () =>
@@ -406,7 +519,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
             Context.makeUnsafe<Effect.Services<typeof make>>(new Map()),
           );
           yield* analytics.record("test.unconfigured");
-          yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
+          yield* analytics.recordOwners(
+            Effect.succeed([{ source: "connect", ownerId: "a".repeat(64) }]),
+            "server",
+          );
           yield* analytics.flush;
         }
       }),

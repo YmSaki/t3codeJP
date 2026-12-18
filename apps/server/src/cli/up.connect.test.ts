@@ -35,6 +35,7 @@ vi.mock("../cloud/CliState.ts", async (importOriginal) => ({
 }));
 vi.mock("../cloud/publicConfig.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/publicConfig.ts")>()),
+  cloudPublicConfigStatus: { _tag: "configured" },
   hasCloudPublicConfig: true,
 }));
 vi.mock("./connect.ts", async (importOriginal) => {
