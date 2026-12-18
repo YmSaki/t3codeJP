@@ -1,4 +1,4 @@
-import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
+import { isWindowsCommandNotFound } from "@t3tools/shared/spawnAndCollect";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -16,7 +16,7 @@ import {
   collectUint8StreamText,
   decodeUtf8,
   type CollectedUint8StreamText,
-} from "@t3tools/provider-core/server/collectStreamText";
+} from "@t3tools/shared/collectStreamText";
 
 export interface ProcessRunInput {
   readonly command: string;

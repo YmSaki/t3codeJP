@@ -21,14 +21,6 @@ import { readCustomModelEntries } from "@t3tools/shared/model";
 import { type CommandResult, ProviderCommandNotFoundError } from "@t3tools/shared/spawnAndCollect";
 import { createProviderVersionAdvisory } from "./maintenanceResolver.ts";
 
-export {
-  type CommandResult,
-  isWindowsCommandNotFound,
-  ProviderCommandNotFoundError,
-  ProviderProbeOutputLimitError,
-  spawnAndCollect,
-} from "@t3tools/shared/spawnAndCollect";
-
 export const DEFAULT_TIMEOUT_MS = 4_000;
 export const AUTH_PROBE_TIMEOUT_MS = 10_000;
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { ModelCapabilities } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { spawnAndCollect } from "@t3tools/shared/spawnAndCollect";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -16,7 +17,6 @@ import {
   resolveProviderProbeTimeoutMs,
   parseGenericCliVersion,
   providerModelsFromSettings,
-  spawnAndCollect,
 } from "./snapshotProbe.ts";
 
 const OPENCODE_CUSTOM_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({

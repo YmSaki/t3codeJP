@@ -27,10 +27,6 @@
       "types": "./src/server/auth.ts",
       "import": "./src/server/auth.ts"
     },
-    "./server/collectStreamText": {
-      "types": "./src/server/collectStreamText.ts",
-      "import": "./src/server/collectStreamText.ts"
-    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"
@@ -130,10 +126,6 @@
     "./server/ProviderLatestVersions": {
       "types": "./src/server/ProviderLatestVersions.ts",
       "import": "./src/server/ProviderLatestVersions.ts"
-    },
-    "./server/randomUuid": {
-      "types": "./src/server/randomUuid.ts",
-      "import": "./src/server/randomUuid.ts"
     },
     "./server/runtimeInstructions": {
       "types": "./src/server/runtimeInstructions.ts",
