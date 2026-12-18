@@ -30,7 +30,9 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as AgentProfileService from "../../../agentProfile/AgentProfileService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -56,6 +58,10 @@ const clientLaunchHarness = (input: {
   readonly defaultThreadEnvMode?: ThreadEnvMode;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
+  /** Instances with a V2 adapter; default: every provider's. */
+  readonly v2InstanceIds?: ReadonlyArray<ProviderInstanceId>;
+  /** The project's own per-instance switches. */
+  readonly projectProviderInstances?: Record<string, { readonly enabled: boolean }>;
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly overrideScripts?: readonly ProjectScript[];
@@ -79,6 +85,13 @@ const clientLaunchHarness = (input: {
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(input.providers ?? []),
       refreshWorkspaceSnapshot: () => Effect.succeed(input.providers ?? []),
+      refreshInstance: () => Effect.succeed(input.providers ?? []),
+    }),
+    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+      list: () =>
+        Effect.succeed(
+          input.v2InstanceIds ?? (input.providers ?? []).map((provider) => provider.instanceId),
+        ),
     }),
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
@@ -91,16 +104,21 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-      ...(input.overrideModel === undefined
+      ...(input.overrideModel === undefined && input.projectProviderInstances === undefined
         ? {}
         : {
             projectSettingsFolded: true,
             projectSettingsOverrides: {
               [projectId]: {
-                defaultModelSelection: input.overrideModel,
+                ...(input.overrideModel === undefined
+                  ? {}
+                  : { defaultModelSelection: input.overrideModel }),
                 ...(input.overrideScripts === undefined
                   ? {}
                   : { defaultProjectScripts: input.overrideScripts }),
+                ...(input.projectProviderInstances === undefined
+                  ? {}
+                  : { providerInstances: input.projectProviderInstances }),
               },
             },
           }),
@@ -190,6 +208,7 @@ const clientLaunchHarness = (input: {
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
   ).pipe(
+    Layer.provideMerge(AgentProfileService.layer),
     Layer.provideMerge(GitVcsDriver.layer),
     Layer.provideMerge(VcsProcess.layer),
     Layer.provideMerge(
@@ -1287,4 +1306,177 @@ it.effect("a project update or create that is refused tells the agent why", () =
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
     expect(dropped.at(-1)?.result).toMatchObject({ code: "invalid_request" });
   }),
+);
+
+const profileProvider = (
+  driver: string,
+  models: ReadonlyArray<string>,
+  instanceId = driver,
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(instanceId),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  status: "ready",
+  version: null,
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00Z",
+  models: models.map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+        },
+      ],
+    },
+  })),
+  slashCommands: [],
+  skills: [],
+});
+
+const profileHarness = Effect.fn("test.profileHarness")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped();
+  const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+  const harness = clientLaunchHarness({
+    runtimeModeCeiling: "full-access",
+    launched,
+    workspaceRoot,
+    providers: [
+      profileProvider("codex", ["gpt-5.4"]),
+      profileProvider("claudeAgent", ["claude-opus"]),
+      {
+        ...profileProvider("codex", ["gpt-5.4"], "codex-signed-out"),
+        auth: { status: "unauthenticated" },
+      },
+      profileProvider("codex", ["gpt-5.4"], "codex-no-adapter"),
+      profileProvider("codex", ["gpt-5.4"], "codex-hidden"),
+    ],
+    v2InstanceIds: ["codex", "claudeAgent", "codex-signed-out", "codex-hidden"].map((id) =>
+      ProviderInstanceId.make(id),
+    ),
+    // Each instance is on except where this project turns it off.
+    projectProviderInstances: {
+      "codex-signed-out": { enabled: true },
+      "codex-no-adapter": { enabled: true },
+      "codex-hidden": { enabled: false },
+    },
+  });
+  // Built once, so every call sees the same T3 home.
+  const dependencies = Layer.succeedContext(yield* Layer.build(harness.dependencies));
+  const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(dependencies));
+  const write = (scope: "user" | "project", name: string, content: string) => {
+    const directory =
+      scope === "user"
+        ? path.join(config.baseDir, "agents")
+        : path.join(workspaceRoot, ".t3codejp", "agents");
+    return fileSystem
+      .makeDirectory(directory, { recursive: true })
+      .pipe(
+        Effect.andThen(fileSystem.writeFileString(path.join(directory, `${name}.md`), content)),
+      );
+  };
+  const toolkit = yield* ProjectToolkit.pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+    ),
+  );
+  const call = <
+    Name extends "t3_thread_launch" | "t3_agent_profile_list" | "t3_agent_profile_validate",
+  >(
+    name: Name,
+    params: Parameters<typeof toolkit.handle<Name>>[1],
+  ) =>
+    toolkit.handle(name, params).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((result) => result.at(-1)?.result),
+      Effect.provide(dependencies),
+    );
+  return { ...harness, launched, write, call };
+});
+
+it.effect("agents list profiles with their problems and validate one before using it", () =>
+  Effect.gen(function* () {
+    const { projectId, write, call } = yield* profileHarness();
+    yield* write(
+      "project",
+      "reviewer",
+      "---\nversion: 1\nproviderInstanceId: codex\nmodel: gpt-5.4\n---\nReview.\n",
+    );
+    yield* write("project", "broken", "---\nversion: 2\n---\nBody.\n");
+    yield* write(
+      "user",
+      "offline",
+      "---\nversion: 1\nproviderInstanceId: cursor\nmodel: auto\n---\nBody.\n",
+    );
+
+    expect(yield* call("t3_agent_profile_list", { projectId })).toMatchObject({
+      profiles: [
+        { name: "offline", scope: "user" },
+        { name: "reviewer", scope: "project", providerInstanceId: "codex", model: "gpt-5.4" },
+      ],
+      problems: [{ scope: "project", file: "broken.md", message: expect.any(String) }],
+    });
+    expect(yield* call("t3_agent_profile_validate", { projectId, name: "reviewer" })).toEqual({
+      name: "reviewer",
+      scope: "project",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    });
+    for (const name of ["broken", "offline"]) {
+      expect(yield* call("t3_agent_profile_validate", { projectId, name })).toMatchObject({
+        code: "invalid_request",
+      });
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a profile validates only against a provider a delegated task could run on", () =>
+  Effect.gen(function* () {
+    const { projectId, write, call } = yield* profileHarness();
+    const profile = (target: string, options = "") =>
+      `---\nversion: 1\n${target}\nmodel: gpt-5.4\n${options}---\nBody.\n`;
+    yield* write("project", "signed-out", profile("providerInstanceId: codex-signed-out"));
+    yield* write("project", "no-adapter", profile("providerInstanceId: codex-no-adapter"));
+    yield* write("project", "hidden", profile("providerInstanceId: codex-hidden"));
+    yield* write("project", "by-driver", profile("driverKind: codex"));
+    yield* write(
+      "project",
+      "misspelled",
+      profile("providerInstanceId: codex", "options:\n  efort: high\n"),
+    );
+    yield* write(
+      "project",
+      "unadvertised",
+      "---\nversion: 1\nproviderInstanceId: codex\nmodel: gpt-0\n---\nBody.\n",
+    );
+
+    for (const [name, reason] of [
+      ["signed-out", "Provider is not authenticated."],
+      ["no-adapter", "No V2 provider adapter is registered."],
+      ["hidden", "Provider instance is disabled."],
+      ["misspelled", "Unknown option efort"],
+      ["unadvertised", "Model gpt-0 is not advertised"],
+    ] as const) {
+      expect(yield* call("t3_agent_profile_validate", { projectId, name })).toMatchObject({
+        message: expect.stringContaining(reason),
+      });
+    }
+    // Only one codex instance can run here, so naming the driver alone is not ambiguous.
+    expect(yield* call("t3_agent_profile_validate", { projectId, name: "by-driver" })).toEqual({
+      name: "by-driver",
+      scope: "project",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
