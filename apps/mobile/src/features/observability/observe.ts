@@ -23,18 +23,32 @@ if (!__DEV__) {
   });
 }
 
-// Nothing is sent until the user turns crash reports on.
-export const crashReportsOptedIn = (preferences: { readonly crashReportsEnabled?: boolean }) =>
-  preferences.crashReportsEnabled === true;
+// A separate preferences read can fail after startup has already enabled reporting.
+let reportingEnabled = false;
+const listeners = new Set<() => void>();
+
+export const getCrashReportsEnabled = () => reportingEnabled;
+
+export function subscribeCrashReports(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 let latestConfiguration = 0;
 
 function configureDispatching(enabled: boolean, restoreConsent = false) {
+  const dispatchingEnabled = crashReportingAvailable && enabled;
   Observe.configure({
     ...(restoreConsent ? { restoreConsent: true } : {}),
-    dispatchingEnabled: crashReportingAvailable && enabled,
+    dispatchingEnabled,
     ...(typeof appVariant === "string" ? { environment: appVariant } : {}),
   });
+  if (reportingEnabled !== dispatchingEnabled) {
+    reportingEnabled = dispatchingEnabled;
+    for (const listener of listeners) listener();
+  }
 }
 
 // The native per-launch gate discards the backlog before dispatch can open, independently of retries.
@@ -53,7 +67,7 @@ export const savedCrashReportSettingApplied: Promise<void> = crashReportingAvail
       .then(({ loadPreferences }) => loadPreferences())
       .then(
         async (preferences) => {
-          if (latestConfiguration !== 0 || !crashReportsOptedIn(preferences)) return;
+          if (latestConfiguration !== 0 || preferences.crashReportsEnabled !== true) return;
           configureDispatching(true, true);
           await Observe.dispatchEvents();
         },
