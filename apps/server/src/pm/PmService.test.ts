@@ -85,17 +85,25 @@ it.layer(
           commandId: CommandId.make("batch-retry"),
           pmThreadId: retryPm,
           items: [
-            { clientKey: "fe", title: "Frontend", targetRepoRole: "frontend", brief },
+            {
+              clientKey: "fe",
+              title: "Frontend",
+              targetRepoRole: "frontend",
+              model: "gpt-5-mini",
+              brief,
+            },
             { clientKey: "be", title: "Backend", targetRepoRole: "backend", brief },
           ],
         };
         const attempts: string[] = [];
+        const models: Array<string | null> = [];
         let failBackend = true;
         const options: PmService.PmDispatchBatchOptions = {
           members,
           launchWorker: (request) =>
             Effect.suspend(() => {
               attempts.push(request.clientKey);
+              models.push(request.model);
               if (request.clientKey === "be" && failBackend) {
                 failBackend = false;
                 return Effect.fail(new PmDispatchError({ clientKey: "be", cause: "unavailable" }));
@@ -109,6 +117,7 @@ it.layer(
         expect(yield* service.dispatchBatch(batch, options).pipe(Effect.flip)).toBeInstanceOf(
           PmDispatchError,
         );
+        expect(models).toEqual(["gpt-5-mini", null]);
         const partial = yield* service.getBoardSnapshot(retryPm);
         expect(partial.workers).toHaveLength(1);
         expect(partial.delegatedTurnCount).toBe(1);
