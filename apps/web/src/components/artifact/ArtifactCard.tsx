@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { Artifact, ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
-  buildMarkdownRevisionPrompt,
+  buildMarkdownDocumentRevisionPrompt,
   listTaskCheckboxes,
   toggleTaskCheckbox,
 } from "@t3tools/shared/markdownArtifact.core";
@@ -67,14 +67,10 @@ export function ArtifactCard(props: ArtifactCardProps) {
   };
 
   const handleQuickRevision = async () => {
-    const trimmed = quickComment.trim();
-    if (trimmed === "" || version === null) return;
-    const lineCount = Math.max(1, version.content.split(/\r\n|\n|\r/).length);
-    const prompt = buildMarkdownRevisionPrompt({
+    const prompt = buildMarkdownDocumentRevisionPrompt({
       artifactId: artifact.id,
       title: artifact.title,
-      markdown: version.content,
-      comments: [{ startLine: 1, endLine: lineCount, comment: trimmed }],
+      comment: quickComment,
     });
     if (prompt === null) return;
 
@@ -85,7 +81,7 @@ export function ArtifactCard(props: ArtifactCardProps) {
         artifactId: artifact.id,
         action: {
           actionName: "revise_markdown_card",
-          payload: { startLine: 1, endLine: lineCount },
+          payload: {},
           promptText: prompt,
         },
       },

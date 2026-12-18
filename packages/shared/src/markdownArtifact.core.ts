@@ -31,6 +31,12 @@ export interface MarkdownRevisionPromptInput {
   readonly artifactId?: string;
 }
 
+export interface MarkdownDocumentRevisionPromptInput {
+  readonly title: string;
+  readonly comment: string;
+  readonly artifactId?: string;
+}
+
 export interface UnifiedDiffOptions {
   readonly oldLabel?: string;
   readonly newLabel?: string;
@@ -78,6 +84,10 @@ function scanLines(markdown: string): ReadonlyArray<ScannedLine> {
     offset = markdown[end] === "\r" && markdown[end + 1] === "\n" ? end + 2 : end + 1;
   }
   return lines;
+}
+
+export function listMarkdownLines(markdown: string): ReadonlyArray<string> {
+  return scanLines(markdown).map((line) => line.text);
 }
 
 export function listTaskCheckboxes(markdown: string): ReadonlyArray<MarkdownTaskCheckbox> {
@@ -150,6 +160,76 @@ export function extractLineSelection(
   };
 }
 
+/** Its payload's `version` is the content version the quoted lines were taken from. */
+export const MARKDOWN_SELECTION_REVISION_ACTION = "revise_markdown_selection";
+
+/** A selection boundary inside one rendered text node; offsets count UTF-16 units. */
+export interface RenderedTextBoundary {
+  readonly nodeText: string;
+  /** Where the node starts in the rendered text of the whole document. */
+  readonly nodeStart: number;
+  readonly offset: number;
+}
+
+function occurrences(haystack: string, needle: string): Array<number> {
+  const found: Array<number> = [];
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+    found.push(at);
+  }
+  return found;
+}
+
+function sourceOffset(
+  markdown: string,
+  rendered: ReadonlyArray<string>,
+  boundary: RenderedTextBoundary,
+) {
+  if (boundary.nodeText === "") return null;
+  let offset = 0;
+  const renderedAt = rendered.flatMap((nodeText) => {
+    const matches = occurrences(nodeText, boundary.nodeText).map((at) => at + offset);
+    offset += nodeText.length;
+    return matches;
+  });
+  const sourceAt = occurrences(markdown, boundary.nodeText);
+  const ordinal = renderedAt.indexOf(boundary.nodeStart);
+  // Markup can hide or add copies of the text, and then the n-th copies need not match.
+  if (ordinal < 0 || renderedAt.length !== sourceAt.length) return null;
+  return sourceAt[ordinal]! + boundary.offset;
+}
+
+/**
+ * The source lines of a selection made in rendered Markdown, or `null` when either boundary's
+ * text cannot be placed in the source, or the selected source repeats within those lines.
+ */
+export function resolveRenderedSelection(
+  markdown: string,
+  rendered: ReadonlyArray<string>,
+  start: RenderedTextBoundary,
+  end: RenderedTextBoundary,
+): MarkdownLineSelection | null {
+  const source = markdown.replaceAll("\r\n", "\n");
+  // These renderers can add or transform text, letting hidden source copies balance visible ones.
+  // Without source anchors, use the explicit line-range path instead of inferring an occurrence.
+  if (
+    /[\\\r`<$]|~~~|:[a-z]|!\[|\[\^|>\s*\[!|\]\s*[([:]|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/i.test(
+      source,
+    )
+  ) {
+    return null;
+  }
+  const from = sourceOffset(source, rendered, start);
+  const to = sourceOffset(source, rendered, end);
+  if (from === null || to === null || to <= from) return null;
+  const lines = scanLines(source);
+  const startIndex = lines.findLastIndex((line) => line.start <= from);
+  const endIndex = lines.findLastIndex((line) => line.start < to);
+  const last = lines[endIndex]!;
+  const quoted = source.slice(lines[startIndex]!.start, last.start + last.text.length);
+  if (occurrences(quoted, source.slice(from, to)).length !== 1) return null;
+  return extractLineSelection(markdown, { startLine: startIndex + 1, endLine: endIndex + 1 });
+}
+
 function fenceFor(text: string): string {
   const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   return "`".repeat(Math.max(3, longestRun + 1));
@@ -159,6 +239,26 @@ function formatRange(range: MarkdownLineRange): string {
   return range.startLine === range.endLine
     ? `line ${range.startLine}`
     : `lines ${range.startLine}-${range.endLine}`;
+}
+
+function revisionTarget(input: { readonly title: string; readonly artifactId?: string }): string {
+  return input.artifactId === undefined
+    ? `the markdown artifact "${input.title}"`
+    : `the markdown artifact "${input.title}" (id: ${input.artifactId})`;
+}
+
+/** Names the artifact instead of quoting it, so the prompt stays short for a document of any size. */
+export function buildMarkdownDocumentRevisionPrompt(
+  input: MarkdownDocumentRevisionPromptInput,
+): string | null {
+  const comment = input.comment.trim();
+  if (comment === "") return null;
+  return [
+    `Revise ${revisionTarget(input)} as requested below.`,
+    "Read its current version first, then save the result as a new version of the artifact.",
+    "",
+    `Request: ${comment}`,
+  ].join("\n");
 }
 
 /** Comments whose range falls outside the document are dropped; the rest are listed in document order. */
@@ -171,10 +271,7 @@ export function buildMarkdownRevisionPrompt(input: MarkdownRevisionPromptInput):
   if (resolved.length === 0) return null;
   resolved.sort((left, right) => left.selection.startLine - right.selection.startLine);
 
-  const target =
-    input.artifactId === undefined
-      ? `the markdown artifact "${input.title}"`
-      : `the markdown artifact "${input.title}" (id: ${input.artifactId})`;
+  const target = revisionTarget(input);
   const sections = resolved.map(({ selection, comment }, position) => {
     const fence = fenceFor(selection.text);
     return [

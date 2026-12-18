@@ -3,6 +3,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  ARTIFACT_PROMPT_TEXT_MAX_LENGTH,
+  ArtifactStateConflictError,
   type Artifact,
   type ArtifactId,
   type ArtifactVersionSummary,
@@ -18,14 +20,17 @@ import {
 } from "@t3tools/shared/artifactBridge.core";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import {
-  buildMarkdownRevisionPrompt,
   buildUnifiedDiff,
-  listTaskCheckboxes,
-  toggleTaskCheckbox,
+  listMarkdownLines,
+  resolveRenderedSelection,
+  type MarkdownLineRange,
+  type RenderedTextBoundary,
 } from "@t3tools/shared/markdownArtifact.core";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckIcon,
+  ChevronDownIcon,
   Code2Icon,
   DatabaseIcon,
   EyeIcon,
@@ -37,11 +42,12 @@ import {
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
-import { randomUUID } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { useArtifact, useArtifactCommands, useArtifactVersions } from "~/state/artifacts";
+import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -49,6 +55,7 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { buildMarkdownRevisionAction, reviseMarkdownTask } from "./ArtifactPanel.logic";
 
 type ArtifactTab = "preview" | "source" | "state" | "diff";
 
@@ -60,8 +67,44 @@ export interface ArtifactPanelProps {
   readonly onClose?: (() => void) | undefined;
 }
 
+const isArtifactStateConflict = Schema.is(ArtifactStateConflictError);
+
 function createBridgeSecret(artifactId: ArtifactId, version: number): string {
   return `${artifactId}:${version}:${randomUUID()}`;
+}
+
+/**
+ * The non-blank text node a selection edge falls in, so a boundary on an element, between
+ * blocks, or at the very start of the next block lands on the text it actually covers.
+ */
+function renderedTextBoundary(
+  root: HTMLElement,
+  container: Node,
+  offset: number,
+  edge: "start" | "end",
+): RenderedTextBoundary | null {
+  const prefix = root.ownerDocument.createRange();
+  prefix.setStart(root, 0);
+  prefix.setEnd(container, offset);
+  const position = prefix.toString().length;
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let found: RenderedTextBoundary | null = null;
+  let nodeStart = 0;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const nodeText = node.nodeValue ?? "";
+    const nodeEnd = nodeStart + nodeText.length;
+    if (edge === "end" && nodeStart >= position) break;
+    if (nodeText.trim() !== "") {
+      if (edge === "start" && nodeEnd > position) {
+        return { nodeText, nodeStart, offset: Math.max(0, position - nodeStart) };
+      }
+      if (edge === "end") {
+        found = { nodeText, nodeStart, offset: Math.min(nodeText.length, position - nodeStart) };
+      }
+    }
+    nodeStart = nodeEnd;
+  }
+  return found;
 }
 
 function formatErrorDescription(error: unknown, fallback: string): string {
@@ -99,10 +142,14 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     setStateDraft(JSON.stringify(artifact.state, null, 2));
   }
 
-  const [rangeStart, setRangeStart] = useState("1");
-  const [rangeEnd, setRangeEnd] = useState("1");
-  const [commentText, setCommentText] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const [textSelection, setTextSelection] = useState<{
+    readonly text: string;
+    readonly version: number;
+    readonly lines: MarkdownLineRange | null;
+    readonly artifactId: ArtifactId;
+    readonly environmentId: EnvironmentId;
+  } | null>(null);
 
   const [bridgeSecretState, setBridgeSecretState] = useState(() => ({
     artifactId: props.artifactId,
@@ -271,10 +318,42 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     );
   }
 
+  const captureTextSelection = (root: HTMLElement) => {
+    const selection = root.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
+    const text = selection.toString().trim();
+    if (!text) return;
+    const start = renderedTextBoundary(root, range.startContainer, range.startOffset, "start");
+    const end = renderedTextBoundary(root, range.endContainer, range.endOffset, "end");
+    const nodes: Array<string> = [];
+    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      nodes.push(node.nodeValue ?? "");
+    }
+    // Generated copy labels and code controls do not identify source passages.
+    const hasGeneratedCopy =
+      root.querySelector("[data-markdown-copy], [data-thread-find-ignore]") !== null;
+    const resolved =
+      start === null || end === null || hasGeneratedCopy
+        ? null
+        : resolveRenderedSelection(version.content, nodes, start, end);
+    setTextSelection({
+      text,
+      version: version.version,
+      lines:
+        resolved === null ? null : { startLine: resolved.startLine, endLine: resolved.endLine },
+      artifactId: props.artifactId,
+      environmentId: props.environmentId,
+    });
+  };
+
   const handleVersionChange = async (nextVersionText: string | null) => {
     if (nextVersionText === null) return;
     const nextVersion = Number.parseInt(nextVersionText, 10);
     if (!Number.isInteger(nextVersion) || nextVersion < 1) return;
+    setTextSelection(null);
     setSelectedVersion(nextVersion);
     setIsBusy(true);
     const result = await commands.switchVersion({
@@ -294,92 +373,40 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     }
   };
 
-  const handleToggleCheckbox = async (index: number, nextChecked: boolean) => {
-    if (artifact.kind !== "markdown") return;
-    const toggled = toggleTaskCheckbox(version.content, index, nextChecked);
-    if (!toggled.ok) return;
+  // Another client's save is not pushed here, so a rejected write reloads the version that won.
+  const showLatestVersion = () => {
+    setSelectedVersion(undefined);
+    artifactQuery.refresh();
+  };
+
+  const handleToggleTask = async (input: { markerOffset: number; checked: boolean }) => {
+    const revision = reviseMarkdownTask(version.content, input.markerOffset, input.checked);
+    if (revision === null) return;
     setIsBusy(true);
     const result = await commands.revise({
       environmentId: props.environmentId,
       input: {
         artifactId: artifact.id,
-        content: toggled.markdown,
+        content: revision.content,
         author: "user",
-        summary: gt("Toggled task #{number}", { number: index + 1 }),
+        summary: revision.summary,
+        expectedVersion: version.version,
       },
     });
     setIsBusy(false);
     if (result._tag === "Success") {
+      setTextSelection(null);
       setSelectedVersion(undefined);
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
+      showLatestVersion();
       toastManager.add({
         type: "error",
         title: gt("Could not update checkbox"),
         description: formatErrorDescription(
           squashAtomCommandFailure(result),
           gt("Failed to revise markdown artifact."),
-        ),
-      });
-    }
-  };
-
-  const handleSendRevisionComment = async () => {
-    const startLine = Number.parseInt(rangeStart, 10);
-    const endLine = Number.parseInt(rangeEnd, 10);
-    const prompt = buildMarkdownRevisionPrompt({
-      artifactId: artifact.id,
-      title: artifact.title,
-      markdown: version.content,
-      comments: [{ startLine, endLine, comment: commentText }],
-    });
-    if (prompt === null) {
-      toastManager.add({
-        type: "warning",
-        title: gt("Invalid line range or empty instruction"),
-      });
-      return;
-    }
-    setIsBusy(true);
-    const result = await commands.dispatchAction({
-      environmentId: props.environmentId,
-      input: {
-        artifactId: artifact.id,
-        action: {
-          actionName: "revise_markdown_selection",
-          payload: { startLine, endLine },
-          promptText: prompt,
-        },
-      },
-    });
-    setIsBusy(false);
-    if (result._tag === "Success") {
-      if (result.value.startedTurn) {
-        setCommentText("");
-        if (props.onSendPrompt !== undefined) {
-          await props.onSendPrompt(result.value.prompt);
-        }
-        toastManager.add({
-          type: "success",
-          title: gt("Revision request sent"),
-        });
-      } else {
-        toastManager.add({
-          type: "warning",
-          title: gt("Revision request was not sent"),
-          description: gt("No active turn could be started for this thread."),
-        });
-      }
-      return;
-    }
-    if (!isAtomCommandInterrupted(result)) {
-      toastManager.add({
-        type: "error",
-        title: gt("Could not send revision request"),
-        description: formatErrorDescription(
-          squashAtomCommandFailure(result),
-          gt("Request failed."),
         ),
       });
     }
@@ -459,8 +486,10 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
         )
       : undefined;
 
-  const checkboxes = artifact.kind === "markdown" ? listTaskCheckboxes(version.content) : [];
-  const markdownLines = artifact.kind === "markdown" ? version.content.split(/\r\n|\n|\r/) : [];
+  const markdownLines =
+    activeTab === "source" && artifact.kind === "markdown"
+      ? listMarkdownLines(version.content)
+      : null;
   const diffText =
     activeTab === "diff" && compareQuery.data !== null
       ? buildUnifiedDiff(compareQuery.data.version.content, version.content, {
@@ -580,110 +609,53 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
               className="block size-full border-0 bg-background"
             />
           ) : (
-            <ScrollArea className="h-full">
-              <div className="flex flex-col gap-4 p-4">
-                {checkboxes.length > 0 ? (
-                  <div className="rounded-lg border border-border bg-card p-3">
-                    <div className="mb-2 text-xs font-medium text-muted-foreground">
-                      {gt("Interactive checklist")}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      {checkboxes.map((item) => (
-                        <label
-                          key={`${item.line}:${item.index}`}
-                          className="flex cursor-pointer items-center gap-2 text-sm text-foreground"
-                        >
-                          <Checkbox
-                            checked={item.checked}
-                            disabled={isBusy}
-                            onCheckedChange={(checked) => {
-                              void handleToggleCheckbox(item.index, checked === true);
-                            }}
-                          />
-                          <span
-                            className={item.checked ? "line-through text-muted-foreground" : ""}
-                          >
-                            {item.text}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="mb-2 text-xs font-medium text-muted-foreground">
-                    {gt("Document lines")}
-                  </div>
-                  <div className="flex flex-col gap-1 font-mono text-xs">
-                    {markdownLines.map((lineText, idx) => {
-                      const lineNumber = idx + 1;
-                      return (
-                        <div key={`line-${lineNumber}`} className="flex gap-3">
-                          <span className="w-8 shrink-0 select-none text-right text-muted-foreground">
-                            {lineNumber}
-                          </span>
-                          <span className="min-w-0 whitespace-pre-wrap break-words text-foreground">
-                            {lineText === "" ? " " : lineText}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+            <div className="flex h-full min-h-0 flex-col">
+              <ScrollArea className="min-h-0 flex-1">
+                <div
+                  onPointerUp={(event) => captureTextSelection(event.currentTarget)}
+                  onDoubleClick={(event) => captureTextSelection(event.currentTarget)}
+                  onKeyUp={(event) => captureTextSelection(event.currentTarget)}
+                >
+                  <ChatMarkdown
+                    text={version.content}
+                    cwd={undefined}
+                    parseRawHtml={false}
+                    className="mx-auto max-w-4xl px-6 py-5"
+                    onTaskListChange={
+                      isBusy
+                        ? undefined
+                        : (input) => {
+                            void handleToggleTask(input);
+                          }
+                    }
+                  />
                 </div>
-
-                <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="mb-2 text-xs font-medium text-muted-foreground">
-                    {gt("Request AI revision by line range")}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      type="number"
-                      size="compact"
-                      className="w-24"
-                      aria-label={gt("Start line")}
-                      value={rangeStart}
-                      onChange={(event) => setRangeStart(event.target.value)}
-                    />
-                    <span className="text-xs text-muted-foreground">{gt("to")}</span>
-                    <Input
-                      type="number"
-                      size="compact"
-                      className="w-24"
-                      aria-label={gt("End line")}
-                      value={rangeEnd}
-                      onChange={(event) => setRangeEnd(event.target.value)}
-                    />
-                  </div>
-                  <div className="mt-2 flex flex-col gap-2">
-                    <Textarea
-                      size="sm"
-                      placeholder={gt("Describe how the agent should revise these lines...")}
-                      value={commentText}
-                      onChange={(event) => setCommentText(event.target.value)}
-                    />
-                    <div className="flex justify-end">
-                      <Button
-                        size="sm"
-                        disabled={isBusy || commentText.trim() === ""}
-                        onClick={() => {
-                          void handleSendRevisionComment();
-                        }}
-                      >
-                        <SendIcon />
-                        <span>{gt("Send revision request")}</span>
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </ScrollArea>
+              </ScrollArea>
+            </div>
           )
         ) : activeTab === "source" ? (
           <ScrollArea className="h-full">
-            <pre className="p-4 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
-              {version.content}
-            </pre>
+            {markdownLines === null ? (
+              <pre className="p-4 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
+                {version.content}
+              </pre>
+            ) : (
+              <div className="flex flex-col gap-1 p-4 font-mono text-xs">
+                {markdownLines.map((lineText, idx) => {
+                  const lineNumber = idx + 1;
+                  return (
+                    <div key={`line-${lineNumber}`} className="flex gap-3">
+                      <span className="w-8 shrink-0 select-none text-right text-muted-foreground">
+                        {lineNumber}
+                      </span>
+                      <span className="min-w-0 whitespace-pre-wrap break-words text-foreground">
+                        {lineText === "" ? " " : lineText}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </ScrollArea>
         ) : activeTab === "state" ? (
           <div className="flex h-full flex-col gap-3 p-4">
@@ -736,6 +708,210 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
           </ScrollArea>
         )}
       </div>
+      {artifact.kind === "markdown" ? (
+        <div hidden={activeTab !== "preview"}>
+          <MarkdownRevisionForm
+            environmentId={props.environmentId}
+            artifact={artifact}
+            markdown={version.content}
+            displayedVersion={version.version}
+            selection={
+              textSelection?.artifactId === props.artifactId &&
+              textSelection.environmentId === props.environmentId
+                ? textSelection
+                : null
+            }
+            onClearSelection={() => setTextSelection(null)}
+            onStaleVersion={showLatestVersion}
+            isBusy={isBusy}
+            setIsBusy={setIsBusy}
+            onSendPrompt={props.onSendPrompt}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MarkdownRevisionForm(props: {
+  readonly environmentId: EnvironmentId;
+  readonly artifact: Artifact;
+  readonly markdown: string;
+  readonly displayedVersion: number;
+  readonly selection: {
+    readonly text: string;
+    readonly version: number;
+    readonly lines: MarkdownLineRange | null;
+  } | null;
+  readonly onClearSelection: () => void;
+  readonly onStaleVersion: () => void;
+  readonly isBusy: boolean;
+  readonly setIsBusy: (busy: boolean) => void;
+  readonly onSendPrompt: ArtifactPanelProps["onSendPrompt"];
+}) {
+  const gt = useGT();
+  const commands = useArtifactCommands();
+  const { isBusy, setIsBusy } = props;
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeStart, setRangeStart] = useState("");
+  const [rangeEnd, setRangeEnd] = useState("");
+  const [commentText, setCommentText] = useState("");
+  const staleGuidance = gt(
+    "This document has a newer version. Open the latest version and select the passage again.",
+  );
+  const handleSendRevisionComment = async () => {
+    const built = buildMarkdownRevisionAction({
+      artifactId: props.artifact.id,
+      title: props.artifact.title,
+      markdown: props.markdown,
+      comment: commentText,
+      displayedVersion: props.displayedVersion,
+      currentVersion: props.artifact.currentVersion,
+      range: rangeOpen ? { start: rangeStart, end: rangeEnd } : null,
+      selection: props.selection,
+    });
+    if (!built.ok) {
+      toastManager.add(
+        built.reason === "invalid"
+          ? { type: "warning", title: gt("Invalid line range or empty instruction") }
+          : {
+              type: "warning",
+              title: gt("Could not send revision request"),
+              description:
+                built.reason === "stale"
+                  ? staleGuidance
+                  : built.reason === "unresolved"
+                    ? gt(
+                        "This passage could not be found in the document source. Select a longer passage or use a line range.",
+                      )
+                    : gt("Use {max} characters or fewer.", {
+                        max: ARTIFACT_PROMPT_TEXT_MAX_LENGTH,
+                      }),
+            },
+      );
+      return;
+    }
+    setIsBusy(true);
+    const result = await commands.dispatchAction({
+      environmentId: props.environmentId,
+      input: { artifactId: props.artifact.id, action: built.action },
+    });
+    setIsBusy(false);
+    if (result._tag === "Success") {
+      if (result.value.startedTurn) {
+        setCommentText("");
+        props.onClearSelection();
+        if (props.onSendPrompt !== undefined) {
+          await props.onSendPrompt(result.value.prompt);
+        }
+        toastManager.add({
+          type: "success",
+          title: gt("Revision request sent"),
+        });
+      } else {
+        toastManager.add({
+          type: "warning",
+          title: gt("Revision request was not sent"),
+          description: gt("No active turn could be started for this thread."),
+        });
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      const stale = isArtifactStateConflict(failure);
+      if (stale) props.onStaleVersion();
+      toastManager.add({
+        type: stale ? "warning" : "error",
+        title: gt("Could not send revision request"),
+        description: stale ? staleGuidance : formatErrorDescription(failure, gt("Request failed.")),
+      });
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border p-3">
+      {props.selection ? (
+        <div className="flex items-start gap-2">
+          <blockquote className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+            {props.selection.text}
+          </blockquote>
+          <Button
+            size="sm"
+            onClick={() => {
+              setRangeOpen(false);
+              setRangeStart("");
+              setRangeEnd("");
+              props.onClearSelection();
+            }}
+          >
+            {gt("Clear selection")}
+          </Button>
+        </div>
+      ) : null}
+      <Textarea
+        size="sm"
+        aria-label={gt("Request AI revision")}
+        placeholder={gt("Describe how the agent should revise this document...")}
+        value={commentText}
+        onChange={(event) => setCommentText(event.target.value)}
+      />
+      <Collapsible
+        open={props.selection === null && rangeOpen}
+        onOpenChange={(open) => {
+          setRangeOpen(open);
+          if (open) props.onClearSelection();
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground">
+            <ChevronDownIcon
+              className={cn("size-3.5 transition-transform", rangeOpen && "rotate-180")}
+            />
+            <span>{gt("Specific line range")}</span>
+          </CollapsibleTrigger>
+          <Button
+            size="sm"
+            disabled={isBusy || commentText.trim() === ""}
+            onClick={() => {
+              void handleSendRevisionComment();
+            }}
+          >
+            <SendIcon />
+            <span>{gt("Send revision request")}</span>
+          </Button>
+        </div>
+        <CollapsiblePanel>
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <Input
+              type="number"
+              size="compact"
+              className="w-24"
+              aria-label={gt("Start line")}
+              value={rangeStart}
+              onChange={(event) => {
+                props.onClearSelection();
+                setRangeStart(event.target.value);
+              }}
+            />
+            <span className="text-xs text-muted-foreground">{gt("to")}</span>
+            <Input
+              type="number"
+              size="compact"
+              className="w-24"
+              aria-label={gt("End line")}
+              value={rangeEnd}
+              onChange={(event) => {
+                props.onClearSelection();
+                setRangeEnd(event.target.value);
+              }}
+            />
+            <span className="text-xs text-muted-foreground">
+              {gt("Line numbers are in the {tab} tab.", { tab: gt("Source") })}
+            </span>
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
     </div>
   );
 }
