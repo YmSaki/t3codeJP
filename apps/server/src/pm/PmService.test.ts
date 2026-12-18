@@ -2,6 +2,10 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
+  RuntimeRequestId,
   PmDispatchError,
   type PmWorkerPolicy,
   ProjectId,
@@ -11,6 +15,10 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -18,6 +26,9 @@ import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
 import * as PmStore from "./PmStore.ts";
+import { startPmWorkerStatusSync } from "./PmRuntimeWiring.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 const envLocal = EnvironmentId.make("env-local");
 const projWeb = ProjectId.make("proj-web");
@@ -67,6 +78,106 @@ it.layer(
       }),
   }),
 )("PmService", (it) => {
+  it.effect.each([false, true])(
+    "resyncs requests committed before worker registration (concurrent update: %s)",
+    (concurrent) =>
+      Effect.gen(function* () {
+        yield* migrate107;
+        yield* migrate112;
+        const service = yield* PmService.PmService;
+        const pmThreadId = ThreadId.make(`pm-registration-${concurrent}`);
+        const worker = ThreadId.make(`registration-worker-${concurrent}`);
+        const beforeRegistration = yield* Deferred.make<void>();
+        const shellRead = yield* Deferred.make<void>();
+        const releaseShell = yield* Deferred.make<void>();
+        const updates = yield* Queue.unbounded<string>();
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const at = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+        let pending: OrchestrationV2ThreadShell["pendingRuntimeRequest"] = {
+          id: RuntimeRequestId.make("registration-approval"),
+          kind: "dynamic_tool_call",
+          createdAt: at,
+        };
+        let holdFirstRead = true;
+        const event = {
+          id: EventId.make("registration-request"),
+          threadId: worker,
+          occurredAt: at,
+          type: "runtime-request.updated",
+          payload: {},
+        } as OrchestrationV2DomainEvent;
+        yield* startPmWorkerStatusSync().pipe(
+          Effect.provideService(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(envLocal),
+            getDescriptor: Effect.die("unused"),
+          }),
+          Effect.provide(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.fromQueue(events),
+              getThreadShell: () =>
+                Effect.gen(function* () {
+                  const shell = {
+                    status: "running",
+                    activityRunStatus: "running",
+                    pendingRuntimeRequest: pending,
+                  } as OrchestrationV2ThreadShell;
+                  if (holdFirstRead) {
+                    holdFirstRead = false;
+                    yield* Deferred.succeed(shellRead, undefined);
+                    yield* Deferred.await(releaseShell);
+                  }
+                  return shell;
+                }),
+            }),
+          ),
+          Effect.provideService(PmService.PmService, {
+            ...service,
+            getConfig: (id) =>
+              service
+                .getConfig(id)
+                .pipe(
+                  Effect.tap((config) =>
+                    config.role === "standard"
+                      ? Deferred.succeed(beforeRegistration, undefined)
+                      : Effect.void,
+                  ),
+                ),
+            recordWorkerUpdate: (input) =>
+              service
+                .recordWorkerUpdate(input)
+                .pipe(Effect.tap((record) => Queue.offer(updates, record.status))),
+          }),
+        );
+        yield* service.setThreadRole({ threadId: pmThreadId, role: "pm", policy });
+        yield* service.dispatchBatch(
+          {
+            pmThreadId,
+            items: [{ clientKey: "fe", title: "Frontend", targetRepoRole: "frontend", brief }],
+          },
+          {
+            members,
+            launchWorker: () =>
+              Effect.gen(function* () {
+                yield* Queue.offer(events, event);
+                yield* Deferred.await(beforeRegistration);
+                return { workerThreadId: worker };
+              }),
+          },
+        );
+        yield* Deferred.await(shellRead);
+        if (concurrent) {
+          // The next committed state arrives while registration reconciliation holds an older shell.
+          pending = null;
+          yield* Queue.offer(events, event);
+        }
+        yield* Deferred.succeed(releaseShell, undefined);
+        expect(yield* Queue.take(updates)).toBe("waiting_approval");
+        if (concurrent) expect(yield* Queue.take(updates)).toBe("running");
+        expect((yield* service.getBoardSnapshot(pmThreadId)).workers[0]?.status).toBe(
+          concurrent ? "running" : "waiting_approval",
+        );
+      }).pipe(Effect.scoped),
+  );
   it.effect(
     "resumes a partially failed batch without launching or counting successful workers again",
     () =>
