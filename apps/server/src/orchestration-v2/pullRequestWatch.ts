@@ -8,9 +8,10 @@ import type {
 import * as DateTime from "effect/DateTime";
 import {
   ownPostsCutoff,
-  ownPostLogin,
   remarkActiveAt,
   initialOwnRemarksThrough,
+  isThreadOwnPost,
+  liveOwnPostWindows,
   unseenPullRequestRemarks,
   type OwnPostsSince,
 } from "./pullRequestWatch.core.ts";
@@ -219,7 +220,6 @@ export function evaluatePullRequestWatch(
     checksPending = true;
   }
 
-  const own = ownPostLogin(detail);
   const ownCutoff = Math.floor(ownPostsCutoff(detail, ownPostsSince) / 1000) * 1000;
   const through = Date.parse(watch.remarksThrough);
   const suppressed = watch.suppressedRemarks ?? [];
@@ -227,7 +227,7 @@ export function evaluatePullRequestWatch(
   const unseen = unseenPullRequestRemarks(watch, detail, remarks);
   const fresh = unseen.filter(
     (remark) =>
-      remark.author?.login.toLowerCase() !== own || Date.parse(remarkActiveAt(remark)) >= ownCutoff,
+      !isThreadOwnPost(watch, detail, remark) || Date.parse(remarkActiveAt(remark)) >= ownCutoff,
   );
   if (fresh.length > 0) changes.push({ kind: "remarks", remarks: fresh });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(remarkActiveAt(remark))));
@@ -244,6 +244,7 @@ export function evaluatePullRequestWatch(
       )
       .map((remark) => remark.id),
   ];
+  const ownPostWindows = liveOwnPostWindows(watch.ownPostWindows, remarksThrough);
   const freshIds = new Set(fresh.map((remark) => remark.id));
   const suppressedRemarks = [
     ...suppressed,
@@ -290,6 +291,8 @@ export function evaluatePullRequestWatch(
   const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
+  // A notify-only notice starts no turn, so it cannot feed a bot reply loop.
+  const startsTurns = watch.handoff !== "notify";
   return {
     changes,
     next: {
@@ -316,8 +319,11 @@ export function evaluatePullRequestWatch(
       checksAwaitedSince,
       checksPending,
       ...(watch.until !== undefined && { until: watch.until }),
+      ...(watch.handoff !== undefined && { handoff: watch.handoff }),
+      ...(ownPostWindows !== undefined && { ownPostWindows }),
+      ...(watch.ownRemarkIds !== undefined && { ownRemarkIds: watch.ownRemarkIds }),
     },
-    exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
+    exhausted: startsTurns && commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };
 }
 
@@ -414,9 +420,34 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
 const failedCheckLine = (check: PullRequestCheck) =>
   `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
 
+// A review made on an older commit may already be addressed, so the agent is told which it was.
+function remarkProvenance(remark: PullRequestComment, headSha: string | null): string {
+  const kind =
+    remark.kind === "issue-comment"
+      ? "comment"
+      : remark.kind === "review"
+        ? `review${remark.reviewState ? ` (${remark.reviewState})` : ""}`
+        : remark.reply === true
+          ? "reply"
+          : "line comment";
+  const where = remark.path === null ? "" : ` on ${remark.path}`;
+  const when = remark.editedAt == null ? `at ${remark.createdAt}` : `edited at ${remark.editedAt}`;
+  const commit = remark.commitSha ?? null;
+  const stale =
+    commit === null || headSha === null || commit === headSha
+      ? ""
+      : `, not the current head ${headSha.slice(0, 7)}`;
+  const on = commit === null ? "" : `, on commit ${commit.slice(0, 7)}${stale}`;
+  return `${kind}${where === "" ? " " : `${where}, `}${when}${on}`;
+}
+
 function changeLines(
   change: PullRequestWatchChange,
-  context: { readonly baseBranch: string; readonly commit: string },
+  context: {
+    readonly baseBranch: string;
+    readonly commit: string;
+    readonly headSha: string | null;
+  },
 ): Array<string> {
   switch (change.kind) {
     case "checks-failed":
@@ -439,10 +470,9 @@ function changeLines(
       return [
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
         ...listed(change.remarks, (remark) => {
-          const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
           const said = body.length === 0 ? (remark.reviewState ?? "reviewed") : `"${body}"`;
-          return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
+          return `  - ${remark.author?.login ?? "someone"}, ${remarkProvenance(remark, context.headSha)}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];
     case "no-checks":
@@ -476,6 +506,8 @@ const WATCHING_CLOSING =
   "Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.";
 const WATCHING_CLOSING_PLURAL =
   "Look into each item and act on it as your task requires. Each PR T3 Code still watches stays linked and watched, so do not link, watch, or list them again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request for each first so the thread returns to their inbox.";
+const HANDED_OFF_CLOSING =
+  "This work was handed back to the user, and T3 Code keeps passing on new comments and reviews. Act on them as the user asks. Do not watch the PR again unless the user asks you to.";
 
 export interface PullRequestWatchWake {
   readonly text: string;
@@ -487,15 +519,16 @@ export function combinePullRequestWatchWakes(
   wakes: readonly [PullRequestWatchWake, ...ReadonlyArray<PullRequestWatchWake>],
 ): PullRequestWatchWake {
   if (wakes.length === 1) return wakes[0];
-  const closing = `\n\n${WATCHING_CLOSING}`;
-  const watching = wakes.some((wake) => wake.text.endsWith(closing));
+  const closings = [WATCHING_CLOSING, HANDED_OFF_CLOSING].map((closing) => `\n\n${closing}`);
+  const closingOf = (wake: PullRequestWatchWake) =>
+    closings.find((closing) => wake.text.endsWith(closing));
+  const ended = new Set(wakes.map(closingOf));
   const outcomes = wakes.map((wake) => wake.notification.outcome);
   return {
     text: [
-      ...wakes.map((wake) =>
-        wake.text.endsWith(closing) ? wake.text.slice(0, -closing.length) : wake.text,
-      ),
-      ...(watching ? [WATCHING_CLOSING_PLURAL] : []),
+      ...wakes.map((wake) => wake.text.slice(0, wake.text.length - (closingOf(wake)?.length ?? 0))),
+      ...(ended.has(closings[0]) ? [WATCHING_CLOSING_PLURAL] : []),
+      ...(ended.has(closings[1]) ? [HANDED_OFF_CLOSING] : []),
     ].join("\n\n"),
     notification: {
       source: { kind: "monitor" },
@@ -513,8 +546,19 @@ export function pullRequestWatchEndMessage(input: {
   readonly number: number;
   readonly url: string;
   readonly detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">;
+  /** Comments the last read found, passed on with the end. */
+  readonly remarks?: {
+    readonly changes: ReadonlyArray<PullRequestWatchChange>;
+    readonly headSha: string | null;
+  };
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { detail } = input;
+  const changes = input.remarks?.changes ?? [];
+  const context = {
+    baseBranch: detail.baseBranch,
+    commit: "",
+    headSha: input.remarks?.headSha ?? null,
+  };
   const merged = detail.state === "merged";
   const how = merged
     ? [
@@ -525,13 +569,16 @@ export function pullRequestWatchEndMessage(input: {
     : "was closed without merging";
   return {
     text: [
-      `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
-      ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
-    ].join(" "),
+      [
+        `Pull request #${input.number} (${input.url}) ${how}, so T3 Code stopped watching it.`,
+        ...(merged ? [] : ["If it is reopened, call watch_pull_request to watch it again."]),
+      ].join(" "),
+      ...changes.flatMap((change) => changeLines(change, context)),
+    ].join("\n"),
     notification: {
       source: { kind: "monitor" },
       outcome: merged ? "completed" : "updated",
-      summary: `#${input.number}: ${merged ? "merged" : "closed"}, stopped watching`,
+      summary: `#${input.number}: ${[...changes.map((change) => SUMMARY[change.kind]), merged ? "merged" : "closed"].join(", ")}, stopped watching`,
     },
   };
 }
@@ -547,6 +594,7 @@ export function pullRequestWatchMessage(input: {
   const context = {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,
+    headSha: input.headSha,
   };
   const text = [
     `Update on pull request #${input.number} (${input.url}), which T3 Code is watching for you:`,
@@ -554,7 +602,9 @@ export function pullRequestWatchMessage(input: {
     "",
     exhausted
       ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
-      : WATCHING_CLOSING,
+      : input.report.next.handoff === undefined
+        ? WATCHING_CLOSING
+        : HANDED_OFF_CLOSING,
   ].join("\n");
   const failed = changes.some(
     (change) =>

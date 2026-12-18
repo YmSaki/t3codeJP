@@ -4338,6 +4338,11 @@
     }
   ],
   "159ddd0d146a0f22": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit. Cliquez pour arrêter.",
+  "eaab522c49ea0bea": "Lancer l’agent sur les nouveaux commentaires de #{number}",
+  "251662d00a55d918": "Rendu à vous : les nouveaux commentaires et revues attendent ici que vous les envoyiez. Cliquez pour arrêter.",
+  "9067143a1d63ca80": "Rendu à vous : les nouveaux commentaires et revues lancent l’agent. Cliquez pour arrêter.",
+  "48362b862abee389": "Les nouveaux commentaires et revues lancent l’agent. Cliquez pour seulement notifier.",
+  "32e172c8917821f8": "Les nouveaux commentaires et revues se limitent à notifier. Cliquez pour lancer l’agent dessus.",
   "1cbc8b5db51b4c77": "Fusionner",
   "a3d040c4ef4fc6e9": "En avance sur le rythme",
   "b16fdf56b16d99c9": "Dans le rythme",
