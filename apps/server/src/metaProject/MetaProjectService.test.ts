@@ -16,123 +16,131 @@ const thPm = ThreadId.make("th-pm");
 const thApi = ThreadId.make("th-api");
 const mpCore = MetaProjectId.make("mp-core");
 
-const testLayer = MetaProjectService.layerWithDataSource({
-  getLocalSnapshot: () =>
-    Effect.succeed({
-      environment: {
-        environmentId: envLocal,
-        label: "Local Laptop",
-        isLocal: true,
-        online: true,
-      },
-      physicalProjects: [
-        {
+const testLayer = (
+  localSnapshotCalls: Array<MetaProjectService.MetaProjectLocalSnapshotOptions | undefined>,
+) =>
+  MetaProjectService.layerWithDataSource({
+    getLocalSnapshot: (options) => {
+      localSnapshotCalls.push(options);
+      return Effect.succeed({
+        environment: {
           environmentId: envLocal,
-          projectId: projWeb,
-          title: "Web App",
-          workspaceRoot: "/work/web",
+          label: "Local Laptop",
+          isLocal: true,
+          online: true,
         },
-        {
-          environmentId: envLocal,
-          projectId: projSolo,
-          title: "Solo Script",
-          workspaceRoot: "/work/solo",
-        },
-      ],
-      threads: [
-        {
-          environmentId: envLocal,
-          projectId: projWeb,
-          threadId: thPm,
-          title: "Product PM Thread",
-          updatedAt: "2026-03-01T10:00:00.000Z",
-          isActive: true,
-        },
-      ],
-      pullRequests: [
-        {
-          environmentId: envLocal,
-          projectId: projWeb,
-          host: "github.com",
-          repository: "acme/platform",
-          number: 101,
-          title: "Feat: Shared Rollup",
-          url: "https://github.com/acme/platform/pull/101",
-          state: "open",
-          checksState: "passing",
-          updatedAt: "2026-03-01T10:00:00.000Z",
-        },
-      ],
-      issues: [
-        {
-          environmentId: envLocal,
-          projectId: projWeb,
-          tracker: "github",
-          host: "github.com",
-          scope: "acme/platform",
-          key: "12",
-          displayKey: "#12",
-          title: "Track cross-repo rollout",
-          url: "https://github.com/acme/platform/issues/12",
-          stateCategory: "open",
-          isAssignedToViewer: true,
-          updatedAt: "2026-03-01T09:00:00.000Z",
-        },
-      ],
-    }),
-  fetchRemoteEnvironmentSnapshot: (environmentId) =>
-    environmentId === envRemote
-      ? Effect.succeed({
-          environment: {
-            environmentId: envRemote,
-            label: "Remote Build Server",
-            isLocal: false,
-            online: true,
+        physicalProjects: [
+          {
+            environmentId: envLocal,
+            projectId: projWeb,
+            title: "Web App",
+            workspaceRoot: "/work/web",
           },
-          physicalProjects: [
-            {
+          {
+            environmentId: envLocal,
+            projectId: projSolo,
+            title: "Solo Script",
+            workspaceRoot: "/work/solo",
+          },
+        ],
+        threads: [
+          {
+            environmentId: envLocal,
+            projectId: projWeb,
+            threadId: thPm,
+            title: "Product PM Thread",
+            updatedAt: "2026-03-01T10:00:00.000Z",
+            isActive: true,
+          },
+        ],
+        pullRequests: [
+          {
+            environmentId: envLocal,
+            projectId: projWeb,
+            host: "github.com",
+            repository: "acme/platform",
+            number: 101,
+            title: "Feat: Shared Rollup",
+            url: "https://github.com/acme/platform/pull/101",
+            state: "open",
+            checksState: "passing",
+            updatedAt: "2026-03-01T10:00:00.000Z",
+          },
+        ],
+        issues: [
+          {
+            environmentId: envLocal,
+            projectId: projWeb,
+            tracker: "github",
+            host: "github.com",
+            scope: "acme/platform",
+            key: "12",
+            displayKey: "#12",
+            title: "Track cross-repo rollout",
+            url: "https://github.com/acme/platform/issues/12",
+            stateCategory: "open",
+            isAssignedToViewer: true,
+            updatedAt: "2026-03-01T09:00:00.000Z",
+          },
+        ],
+      });
+    },
+    fetchRemoteEnvironmentSnapshot: (environmentId) =>
+      environmentId === envRemote
+        ? Effect.succeed({
+            environment: {
               environmentId: envRemote,
-              projectId: projApi,
-              title: "API Service",
-              workspaceRoot: "/srv/api",
+              label: "Remote Build Server",
+              isLocal: false,
+              online: true,
             },
-          ],
-          threads: [
-            {
-              environmentId: envRemote,
-              projectId: projApi,
-              threadId: thApi,
-              title: "API Worker Thread",
-              updatedAt: "2026-03-01T11:00:00.000Z",
-              isActive: true,
-            },
-          ],
-          pullRequests: [
-            {
-              environmentId: envRemote,
-              projectId: projApi,
-              host: "github.com",
-              repository: "acme/platform",
-              number: 101,
-              title: "Feat: Shared Rollup (Updated)",
-              url: "https://github.com/acme/platform/pull/101",
-              state: "open",
-              checksState: "failing",
-              updatedAt: "2026-03-01T12:00:00.000Z",
-            },
-          ],
-          issues: [],
-        })
-      : Effect.succeed(null),
-}).pipe(
-  Layer.provideMerge(MetaProjectStore.layer),
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-);
+            physicalProjects: [
+              {
+                environmentId: envRemote,
+                projectId: projApi,
+                title: "API Service",
+                workspaceRoot: "/srv/api",
+              },
+            ],
+            threads: [
+              {
+                environmentId: envRemote,
+                projectId: projApi,
+                threadId: thApi,
+                title: "API Worker Thread",
+                updatedAt: "2026-03-01T11:00:00.000Z",
+                isActive: true,
+              },
+            ],
+            pullRequests: [
+              {
+                environmentId: envRemote,
+                projectId: projApi,
+                host: "github.com",
+                repository: "acme/platform",
+                number: 101,
+                title: "Feat: Shared Rollup (Updated)",
+                url: "https://github.com/acme/platform/pull/101",
+                state: "open",
+                checksState: "failing",
+                updatedAt: "2026-03-01T12:00:00.000Z",
+              },
+            ],
+            issues: [],
+          })
+        : Effect.succeed(null),
+  }).pipe(
+    Layer.provideMerge(MetaProjectStore.layer),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
 
 it.effect(
   "orchestrates MetaProject mutations, hierarchy tree, shared context, rollup, and cleanup",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const localSnapshotCalls: Array<
+      MetaProjectService.MetaProjectLocalSnapshotOptions | undefined
+    > = [];
+    return Effect.gen(function* () {
       const service = yield* MetaProjectService.MetaProjectService;
 
       const created = yield* service.create({
@@ -191,8 +199,24 @@ it.effect(
       expect(sharedContext?.text).toContain("Keep functional core free of I/O.");
       expect(sharedContext?.text).toContain("**[frontend] Web App** [current]");
       expect(sharedContext?.text).toContain("**[backend] API Service**");
+      // The tree and shared context read SQLite only; forge listings are the rollup's alone. The
+      // shared context names repositories, so it reads no threads either.
+      expect(localSnapshotCalls.splice(0)).toEqual([
+        { includeForgeItems: false },
+        { includeForgeItems: false, includeThreads: false },
+      ]);
 
       const rollup = yield* service.getRollup({ metaProjectId: mpCore });
+      expect(localSnapshotCalls.splice(0)).toEqual([
+        {
+          includeForgeItems: true,
+          requestedMembers: [
+            { environmentId: envLocal, projectId: projWeb },
+            { environmentId: envRemote, projectId: projApi },
+          ],
+          requestedThreads: [{ environmentId: envLocal, threadId: thPm }],
+        },
+      ]);
       expect(rollup.pullRequests).toHaveLength(1);
       expect(rollup.pullRequests[0]?.title).toBe("Feat: Shared Rollup (Updated)");
       expect(rollup.pullRequests[0]?.sources).toHaveLength(2);
@@ -203,5 +227,6 @@ it.effect(
       const cleanedAfterEnvDelete = yield* service.cleanupDeletedEnvironment(envRemote);
       expect(cleanedAfterEnvDelete).toHaveLength(1);
       expect(cleanedAfterEnvDelete[0]?.members.map((m) => m.projectId)).toEqual(["proj-web"]);
-    }).pipe(Effect.provide(testLayer)),
+    }).pipe(Effect.provide(testLayer(localSnapshotCalls)));
+  },
 );

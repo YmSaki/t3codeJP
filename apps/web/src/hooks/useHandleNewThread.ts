@@ -108,6 +108,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: ThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      environmentSelection?: "manual";
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
     },
@@ -121,16 +122,24 @@ export function createNewThreadHandler(router: AnyRouter) {
     const {
       getComposerDraft,
       getDraftSessionByLogicalProjectKey,
+      getDraftSessionByProjectRef,
       getDraftSession,
       getDraftThread,
       applyStickyState,
       setDraftThreadContext,
       setLogicalProjectDraftThreadId,
+      setProjectDraftThreadId,
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
+      if (options?.environmentSelection === "manual") {
+        setDraftThreadContext(draftId, {
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        });
+      }
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
@@ -169,8 +178,23 @@ export function createNewThreadHandler(router: AnyRouter) {
         candidate.id === projectRef.projectId &&
         candidate.environmentId === projectRef.environmentId,
     );
+    const manualTargetAvailable = () => {
+      const currentProject = readProject(projectRef);
+      return (
+        currentProject !== null &&
+        currentProject.archivedAt == null &&
+        appAtomRegistry
+          .get(environmentSummaries.connectedEnvironmentIdsAtom)
+          .includes(projectRef.environmentId)
+      );
+    };
+    if (options?.environmentSelection === "manual" && !manualTargetAvailable()) {
+      return Promise.resolve(null);
+    }
     const abandonedSinceRequest = () =>
-      routeChangedSinceRequest() || (project !== undefined && readProject(projectRef) === null);
+      routeChangedSinceRequest() ||
+      (project !== undefined && readProject(projectRef) === null) ||
+      (options?.environmentSelection === "manual" && !manualTargetAvailable());
     const projectSettings = resolveProjectSettings(
       targetServerSettings,
       project?.id ?? null,
@@ -241,11 +265,20 @@ export function createNewThreadHandler(router: AnyRouter) {
     const logicalProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(projectRef);
+    const getTargetDraft = () =>
+      options?.environmentSelection === "manual"
+        ? getDraftSessionByProjectRef(projectRef)
+        : getDraftSessionByLogicalProjectKey(logicalProjectKey);
     // Another opener (home's own first-project draft) may have reached this project's draft first.
     // Matches lag the location during a navigation, so compare against the location.
     const resultIfAbandoned = () => {
-      const draft = getDraftSessionByLogicalProjectKey(logicalProjectKey);
-      if (draft === null || draft.promotedTo != null || readProject(projectRef) === null) {
+      const draft = getTargetDraft();
+      if (
+        draft === null ||
+        draft.promotedTo != null ||
+        readProject(projectRef) === null ||
+        (options?.environmentSelection === "manual" && !manualTargetAvailable())
+      ) {
         return null;
       }
       const draftHref = router.buildLocation({
@@ -260,7 +293,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+    const storedDraftThread = getTargetDraft();
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -273,6 +306,23 @@ export function createNewThreadHandler(router: AnyRouter) {
         : null;
     if (storedDraftThreadRef && reusableStoredDraftThread === null) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
+    }
+    if (
+      options?.environmentSelection === "manual" &&
+      reusableStoredDraftThread?.environmentId === projectRef.environmentId &&
+      reusableStoredDraftThread.projectId === projectRef.projectId
+    ) {
+      seedPrompt(reusableStoredDraftThread.draftId);
+      return router
+        .navigate({
+          to: "/draft/$draftId",
+          params: { draftId: reusableStoredDraftThread.draftId },
+          replace: options.replace ?? false,
+        })
+        .then(() => ({
+          draftId: reusableStoredDraftThread.draftId,
+          threadId: reusableStoredDraftThread.threadId,
+        }));
     }
     const emptyStoredDraftThread =
       reusableStoredDraftThread &&
@@ -379,6 +429,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      options?.environmentSelection !== "manual" &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
@@ -416,19 +467,21 @@ export function createNewThreadHandler(router: AnyRouter) {
         return resultIfAbandoned();
       }
       // Reuse drafts registered while awaiting so their pending navigation cannot lose them.
-      const racedDraft = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+      const racedDraft = getTargetDraft();
       if (
         racedDraft &&
         racedDraft.draftId !== storedDraftThread?.draftId &&
         readThreadShell(scopeThreadRef(racedDraft.environmentId, racedDraft.threadId)) === null
       ) {
-        setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
-          threadId: racedDraft.threadId,
-          createdAt: racedDraft.createdAt,
-          runtimeMode: racedDraft.runtimeMode,
-          interactionMode: racedDraft.interactionMode,
-          ...pickExplicitWorkspaceOptions(options),
-        });
+        if (options?.environmentSelection !== "manual") {
+          setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
+            threadId: racedDraft.threadId,
+            createdAt: racedDraft.createdAt,
+            runtimeMode: racedDraft.runtimeMode,
+            interactionMode: racedDraft.interactionMode,
+            ...pickExplicitWorkspaceOptions(options),
+          });
+        }
         seedPrompt(racedDraft.draftId);
         await router.navigate({
           to: "/draft/$draftId",
@@ -437,7 +490,15 @@ export function createNewThreadHandler(router: AnyRouter) {
         });
         return { draftId: racedDraft.draftId, threadId: racedDraft.threadId };
       }
-      setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+      const registerDraft =
+        options?.environmentSelection === "manual"
+          ? setProjectDraftThreadId
+          : (
+              ref: ScopedProjectRef,
+              id: DraftId,
+              context: Parameters<typeof setProjectDraftThreadId>[2],
+            ) => setLogicalProjectDraftThreadId(logicalProjectKey, ref, id, context);
+      registerDraft(projectRef, draftId, {
         threadId,
         createdAt,
         branch: options?.branch ?? null,

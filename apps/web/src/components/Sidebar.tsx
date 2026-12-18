@@ -208,6 +208,7 @@ import { cn } from "~/lib/utils";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { metaProjectEnvironment, useMetaProject, useMetaProjectTree } from "../state/metaProjects";
 import { useAtomCommand } from "../state/use-atom-command";
+import { openRepository } from "../state/repositoryNavigation";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
 import {
   MetaProjectSidebarSection,
@@ -1097,6 +1098,11 @@ function SidebarHubSection(props: {
   readonly readDraggedFolder: () => SidebarProjectSnapshot | null;
   readonly onNavigate: () => void;
   readonly onSelectThread: (threadRef: ScopedThreadRef) => void;
+  readonly activeThreadRef: ScopedThreadRef | null;
+  readonly onSelectRepository: (ref: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }) => void;
 }) {
   const router = useRouter();
   const { metaProjectId: activeMetaProjectId } = useParams({ strict: false });
@@ -1318,6 +1324,7 @@ function SidebarHubSection(props: {
         <MetaProjectSidebarSection
           environmentId={props.environmentId}
           activeMetaProjectId={activeMetaProjectId ?? null}
+          activeThreadRef={props.activeThreadRef}
           searchQuery={props.searchQuery}
           onCreateMetaProject={() => setDialogTarget({ metaProjectId: null })}
           onEditMetaProject={(metaProjectId) => setDialogTarget({ metaProjectId })}
@@ -1328,6 +1335,7 @@ function SidebarHubSection(props: {
           onSelectThread={({ environmentId, threadId }) =>
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
           }
+          onSelectRepository={props.onSelectRepository}
           repositoryActions={repositoryActions}
           showUncategorizedRepositories={props.showUncategorizedRepositories}
           projectFolderDrop={projectFolderDrop}
@@ -3893,6 +3901,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (isMobile) setOpenMobile(false);
             }}
             onSelectThread={(threadRef) => void navigateToThread(threadRef)}
+            activeThreadRef={routeThreadRef}
+            onSelectRepository={(ref) => {
+              if (isMobile) setOpenMobile(false);
+              void openRepository(ref, router);
+            }}
           />
           {!projectFoldersEnabled && !isSearchingThreads
             ? scopedProjectGroups.map((project) => (

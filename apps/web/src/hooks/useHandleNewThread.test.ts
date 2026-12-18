@@ -15,6 +15,7 @@ const testState = vi.hoisted(() => {
   let storedDraft: {
     readonly draftId: string;
     readonly environmentId: string;
+    readonly projectId?: string;
     readonly promotedTo: null;
     readonly threadId: string;
   } | null = null;
@@ -35,6 +36,11 @@ const testState = vi.hoisted(() => {
   const draftStore = {
     getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
+    getDraftSessionByProjectRef: vi.fn((ref: { environmentId: string; projectId: string }) =>
+      storedDraft?.environmentId === ref.environmentId && storedDraft.projectId === ref.projectId
+        ? storedDraft
+        : null,
+    ),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
         ? null
@@ -51,6 +57,7 @@ const testState = vi.hoisted(() => {
     applyStickyState: vi.fn(),
     setDraftThreadContext: vi.fn(),
     setLogicalProjectDraftThreadId: vi.fn(),
+    setProjectDraftThreadId: vi.fn(),
     setModelSelection: vi.fn(),
     setPrompt: vi.fn(),
   };
@@ -112,6 +119,7 @@ const testState = vi.hoisted(() => {
       router.navigate.mockClear();
       draftStore.setDraftThreadContext.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
+      draftStore.setProjectDraftThreadId.mockClear();
       draftStore.setPrompt.mockClear();
       projectFileRead = new Promise<null>((resolve) => {
         completeProjectFileRead = resolve;
@@ -349,6 +357,82 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it.each([false, true])(
+    "keeps an explicitly opened project's existing draft (content: %s)",
+    async (content) => {
+      const draft = {
+        draftId: "draft-existing",
+        environmentId: "environment-ssh",
+        projectId: "project-remote",
+        promotedTo: null,
+        threadId: "thread-existing",
+      };
+      testState.reset(draft);
+      if (content) testState.giveUserText(draft.draftId);
+      const opened = await useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        { environmentSelection: "manual" },
+      );
+      expect(opened?.draftId).toBe(draft.draftId);
+      expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(draft.draftId, {
+        environmentSelection: "manual",
+        loadBalancedEnvironmentId: null,
+      });
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+      expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["new", "other-environment"])(
+    "pins the explicit target with a %s draft",
+    async (existing) => {
+      const other = {
+        draftId: "draft-other",
+        environmentId: "environment-primary",
+        projectId: "project-remote",
+        threadId: "thread-other",
+        promotedTo: null,
+      };
+      testState.reset(existing === "new" ? null : other);
+      testState.giveUserText(other.draftId);
+      const opened = await useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        { environmentSelection: "manual" },
+      );
+      expect(opened?.draftId).toBe("draft-delayed");
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenCalledWith(
+        { environmentId: "environment-ssh", projectId: "project-remote" },
+        "draft-delayed",
+        expect.anything(),
+      );
+      expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledExactlyOnceWith(
+        "draft-delayed",
+        {
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        },
+      );
+      expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["disconnected", "removed"])(
+    "rejects an explicitly selected target that is %s",
+    async (state) => {
+      testState.reset(null);
+      if (state === "disconnected") testState.disconnect("environment-ssh");
+      else testState.removeProject();
+      await expect(
+        useNewThreadHandler()(
+          { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+          { environmentSelection: "manual" },
+        ),
+      ).resolves.toBeNull();
+      expect(testState.router.navigate).not.toHaveBeenCalled();
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps the text of a draft that gained some while it waited", async () => {
     testState.reset(null);
     const raced = {

@@ -1,29 +1,48 @@
 import {
   type EnvironmentId,
   IsoDateTime,
+  type IssueListEntry,
+  isListedThreadLineage,
   isUnfinishedRunStatus,
+  type OrchestrationV2ThreadShell,
   type OrchestratorMcpFailure,
+  PULL_REQUEST_LIST_PROJECT_LIMIT,
   type PeerLink,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
-import { rollupThreadStatusFromListedThread } from "@t3tools/shared/metaProjectRollup.core";
+import {
+  type RollupIssueInput,
+  type RollupPullRequestInput,
+  type RollupThreadStatus,
+  rollupThreadStatusFromListedThread,
+} from "@t3tools/shared/metaProjectRollup.core";
+import * as DateTime from "effect/DateTime";
+import { compareRepositoryThreadPriority } from "@t3tools/shared/repositoryThreadPriority.core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import {
   MetaProjectDataSource,
   type MetaProjectDataSourceShape,
   type MetaProjectEnvironmentSnapshot,
+  type MetaProjectLocalSnapshotOptions,
 } from "./MetaProjectService.ts";
 
 /** Pages of 100; a peer with more projects or threads than this is cut off rather than stalling a rollup. */
 const MAX_PAGES = 5;
 const PAGE_LIMIT = 100;
+const LOCAL_THREAD_LIMIT = MAX_PAGES * PAGE_LIMIT;
+const FORGE_LIST_LIMIT = 100;
 const READ_ONLY_LIMITS = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
 
 // Only the fields a rollup reads: peers on other versions add or drop the rest.
@@ -56,6 +75,71 @@ const RemoteThreadPage = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.Number),
 });
 
+export function toLocalRollupThreadStatus(
+  shell: Pick<OrchestrationV2ThreadShell, "status" | "settledAt" | "pendingRuntimeRequest">,
+): RollupThreadStatus {
+  if (shell.settledAt !== null) return "settled";
+  if (shell.pendingRuntimeRequest !== null) {
+    return shell.pendingRuntimeRequest.kind === "user_input" ? "waiting_input" : "waiting_approval";
+  }
+  if (shell.status === "failed") return "error";
+  return isUnfinishedRunStatus(shell.status) ? "running" : "idle";
+}
+
+/** The local threads a snapshot reads: these projects' plus these threads, or every thread. */
+export type LocalThreadScope =
+  | { readonly kind: "all" }
+  | {
+      readonly kind: "scoped";
+      readonly projectIds: ReadonlyArray<ProjectId>;
+      readonly threadIds: ReadonlyArray<ThreadId>;
+    };
+
+export function selectLocalThreadShells(
+  shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+  scope: LocalThreadScope = { kind: "all" },
+  limit: number = LOCAL_THREAD_LIMIT,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  if (limit <= 0) return [];
+  // Scope before the limit, so unrelated projects' threads never take a scoped thread's place.
+  const inScope =
+    scope.kind === "all"
+      ? () => true
+      : (shell: OrchestrationV2ThreadShell) =>
+          scope.projectIds.includes(shell.projectId) || scope.threadIds.includes(shell.id);
+  return shells
+    .filter(
+      (shell) =>
+        inScope(shell) &&
+        shell.deletedAt === null &&
+        shell.archivedAt === null &&
+        isListedThreadLineage(shell.lineage),
+    )
+    .toSorted(compareRepositoryThreadPriority)
+    .slice(0, limit);
+}
+
+const chunked = <A>(items: ReadonlyArray<A>, size: number): ReadonlyArray<ReadonlyArray<A>> => {
+  const chunks: Array<ReadonlyArray<A>> = [];
+  for (let start = 0; start < items.length; start += size) {
+    chunks.push(items.slice(start, start + size));
+  }
+  return chunks;
+};
+
+const collectNormalizedViewers = (
+  target: Map<string, string>,
+  viewers: Readonly<Record<string, string>>,
+): void => {
+  for (const [host, login] of Object.entries(viewers)) {
+    const normalizedHost = host.trim().toLowerCase();
+    const normalizedLogin = login.trim().toLowerCase();
+    if (normalizedHost.length > 0 && normalizedLogin.length > 0) {
+      target.set(normalizedHost, normalizedLogin);
+    }
+  }
+};
+
 const collectPages = Effect.fn("MetaProjectRuntimeWiring.collectPages")(function* <A>(
   fetchPage: (cursor: number) => Effect.Effect<
     {
@@ -76,9 +160,223 @@ const collectPages = Effect.fn("MetaProjectRuntimeWiring.collectPages")(function
   return items;
 });
 
-const makeRemoteSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(function* () {
+const makeSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetcher")(function* () {
+  const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const pullRequests = yield* PullRequestService.PullRequestService;
+  const issues = yield* IssueService.IssueService;
   const peerLinks = yield* PeerLinks.PeerLinks;
   const client = yield* PeerMcpClient.PeerMcpClient;
+
+  // A forge that is down or unconfigured drops its rows; the rest of the rollup still renders.
+  const listOpenPullRequests = Effect.fn("MetaProjectRuntimeWiring.listOpenPullRequests")(
+    function* (
+      environmentId: EnvironmentId,
+      projectIds: ReadonlyArray<ProjectId>,
+    ): Effect.fn.Return<{
+      readonly entries: ReadonlyArray<RollupPullRequestInput>;
+    }> {
+      const chunks = chunked(projectIds, PULL_REQUEST_LIST_PROJECT_LIMIT);
+      const pages = yield* Effect.forEach(chunks, (chunk) =>
+        pullRequests.list({ state: "open", projectIds: chunk, limit: FORGE_LIST_LIMIT }).pipe(
+          Effect.map((result) => ({
+            entries: result.entries.map((entry): RollupPullRequestInput => ({
+              environmentId,
+              projectId: entry.projectId,
+              host: entry.host,
+              repository: entry.repository,
+              number: entry.number,
+              title: entry.title,
+              url: entry.url,
+              state: entry.state,
+              isDraft: entry.isDraft,
+              checksState: entry.checksState ?? null,
+              reviewDecision: entry.reviewDecision ?? null,
+              mergeability: entry.mergeability,
+              viewerReviewRequested: entry.viewerReviewRequested,
+              updatedAt: entry.updatedAt,
+            })),
+          })),
+          Effect.catch((error) =>
+            Effect.logDebug("meta project pull requests unavailable", { error }).pipe(
+              Effect.as({
+                entries: [] as ReadonlyArray<RollupPullRequestInput>,
+              }),
+            ),
+          ),
+        ),
+      );
+      const entries: RollupPullRequestInput[] = [];
+      for (const page of pages) {
+        entries.push(...page.entries);
+      }
+      return { entries };
+    },
+  );
+
+  const listOpenIssues = Effect.fn("MetaProjectRuntimeWiring.listOpenIssues")(function* (
+    projectIds: ReadonlyArray<ProjectId>,
+  ): Effect.fn.Return<{
+    readonly entries: ReadonlyArray<IssueListEntry>;
+    readonly viewersByHost: ReadonlyMap<string, string>;
+  }> {
+    // One evaluation deduplicates shared scopes globally under IssueService's concurrency cap.
+    const result = yield* issues
+      .list({ state: "open", limit: FORGE_LIST_LIMIT }, { projectIds, includeViewers: true })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logDebug("meta project issues unavailable", { error }).pipe(
+            Effect.as({
+              entries: [] as ReadonlyArray<IssueListEntry>,
+              viewers: {} as Readonly<Record<string, string>>,
+            }),
+          ),
+        ),
+      );
+    const viewersByHost = new Map<string, string>();
+    collectNormalizedViewers(viewersByHost, result.viewers);
+    const entries = result.entries;
+    return { entries, viewersByHost };
+  });
+
+  const getLocalSnapshot = Effect.fn("MetaProjectRuntimeWiring.getLocalSnapshot")(function* (
+    options?: MetaProjectLocalSnapshotOptions,
+  ): Effect.fn.Return<MetaProjectEnvironmentSnapshot> {
+    const descriptor = yield* serverEnvironment.getDescriptor;
+    const environmentId = descriptor.environmentId;
+    const threadScope: LocalThreadScope =
+      options?.requestedMembers === undefined && options?.requestedThreads === undefined
+        ? { kind: "all" }
+        : {
+            kind: "scoped",
+            projectIds: [
+              ...new Set(
+                (options.requestedMembers ?? []).flatMap((member) =>
+                  member.environmentId === environmentId ? [member.projectId] : [],
+                ),
+              ),
+            ],
+            threadIds: [
+              ...new Set(
+                (options.requestedThreads ?? []).flatMap((thread) =>
+                  thread.environmentId === environmentId ? [thread.threadId] : [],
+                ),
+              ),
+            ],
+          };
+    const readShells = Effect.gen(function* () {
+      if (options?.includeThreads === false) return [];
+      const threadIds = yield* projections.listRepositoryThreadCandidateIds(
+        threadScope.kind === "all" ? undefined : threadScope,
+      );
+      if (threadIds.length === 0) return [];
+      return (yield* projections.getShellSnapshot({ location: "active", threadIds })).threads;
+    });
+    const [projectRows, shells] = yield* Effect.all(
+      [
+        projectStore
+          .list()
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("meta project local projects unavailable", { error }).pipe(
+                Effect.as([]),
+              ),
+            ),
+          ),
+        readShells.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("meta project local threads unavailable", { error }).pipe(
+              Effect.as([]),
+            ),
+          ),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    const physicalProjects = projectRows.map((row) => ({
+      environmentId,
+      projectId: row.projectId,
+      title: row.title,
+      workspaceRoot: row.workspaceRoot,
+      pinnedAt: row.pinnedAt,
+      archivedAt: row.archivedAt,
+      deletedAt: row.deletedAt,
+    }));
+    const listedShells = selectLocalThreadShells(shells, threadScope);
+    const snapshot: MetaProjectEnvironmentSnapshot = {
+      environment: {
+        environmentId,
+        label: descriptor.label,
+        isLocal: true,
+        online: true,
+      },
+      physicalProjects,
+      threads: listedShells.map((shell) => ({
+        environmentId,
+        projectId: shell.projectId,
+        threadId: shell.id,
+        title: shell.title,
+        updatedAt: DateTime.formatIso(shell.updatedAt),
+        isActive:
+          shell.settledAt === null &&
+          (shell.pendingRuntimeRequest !== null || isUnfinishedRunStatus(shell.status)),
+      })),
+      rollupThreads: listedShells.map((shell) => ({
+        environmentId,
+        projectId: shell.projectId,
+        threadId: shell.id,
+        title: shell.title,
+        status: toLocalRollupThreadStatus(shell),
+        updatedAt: DateTime.formatIso(shell.updatedAt),
+      })),
+    };
+    if (options?.includeForgeItems !== true) return snapshot;
+
+    const targetProjectIds =
+      options.requestedMembers !== undefined
+        ? [
+            ...new Set(
+              options.requestedMembers
+                .filter((member) => member.environmentId === environmentId)
+                .map((member) => member.projectId),
+            ),
+          ]
+        : physicalProjects
+            .filter((project) => project.deletedAt === null && project.archivedAt === null)
+            .map((project) => project.projectId);
+    if (targetProjectIds.length === 0) {
+      return { ...snapshot, pullRequests: [], issues: [] };
+    }
+    const [prResult, issueResult] = yield* Effect.all(
+      [listOpenPullRequests(environmentId, targetProjectIds), listOpenIssues(targetProjectIds)],
+      { concurrency: "unbounded" },
+    );
+    const localIssues: ReadonlyArray<RollupIssueInput> = issueResult.entries.map((entry) => {
+      const viewer = issueResult.viewersByHost.get(entry.host.trim().toLowerCase());
+      return {
+        environmentId,
+        projectId: entry.projectId,
+        tracker: entry.tracker,
+        host: entry.host,
+        scope: entry.scope,
+        key: entry.key,
+        displayKey: entry.displayKey,
+        title: entry.title,
+        url: entry.url,
+        stateCategory: entry.state.category,
+        isAssignedToViewer:
+          viewer === undefined
+            ? undefined
+            : entry.assignees.some((assignee) => assignee.login.trim().toLowerCase() === viewer),
+        labels: entry.labels.map((label) => label.name),
+        commentCount: entry.commentCount,
+        updatedAt: entry.updatedAt,
+      };
+    });
+    return { ...snapshot, pullRequests: prResult.entries, issues: localIssues };
+  });
 
   const fetchRemote = Effect.fn("MetaProjectRuntimeWiring.fetchRemoteEnvironmentSnapshot")(
     function* (
@@ -183,8 +481,8 @@ const makeRemoteSnapshotFetcher = Effect.fn("MetaProjectRuntimeWiring.makeFetche
       ),
     );
 
-  return { fetchRemoteEnvironmentSnapshot } satisfies MetaProjectDataSourceShape;
+  return { getLocalSnapshot, fetchRemoteEnvironmentSnapshot } satisfies MetaProjectDataSourceShape;
 });
 
 /** Provide before `MetaProjectService.layer`, which reads the data source when it is built. */
-export const layer = Layer.effect(MetaProjectDataSource, makeRemoteSnapshotFetcher());
+export const layer = Layer.effect(MetaProjectDataSource, makeSnapshotFetcher());
