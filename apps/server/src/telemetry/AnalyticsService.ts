@@ -125,12 +125,17 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
 /** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
+  // Every client receives the status, so it carries the host, never a path or credentials.
+  const recipientHost = Option.match(telemetryConfig.posthogHost, {
+    onNone: () => null,
+    onSome: (value) => (URL.canParse(value) ? new URL(value).host || null : null),
+  });
   if (Option.isNone(telemetryConfig.posthogKey) || Option.isNone(telemetryConfig.posthogHost)) {
     yield* Effect.logInfo("Telemetry disabled: T3CODE_POSTHOG_KEY or T3CODE_POSTHOG_HOST is unset");
     return AnalyticsService.of({
       record: constant(Effect.void),
       flush: Effect.void,
-      status: Effect.succeed({ source: "unconfigured" }),
+      status: Effect.succeed({ source: "unconfigured", recipientHost }),
       recordOwners: constant(Effect.void),
     });
   }
@@ -151,7 +156,7 @@ export const make = Effect.gen(function* () {
   });
   const status = Effect.gen(function* () {
     const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;
-    return resolveTelemetryStatus({
+    const resolved = resolveTelemetryStatus({
       policyAllows,
       startupPreference: Option.getOrUndefined(telemetryConfig.enabled),
       startedBeforeShellDiscovery,
@@ -168,6 +173,7 @@ export const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => false),
             ),
     });
+    return { ...resolved, recipientHost };
   });
   const telemetryEnabled = Effect.gen(function* () {
     const current = yield* status;
