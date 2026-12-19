@@ -219,7 +219,7 @@ describe("filterPluginCatalog", () => {
 
   it("narrows by query, marketplace and the installed plugin picked on the left", () => {
     const filtered = (filter: Parameters<typeof filterPluginCatalog>[1]) =>
-      ids(filterPluginCatalog(entries, filter));
+      ids(filterPluginCatalog(entries, filter).entries);
 
     expect(filtered({ query: "", marketplace: null, pluginKey: null })).toEqual([
       "drive",
@@ -232,6 +232,15 @@ describe("filterPluginCatalog", () => {
     expect(
       filtered({ query: "", marketplace: "OpenAI Curated", pluginKey: entries[1]!.key }),
     ).toEqual(["figma"]);
+  });
+
+  it("shows the remaining plugins when the selected marketplace disappears", () => {
+    const filter = { query: "", marketplace: "My plugins", pluginKey: null };
+    expect(ids(filterPluginCatalog(entries, filter).entries)).toEqual(["notes"]);
+    const refreshed = entries.filter(({ plugin }) => plugin.marketplace === "OpenAI Curated");
+    const result = filterPluginCatalog(refreshed, filter);
+    expect(result.marketplace).toBeNull();
+    expect(ids(result.entries)).toEqual(["drive", "figma"]);
   });
 
   it("lists each marketplace once", () => {

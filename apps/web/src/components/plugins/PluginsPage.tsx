@@ -23,7 +23,6 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   buildPluginCatalog,
   filterPluginCatalog,
-  listPluginMarketplaces,
   resolvePluginCatalogView,
   resolvePluginWorkspace,
   type PluginCatalogEntry,
@@ -99,14 +98,17 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
   });
   const catalog = buildPluginCatalog(providers, props.cwd);
   const [query, setQuery] = useState("");
-  const [marketplace, setMarketplace] = useState<string | null>(null);
+  const [chosenMarketplace, setMarketplace] = useState<string | null>(null);
   const [chosenPluginKey, setPluginKey] = useState<string | null>(null);
   // A plugin uninstalled since it was picked no longer narrows the list.
   const pluginKey = catalog.entries.some((entry) => entry.key === chosenPluginKey)
     ? chosenPluginKey
     : null;
-  const marketplaces = listPluginMarketplaces(catalog.entries);
-  const entries = filterPluginCatalog(catalog.entries, { query, marketplace, pluginKey });
+  const { entries, marketplace, marketplaces } = filterPluginCatalog(catalog.entries, {
+    query,
+    marketplace: chosenMarketplace,
+    pluginKey,
+  });
 
   const view = resolvePluginCatalogView(catalog, {
     providersLoaded: loadedProviders !== null,

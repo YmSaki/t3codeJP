@@ -119,17 +119,23 @@ export function filterPluginCatalog(
     readonly marketplace: string | null;
     readonly pluginKey: string | null;
   },
-): ReadonlyArray<PluginCatalogEntry> {
+) {
+  const marketplaces = listPluginMarketplaces(entries);
+  const marketplace =
+    filter.marketplace !== null && marketplaces.includes(filter.marketplace)
+      ? filter.marketplace
+      : null;
   const query = filter.query.trim().toLowerCase();
-  return entries.filter(
+  const filtered = entries.filter(
     ({ key, plugin }) =>
       (filter.pluginKey === null || key === filter.pluginKey) &&
-      (filter.marketplace === null || plugin.marketplace === filter.marketplace) &&
+      (marketplace === null || plugin.marketplace === marketplace) &&
       (query === "" ||
         [plugin.displayName, plugin.name, plugin.id, plugin.description ?? ""].some((value) =>
           value.toLowerCase().includes(query),
         )),
   );
+  return { entries: filtered, marketplace, marketplaces };
 }
 
 export function listPluginMarketplaces(entries: ReadonlyArray<PluginCatalogEntry>): string[] {
