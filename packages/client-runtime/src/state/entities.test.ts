@@ -211,12 +211,17 @@ describe("V2 client presentation", () => {
       latestRunId: runId,
       activeRunId: runId,
       status: "running",
+      latestRunUsageLimitContinuation: true,
       pendingBackgroundTasks: [
         { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
       ],
     });
 
-    expect(shell.latestRun).toMatchObject({ runId, status: "running" });
+    expect(shell.latestRun).toMatchObject({
+      runId,
+      status: "running",
+      usageLimitContinuation: true,
+    });
     expect(shell.runtime).toMatchObject({
       status: "idle",
       activeRunId: runId,

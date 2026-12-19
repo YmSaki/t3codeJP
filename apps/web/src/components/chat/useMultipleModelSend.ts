@@ -42,6 +42,7 @@ import {
   type prepareTurnAttachments,
   restoreComposerDraft,
   startFanoutThread,
+  type StartFanoutThreadInput,
 } from "./chatViewSend";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
@@ -103,6 +104,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     buildOutgoingMessageContext,
     isCurrentSend,
     draftChangedDuringPreparation,
+    prepareThread,
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
@@ -120,6 +122,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
+    /** Runs before each model's thread starts; a failure fails only that model. */
+    readonly prepareThread: StartFanoutThreadInput["prepare"];
   }) => {
     const { attachments: attachmentsSnapshot, messageText } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
@@ -171,6 +175,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             ]),
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
+            prepare: prepareThread,
             start: (targetThreadId) => {
               return startThreadTurn({
                 environmentId,

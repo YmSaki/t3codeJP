@@ -194,6 +194,20 @@ describe("deriveMessagesTimelineRows", () => {
       expect(rows.filter((row) => row.kind === "work-live" && row.active)).toEqual(
         placement === "alone" ? [] : [expect.objectContaining({ entry: tool.entry })],
       );
+      if (placement === "before commentary and tool") {
+        const settledRows = deriveMessagesTimelineRows({
+          timelineEntries: [
+            { ...tool, entry: { ...tool.entry, toolLifecycleStatus: "completed" } },
+            tasks,
+            commentary,
+          ],
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        });
+        expect(settledRows.map((row) => row.kind)).toContain("turn-fold");
+        expect(settledRows.find((row) => row.id === "tasks")).toMatchObject({ kind: "work" });
+      }
     },
   );
 

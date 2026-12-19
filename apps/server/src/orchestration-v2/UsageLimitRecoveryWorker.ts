@@ -1,4 +1,10 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2InternalCommand,
+  type OrchestrationV2LimitRecoveryCancelReason,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,8 +20,39 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+type LimitRecoveryState = Omit<
+  ProjectionStore.ProjectionLimitRecoveryCandidate,
+  "providerInstanceId" | "latestRunProviderInstanceId"
+>;
+
+/** Records why the armed reservation of this limit stop cannot run, under a fresh command id. */
+function limitRecoveryCancelCommand(
+  thread: LimitRecoveryState,
+  reason: OrchestrationV2LimitRecoveryCancelReason,
+): OrchestrationV2InternalCommand | null {
+  const recovery = thread.limitRecovery;
+  if (
+    !recovery?.autoResume ||
+    recovery.runId !== thread.latestRunId ||
+    recovery.resetAt !== thread.usageLimitResetAt
+  )
+    return null;
+  const identity = `${thread.id}:${recovery.runId}:${Date.parse(recovery.resetAt)}`;
+  return {
+    type: "thread.limit-recovery.cancel",
+    commandId: CommandId.make(
+      `limit-cancel:${identity}:${recovery.requestId ?? "legacy"}:${reason}`,
+    ),
+    threadId: thread.id,
+    runId: recovery.runId,
+    resetAt: recovery.resetAt,
+    ...(recovery.requestId === undefined ? {} : { requestId: recovery.requestId }),
+    reason,
+  };
+}
+
 export function limitRecoveryCommand(
-  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  thread: LimitRecoveryState,
   autoResume: boolean,
   nowMs: number,
   snooze = false,
@@ -112,23 +149,42 @@ const makeSweep = Effect.gen(function* () {
     });
     let acted = false;
     for (const thread of candidates) {
-      const command = limitRecoveryCommand(
-        thread,
-        preferences.autoResumeLimitedThreads,
-        nowMs,
-        preferences.snoozeLimitedThreads,
-      );
+      const cancel =
+        thread.providerInstanceId === thread.latestRunProviderInstanceId
+          ? null
+          : limitRecoveryCancelCommand(thread, "provider_changed");
+      const command =
+        cancel ??
+        limitRecoveryCommand(
+          thread,
+          preferences.autoResumeLimitedThreads,
+          nowMs,
+          preferences.snoozeLimitedThreads,
+        );
       if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {
-        if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
+        if (command.type === "thread.limit-recovery.cancel") {
+          yield* orchestrator.dispatch(command);
+        } else if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           yield* orchestrator.autoArmLimitRecovery({
             commandId: command.commandId,
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,
           });
         } else {
-          yield* threads.dispatch(command);
+          yield* threads.dispatch(command).pipe(
+            // A turned-off provider refuses every retry; record that instead of retrying each tick.
+            Effect.catchTags({
+              ThreadManagementProviderInstanceDisabledError: Effect.fn(
+                "UsageLimitRecoveryWorker.cancelDisabledResume",
+              )(function* (error) {
+                const disabled = limitRecoveryCancelCommand(thread, "provider_disabled");
+                if (disabled === null) return yield* error;
+                yield* orchestrator.dispatch(disabled);
+              }),
+            }),
+          );
         }
       }).pipe(
         Effect.catchCause((cause) =>

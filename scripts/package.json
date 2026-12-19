@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@generaltranslation/icu": "0.1.2",
     "@types/plist": "catalog:",
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",

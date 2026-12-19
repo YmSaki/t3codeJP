@@ -98,7 +98,16 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
-import { readPmRoleChangePending } from "../../state/pmBoard";
+import { metaProjectEnvironment } from "../../state/metaProjects";
+import { resolvePmRecordCopySource } from "../../pmBoard.logic";
+import {
+  pinPmDraftRecord,
+  pmBoardEnvironment,
+  readPmRoleChangePending,
+  usePmBoardActions,
+  type usePmDraftSession,
+} from "../../state/pmBoard";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -205,6 +214,7 @@ interface ComposerSendInput {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly draftId: DraftId | null;
   readonly draftThread: DraftSessionState | null;
+  readonly pmDraft: ReturnType<typeof usePmDraftSession>;
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly activeThreadKey: string | null;
   readonly activeThreadBranch: string | null;
@@ -308,6 +318,7 @@ export function useComposerSend(input: ComposerSendInput) {
     currentRouteThreadKeyRef,
     draftId,
     draftThread,
+    pmDraft,
     activeThread,
     activeThreadKey,
     activeThreadBranch,
@@ -389,6 +400,19 @@ export function useComposerSend(input: ComposerSendInput) {
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
+  const pmActions = usePmBoardActions();
+  const readPmBoard = useAtomCommand(pmBoardEnvironment.readBoard, {
+    label: "pm:read-board",
+    reportFailure: false,
+  });
+  const readMetaProjects = useAtomCommand(metaProjectEnvironment.readList, {
+    reportFailure: false,
+  });
+  // A role change in flight on the draft's PM record holds the send until the server settles it.
+  const pmRoleChangePending = () =>
+    isLocalDraftThread &&
+    pmDraft.record !== null &&
+    readPmRoleChangePending(pmDraft.record.environmentId, pmDraft.record.threadId);
   const sendToMultipleModels = useMultipleModelSend({
     environmentId,
     routeThreadKey,
@@ -429,12 +453,7 @@ export function useComposerSend(input: ComposerSendInput) {
     },
   ) => {
     e?.preventDefault();
-    if (
-      isLocalDraftThread &&
-      activeThread &&
-      readPmRoleChangePending(environmentId, activeThread.id)
-    )
-      return;
+    if (pmRoleChangePending()) return;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -559,7 +578,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
-      if (isLocalDraftThread && readPmRoleChangePending(environmentId, activeThread.id)) return;
+      if (pmRoleChangePending()) return;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       if (!draftAfterHold) return;
       // A dictation sent after leaving the thread carries its transcript outside the draft.
@@ -1339,7 +1358,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
-    if (isLocalDraftThread && readPmRoleChangePending(environmentId, threadIdForSend)) {
+    if (pmRoleChangePending()) {
       sendInFlightRef.current = false;
       setDockedDraftHeroThreadKey((currentThreadKey) =>
         currentThreadKey === activeThreadKey ? null : currentThreadKey,
@@ -1369,6 +1388,48 @@ export function useComposerSend(input: ComposerSendInput) {
       usesAttachmentUploads: turnUsesAttachmentUploads,
       draftTarget: composerDraftTarget,
     });
+    // Read once per send, as late as possible, so a switch to standard during uploads counts.
+    let pmRecordRead: ReturnType<typeof readPmBoard> | undefined;
+    const copyPmRecord = async (targetThreadId: ThreadId) => {
+      const source = resolvePmRecordCopySource(
+        isLocalDraftThread ? pmDraft.copySource : null,
+        scopeThreadRef(environmentId, targetThreadId),
+      );
+      if (source === null) return null;
+      if (pmRecordRead === undefined) {
+        pmRecordRead = readPmBoard({
+          environmentId: source.environmentId,
+          input: { pmThreadId: source.threadId },
+        });
+      }
+      const read = await pmRecordRead;
+      if (read._tag === "Failure") return read;
+      if (source.environmentId !== environmentId && read.value.role === "pm") {
+        const target = await readMetaProjects({ environmentId, input: { includeArchived: true } });
+        if (target._tag === "Failure") return target;
+        const workspace = target.value.metaProjects.find(
+          (item) => item.id === read.value.metaProjectId,
+        );
+        if (!workspace || workspace.members.length === 0) {
+          return settlePromise(() => {
+            throw new Error(
+              m(
+                msg(
+                  "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept.",
+                ),
+              ),
+            );
+          });
+        }
+      }
+      return pmActions.setRole({
+        environmentId,
+        threadId: targetThreadId,
+        role: read.value.role,
+        metaProjectId: read.value.metaProjectId,
+        policy: read.value.policy,
+      });
+    };
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
@@ -1384,6 +1445,7 @@ export function useComposerSend(input: ComposerSendInput) {
         buildOutgoingMessageContext,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
+        prepareThread: copyPmRecord,
       });
       return;
     }
@@ -1507,6 +1569,11 @@ export function useComposerSend(input: ComposerSendInput) {
       if (compactResult._tag === "Failure") {
         failure = compactResult;
       }
+    }
+
+    if (failure === null && turnAttachmentsResult._tag === "Success") {
+      const copied = await copyPmRecord(threadIdForSend);
+      if (copied?._tag === "Failure") failure = copied;
     }
 
     let backgroundDraftOpened = false;
@@ -1771,6 +1838,10 @@ export function useComposerSend(input: ComposerSendInput) {
   const onSendLatest = useStableCallback(onSend);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
+    // Auto balance may move the draft before it sends; the PM session on screen stays its source.
+    if (draftId !== null && pmDraft.session !== null) {
+      pinPmDraftRecord(draftId, pmDraft.session.record);
+    }
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
