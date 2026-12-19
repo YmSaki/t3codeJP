@@ -30,7 +30,7 @@ vi.mock(import("../ui/toast"), async (original) => {
 });
 vi.mock(import("../../state/artifacts"), () => ({
   useArtifact: mocks.query,
-  useArtifactVersions: () => ({ data: { versions: [] } }) as never,
+  useArtifactVersions: () => ({ data: { versions: [] }, refresh: vi.fn() }) as never,
   useArtifactCommands: mocks.commands,
   useThreadArtifacts: vi.fn(),
 }));
