@@ -4,6 +4,9 @@ import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   computeProjectDropAssignment,
+  metaProjectMemberAvailability,
+  metaProjectScopeKeys,
+  scopedCheckoutRefs,
   type SidebarProjectDropAssignment,
 } from "../sidebarMetaProject.logic";
 import {
@@ -152,7 +155,7 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
-import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { type NewThreadHandler, useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -211,6 +214,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
 import {
   MetaProjectSidebarSection,
+  type MetaProjectNewThreadActions,
   type MetaProjectRepositoryActions,
   type MetaProjectRepositoryRef,
   resolveMetaProjectDragEndAssignment,
@@ -624,10 +628,17 @@ function useSidebarThreads(input: {
   const hasUnloadedOlder = (ref: ScopedProjectRef) =>
     (olderSettledShelf.environments.get(ref.environmentId)?.older?.counts.get(ref.projectId) ?? 0) >
     (loadedOlderByProject.get(scopedProjectKey(ref)) ?? 0);
+  // A workspace scope lists only its member checkouts, so folder history skips the rest.
+  const listedMembers = (group: SidebarProjectSnapshot) =>
+    scopedProjectKeys === null
+      ? group.memberProjectRefs
+      : group.memberProjectRefs.filter((ref) =>
+          scopedProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
+        );
   const folderCandidates = groupSidebarThreadsByProject(
     folderGroups ?? [],
     folderGroups === null ? EMPTY_THREADS : [...activeThreads, ...settledThreads],
-    (group) => keepEmpty(group) || group.memberProjectRefs.some(hasOlderSettledThreads),
+    (group) => keepEmpty(group) || listedMembers(group).some(hasOlderSettledThreads),
   ).map((folder) => {
     const collapsed = !resolveProjectExpanded(
       projectExpandedById,
@@ -653,7 +664,7 @@ function useSidebarThreads(input: {
         : [
             {
               key: folder.group.projectKey,
-              members: folder.group.memberProjectRefs,
+              members: listedMembers(folder.group),
               settledThreads: folder.settledThreads,
               visibleCount: folder.visibleCount,
             },
@@ -691,7 +702,7 @@ function useSidebarThreads(input: {
           }
           const hasMoreConversations =
             folder.settledThreads.length > folder.visibleCount ||
-            (shelf?.hasOlderPages ?? folder.group.memberProjectRefs.some(hasUnloadedOlder)) ||
+            (shelf?.hasOlderPages ?? listedMembers(folder.group).some(hasUnloadedOlder)) ||
             shelf?.loading === true ||
             shelf?.failed === true;
           return {
@@ -1107,6 +1118,9 @@ function SidebarHubSection(props: {
   readonly readDraggedFolder: () => SidebarProjectSnapshot | null;
   readonly onNavigate: () => void;
   readonly onSelectThread: (threadRef: ScopedThreadRef) => void;
+  /** Filters the thread list to the projects that hold these checkouts. */
+  readonly onScopeToCheckouts: (checkouts: readonly MetaProjectRepositoryRef[]) => boolean;
+  readonly onNewThread: NewThreadHandler;
 }) {
   const router = useRouter();
   const { metaProjectId: activeMetaProjectId } = useParams({ strict: false });
@@ -1224,6 +1238,21 @@ function SidebarHubSection(props: {
       });
     },
   };
+  const connectedEnvironmentIds = new Set(useConnectedEnvironmentIds());
+  const newThread: MetaProjectNewThreadActions = {
+    readAvailability: (ref) =>
+      metaProjectMemberAvailability(ref, { projects, connectedEnvironmentIds }),
+    start: (ref) => {
+      props.onNavigate();
+      void props.onNewThread(scopeProjectRef(ref.environmentId, ref.projectId), {
+        environmentSelection: "manual",
+      });
+    },
+  };
+  const openDashboard = (metaProjectId: MetaProjectId) => {
+    props.onNavigate();
+    void router.navigate({ to: "/workspace/$metaProjectId", params: { metaProjectId } });
+  };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);
   const removeMember = useAtomCommand(metaProjectEnvironment.removeMember);
   const sensors = useSensors(
@@ -1332,9 +1361,15 @@ function SidebarHubSection(props: {
           onCreateMetaProject={() => setDialogTarget({ metaProjectId: null })}
           onEditMetaProject={(metaProjectId) => setDialogTarget({ metaProjectId })}
           onOpenMetaProject={(metaProjectId) => {
-            props.onNavigate();
-            void router.navigate({ to: "/workspace/$metaProjectId", params: { metaProjectId } });
+            const workspace = treeQuery.data?.metaProjects.find(
+              (candidate) => candidate.metaProjectId === metaProjectId,
+            );
+            // With no project to list, the dashboard is where members get added.
+            if (workspace !== undefined && props.onScopeToCheckouts(workspace.repositories)) return;
+            openDashboard(metaProjectId);
           }}
+          onManageMetaProject={openDashboard}
+          newThread={newThread}
           onSelectThread={({ environmentId, threadId }) =>
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
           }
@@ -1555,6 +1590,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const scopeCheckoutKeys = useUiStateStore((store) => store.sidebarScopeCheckoutKeys);
+  const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [projectScopeMenuState, dispatchProjectScopeMenu] = useReducer(
     reduceSidebarProjectScopeMenuState,
     { open: false, query: "" },
@@ -1621,9 +1658,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
-  const setProjectScopeKeys = (keys: readonly string[]) => {
+  const setProjectScopeKeys = (keys: readonly string[], checkoutKeys?: readonly string[]) => {
     clearSelection();
-    setPersistedProjectScopeKeys(keys);
+    setPersistedProjectScopeKeys(keys, checkoutKeys);
     scrollSidebarToTop(sidebarContentRef.current);
   };
   // A scope whose project is gone reads as all projects once every snapshot has
@@ -1645,14 +1682,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
+  const chosenProjectRefs = scopedCheckoutRefs(chosenProjectGroups, scopeCheckoutKeys);
   const chosenScopeProjectKeys =
     chosenProjectGroups.length === 0
       ? null
       : new Set(
-          chosenProjectGroups.flatMap((project) =>
-            project.memberProjectRefs.map(
-              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
-            ),
+          chosenProjectRefs.map(
+            (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
           ),
         );
   const threads = useQuietThreadShells();
@@ -1738,7 +1774,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
+  const scopedProjectRefs = revealWidensScope ? [] : chosenProjectRefs;
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
@@ -3909,6 +3945,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (isMobile) setOpenMobile(false);
             }}
             onSelectThread={(threadRef) => void navigateToThread(threadRef)}
+            onScopeToCheckouts={(checkouts) => {
+              const keys = metaProjectScopeKeys(checkouts, scopeGroups);
+              if (keys.length === 0) return false;
+              setProjectScopeKeys(
+                keys,
+                checkouts.map((checkout) => `${checkout.environmentId}:${checkout.projectId}`),
+              );
+              for (const group of scopeGroups) {
+                if (keys.includes(group.projectKey)) {
+                  setProjectExpanded(sidebarFolderExpansionKeys(group), true);
+                }
+              }
+              return true;
+            }}
+            onNewThread={handleNewThread}
           />
           {!projectFoldersEnabled && !isSearchingThreads
             ? scopedProjectGroups.map((project) => (

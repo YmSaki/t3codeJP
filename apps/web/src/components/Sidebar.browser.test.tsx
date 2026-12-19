@@ -30,7 +30,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { metaProjectEnvironment, useMetaProjectTree } from "../state/metaProjects";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -42,7 +42,7 @@ import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
-import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { sidebarFolderExpansionKeys, THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -706,6 +706,131 @@ describe("sidebar project folder drops", () => {
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(folder).toHaveAttribute("aria-expanded", "true");
   });
+});
+
+it("opens a workspace's conversations and starts a thread on its only checkout", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  const settings = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarLayout: "projects" as const,
+    sidebarProjectGroupingMode: "repository" as const,
+  };
+  __setClientSettingsForTests(settings);
+  stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
+  stack.defer(() => vi.mocked(useConnectedEnvironmentIds).mockReset());
+  stack.defer(() => vi.mocked(useMetaProjectTree).mockReset());
+  const repositoryIdentity = {
+    canonicalKey: "github.com/example/atlas",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/example/atlas.git",
+    },
+  };
+  const atlas = { ...project("Atlas"), repositoryIdentity };
+  // The same repository on another machine shares Atlas's folder but is not a member.
+  const atlasMac = {
+    ...atlas,
+    id: ProjectId.make("Atlas-mac"),
+    title: "Atlas mac",
+    environmentId: EnvironmentId.make("mac"),
+    workspaceRoot: "/Users/dev/Atlas",
+  };
+  const beacon = project("Beacon");
+  const atlasFolder = buildSidebarProjectSnapshots({
+    projects: [atlas, atlasMac, beacon],
+    settings,
+    primaryEnvironmentId: null,
+    resolveEnvironmentLabel: () => null,
+  }).find((group) => group.id === atlas.id)!;
+  expect(atlasFolder.memberProjectRefs).toHaveLength(2);
+  // A collapsed member folder must still show its conversations once the workspace opens.
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], projectExpandedById: {} });
+  useUiStateStore.getState().setProjectExpanded(sidebarFolderExpansionKeys(atlasFolder), false);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(atlas.environmentId);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([atlas.environmentId]);
+  vi.mocked(useProjects).mockReturnValue([atlas, atlasMac, beacon]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(
+    [atlas, atlasMac, beacon].map((owner) =>
+      makeThreadFixture({
+        environmentId: owner.environmentId,
+        projectId: owner.id,
+        id: ThreadId.make(owner.title),
+        title: `${owner.title} plan`,
+      }),
+    ),
+  );
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useMetaProjectTree).mockReturnValue({
+    data: {
+      metaProjects: [
+        {
+          metaProjectId: MetaProjectId.make("release"),
+          title: "Release workspace",
+          description: null,
+          pinned: false,
+          archived: false,
+          pmThreads: [],
+          crossCuttingThreads: [],
+          repositories: [
+            {
+              environmentId: atlas.environmentId,
+              projectId: atlas.id,
+              title: atlas.title,
+              workspaceRoot: atlas.workspaceRoot,
+              role: "other",
+              environmentBadge: {
+                environmentId: atlas.environmentId,
+                label: "Local",
+                isLocal: true,
+                online: true,
+              },
+              threads: [],
+              missing: false,
+            },
+          ],
+        },
+      ],
+      uncategorizedRepositories: [],
+    },
+    dataUpdatedAt: 0,
+    error: null,
+    failure: null,
+    isPending: false,
+    isSuccess: true,
+    refresh: () => {},
+  });
+  const startThread = vi.fn().mockResolvedValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: startThread,
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  await expect.element(screen.getByText("Beacon plan", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByText("Release workspace", { exact: true }));
+  await expect.element(screen.getByText("Atlas plan", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Beacon plan", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Atlas mac plan", { exact: true })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "New thread in Release workspace" }));
+  expect(startThread).toHaveBeenCalledExactlyOnceWith(
+    scopeProjectRef(atlas.environmentId, atlas.id),
+    { environmentSelection: "manual" },
+  );
 });
 
 it("shows conversations five at a time and restores the initial project folder view", async () => {
