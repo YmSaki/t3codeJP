@@ -34,6 +34,7 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
+        "probe-macos-update-a1.ts",
         "smoke-desktop-app.ts",
         "smoke-linux-installer.ts",
         "smoke-macos-installer.ts",

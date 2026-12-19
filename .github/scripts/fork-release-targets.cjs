@@ -100,7 +100,7 @@ const TARGETS = [
   },
 ];
 
-// Windows desktop embeds the Linux CLI archives for WSL, so a Windows-only release ships them too.
+// Windows desktop downloads the Linux CLI archives for WSL, so a Windows-only release ships them too.
 const DISTRIBUTIONS = {
   all: { desktop: () => true, cli: () => true },
   windows: {
