@@ -74,7 +74,7 @@ A Windows-only run is a desktop release with the same channels, publication swit
 (`T3CODEJP_RELEASE_PUBLISH`), Stable promotion, and signing mode as `all`. Because it
 ships no macOS app, it needs only the Azure Trusted Signing secrets when Windows is
 signed. It builds Windows x64/ARM64 and the Linux x64/ARM64 CLI archives that Windows
-embeds as its WSL runtime.
+downloads as its WSL runtime.
 The release contains the two installers, their blockmaps and merged `latest.yml` or
 `nightly.yml` (Stable and Nightly only), the Windows and Linux CLI archives, installer
 scripts, `t3code-release.json`, and `SHA256SUMS`.
@@ -173,8 +173,8 @@ supported platforms. Release builds use these distribution paths:
 | Mobile             | iOS and Android                                     | Requires separate fork app identifiers, signing, store/EAS projects, and OTA configuration |
 
 There is no macOS x64 CLI archive; this matches upstream's Node single-executable
-restriction. A Windows build must embed the Linux CLI archive of the same version and
-architecture for WSL. Publish neither desktop update metadata nor a hosted client
+restriction. A Windows build must pin the Linux CLI archive of the same version and
+architecture for WSL, and that archive must be attached to the same release. Publish neither desktop update metadata nor a hosted client
 until every corresponding server archive, checksum, and platform smoke check is ready.
 Installer scripts are release assets from that same source revision. Setup commands
 use the client's exact version instead of a mutable script on `main`.
@@ -524,14 +524,32 @@ Windows packages the bundled server and only its runtime-external/native
 dependency closure in `resources/server.asar`. Native modules and helper
 executables declared as unpacked by that archive must be present at the matching
 paths below `resources/server.asar.unpacked`. The Windows-native backend reads
-the archive in place through Electron. Packaged Windows builds also ship
-`resources/wsl-runtime.tar.gz` plus its SHA-256 sidecar: the Linux CLI archive
-(`t3-<version>-linux-<arch>.tar.gz`, the same arch as the Windows host) built
-by the Linux desktop job and handed to the Windows desktop build as
-`--wsl-runtime`, copied in verbatim so WSL runs the exact bytes a Linux user
-downloads. WSL verifies and extracts that archive
-into `~/.t3/wsl-runtime/sha256-<archive-digest>` inside the selected distro,
-then reuses it for later launches of the same update.
+the archive in place through Electron. Packaged Windows builds do not carry the
+WSL runtime; they ship `resources/wsl-runtime.json`, which pins the version,
+arch, SHA-256 and size of the Linux CLI archive
+(`t3-<version>-linux-<arch>.tar.gz`, the same arch as the Windows host) built by
+the Linux desktop job and handed to the Windows desktop build as
+`--wsl-runtime`. The installer signature therefore covers the digest, so the app
+trusts no checksum fetched at runtime. On the first WSL launch the app looks for
+a ready runtime in the distro, then for the archive in `<T3 home>\wsl-runtime\`
+(the download cache, and where users pre-stage it offline), and otherwise
+downloads it from this fork's release for that version (or the
+`T3CODE_RELEASE_BASE_URL` mirror), never from upstream. A download is renamed to
+its final name only after its digest and size match; a failed, timed-out or
+cancelled download removes only its own `.partial` file, so an update that
+cannot fetch or deploy its archive leaves archives of other versions in place
+for an offline rollback. WSL extracts the verified archive into
+`~/.t3/wsl-runtime/sha256-<archive-digest>` inside the selected distro, which
+keeps that runtime and the newest previous one; only after that deployment
+succeeds are archives of other versions removed, so a rollback to the previous
+version in that distro needs no archive. Unpackaged builds and builds without
+the manifest never download a runtime.
+
+Each Windows desktop artifact also carries `wsl-runtime.sha256`, the digest it
+pinned, and release collection refuses to publish when it differs from the
+`t3-<version>-linux-<arch>.tar.gz` being released. Rebuilding a Linux CLI
+archive (for example by rerunning only its job) therefore also requires
+rebuilding the same-arch Windows installer.
 
 Windows keeps JavaScript and package metadata inside `app.asar` and unpacks only
 native libraries and helper executables. Avoid enabling whole-package smart
@@ -547,10 +565,11 @@ break:
 - On same-architecture Windows builds, the packaged primary cannot load the fff
   native library from inside `server.asar` through its `.unpacked` sibling.
 - The isolated, extracted sidecar cannot load the server entry with plain Node.
-- A Windows build given `--wsl-runtime` omits the WSL archive or SHA-256
-  sidecar, or the sidecar digest does not match the emitted archive.
-- The emitted WSL archive is not a Linux CLI release archive: it must unpack to
-  a single `t3-<version>-linux-<arch>` directory holding `t3`, `client/`, and
+- A Windows package carries `wsl-runtime.tar.gz` or its sidecar.
+- A Windows build given `--wsl-runtime` omits `wsl-runtime.json`, or its
+  manifest names another version or architecture.
+- The `--wsl-runtime` archive is not a Linux CLI release archive: it must unpack
+  to a single `t3-<version>-linux-<arch>` directory holding `t3`, `client/`, and
   `node_modules/` with the Linux node-pty binary, and must not carry a loose
   server bundle (`bin.mjs`).
 - The external Windows resource monitor is absent.

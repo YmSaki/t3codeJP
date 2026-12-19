@@ -19,17 +19,7 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
   readonly imports: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly reason: string;
   readonly tracking?: Tracking;
-}> = [
-  {
-    edge: "@t3tools/provider-pi -> @t3tools/client-runtime",
-    imports: {
-      "packages/provider-pi/src/server/adapter.test.ts -> ../../../client-runtime/src/work-log/itemDetail.ts":
-        ["turnItemOutputText"],
-    },
-    reason:
-      "An adapter test reaches client-runtime internals by relative path; adapters must not depend on the client runtime.",
-  },
-];
+}> = [];
 
 const MARKETING = "Upstream marketing site content; the fork has no site of its own yet.";
 const HOSTED = "Upstream hosted web app, relay, or sign-in endpoint (fork isolation).";
@@ -169,12 +159,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "apps/marketing/src/pages/privacy-policy.astro",
-    refs: { "app.t3.codes": 3, "t3.codes": 4 },
-    reason: MARKETING,
-    tracking: ["#57", "#137"],
-  },
-  {
     file: "apps/marketing/src/pages/security-policy.astro",
     refs: { "app.t3.codes": 2, "t3.codes": 6 },
     reason: MARKETING,
@@ -191,12 +175,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     refs: { "app.t3.codes": 1 },
     reason: MARKETING,
     tracking: ["#137"],
-  },
-  {
-    file: "apps/mobile/src/features/settings/lib/legal-document-url.ts",
-    refs: { "t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#57", "#137"],
   },
   {
     file: "apps/server/src/policy/policyTemplates.ts",

@@ -1,8 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { NotificationSettings } from "./NotificationSettings";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -34,7 +34,7 @@ import {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
+import { PRIVACY_POLICY_URL, PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -107,6 +107,7 @@ import {
   projectGroupingModeFromToggle,
   syncAutoSettleDaysField,
   telemetryOverrideNotes,
+  telemetryRecipientNotes,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -863,19 +864,24 @@ export function GeneralSettingsPanel() {
     : SYSTEM_LANGUAGE;
   const scope = useSettingsScope();
   // Project scopes list one target per checkout; telemetry is decided per environment.
-  const telemetryTargets = new Map(scope.targets.map((target) => [target.environmentId, target]));
-  const telemetryNotes = telemetryOverrideNotes(
-    [...telemetryTargets.values()].map((target) => ({
+  const telemetryTargets = [
+    ...new Map(scope.targets.map((target) => [target.environmentId, target])).values(),
+  ].map((target) => {
+    const environment = scope.connectedEnvironments.find(
+      (entry) => entry.environmentId === target.environmentId,
+    );
+    return {
       environmentId: target.environmentId,
-      label: target.label,
+      label: environment
+        ? settingsScopeEnvironmentLabel(environment, scope.connectedEnvironments)
+        : target.label,
       savedEnabled: target.settings.telemetryEnabled,
-      config:
-        scope.connectedEnvironments.find(
-          (environment) => environment.environmentId === target.environmentId,
-        )?.serverConfig ?? undefined,
-    })),
-    m,
-  );
+      config: environment?.serverConfig ?? undefined,
+    };
+  });
+  const telemetryNotes = telemetryOverrideNotes(telemetryTargets, m);
+  const telemetryRecipients = telemetryRecipientNotes(telemetryTargets, m);
+  const telemetryEnableBlocked = telemetryRecipients.some((note) => note.blocked);
 
   return (
     <SettingsPageContainer>
@@ -1295,18 +1301,37 @@ export function GeneralSettingsPanel() {
           {...setting("product-telemetry")}
           description={
             <T>
-              Share anonymous product usage events (such as provider, model, and feature usage
-              counts) to help improve T3 Code. No prompts, code, or file contents are collected.
+              Share feature and model usage. To count installs per person, events are linked by
+              installation and device IDs and, when signed in, a hashed T3 Connect ID. No prompts or
+              code.{" "}
+              <a
+                className="underline underline-offset-2"
+                href={PRIVACY_POLICY_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                Privacy policy
+              </a>
             </T>
           }
           status={
-            telemetryNotes.length > 0
-              ? telemetryNotes.map((note) => (
+            telemetryRecipients.length + telemetryNotes.length === 0 ? null : (
+              <>
+                {telemetryRecipients.map((note) => (
+                  <p
+                    key={`recipient-${note.environmentId}`}
+                    className={note.blocked ? "text-warning-foreground" : undefined}
+                  >
+                    {note.text}
+                  </p>
+                ))}
+                {telemetryNotes.map((note) => (
                   <p key={note.environmentId} className="text-warning-foreground">
                     {note.text}
                   </p>
-                ))
-              : null
+                ))}
+              </>
+            )
           }
           resetAction={
             settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
@@ -1321,11 +1346,13 @@ export function GeneralSettingsPanel() {
           control={
             <Switch
               checked={settings.telemetryEnabled}
+              // Turning off stays available when the recipient is unknown.
+              disabled={telemetryEnableBlocked && !settings.telemetryEnabled}
               onCheckedChange={(checked) => {
                 const next = Boolean(checked);
                 updateSettings({ telemetryEnabled: next });
               }}
-              aria-label={gt("Share anonymous usage telemetry")}
+              aria-label={gt("Share usage telemetry")}
             />
           }
         />

@@ -1,11 +1,7 @@
 import type { ExpoConfig } from "expo/config";
 
 import { resolveProductConfig } from "../../packages/shared/src/productConfig.ts";
-import {
-  DESKTOP_APP_ID,
-  PRODUCT_NAME,
-  PRODUCT_SLUG,
-} from "../../packages/shared/src/productIdentity.ts";
+import { PRODUCT_SLUG } from "../../packages/shared/src/productIdentity.ts";
 import {
   FORK_BRAND_COLORS,
   FORK_ICON_DIRECTORIES,
@@ -13,15 +9,15 @@ import {
   type WebAssetBrand,
 } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
-
-type AppVariant = "development" | "preview" | "production";
+import { resolveMobileAppIdentity } from "./app-identity.core.mts";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
 // Expo's TypeScript setup otherwise installs `typescript` on every start; we typecheck with tsrs.
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
-const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+const identity = resolveMobileAppIdentity(repoEnv.APP_VARIANT ?? "production");
+const APP_VARIANT = identity.variant;
 const product = resolveProductConfig(repoEnv);
 const release = product.mobile;
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
@@ -67,39 +63,14 @@ function forkAssets(brand: WebAssetBrand) {
   };
 }
 
-const VARIANT_CONFIG = {
-  development: { suffix: "dev", label: " Dev", assets: forkAssets("development") },
-  preview: { suffix: "preview", label: " Preview", assets: forkAssets("nightly") },
-  production: { suffix: "", label: "", assets: forkAssets("production") },
-} as const;
-
-function resolveAppVariant(value: string | undefined): AppVariant {
-  switch (value) {
-    case "development":
-    case "preview":
-    case "production":
-      return value;
-    case undefined:
-      return "production";
-    default:
-      throw new Error("APP_VARIANT must be development, preview, or production.");
-  }
-}
-
-const { suffix, label, assets } = VARIANT_CONFIG[APP_VARIANT];
-const bundleId = suffix ? `${DESKTOP_APP_ID}.${suffix}` : DESKTOP_APP_ID;
-const variant = {
-  appName: PRODUCT_NAME + label,
-  scheme: suffix ? `${PRODUCT_SLUG}-${suffix}` : PRODUCT_SLUG,
-  iosBundleIdentifier: bundleId,
-  androidPackage: bundleId,
-  assets,
-};
+const assets = {
+  development: forkAssets("development"),
+  preview: forkAssets("nightly"),
+  production: forkAssets("production"),
+}[APP_VARIANT];
 const hostedWeb = product.hostedWeb.kind === "enabled" ? product.hostedWeb : null;
 const hostedAppHost = hostedWeb ? new URL(hostedWeb.router).hostname : null;
-const iosBundleIdentifier = isIosPersonalTeamBuild
-  ? personalTeamBundleIdentifier!
-  : variant.iosBundleIdentifier;
+const iosBundleIdentifier = isIosPersonalTeamBuild ? personalTeamBundleIdentifier! : identity.appId;
 
 const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
@@ -210,17 +181,17 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
 const config: ExpoConfig = {
-  name: variant.appName,
+  name: identity.name,
   slug: PRODUCT_SLUG,
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
+  scheme: identity.scheme,
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "1.0.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
-  icon: variant.assets.appIcon,
+  icon: assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
     enabled: release.updatesEnabled,
@@ -229,7 +200,7 @@ const config: ExpoConfig = {
     fallbackToCacheTimeout: 0,
   },
   ios: {
-    icon: variant.assets.iosIcon,
+    icon: assets.iosIcon,
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
@@ -275,15 +246,15 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    icon: variant.assets.appIcon,
-    package: variant.androidPackage,
+    icon: assets.appIcon,
+    package: identity.appId,
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
     adaptiveIcon: {
-      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      foregroundImage: variant.assets.androidAdaptiveForeground,
-      monochromeImage: variant.assets.androidMonochromeIcon,
+      backgroundColor: assets.androidAdaptiveBackgroundColor,
+      foregroundImage: assets.androidAdaptiveForeground,
+      monochromeImage: assets.androidMonochromeIcon,
     },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
@@ -301,7 +272,7 @@ const config: ExpoConfig = {
       : [],
   },
   web: {
-    favicon: variant.assets.appIcon,
+    favicon: assets.appIcon,
   },
   plugins: [
     "expo-asset",
@@ -342,8 +313,8 @@ const config: ExpoConfig = {
     [
       "expo-notifications",
       {
-        icon: variant.assets.androidNotificationIcon,
-        color: variant.assets.androidNotificationColor,
+        icon: assets.androidNotificationIcon,
+        color: assets.androidNotificationColor,
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
@@ -355,8 +326,8 @@ const config: ExpoConfig = {
       {
         androidIcons: {
           shortcut_icon: {
-            foregroundImage: variant.assets.androidAdaptiveForeground,
-            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+            foregroundImage: assets.androidAdaptiveForeground,
+            backgroundColor: assets.androidAdaptiveBackgroundColor,
           },
         },
       },
@@ -390,19 +361,19 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        image: variant.assets.splashIcon,
+        image: assets.splashIcon,
         resizeMode: "contain",
         backgroundColor: "#ffffff",
         imageWidth: 220,
         dark: {
-          image: variant.assets.splashIcon,
+          image: assets.splashIcon,
           backgroundColor: "#0a0a0a",
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          image: variant.assets.androidSplashIcon,
+          image: assets.androidSplashIcon,
           imageWidth: 288,
-          dark: { image: variant.assets.androidSplashIcon },
+          dark: { image: assets.androidSplashIcon },
         },
       },
     ],

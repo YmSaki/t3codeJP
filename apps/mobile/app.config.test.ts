@@ -1,8 +1,10 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { IOSConfig } from "expo/config-plugins";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+import { resolveMobileAppIdentity } from "./app-identity.core.mts";
 import eas from "./eas.json";
 
 // Keep config parsing independent of local env files and build credentials.
@@ -106,6 +108,9 @@ it.each([
     expect(config.android?.package).toBe(id);
     expect(config.android?.intentFilters).toEqual([]);
     expect(config.scheme).toBe(scheme);
+    expect(resolveMobileAppIdentity(appVariant ?? "production").iosScheme).toBe(
+      IOSConfig.XcodeUtils.sanitizedName(config.name),
+    );
     expect(config.owner).toBeUndefined();
     expect(config.updates).toMatchObject({ enabled: false });
     expect(config.updates?.url).toBeUndefined();
