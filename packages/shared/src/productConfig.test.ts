@@ -20,6 +20,11 @@ const connect = {
   T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "client",
   T3CODE_RELAY_URL: "https://relay.fork.example.test",
 };
+const label63 = "a".repeat(63);
+const name253 = [label63, label63, label63, "d".repeat(61)].join(".");
+const name254 = [label63, label63, label63, "d".repeat(62)].join(".");
+// Lowercases to an ASCII "k", so it must be rejected before lowercasing.
+const KELVIN_SIGN = String.fromCodePoint(0x212a);
 
 describe("resolveDesktopUpdateRepository", () => {
   it("prefers the explicit update repository and otherwise uses the CI repository", () => {
@@ -127,9 +132,24 @@ describe("resolveProductConfig", () => {
     expect(() =>
       resolveProductConfig({ ...connect, T3CODE_RELAY_URL: "https://relay.t3.codes" }),
     ).toThrow("fork-owned");
-    expect(() =>
-      resolveProductConfig({ ...connect, T3CODE_CLERK_PASSKEY_RP_DOMAINS: "app.t3.codes" }),
-    ).toThrow("fork-owned domains");
+    for (const domains of [
+      "app.t3.codes",
+      "accounts.fork.example.test,127.0.0.1",
+      "0x7f.0x1",
+      "passkeys",
+      "accounts.fork.example.test,",
+      `${KELVIN_SIGN}eys.fork.example.test`,
+    ]) {
+      expect(() =>
+        resolveProductConfig({ ...connect, T3CODE_CLERK_PASSKEY_RP_DOMAINS: domains }),
+      ).toThrow("fork-owned domains");
+    }
+    expect(
+      resolveProductConfig({
+        ...connect,
+        T3CODE_CLERK_PASSKEY_RP_DOMAINS: " Accounts.Fork.example.test, xn--r8jz45g.corp.internal ",
+      }).connect.kind,
+    ).toBe("enabled");
   });
 
   it("rejects upstream mobile identities and invalid update switches", () => {
@@ -157,9 +177,21 @@ describe("resolveProductConfig", () => {
       [{ T3CODE_MOBILE_UPDATES_ENABLED: "no" }, "must be unset, 0, or 1"],
       [{ T3CODE_MOBILE_APPLE_TEAM_ID: "ARK85ZXQ4Z" }, "Apple team ID"],
       [{ T3CODE_MOBILE_CLERK_DOMAIN: "clerk.t3.codes" }, "fork-owned hostname"],
+      [{ T3CODE_MOBILE_CLERK_DOMAIN: "10.0.0.5" }, "fork-owned hostname"],
+      [{ T3CODE_MOBILE_CLERK_DOMAIN: "0x7f.0x1" }, "fork-owned hostname"],
+      [{ T3CODE_MOBILE_CLERK_DOMAIN: "my-clerk" }, "fork-owned hostname"],
+      [{ T3CODE_MOBILE_CLERK_DOMAIN: "clerk.fork.example.test." }, "fork-owned hostname"],
+      [
+        { T3CODE_MOBILE_CLERK_DOMAIN: `${KELVIN_SIGN}lerk.fork.example.test` },
+        "fork-owned hostname",
+      ],
     ] as const) {
       expect(() => resolveProductConfig(settings)).toThrow(message);
     }
+    expect(
+      resolveProductConfig({ T3CODE_MOBILE_CLERK_DOMAIN: "Clerk.XN--R8JZ45G.example" }).mobile
+        .clerkDomain,
+    ).toBe("clerk.xn--r8jz45g.example");
   });
 });
 
@@ -171,23 +203,47 @@ describe("fork trust-boundary primitives", () => {
     ["https://relay.example.test/path", "an HTTPS domain"],
     ["https://user:pw@relay.example.test", "an HTTPS domain"],
     ["http://relay.example.test", "an HTTPS domain"],
+    ["https://127.0.0.1", "an HTTPS domain"],
+    ["https://203.0.113.7", "an HTTPS domain"],
+    ["https://2130706433", "an HTTPS domain"],
+    ["https://0x7f.0x1", "an HTTPS domain"],
+    ["https://[::1]", "an HTTPS domain"],
+    ["https://[2001:db8::1]", "an HTTPS domain"],
+    ["https://my-relay", "an HTTPS domain"],
+    ["https://relay.example.test.", "an HTTPS domain"],
+    [`https://${"a".repeat(64)}.example.test`, "an HTTPS domain"],
+    [`https://${name254}`, "an HTTPS domain"],
   ])("rejects %s as a fork-owned origin", (input, message) => {
     expect(() => parseForkOwnedOrigin("NAME", input)).toThrow(`NAME must be ${message} origin.`);
   });
 
-  it.each([`pk_live_${btoa("clerk.t3.codes$")}`, "pk_live_not-base64!", "sk_live_abc", ""])(
-    "rejects %j as a fork Clerk publishable key",
-    (key) => {
-      expect(() => parseForkClerkHostname("KEY", key)).toThrow(
-        "KEY must be from the fork-owned Clerk instance.",
-      );
-    },
-  );
+  it.each([
+    `pk_live_${btoa("clerk.t3.codes$")}`,
+    `pk_live_${btoa("127.0.0.1$")}`,
+    `pk_live_${btoa("clerk$")}`,
+    `pk_live_${btoa("accounts.fork.example.test.$")}`,
+    "pk_live_not-base64!",
+    "sk_live_abc",
+    "",
+  ])("rejects %j as a fork Clerk publishable key", (key) => {
+    expect(() => parseForkClerkHostname("KEY", key)).toThrow(
+      "KEY must be from the fork-owned Clerk instance.",
+    );
+  });
 
   it("parses fork-owned values", () => {
-    expect(parseForkOwnedOrigin("NAME", "https://Relay.Example.test/")).toBe(
-      "https://relay.example.test",
-    );
+    for (const [input, origin] of [
+      ["https://Relay.Example.test/", "https://relay.example.test"],
+      ["https://relay.corp.internal", "https://relay.corp.internal"],
+      ["https://xn--r8jz45g.example", "https://xn--r8jz45g.example"],
+      ["https://例え.example", "https://xn--r8jz45g.example"],
+      [`https://${name253}`, `https://${name253}`],
+    ] as const) {
+      expect(parseForkOwnedOrigin("NAME", input)).toBe(origin);
+    }
     expect(parseForkClerkHostname("KEY", forkKey)).toBe("accounts.fork.example.test");
+    expect(parseForkClerkHostname("KEY", `pk_test_${btoa("Clerk.Fork.example.test$")}`)).toBe(
+      "clerk.fork.example.test",
+    );
   });
 });

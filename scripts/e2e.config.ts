@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schedule from "effect/Schedule";
 
+import { mobileDevClient } from "../apps/mobile/app-identity.core.mts";
 import { run, ScenarioError } from "./scenarios/shell.ts";
 
 // e2e loads this module for its values, so the paths and the host are resolved once, here.
@@ -31,6 +32,7 @@ const resolved = await Effect.gen(function* () {
     appDir: path.resolve(scripts, env.T3_SCENARIO_APP_DIR ?? ".."),
     home,
     startApp: path.join(scripts, "scenarios/start-app.ts"),
+    timezoneId: env.T3_SCENARIO_TIMEZONE,
     // e2e gives the app only PATH, HOME and the temp directory. A scenario that needs more names
     // it here: exact names or prefixes ending in `*`, separated by commas.
     inheritEnv: (env.T3_SCENARIO_INHERIT_ENV ?? "")
@@ -152,7 +154,10 @@ export default {
   targets: [
     {
       name: "web",
-      engine: web({ viewport: { width: 1280, height: 800 } }),
+      engine: web({
+        viewport: { width: 1280, height: 800 },
+        ...(resolved.timezoneId === undefined ? {} : { timezoneId: resolved.timezoneId }),
+      }),
       app: {
         url: `http://${LOOPBACK}:0`,
         // Lets a scenario put an image on the clipboard for a real keyboard paste.
@@ -177,7 +182,7 @@ export default {
         session: "t3-scenarios",
       }),
       app: {
-        bundleId: "com.t3tools.t3code.dev",
+        bundleId: mobileDevClient.appId,
         // Metro starts after the server listens, so it answering means both are up.
         readyUrl: `http://127.0.0.1:${MOBILE.metroPort}/status`,
         command: {

@@ -1304,7 +1304,8 @@ function SidebarHubSection(props: {
         onClick={props.onNavigate}
         aria-current={worklogActive ? "page" : undefined}
         className={cn(
-          "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+          // The nav rail carries Worklog on wide layouts.
+          "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-sidebar-row-hover hover:text-sidebar-foreground md:hidden",
           worklogActive
             ? "bg-sidebar-row-active text-sidebar-foreground"
             : "text-sidebar-muted-foreground",

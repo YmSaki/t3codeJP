@@ -3932,6 +3932,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         readonly id: number;
         readonly turnId: string;
         readonly kind: "commandExecution" | "fileChange";
+        readonly stdin?: boolean;
         readonly itemId: string;
         readonly decision: string;
       }): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
@@ -3946,6 +3947,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               turnId: input.turnId,
               itemId: input.itemId,
               startedAtMs: 1782622441000,
+              ...(input.stdin ? { kind: "writeStdin" } : {}),
               ...(input.kind === "commandExecution" ? { command: `cat ${input.itemId}` } : {}),
             },
           },
@@ -4007,6 +4009,41 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           turnEvent("turn/completed", turnIds[0]!),
           ...startTurn(1),
           patchDecision!,
+          ...approval({
+            id: 105,
+            turnId: turnIds[1]!,
+            kind: "commandExecution",
+            itemId: "full-access-command",
+            decision: "accept",
+          }),
+          {
+            type: "emit_inbound",
+            label: "legacy full access command",
+            frame: {
+              id: 106,
+              method: "execCommandApproval",
+              params: {
+                conversationId: nativeThreadId,
+                callId: "legacy-command",
+                command: ["pwd"],
+                cwd: "/workspace",
+                parsedCmd: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "legacy full access decision",
+            frame: { id: 106, result: { decision: "approved" } },
+          },
+          ...approval({
+            id: 107,
+            turnId: turnIds[1]!,
+            kind: "commandExecution",
+            stdin: true,
+            itemId: "terminal-input",
+            decision: "decline",
+          }),
           turnEvent("turn/completed", turnIds[1]!),
           ...startTurn(2),
           ...approval({
@@ -4070,12 +4107,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.awaitTerminal(1);
       yield* runTurn(1);
       yield* answer(2, "file-change", "acceptForSession");
+      yield* harness.until(() => requests().length > 2 || harness.terminalEvents().length === 2);
+      assert.equal(requests()[2]?.nativeRequestRef?.nativeId, "terminal-input");
+      yield* answer(3, "command", "decline");
       yield* harness.awaitTerminal(2);
       yield* runTurn(2);
-      yield* answer(3, "command", "accept");
-      yield* answer(4, "file-change", "accept");
+      yield* answer(4, "command", "accept");
+      yield* answer(5, "file-change", "accept");
       yield* harness.awaitTerminal(3);
-      assert.lengthOf(requests(), 4);
+      assert.lengthOf(requests(), 5);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

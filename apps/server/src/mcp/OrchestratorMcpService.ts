@@ -77,7 +77,6 @@ import {
   threadRequestDescendants,
 } from "@t3tools/shared/agentAwareness";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -124,6 +123,11 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
+import {
+  isListedThreadSettled,
+  listedThreadStatus,
+  threadStatus,
+} from "../orchestration-v2/threadListStatus.core.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -438,7 +442,7 @@ function antigravitySuffixedModel(provider: ServerProvider, model: string) {
 }
 
 /** A folder's own provider config can add models that only its workspace snapshot lists. */
-export const withWorkspaceModels = (
+const withWorkspaceModels = (
   providers: ReadonlyArray<ServerProvider>,
   cwd: string | undefined,
 ): ReadonlyArray<ServerProvider> =>
@@ -454,7 +458,7 @@ export const withWorkspaceModels = (
 const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
 
 /** A provider that lists no models accepts any slug. */
-export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
+const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
   if (provider.models.length === 0 || advertisedModel(provider, model) !== undefined) {
     return Effect.void;
   }
@@ -471,6 +475,39 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
+
+/** A named model for a thread in `cwd`, whose own provider config can add models. An unregistered instance passes. */
+export const requireWorkspaceModel = Effect.fn("OrchestratorMcp.requireWorkspaceModel")(function* (
+  modelSelection: Pick<ModelSelection, "instanceId" | "model">,
+  cwd: string | undefined,
+) {
+  const { instanceId, model } = modelSelection;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const requireModel = (
+    providers: ReadonlyArray<ServerProvider>,
+  ): Effect.Effect<void, OrchestratorMcpFailure> => {
+    const provider = withWorkspaceModels(providers, cwd).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    return provider === undefined ? Effect.void : requireAdvertisedModel(provider, model);
+  };
+  const checked = requireModel(yield* registry.getProviders);
+  yield* cwd === undefined
+    ? checked
+    : checked.pipe(
+        Effect.catchIf(
+          (error) => error.code === "model_unavailable",
+          () =>
+            ProjectService.ProjectService.pipe(
+              Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
+              Effect.flatMap((scanCwd) =>
+                registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+              ),
+              Effect.flatMap(requireModel),
+            ),
+        ),
+      );
+});
 
 function providerConstraints(
   provider: ServerProvider | undefined,
@@ -916,7 +953,7 @@ function threadTitle(input: {
 function threadSettlement(
   thread: Pick<OrchestrationV2ThreadShell, "settledOverride" | "settledAt">,
 ): Pick<OrchestratorMcpThreadListItem, "settled" | "settledAt"> {
-  const settled = thread.settledOverride === "settled";
+  const settled = isListedThreadSettled(thread);
   return {
     settled,
     settledAt: settled && thread.settledAt !== null ? DateTime.formatIso(thread.settledAt) : null,
@@ -986,21 +1023,6 @@ function threadPullRequests(
     pullRequestCount: visible.length,
     openPullRequestCount: open.length,
   };
-}
-
-// Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
-function threadStatus(
-  activeStatus: OrchestratorMcpThreadListItem["status"] | null | undefined,
-  settledStatus: OrchestratorMcpThreadListItem["status"],
-  pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"],
-) {
-  if (activeStatus != null) return activeStatus;
-  if (settledStatus === "failed") return settledStatus;
-  return backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []) ? "waiting" : settledStatus;
-}
-
-function listedThreadStatus(shell: OrchestrationV2ThreadShell) {
-  return threadStatus(shell.activityRunStatus, shell.status, shell.pendingBackgroundTasks);
 }
 
 function listItemFromShell(

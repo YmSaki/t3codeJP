@@ -256,6 +256,7 @@ export const make = Effect.gen(function* () {
     }) {
       const descriptor = yield* verifyDirectEndpoint(input);
       const socketUrl = yield* resolveRemoteWebSocketConnectionUrl({
+        environmentId: input.expectedEnvironmentId,
         wsBaseUrl: input.wsBaseUrl,
         httpBaseUrl: input.httpBaseUrl,
         bearerToken: input.bearerToken,
@@ -286,6 +287,7 @@ export const make = Effect.gen(function* () {
       endpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string } = token.endpoint,
     ) {
       return yield* resolveRemoteDpopWebSocketConnectionUrl({
+        environmentId: token.environmentId,
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
         accessToken: token.accessToken,
@@ -628,6 +630,7 @@ export const make = Effect.gen(function* () {
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
+          environmentId: input.expectedEnvironmentId,
           wsBaseUrl: input.wsBaseUrl,
           httpBaseUrl: input.httpBaseUrl,
           accessToken: credential.accessToken,

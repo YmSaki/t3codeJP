@@ -11,7 +11,9 @@
   // Release preflights import it by relative path because they run before dependencies install.
   "include": [
     "**/*.ts",
+    "../apps/mobile/app-identity.core.mts",
     "../packages/shared/src/productConfig.ts",
+    "../packages/shared/src/productIdentity.ts",
     "../.github/scripts/check-nightly-release.cjs",
     "../.github/scripts/ci-changes.cjs",
     "../.github/scripts/ci-check.cjs",
