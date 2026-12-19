@@ -1297,7 +1297,14 @@ describe("OpenCodeAdapterV2", () => {
       Effect.gen(function* () {
         const nativeEvents = asyncEventStream();
         const nativeSessionId = "native-opencode-tool-lifecycle";
+        const replies: unknown[] = [];
         const harness = yield* makeOpenCodeRuntimeHarness("tool-lifecycle", nativeSessionId, {
+          permission: {
+            reply: async (input: unknown) => {
+              replies.push(input);
+              return { data: true };
+            },
+          },
           event: {
             subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
@@ -1318,6 +1325,19 @@ describe("OpenCodeAdapterV2", () => {
           ),
           Stream.runCollect,
           Effect.forkScoped,
+        );
+        yield* Effect.promise(() =>
+          nativeEvents.push({
+            type: "permission.asked",
+            properties: {
+              id: "bash-permission",
+              sessionID: nativeSessionId,
+              permission: "bash",
+              patterns: ["pwd"],
+              always: ["pwd"],
+              metadata: {},
+            },
+          }),
         );
         const states = [
           { status: "pending", input: { command: "pwd" }, raw: "" },
@@ -1501,6 +1521,7 @@ describe("OpenCodeAdapterV2", () => {
           event.type === "turn_item.updated" ? [event.turnItem] : [],
         );
         const commands = items.filter((item) => item.type === "command_execution");
+        assert.deepEqual(replies, [{ requestID: "bash-permission", reply: "once" }]);
         assert.deepEqual(
           commands.map((item) => item.status),
           ["pending", "running", "completed", "failed", "interrupted", "interrupted", "failed"],
@@ -5054,6 +5075,16 @@ describe("OpenCodeAdapterV2", () => {
   );
 
   it("maps runtime modes to safe OpenCode permission rules", () => {
+    for (const policy of [
+      runtimePolicy("approval-required"),
+      runtimePolicy("auto-accept-edits"),
+      runtimePolicy("auto"),
+      runtimePolicy("full-access", { interactionMode: "plan" }),
+      runtimePolicy("full-access", { approvalPolicy: "on-request" }),
+      runtimePolicy("full-access", { sandboxPolicy: { type: "readOnly" } }),
+    ]) {
+      assert.isFalse(ProviderAdapter.canAutoApproveShell(policy));
+    }
     const approvalRequired = openCodePermissionRules(runtimePolicy("approval-required"));
     assert.equal(permissionAction(approvalRequired, "read"), "allow");
     assert.equal(permissionAction(approvalRequired, "edit"), "ask");

@@ -358,7 +358,7 @@ describe.each([
 
 describe("useNewThreadHandler", () => {
   it.each([false, true])(
-    "keeps an explicitly opened project's existing draft (content: %s)",
+    "keeps a chosen checkout's existing draft and pins it before it shows (content: %s)",
     async (content) => {
       const draft = {
         draftId: "draft-existing",
@@ -374,17 +374,23 @@ describe("useNewThreadHandler", () => {
         { environmentSelection: "manual" },
       );
       expect(opened?.draftId).toBe(draft.draftId);
-      expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(draft.draftId, {
-        environmentSelection: "manual",
-        loadBalancedEnvironmentId: null,
-      });
+      const pin = testState.draftStore.setProjectDraftThreadId.mock;
+      expect(pin.calls).toEqual([
+        [
+          { environmentId: "environment-ssh", projectId: "project-remote" },
+          draft.draftId,
+          { environmentSelection: "manual", loadBalancedEnvironmentId: null },
+        ],
+      ]);
+      expect(pin.invocationCallOrder[0]).toBeLessThan(
+        testState.router.navigate.mock.invocationCallOrder[0] ?? 0,
+      );
       expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
-      expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
     },
   );
 
   it.each(["new", "other-environment"])(
-    "pins the explicit target with a %s draft",
+    "registers a chosen checkout's %s draft under that checkout",
     async (existing) => {
       const other = {
         draftId: "draft-other",
@@ -394,30 +400,24 @@ describe("useNewThreadHandler", () => {
         promotedTo: null,
       };
       testState.reset(existing === "new" ? null : other);
-      testState.giveUserText(other.draftId);
-      const opened = await useNewThreadHandler()(
+      const pendingOpen = useNewThreadHandler()(
         { environmentId: "environment-ssh", projectId: "project-remote" } as never,
         { environmentSelection: "manual" },
       );
-      expect(opened?.draftId).toBe("draft-delayed");
-      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenCalledWith(
+      testState.completeProjectFileRead(null);
+      const opened = await pendingOpen;
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenCalledTimes(2);
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenLastCalledWith(
         { environmentId: "environment-ssh", projectId: "project-remote" },
-        "draft-delayed",
-        expect.anything(),
+        opened?.draftId,
+        { environmentSelection: "manual", loadBalancedEnvironmentId: null },
       );
-      expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledExactlyOnceWith(
-        "draft-delayed",
-        {
-          environmentSelection: "manual",
-          loadBalancedEnvironmentId: null,
-        },
-      );
-      expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
     },
   );
 
   it.each(["disconnected", "removed"])(
-    "rejects an explicitly selected target that is %s",
+    "opens nothing for a chosen checkout that is %s",
     async (state) => {
       testState.reset(null);
       if (state === "disconnected") testState.disconnect("environment-ssh");
@@ -429,7 +429,7 @@ describe("useNewThreadHandler", () => {
         ),
       ).resolves.toBeNull();
       expect(testState.router.navigate).not.toHaveBeenCalled();
-      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+      expect(testState.draftStore.setProjectDraftThreadId).not.toHaveBeenCalled();
     },
   );
 
