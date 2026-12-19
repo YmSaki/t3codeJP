@@ -34,23 +34,19 @@ export function TriageReportDialog({
   const act = async (input: TriageReportInput) => {
     if (busy) return;
     setBusy(true);
-    try {
-      const result = await send({ environmentId, input });
-      if (input.action === "cancel") {
-        onClose();
-        return;
-      }
-      if (result._tag === "Failure") {
-        setNotice(
-          input.action === "approve"
-            ? gt("Check GitHub before trying again. The report may have been posted.")
-            : gt("Could not prepare the report."),
-        );
-      } else if (result.value.status === "review") setReview(result.value);
-      else if (result.value.status === "posted") setNotice(gt("Report posted."));
-    } finally {
-      setBusy(false);
+    const result = await send({ environmentId, input }).finally(() => setBusy(false));
+    if (input.action === "cancel") {
+      onClose();
+      return;
     }
+    if (result._tag === "Failure") {
+      setNotice(
+        input.action === "approve"
+          ? gt("Check GitHub before trying again. The report may have been posted.")
+          : gt("Could not prepare the report."),
+      );
+    } else if (result.value.status === "review") setReview(result.value);
+    else if (result.value.status === "posted") setNotice(gt("Report posted."));
   };
   const close = () => {
     if (busy) return;
