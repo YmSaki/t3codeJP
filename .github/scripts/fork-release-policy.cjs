@@ -3,7 +3,6 @@ const { forkReleaseTargets } = require("./fork-release-targets.cjs");
 
 const FORK_REPOSITORY = "YmSaki/t3codeJP";
 const INITIAL_STABLE_VERSION = "1.0.0";
-const MINIMUM_NIGHTLY_GAP_MS = 6 * 60 * 60 * 1000;
 const CORE_VERSION = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/;
 const NIGHTLY_TAG = /^v([^-]+)-nightly\.\d{8}\.[1-9]\d*$/;
 // The signing service each signable desktop platform uses, keyed by platform. A release
@@ -167,19 +166,55 @@ async function readForkReleaseHistory(github, repositoryName) {
   return { latestStable, latestNightly };
 }
 
-async function nightlySkipReason({ github, context, latestNightly, now }) {
-  if (!latestNightly) return undefined;
-  if (now - latestNightly.publishedAt < MINIMUM_NIGHTLY_GAP_MS) {
-    return `Nightly ${latestNightly.tag} was published less than six hours ago.`;
+async function nightlySkipReason({ github, context, latestNightly }) {
+  const { repo, sha } = context;
+  const unpublished = new Set();
+  if (latestNightly) {
+    const basehead = `${latestNightly.tag}...${sha}`;
+    for (let page = 1; ; page++) {
+      const { data } = await github.rest.repos.compareCommitsWithBasehead({
+        ...repo,
+        basehead,
+        per_page: 100,
+        page,
+      });
+      if (data.status !== "ahead") {
+        return `Candidate commit is ${data.status} relative to Nightly ${latestNightly.tag}.`;
+      }
+      for (const commit of data.commits) unpublished.add(commit.sha);
+      if (unpublished.size === data.total_commits) break;
+      if (data.commits.length === 0) {
+        throw new Error(`Incomplete commit comparison for ${basehead}.`);
+      }
+    }
   }
-  const { data } = await github.rest.repos.compareCommitsWithBasehead({
-    ...context.repo,
-    basehead: `${latestNightly.tag}...${context.sha}`,
-    per_page: 1,
-  });
-  if (data.status !== "ahead") {
-    return `Candidate commit is ${data.status} relative to Nightly ${latestNightly.tag}.`;
+
+  // Match the SHA GitHub records when the PR lands. Commit messages and parent
+  // counts cannot distinguish a squash or rebase merge from an ordinary push.
+  for await (const { data: pulls } of github.paginate.iterator(github.rest.pulls.list, {
+    ...repo,
+    base: "main",
+    state: "closed",
+    sort: "updated",
+    direction: "desc",
+    per_page: 100,
+  })) {
+    for (const pull of pulls) {
+      if (!pull.merged_at || !pull.merge_commit_sha) continue;
+      if (latestNightly) {
+        if (unpublished.has(pull.merge_commit_sha)) return;
+      } else {
+        // Before the first Nightly, a merge still has to belong to this candidate.
+        const { data } = await github.rest.repos.compareCommitsWithBasehead({
+          ...repo,
+          basehead: `${pull.merge_commit_sha}...${sha}`,
+          per_page: 1,
+        });
+        if (data.status === "ahead" || data.status === "identical") return;
+      }
+    }
   }
+  return "No unpublished PR merge into main at the candidate commit.";
 }
 
 async function stampPrerelease({ github, context, channel, baseVersion }) {
@@ -209,7 +244,6 @@ async function planForkRelease({
   validateSigning = false,
   signingMode,
   distribution = "all",
-  now = Date.now(),
 }) {
   const slug = `${context.repo.owner}/${context.repo.repo}`;
   if (slug.toLowerCase() !== FORK_REPOSITORY.toLowerCase()) {
@@ -269,7 +303,7 @@ async function planForkRelease({
   await assertReleaseSource({ github, context, releaseChannel: channel });
   const { latestStable, latestNightly } = await readForkReleaseHistory(github, context.repo);
   if (scheduled) {
-    const reason = await nightlySkipReason({ github, context, latestNightly, now });
+    const reason = await nightlySkipReason({ github, context, latestNightly });
     if (reason) return { shouldBuild: false, channel, reason };
   }
 
