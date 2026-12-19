@@ -859,7 +859,8 @@ export const make = Effect.gen(function* () {
             : record(target, { ...target.watch, remarksHeld: true });
         }
         const targetRemarks = remarksFor(target);
-        if (targetRemarks === null && owesRemarks(target, commentsFailed || settingsUnavailable)) {
+        // Settings can block a complete list even if the post ended before our first read.
+        if (targetRemarks === null && (remarks !== null || owesRemarks(target, commentsFailed))) {
           return Effect.void;
         }
         const report = evaluatePullRequestWatch(

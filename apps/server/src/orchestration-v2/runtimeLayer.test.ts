@@ -8399,6 +8399,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     // The comments read, but a later page of review replies fails for a while.
     { ending: "merged-pages", restart: false },
     { ending: "merged-settings", restart: false },
+    { ending: "merged-settings", restart: true },
     // The server restarts after the post named its remarks, before they were passed on.
     { ending: "merged", restart: true },
     { ending: "closed", restart: true },
@@ -8527,9 +8528,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
         const firstRun = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(firstRun, Exit.void));
-        yield* reactor.start().pipe(Effect.provideService(Scope.Scope, firstRun));
-        yield* Deferred.await(following);
-        yield* Queue.take(detailReads);
+        const missedPost = ending === "merged-settings" && restart;
+        if (!missedPost) {
+          yield* reactor.start().pipe(Effect.provideService(Scope.Scope, firstRun));
+          yield* Deferred.await(following);
+          yield* Queue.take(detailReads);
+        }
 
         // The thread starts a review; the host publishes it with another session's on the same login.
         yield* orchestrator.dispatch({
@@ -8544,13 +8548,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           remark("other-1", "agent-user", "Please fix."),
         ];
         if (ending === "closed-early") state = "closed";
-        // The host's event reads the review before the post has fetched its comment IDs.
-        yield* Queue.offer(events, undefined);
-        yield* Queue.take(detailReads);
-        yield* reactor.sweep;
-        yield* worker.drain();
-        assert.lengthOf(yield* wakes, 0);
-        if (ending !== "open") {
+        if (!missedPost) {
+          // The host's event reads the review before the post has fetched its comment IDs.
+          yield* Queue.offer(events, undefined);
+          yield* Queue.take(detailReads);
+          yield* reactor.sweep;
+          yield* worker.drain();
+          assert.lengthOf(yield* wakes, 0);
+        }
+        if (!missedPost && ending !== "open") {
           // The pull request ends before the post does, which must not drop what was held.
           if (ending === "merged-snapshot") {
             // A merged snapshot ends a watch whose host cannot be read, but not while it posts.
@@ -8584,13 +8590,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           );
         }
         // The sweep read too; only a read the post's end starts may answer the next take.
-        yield* Queue.takeAll(detailReads);
+        if (!missedPost) yield* Queue.takeAll(detailReads);
         // The first reads after the post fail to fetch its comments, or the merged pull request.
         if (ending === "merged-truncated") truncated = true;
         else if (ending === "merged-settings") settingsUnavailable = true;
         else if (ending === "merged-pages") pagesUnreadable = true;
         else if (ending !== "merged-snapshot") commentsUnreadable = true;
-        if (restart) yield* Scope.close(firstRun, Exit.void);
+        if (restart && !missedPost) yield* Scope.close(firstRun, Exit.void);
 
         // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
         yield* orchestrator.dispatch({
@@ -8602,11 +8608,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           remarkIds: ["own-1"],
         });
         if (restart) {
+          if (missedPost) state = "merged";
           // A new reactor reads the watch the projection kept, and its first read fails.
           reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
-          yield* reactor.start();
+          if (!missedPost) yield* reactor.start();
         }
-        yield* Queue.take(detailReads);
+        if (!missedPost) yield* Queue.take(detailReads);
         yield* reactor.sweep;
         yield* worker.drain();
         assert.lengthOf(yield* wakes, 0);
