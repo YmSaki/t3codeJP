@@ -18,7 +18,7 @@ T3CodeJP メンテナは、専用の本番テレメトリー・利用分析収�
 
 送信には、サーバーに送信先（`T3CODE_POSTHOG_HOST`）とキー（`T3CODE_POSTHOG_KEY`）の両方を設定する必要があります。どちらかが未設定または空欄の場合は送信されません。既定の送信先はありません。
 
-有効かつ設定済みの場合、サーバーは設定先に利用イベントをまとめて送信します。内容には、アプリのバージョン、OS、リリースチャネル、利用機能、プロジェクト・スレッドの件数、プロバイダーと公開モデル名、推論強度、権限モード、処理結果、所要時間、取得できたトークン数（子 agent 分は別集計）が含まれます。イベントはハッシュ化したアカウントまたはインストール識別子で関連付けられます。サインイン時には T3 Connect・OpenAI・Claude のハッシュ化したアカウント識別子も送信し、接続端末ごとにランダムな識別子を送信します。
+有効かつ設定済みの場合、サーバーは設定先に利用イベントをまとめて送信します。内容には、アプリのバージョン、OS、リリースチャネル、利用機能、プロジェクト・スレッドの件数、プロバイダーと公開モデル名、推論強度、権限モード、処理結果、所要時間、取得できたトークン数（子 agent 分は別集計）が含まれます。イベントはハッシュ化したランダムなインストール識別子で関連付けられます。T3 Connect にサインインしている場合は、ハッシュ化した T3 Connect のアカウント識別子も送信し、接続端末ごとにランダムな識別子を送信します。サーバーがインストール識別子を作成し、これらの識別子を記録するのは利用データの送信が有効な間だけです。OpenAI・Claude などのプロバイダーアカウントの識別子は読み取りも送信もしません。
 
 利用イベントにプロンプト、応答、ファイル内容、認証トークン、会話 ID、生のプロバイダーイベント、子 agent の出力は含まれません。
 
@@ -34,9 +34,9 @@ T3CodeJP メンテナは、専用の本番テレメトリー・利用分析収�
 
 ## モバイルの診断
 
-T3 Connect relay が設定されているモバイルでは、クラッシュ・エラー・起動の報告が既定で有効です。エラーメッセージ、スタックトレース、アプリのバージョン、端末モデル、OS バージョン、起動時間、インストールごとのランダムな ID を relay 経由で Axiom に送信します。スレッド、プロンプト、接続情報は含みませんが、エラー文が処理中の値を引用する場合があります。
+T3 Connect relay が設定されているモバイルでも、クラッシュ・エラー・起動の報告は既定で無効です。「設定 → T3 Code について → 診断」の **Send crash reports** をオンにした場合だけ、エラーメッセージ、スタックトレース、アプリのバージョン、端末モデル、OS バージョン、起動時間、インストールごとのランダムな ID を relay 経由で Axiom に送信します。起動ごとに保存済みの設定を確認するまで送信せず、前回までの起動で残った報告は破棄します。すでにオンの場合、Android では設定の読み込み前に計測した起動時間など、今回の起動中に記録した報告を送信することがあります。初めてオンにした場合やオフからオンに戻した場合は、その操作より前に記録した報告を送信しません。破棄に失敗した起動では送信を停止したままにします。スレッド、プロンプト、接続情報は含みませんが、エラー文が処理中の値を引用する場合があります。
 
-停止するには「設定 → T3 Code について → 診断」の **Send crash reports** をオフにしてください。モバイルの relay 接続 tracing は現在無効で、利用者向けのオプトインはありません。このスイッチはクラッシュ・エラー・起動報告だけに適用されます。
+停止するには同じ **Send crash reports** をオフにしてください。モバイルの relay 接続 tracing は現在無効で、利用者向けのオプトインはありません。このスイッチはクラッシュ・エラー・起動報告だけに適用されます。
 
 ## モバイル通知のためのホストの agent activity
 
@@ -70,7 +70,7 @@ Usage telemetry is off by default. Change it under **Settings → General → Te
 
 The server needs both a destination (`T3CODE_POSTHOG_HOST`) and a key (`T3CODE_POSTHOG_KEY`) to send events. If either is missing or blank, the server sends no usage events. There is no default destination.
 
-When enabled and configured, the server sends batches of usage events to that destination. Events include app version, OS, release channel, features used, project and thread counts, provider and public model names, reasoning effort, permission mode, outcomes, durations, and available token counts (child-agent usage is reported separately). Events use a hashed account or installation identifier. When signed in, hashed T3 Connect, OpenAI, and Claude account identifiers are also sent, along with a random identifier for each connected device.
+When enabled and configured, the server sends batches of usage events to that destination. Events include app version, OS, release channel, features used, project and thread counts, provider and public model names, reasoning effort, permission mode, outcomes, durations, and available token counts (child-agent usage is reported separately). Events use a hashed random installation identifier. When signed in to T3 Connect, a hashed T3 Connect account identifier is also sent, along with a random identifier for each connected device. The server creates the installation identifier and records these identifiers only while usage data is enabled, and never reads or sends identifiers from your OpenAI, Claude, or other provider accounts.
 
 Usage events exclude prompts, responses, file contents, authentication tokens, conversation IDs, raw provider events, and child-agent output.
 
@@ -86,9 +86,9 @@ Browser relay tracing, including browsers opened by the CLI, requires a tracing-
 
 ### Mobile diagnostics
 
-Mobile crash, error, and startup reporting is on by default when a T3 Connect relay is configured. Reports send error messages, stack traces, app version, device model, OS version, startup timings, and a random per-install ID through the relay to Axiom. They exclude threads, prompts, and connection details, but error text may quote a value the app was handling.
+Mobile crash, error, and startup reporting is off by default, even when a T3 Connect relay is configured. Only after you turn on **Send crash reports** under **Settings → About T3 Code → Diagnostics** do reports send error messages, stack traces, app version, device model, OS version, startup timings, and a random per-install ID through the relay to Axiom. The app checks the saved setting before sending anything and discards reports left from earlier launches. If reporting was already on, Android may send reports recorded during the current launch, including startup timings measured before the setting was loaded. When you turn reporting on for the first time or turn it back on, Android excludes reports recorded before you did so. If discarding fails, sending stays off for that launch. Reports exclude threads, prompts, and connection details, but error text may quote a value the app was handling.
 
-To stop, turn off **Send crash reports** under **Settings → About T3 Code → Diagnostics**. Mobile relay connection tracing currently stays off and has no user-facing opt-in. This switch applies only to crash, error, and startup reports.
+To stop, turn **Send crash reports** off again. Mobile relay connection tracing currently stays off and has no user-facing opt-in. This switch applies only to crash, error, and startup reports.
 
 ### Host agent activity for mobile notifications
 

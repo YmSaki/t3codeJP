@@ -779,7 +779,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "product-telemetry",
-    title: msg("Share anonymous usage telemetry"),
+    title: msg("Share usage telemetry"),
     to: "/settings/general",
     searchTerms: [msg("analytics telemetry posthog tracking privacy opt-in usage")],
   },

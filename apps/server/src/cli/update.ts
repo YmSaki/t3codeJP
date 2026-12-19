@@ -345,12 +345,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const httpClient = yield* HttpClient.HttpClient;
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
-  const mirror = managedUpdateMirror(policy.document);
+  const mirror = managedUpdateMirror(policy);
 
   const currentVersion = packageJson.version;
   const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
   const refusal = managedUpdateRefusal(
-    policy.document,
+    policy,
     input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),
   );
   if (refusal !== undefined) {

@@ -401,7 +401,7 @@ type TurnTerminal =
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "approvalPolicy" | "sandboxPolicy"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -2602,6 +2602,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (target === undefined) return;
       const { state, turn } = target;
       if ([...pending.values()].some((entry) => entry.native.id === native.id)) return;
+      if (
+        native.type === "permission" &&
+        native.action === "shell" &&
+        state.sessionId === sessionId &&
+        state.subagent === undefined &&
+        ProviderAdapter.canAutoApproveShell(state.policy)
+      ) {
+        const delivered = yield* deliver(
+          client.permission
+            .reply({
+              sessionID: Session.ID.make(sessionId),
+              requestID: Permission.ID.make(native.id),
+              decision: "once",
+            })
+            .pipe(Effect.catchTags(permissionGone)),
+        );
+        if (delivered) return;
+      }
       const now = yield* DateTime.now;
       const requestId = yield* idAllocator.allocate.runtimeRequest({
         driver,

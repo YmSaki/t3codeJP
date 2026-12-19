@@ -1,7 +1,9 @@
 import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { msg, useMessages } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
 
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { LinearIcon, type Icon } from "~/components/Icons";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
@@ -27,33 +29,72 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
 /**
  * Open and completed borrow the ink the pull-request states use for open and merged, so green
  * and violet mean the same thing on both pages; closed any other way than completed wears a
- * draft's grey, because work that stopped must not look like work that finished. The tracker's own state name is the label,
- * so a workflow tracker's "In Review" reads as itself.
+ * draft's grey, because work that stopped must not look like work that finished.
  */
-export function issueStatePresentation(state: IssueState) {
+export function issueStatePresentation(
+  state: IssueState,
+  tracker: IssueTrackerKind,
+  messages: MessageResolver,
+) {
+  const label = issueStateLabel(state, tracker, messages);
   if (state.category === "open") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.open,
-      label: state.name,
+      label,
       Icon: CircleDotIcon,
     };
   }
   if (state.closeReason !== undefined && state.closeReason !== "completed") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.draft,
-      label: state.name,
+      label,
       Icon: CircleSlashIcon,
     };
   }
   return {
     ...PULL_REQUEST_STATE_PRESENTATION.merged,
-    label: state.name,
+    label,
     Icon: CircleCheckIcon,
   };
 }
 
-export function IssueStateGlyph({ state, className }: { state: IssueState; className?: string }) {
-  const presentation = issueStatePresentation(state);
+function issueStateLabel(
+  state: IssueState,
+  tracker: IssueTrackerKind,
+  messages: MessageResolver,
+): string {
+  if (tracker === "github") {
+    switch (state.name) {
+      case "Completed":
+        return messages(msg("Completed"));
+      case "Not planned":
+        return messages(msg("Not planned"));
+      case "Duplicate":
+        return messages(msg("Duplicate", { $context: "issue state" }));
+    }
+  } else if (tracker !== "gitlab" && tracker !== "forgejo" && tracker !== "tanstack-source") {
+    return state.name;
+  }
+  switch (state.name) {
+    case "Open":
+      return messages(msg("Open", { $context: "issue state" }));
+    case "Closed":
+      return messages(msg("Closed", { $context: "issue state" }));
+    default:
+      return state.name;
+  }
+}
+
+export function IssueStateGlyph({
+  state,
+  tracker,
+  className,
+}: {
+  state: IssueState;
+  tracker: IssueTrackerKind;
+  className?: string;
+}) {
+  const presentation = issueStatePresentation(state, tracker, useMessages());
   return (
     <Tooltip>
       {/* The list row is itself a button, so the trigger stays a span. */}
