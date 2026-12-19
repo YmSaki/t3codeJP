@@ -3,10 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as Schema from "effect/Schema";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
+  IssueOperationError,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
   SourceControlProviderKind,
@@ -33,6 +35,16 @@ import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
+
+/** `IssueOperationError` as clients released before its `forbidden` field decode it. */
+const LegacyIssueOperationError = Schema.TaggedStruct("IssueOperationError", {
+  operation: Schema.String,
+  detail: Schema.String,
+  reason: Schema.optional(Schema.Literals(["not-found", "read-only", "rate-limited"])),
+  retryAt: Schema.optional(Schema.Number),
+});
+const encodeOperationError = Schema.encodeEffect(IssueOperationError);
+const decodeLegacyOperationError = Schema.decodeEffect(LegacyIssueOperationError);
 const LINEAR = IssueTrackerKind.make("linear");
 
 /** A standalone tracker shaped like Linear: its own host, team keys for scopes, `ENG-1` keys. */
@@ -360,17 +372,57 @@ describe("IssueService", () => {
       });
       expect(writes).toEqual([]);
 
-      for (const scope of ["YmSaki/other", "YmSaki/unavailable"]) {
+      for (const [scope, readOnlyReason, detail] of [
+        ["YmSaki/other", "outside-scope", /outside the selected project/],
+        ["YmSaki/unavailable", "scope-unverified", /could not be matched/],
+      ] as const) {
         const reference = { ...current, scope };
         expect(yield* writer[WS_METHODS.issuesDetail](reference)).toMatchObject({
           writable: false,
+          readOnlyReason,
+          body: "",
         });
-        expect(
-          yield* writer[WS_METHODS.issuesComment]({ ...reference, body: "Denied" }).pipe(
-            Effect.flip,
-          ),
-        ).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+        const refused = yield* writer[WS_METHODS.issuesComment]({
+          ...reference,
+          body: "Denied",
+        }).pipe(Effect.flip);
+        expect(refused).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+        expect(refused).toHaveProperty("detail", expect.stringMatching(detail));
       }
+      expect(yield* writer[WS_METHODS.issuesDetail](current)).not.toHaveProperty("readOnlyReason");
+      // The issue's repository resolves, but the project's own could not be read to compare.
+      const unreadable = yield* makeService({
+        projects: [project({ id: "unreadable", repository: "YmSaki/unavailable" })],
+        trackers: [github],
+      });
+      expect(
+        yield* unreadable.detail({
+          ...current,
+          projectId: ProjectId.make("unreadable"),
+          scope: "YmSaki/other",
+        }),
+      ).toMatchObject({ writable: false, readOnlyReason: "scope-unverified" });
+      // One of the project's scopes cannot be read, but another one matches.
+      const partial = project({ id: "partial", repository: "YmSaki/unavailable" });
+      const partlyReadable = yield* makeService({
+        projects: [
+          {
+            ...partial,
+            repositoryIdentity: {
+              ...partial.repositoryIdentity!,
+              origin: {
+                canonicalKey: normalizeGitRemoteUrl(originUrl),
+                remoteUrl: originUrl,
+                displayName: "YmSaki/t3code",
+              },
+            },
+          },
+        ],
+        trackers: [github],
+      });
+      expect(
+        yield* partlyReadable.detail({ ...current, projectId: ProjectId.make("partial") }),
+      ).toMatchObject({ writable: true, scope: "YmSaki/t3codeJP" });
       yield* writer[WS_METHODS.issuesComment]({ ...current, body: "Allowed" });
       expect(writes).toEqual(["YmSaki/t3codeJP"]);
 
@@ -429,7 +481,12 @@ describe("IssueService", () => {
       expect((yield* service.detail(own)).writable).toBe(true);
       // The external issue is served by the project's checkout and credentials, read-only.
       const detail = yield* service.detail(external);
-      expect(detail).toMatchObject({ writable: false, scope: "other/backend", key: "7" });
+      expect(detail).toMatchObject({
+        writable: false,
+        readOnlyReason: "outside-scope",
+        scope: "other/backend",
+        key: "7",
+      });
 
       yield* service.comment({ ...own, body: "ok" });
       const refused = yield* service.comment({ ...external, body: "no" }).pipe(Effect.result);
@@ -438,6 +495,41 @@ describe("IssueService", () => {
         failure: { _tag: "IssueOperationError", reason: "read-only" },
       });
       expect(writes).toEqual(["acme/web#1"]);
+
+      // A refusal only the tracker could know arrives as one the client can tell apart.
+      const refusing = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            comment: () =>
+              Effect.fail(
+                new IssueTrackerError({
+                  tracker: GITHUB,
+                  operation: "comment",
+                  reason: "forbidden",
+                  detail: "GitHub refused this for the signed-in account.",
+                }),
+              ),
+          }),
+        ],
+      });
+      const forbidden = yield* refusing.comment({ ...own, body: "no" }).pipe(
+        Effect.flip,
+        Effect.filterOrFail(Schema.is(IssueOperationError), (error) => error),
+      );
+      expect(forbidden).toMatchObject({
+        _tag: "IssueOperationError",
+        forbidden: true,
+        detail: "GitHub refused this for the signed-in account.",
+      });
+      // A client released before `forbidden` still reads it as the failed post it always was.
+      expect(
+        yield* encodeOperationError(forbidden).pipe(Effect.flatMap(decodeLegacyOperationError)),
+      ).toEqual({
+        _tag: "IssueOperationError",
+        operation: "comment",
+        detail: "GitHub refused this for the signed-in account.",
+      });
 
       // A link's port picks the server: the project bound with it, not a default-port namesake.
       const ported = yield* makeService({

@@ -107,7 +107,7 @@ jobs:
             exit 0
           fi
 
-          declare -a names=(icons knip graphql-github graphql-expo graphql-linear i18n vp-check)
+          declare -a names=(icons knip graphql-github graphql-expo graphql-linear i18n i18n-tests vp-check)
           declare -a cmds=(
             "vp run icons:check"
             "vp run knip:check"
@@ -115,6 +115,7 @@ jobs:
             "vp run --filter t3 generate --check"
             "vp run --filter @t3tools/issue-tracker-linear generate --check"
             "vp run i18n:check"
+            "vp test run --project root scripts/i18n-catalog.test.ts oxlint-plugin-t3code/rules/no-untranslated-copy.test.ts"
             "vp check"
           )
           pids=()

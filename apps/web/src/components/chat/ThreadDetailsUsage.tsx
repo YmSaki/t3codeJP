@@ -70,7 +70,16 @@ export function ThreadDetailsUsage({
       showHeading={false}
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        {resolved.kind === "pool" ? (
+        {resolved.kind === "reference" ? (
+          <>
+            <span className="col-span-full text-muted-foreground">
+              {gt("ChatGPT account limits (reference)")}
+            </span>
+            {resolved.windows.map((window) => (
+              <LimitRow key={window.id} window={window} now={now} />
+            ))}
+          </>
+        ) : resolved.kind === "pool" ? (
           resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
         ) : (
           <InstanceRows limits={resolved.limits} now={now} />

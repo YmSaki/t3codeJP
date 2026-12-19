@@ -61,7 +61,8 @@ describe("fork release preflight", () => {
       make_latest: false,
       has_update_feed: true,
       publish: true,
-      require_signing: true,
+      signing_platforms: "mac,win",
+      mac_update_feed: true,
       distribution: "all",
       desktop_matrix: expect.stringContaining('"label":"macOS arm64"'),
       cli_matrix: JSON.stringify({ include: [] }),
@@ -87,7 +88,8 @@ describe("fork release preflight", () => {
       distribution: "windows",
       publish: true,
       has_update_feed: true,
-      require_signing: true,
+      signing_platforms: "win",
+      mac_update_feed: false,
       has_cli_jobs: true,
       manifest_platforms: "win",
     });
@@ -136,7 +138,7 @@ describe("fork release preflight", () => {
       publish: true,
       draft: false,
       has_update_feed: true,
-      require_signing: false,
+      signing_platforms: "",
     });
   });
 
@@ -175,7 +177,7 @@ describe("fork release preflight", () => {
     ],
     [
       { T3CODEJP_RELEASE_SIGNING_MODE: "off" },
-      "T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.",
+      "T3CODEJP_RELEASE_SIGNING_MODE must be required, unsigned, or a comma-separated list of mac:<mode> and win:<mode>.",
     ],
   ])("rejects %j before planning outputs", async (overrides, message) => {
     const core = captureCore();
