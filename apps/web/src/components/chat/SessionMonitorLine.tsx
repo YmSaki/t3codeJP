@@ -1,0 +1,173 @@
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  SessionMonitorFinding,
+  SessionMonitorStatus,
+  ThreadId,
+} from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import { EyeIcon } from "lucide-react";
+import { useState } from "react";
+
+import { m } from "~/i18n/messages";
+import { sessionMonitorEnvironment } from "../../state/sessionMonitors";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Badge } from "../ui/badge";
+import { InlineButton } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
+
+interface PullRequestLink {
+  readonly repository: string;
+  readonly number: number;
+  readonly url: string;
+}
+
+/** The monitor watching this thread and what it found, at the end of the timeline. */
+export function SessionMonitorLine(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly monitor: SessionMonitorStatus;
+  readonly pullRequests: ReadonlyArray<PullRequestLink>;
+}) {
+  const gt = useGT();
+  const setMonitor = useAtomCommand(sessionMonitorEnvironment.set, { reportFailure: false });
+  const permitted = useAtomValue(sessionMonitorEnvironment.set.permissionAtom(props.environmentId));
+  const [stopping, setStopping] = useState(false);
+  const findings = props.monitor.findings.toSorted(
+    (left, right) =>
+      Number(left.status === "resolved") - Number(right.status === "resolved") ||
+      right.openedAt.localeCompare(left.openedAt),
+  );
+  const openCount = findings.filter((finding) => finding.status === "open").length;
+  const classifier = props.monitor.classifier;
+
+  const stop = async () => {
+    setStopping(true);
+    const result = await setMonitor({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, active: false },
+    });
+    setStopping(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not stop the session monitor"),
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
+      });
+    }
+  };
+
+  const targetLink = (finding: SessionMonitorFinding) => {
+    const { target } = finding;
+    const label = `${target.repository ?? ""}#${target.number}`;
+    const link =
+      target.type === "pull_request"
+        ? props.pullRequests.find(
+            (candidate) =>
+              candidate.number === target.number &&
+              (target.repository === null ||
+                candidate.repository.toLowerCase() === target.repository.toLowerCase()),
+          )
+        : undefined;
+    const href = link === undefined ? null : resolveExternalWebLinkHref(link.url);
+    return href ? (
+      <a href={href} target="_blank" rel="noreferrer" className="text-foreground hover:underline">
+        {label}
+      </a>
+    ) : (
+      <span className="text-foreground">{label}</span>
+    );
+  };
+
+  return (
+    <div
+      data-chat-session-monitor="true"
+      className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width) px-1 pb-2 text-muted-foreground text-xs"
+    >
+      <div className="flex min-w-0 items-center gap-1.5 [&_svg]:size-3.5 [&_svg]:shrink-0">
+        <EyeIcon />
+        <span className="min-w-0 truncate">
+          {openCount === 0
+            ? gt("Session monitor is watching this session")
+            : gt(
+                "{count, plural, one {Session monitor: {count} open finding} other {Session monitor: {count} open findings}}",
+                { count: openCount },
+              )}
+        </span>
+        <span aria-hidden="true">·</span>
+        <InlineButton disabled={!permitted || stopping} onClick={() => void stop()}>
+          {stopping ? gt("Stopping...") : gt("Stop", { $context: "stop the session monitor" })}
+        </InlineButton>
+      </div>
+      {classifier.status === "failed" ? (
+        <Tooltip>
+          <TooltipTrigger render={<p className="ps-5 text-warning-foreground" />}>
+            {gt("The monitor could not read the latest activity.")}
+          </TooltipTrigger>
+          <TooltipPopup>{classifier.detail}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+      {props.monitor.missedRecords > 0 ? (
+        <p className="ps-5 text-warning-foreground">
+          {gt(
+            "{count, plural, one {{count} record could not be read, so work in it is unverified.} other {{count} records could not be read, so work in them is unverified.}}",
+            { count: props.monitor.missedRecords },
+          )}
+        </p>
+      ) : null}
+      {findings.length > 0 ? (
+        <ul className="mt-1 space-y-1 ps-5">
+          {findings.map((finding) => (
+            <li key={finding.key} className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1">
+                {finding.kind === "review_at_concern_head" ? (
+                  <span>
+                    <T>
+                      Review of <Var>{targetLink(finding)}</Var> started at{" "}
+                      <Var>{finding.headSha?.slice(0, 10) ?? "?"}</Var> while a concern on that head
+                      is open.
+                    </T>
+                  </span>
+                ) : (
+                  <span>
+                    <T>
+                      Work on <Var>{targetLink(finding)}</Var> started before its check finished.
+                    </T>
+                  </span>
+                )}
+                {finding.verification === "unverified" ? (
+                  <Badge variant="warning" size="sm">
+                    {gt("Unverified")}
+                  </Badge>
+                ) : null}
+                {finding.status === "resolved" ? (
+                  <Badge variant="success" size="sm">
+                    {finding.resolution === "head_moved"
+                      ? gt("Resolved: head moved")
+                      : finding.resolution === "concern_cleared"
+                        ? gt("Resolved: concern cleared")
+                        : gt("Resolved: check finished")}
+                  </Badge>
+                ) : null}
+              </div>
+              {finding.status === "open" ? (
+                <p>
+                  {finding.kind === "review_at_concern_head"
+                    ? gt("Check that the fix is pushed before the review goes on.")
+                    : gt("Read the check's result before this work goes on.")}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

@@ -46,6 +46,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { usePmBoard } from "../../state/pmBoard";
+import { useSessionMonitor } from "../../state/sessionMonitors";
 import { Button } from "../ui/button";
 import { PmThreadRoleSwitch } from "../pm/PmLaunchControls";
 import { GuestShareIndicator } from "./GuestShareControls";
@@ -206,12 +207,17 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const sessionMonitor = useSessionMonitor(
+    activeThreadEnvironmentId,
+    isServerThread ? activeThreadId : null,
+  );
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
     onFind: onFindInThread,
     canShareWithGuest,
+    sessionMonitor: sessionMonitor === undefined ? undefined : sessionMonitor ? "on" : "off",
   });
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;

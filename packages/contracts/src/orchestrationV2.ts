@@ -1498,6 +1498,11 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
+    /** A session monitor's finding about the thread it watches; older clients read background_task. */
+    Schema.Struct({
+      kind: Schema.Literal("session_monitor"),
+      findingKey: TrimmedNonEmptyString,
+    }),
   ],
   (kind) => Schema.Struct({ kind }),
   () => ({ kind: "background_task" }),

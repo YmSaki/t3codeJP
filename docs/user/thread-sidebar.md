@@ -243,6 +243,25 @@ On web and desktop, right-click a pull request link in a thread and choose
 same link to return to the branch PR, if one exists.
 The linked pull request participates in automatic settlement.
 
+## Monitor a session
+
+A session monitor watches a thread's instructions, the work it starts, and the
+reports that come back. It points out a review started on a head that still has
+an open concern, and work started before the check for that work finished.
+On web and desktop, open the thread title menu and choose **Monitor this
+session**. Stop it from the same menu, or with **Stop** under the conversation
+on any client.
+
+Findings appear under the conversation and reach the agent as a note, once each.
+The monitor only points things out. It never stops, reverts, or edits work. A
+finding marked **Unverified** depends on something the monitor cannot see, such
+as a pull request head it could not read.
+
+The monitor reads new activity with the text generation model, so a busy thread
+costs requests. Findings reach the agent as a note on its running turn. The
+monitor never starts a turn: while the agent is idle, or on a provider that cannot
+take notes mid-turn, a finding stays under the conversation until a turn can take it.
+
 ## Find and reference work
 
 On web and desktop, open the command palette with `Cmd/Ctrl+K` to search threads

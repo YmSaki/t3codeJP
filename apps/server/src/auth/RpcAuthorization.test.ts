@@ -80,6 +80,15 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("lets thread readers watch a session monitor but takes operate to start one, which runs a model", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.sessionMonitorSubscribe)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.sessionMonitorSet)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+  });
+
   it("lets thread readers observe and refresh checkout branches", () => {
     for (const method of [WS_METHODS.subscribeVcsBranch, WS_METHODS.vcsRefreshBranch]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
