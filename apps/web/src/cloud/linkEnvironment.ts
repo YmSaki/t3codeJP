@@ -385,6 +385,7 @@ const PUBLISH_ONLY_PROVIDER_KIND = "manual" satisfies RelayManagedEndpointProvid
 export const linkEnvironmentToCloud: (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
+  readonly relayUrl: string;
   readonly mode?: CloudLinkMode;
 }) => Effect.Effect<
   void,
@@ -393,12 +394,18 @@ export const linkEnvironmentToCloud: (input: {
 > = Effect.fn("linkEnvironment.linkEnvironmentToCloud")(function* (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
+  readonly relayUrl: string;
   readonly mode?: CloudLinkMode;
 }) {
   const configuredRelayUrl = relayUrl();
   if (!configuredRelayUrl) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg("{name} is not configured.", { name: "T3CODE_RELAY_URL" })),
+    });
+  }
+  if (configuredRelayUrl !== input.relayUrl) {
+    return yield* new CloudEnvironmentLinkError({
+      message: m(msg("The T3 Connect relay destination changed. Review it and try again.")),
     });
   }
   const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";

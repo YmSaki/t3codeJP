@@ -41,6 +41,10 @@ import {
   useT3ConnectAccountPage,
 } from "../clerk/T3ConnectAccountPages";
 import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
+import {
+  formatRelayDestination,
+  resolveInitialConnectOnboardingSelection,
+} from "./ConnectOnboardingDialog.logic";
 import { TunnelLimitAlert } from "./TunnelUsage";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -113,8 +117,8 @@ function ConfiguredConnectOnboardingDialog() {
   const [requestedAccount, setRequestedAccount] = useState<string | null>(null);
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
   const [step, setStep] = useState<OnboardingStep>("devices");
-  const [exposeEnvironment, setExposeEnvironment] = useState(true);
-  const [publishAgentActivity, setPublishAgentActivity] = useState(true);
+  const [exposeEnvironment, setExposeEnvironment] = useState(false);
+  const [publishAgentActivity, setPublishAgentActivity] = useState(false);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -156,8 +160,8 @@ function ConfiguredConnectOnboardingDialog() {
     } else if (sessionScopesKnown && publishStepDecided) {
       setRequestedAccount(null);
       setPrefilledFromLinkState(false);
-      setExposeEnvironment(true);
-      setPublishAgentActivity(true);
+      setExposeEnvironment(false);
+      setPublishAgentActivity(false);
       setRequireDeviceApproval(false);
       setDontShowAgain(false);
       setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
@@ -168,15 +172,24 @@ function ConfiguredConnectOnboardingDialog() {
   const linkStateData = controller.linkState.data;
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
     setPrefilledFromLinkState(true);
-    if (
-      linkStateData.linked &&
-      linkStateData.linkRevoked !== true &&
-      linkStateData.cloudUserId === openForAccount
-    ) {
-      setExposeEnvironment(linkStateData.managedTunnelActive ?? linkStateData.linked);
-      setPublishAgentActivity(linkStateData.publishAgentActivity);
-    }
+    const initial = resolveInitialConnectOnboardingSelection(linkStateData, openForAccount);
+    setExposeEnvironment(initial.exposeEnvironment);
+    setPublishAgentActivity(initial.publishAgentActivity);
   }
+  const desired = { managedTunnel: exposeEnvironment, publish: publishAgentActivity };
+  const publishPlan = controller.resolvePublishPlan(desired);
+  const publishUnavailable = (desired.managedTunnel || desired.publish) && publishPlan === null;
+  const canApplyPublishSelection =
+    canManageRelay &&
+    linkStateData !== null &&
+    controller.linkState.error === null &&
+    !publishUnavailable;
+  const exposurePlan = desired.managedTunnel
+    ? publishPlan
+    : controller.resolvePublishPlan({ ...desired, managedTunnel: true });
+  const activityPlan = desired.publish
+    ? publishPlan
+    : controller.resolvePublishPlan({ ...desired, publish: true });
 
   const complete = () => {
     if (isApplying) return;
@@ -192,7 +205,7 @@ function ConfiguredConnectOnboardingDialog() {
   };
 
   const applyPublishSelection = async () => {
-    if (isApplying) return;
+    if (isApplying || !canApplyPublishSelection) return;
     // Onboarding only turns approval on; turning it off stays in Settings. Publishing waits
     // for the save, so a failed save cannot leave the machine reachable without approval.
     if (requireDeviceApproval && !deviceApprovalRequired) {
@@ -210,17 +223,13 @@ function ConfiguredConnectOnboardingDialog() {
       setStep("devices");
       return;
     }
-    if (linkStateData === null || controller.linkState.error !== null) return;
     // Onboarding only enables links; both toggles off must preserve existing links.
-    if (!exposeEnvironment && !publishAgentActivity) {
+    if (publishPlan === null) {
       setStep("devices");
       return;
     }
     setIsApplying(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: exposeEnvironment,
-      publish: publishAgentActivity,
-    });
+    const ok = await controller.reconcileCloudState(desired, publishPlan.relayUrl);
     setIsApplying(false);
     if (!ok) return;
     toastManager.add({
@@ -277,6 +286,8 @@ function ConfiguredConnectOnboardingDialog() {
             <PublishStep
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
+              exposureDestination={formatRelayDestination(exposurePlan?.relayUrl)}
+              activityDestination={formatRelayDestination(activityPlan?.relayUrl)}
               requireDeviceApproval={
                 canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
               }
@@ -314,7 +325,7 @@ function ConfiguredConnectOnboardingDialog() {
                 <T>Not now</T>
               </Button>
               <Button
-                disabled={isApplying || !canManageRelay || linkStateData === null}
+                disabled={isApplying || !canApplyPublishSelection}
                 onClick={() => void applyPublishSelection()}
               >
                 {isApplying ? gt("Enabling…") : gt("Continue")}
@@ -341,6 +352,8 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 function PublishStep({
   exposeEnvironment,
   publishAgentActivity,
+  exposureDestination,
+  activityDestination,
   requireDeviceApproval,
   requireDeviceApprovalLocked,
   onRequireDeviceApprovalChange,
@@ -353,6 +366,8 @@ function PublishStep({
 }: {
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
+  readonly exposureDestination: string | null;
+  readonly activityDestination: string | null;
   /** Null when this session cannot change who may connect. */
   readonly requireDeviceApproval: boolean | null;
   readonly requireDeviceApprovalLocked: boolean;
@@ -365,23 +380,33 @@ function PublishStep({
   readonly onPublishAgentActivityChange: (enabled: boolean) => void;
 }) {
   const gt = useGT();
+  const unavailable = gt("The T3 Connect relay destination is unavailable.");
   return (
     <div className="space-y-3">
       <div className="rounded-lg border">
         <OnboardingToggleRow
           title={gt("Publish this environment")}
-          description={gt(
-            "Make this environment available to your other devices through T3 Connect.",
-          )}
+          description={
+            exposureDestination
+              ? gt("Expose this environment to your other devices through {relayDestination}.", {
+                  relayDestination: exposureDestination,
+                })
+              : unavailable
+          }
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}
         />
         <OnboardingToggleRow
           title={gt("Publish agent activity")}
-          description={gt(
-            "Send activity from this environment to your mobile clients for push notifications and Live Activities.",
-          )}
+          description={
+            activityDestination
+              ? gt(
+                  "Send project and thread titles, model names, activity status, and environment and thread IDs to {relayDestination} for mobile notifications and Live Activities.",
+                  { relayDestination: activityDestination },
+                )
+              : unavailable
+          }
           checked={publishAgentActivity}
           disabled={disabled}
           onCheckedChange={onPublishAgentActivityChange}
