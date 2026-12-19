@@ -1,9 +1,11 @@
+// @ts-check
 const { resolveProductConfig } = require("../../packages/shared/src/productConfig.ts");
 const { assertCommitOnDefaultBranch } = require("./check-nightly-release.cjs");
 const { forkReleaseCliAssets } = require("./fork-release-assets.cjs");
 
 const RELEASE_TAG = /^v([1-9]\d*(?:\.(?:0|[1-9]\d*)){2}(-nightly\.\d{8}\.[1-9]\d*)?)$/;
 
+/** @param {Readonly<Record<string, string | undefined>>} env */
 function resolveForkWebRouting(env) {
   const { hostedWeb } = resolveProductConfig(env);
   if (hostedWeb.kind === "disabled") return null;
@@ -14,10 +16,12 @@ function resolveForkWebRouting(env) {
   };
 }
 
+/** @param {import("./release-inputs").ForkWebReleaseOptions} options */
 async function planForkWebRelease({ github, context, tag, expectedSha, env }) {
   const releaseTag = RELEASE_TAG.exec(tag.trim());
-  if (!releaseTag) throw new Error("Select a published Stable or Nightly release tag.");
-  const [exactTag, version, nightlySuffix] = releaseTag;
+  const version = releaseTag?.[1];
+  if (!releaseTag || !version) throw new Error("Select a published Stable or Nightly release tag.");
+  const [exactTag, , nightlySuffix] = releaseTag;
   const channel = nightlySuffix ? "nightly" : "latest";
   const routing = resolveForkWebRouting(env);
   if (!routing) throw new Error("Set the three fork hosted Web repository variables.");

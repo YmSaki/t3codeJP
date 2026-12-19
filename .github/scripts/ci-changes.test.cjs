@@ -96,7 +96,7 @@ describe("ci-changes", () => {
     assert.equal(bucket2.length, 1);
   });
 
-  it("aligns ci.yml check needs and $renamed mapping with ci-changes outputs", () => {
+  it("aligns ci.yml check needs and gate mapping with ci-changes outputs", () => {
     const ciYml = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
     const needsMatch = ciYml.match(/\n  check:\n[\s\S]*?needs:\n\s*\[([\s\S]*?)\]/);
     assert.ok(needsMatch, "check job needs list must exist");
@@ -105,15 +105,14 @@ describe("ci-changes", () => {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const renamedMatch = ciYml.match(/\|\s*(\{[\s\S]*?\})\s*as \$renamed/);
-    assert.ok(renamedMatch, "$renamed object in check job must exist");
-    const renamed = JSON.parse(renamedMatch[1].replace(/([a-z0-9_]+):/g, '"$1":'));
+    const { GATES, REQUIRED_JOBS } = require("./ci-check.cjs");
+    assert.deepEqual(new Set(needs), new Set(REQUIRED_JOBS));
 
     const sampleOutputs = decide(null, packages, true).outputs;
     const outputKeys = new Set(Object.keys(sampleOutputs));
     for (const job of needs) {
       if (job === "changes" || job === "lint") continue;
-      const gates = renamed[job] ?? [job];
+      const gates = GATES[job] ?? [job];
       for (const gate of gates) {
         assert.ok(
           outputKeys.has(gate),

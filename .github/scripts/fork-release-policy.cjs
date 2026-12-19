@@ -1,12 +1,20 @@
+// @ts-check
+// @effect-diagnostics globalDate:off - Runs in github-script before dependencies install.
 const { assertCommitOnDefaultBranch, assertReleaseSource } = require("./check-nightly-release.cjs");
 const { forkReleaseTargets } = require("./fork-release-targets.cjs");
 
+/** @typedef {import("./release-inputs").ForkReleaseGitHub} ReleaseGitHub */
+/** @typedef {import("./release-inputs").ReleaseContext} ReleaseContext */
+/** @typedef {{ version: string, parts: [number, number, number] }} CoreVersion */
+/** @typedef {{ tag: string, version: string, publishedAt: number }} PublishedNightly */
+
 const FORK_REPOSITORY = "YmSaki/t3codeJP";
 const INITIAL_STABLE_VERSION = "1.0.0";
-const CORE_VERSION = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/;
+const CORE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const NIGHTLY_TAG = /^v([^-]+)-nightly\.\d{8}\.[1-9]\d*$/;
 // The signing service each signable desktop platform uses, keyed by platform. A release
 // needs only the credentials of the platforms its plan signs; Linux is never signed.
+/** @type {Record<string, string[]>} */
 const REQUIRED_SIGNING_CONFIGURATION = {
   mac: [
     "CSC_LINK",
@@ -37,6 +45,10 @@ const RELEASES_QUERY = `
   }
 `;
 
+/**
+ * @param {string} eventName
+ * @param {string} dispatchChannel
+ */
 function releaseChannel(eventName, dispatchChannel) {
   if (eventName === "schedule") return "nightly";
   if (eventName === "push") return "stable";
@@ -52,7 +64,11 @@ function releaseChannel(eventName, dispatchChannel) {
 const SIGNABLE_PLATFORMS = Object.keys(REQUIRED_SIGNING_CONFIGURATION);
 const SIGNING_MODES = ["required", "unsigned"];
 
-// `required` (or unset), `unsigned`, or `mac:<mode>,win:<mode>`; an unnamed platform stays required.
+/**
+ * `required` (or unset), `unsigned`, or `mac:<mode>,win:<mode>`; an unnamed platform stays required.
+ * @param {string | undefined} value
+ * @returns {Record<string, string>}
+ */
 function resolveSigningModes(value) {
   const normalized = (value ?? "").trim() || "required";
   if (SIGNING_MODES.includes(normalized)) {
@@ -61,7 +77,7 @@ function resolveSigningModes(value) {
   const modes = Object.fromEntries(SIGNABLE_PLATFORMS.map((platform) => [platform, "required"]));
   const named = new Set();
   for (const entry of normalized.split(",")) {
-    const [platform, mode, ...rest] = entry.trim().split(":");
+    const [platform = "", mode = "", ...rest] = entry.trim().split(":");
     if (
       rest.length > 0 ||
       !SIGNABLE_PLATFORMS.includes(platform) ||
@@ -78,6 +94,10 @@ function resolveSigningModes(value) {
   return modes;
 }
 
+/**
+ * @param {Readonly<Record<string, string | undefined>>} env
+ * @param {{ platforms?: ReadonlyArray<string>, macUpdateFeed?: boolean }} [options]
+ */
 function assertForkReleaseSigningConfiguration(env, { platforms, macUpdateFeed = false } = {}) {
   if (
     !Array.isArray(platforms) ||
@@ -87,7 +107,7 @@ function assertForkReleaseSigningConfiguration(env, { platforms, macUpdateFeed =
     throw new Error("Fork release signing requires mac, win, or the macOS update feed.");
   }
   const missing = platforms
-    .flatMap((platform) => REQUIRED_SIGNING_CONFIGURATION[platform])
+    .flatMap((platform) => REQUIRED_SIGNING_CONFIGURATION[platform] ?? [])
     .filter((name) => !env[name]?.trim());
   // scripts/sign-mac-update-manifests.ts signs every macOS update ZIP, signed app or not.
   if (macUpdateFeed && !env.T3CODEJP_MAC_UPDATE_SIGNING_KEY?.trim()) {
@@ -105,17 +125,28 @@ function assertForkReleaseSigningConfiguration(env, { platforms, macUpdateFeed =
   }
 }
 
+/**
+ * @param {string} version
+ * @returns {CoreVersion | undefined}
+ */
 function coreVersion(version) {
-  if (!CORE_VERSION.test(version)) return undefined;
-  const parts = version.split(".").map(Number);
+  const match = CORE_VERSION.exec(version);
+  if (!match) return undefined;
+  /** @type {CoreVersion["parts"]} */
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
   return parts.every(Number.isSafeInteger) ? { version, parts } : undefined;
 }
 
+/**
+ * @param {CoreVersion} left
+ * @param {CoreVersion} right
+ */
 function isNewerVersion(left, right) {
   const index = left.parts.findIndex((part, index) => part !== right.parts[index]);
-  return index !== -1 && left.parts[index] > right.parts[index];
+  return index !== -1 && Number(left.parts[index]) > Number(right.parts[index]);
 }
 
+/** @param {string} version */
 function requireStableVersion(version) {
   const parsed = coreVersion(version);
   if (!parsed) throw new Error("A fork release must use a plain Stable tag of the form vX.Y.Z.");
@@ -123,6 +154,7 @@ function requireStableVersion(version) {
   return parsed;
 }
 
+/** @param {CoreVersion | undefined} latestStable */
 function nextStableVersion(latestStable) {
   if (!latestStable) return INITIAL_STABLE_VERSION;
   const [major, minor, patch] = latestStable.parts;
@@ -132,9 +164,16 @@ function nextStableVersion(latestStable) {
   return `${major}.${minor}.${patch + 1}`;
 }
 
+/**
+ * @param {ReleaseGitHub} github
+ * @param {ReleaseContext["repo"]} repositoryName
+ */
 async function readForkReleaseHistory(github, repositoryName) {
+  /** @type {CoreVersion | undefined} */
   let latestStable;
+  /** @type {PublishedNightly | undefined} */
   let latestNightly;
+  /** @type {string | null} */
   let cursor = null;
   do {
     const { repository } = await github.graphql(RELEASES_QUERY, { ...repositoryName, cursor });
@@ -152,7 +191,7 @@ async function readForkReleaseHistory(github, repositoryName) {
           core.parts[0] >= 1 &&
           (!latestNightly || publishedAt > latestNightly.publishedAt)
         ) {
-          latestNightly = { tag: release.tagName, version, publishedAt };
+          latestNightly = { tag: release.tagName, version: core.version, publishedAt };
         }
       } else if (release.tagName.startsWith("v")) {
         const core = coreVersion(release.tagName.slice(1));
@@ -166,6 +205,9 @@ async function readForkReleaseHistory(github, repositoryName) {
   return { latestStable, latestNightly };
 }
 
+/**
+ * @param {{ github: ReleaseGitHub, context: ReleaseContext, latestNightly: PublishedNightly | undefined }} options
+ */
 async function nightlySkipReason({ github, context, latestNightly }) {
   const { repo, sha } = context;
   const unpublished = new Set();
@@ -217,6 +259,9 @@ async function nightlySkipReason({ github, context, latestNightly }) {
   return "No unpublished PR merge into main at the candidate commit.";
 }
 
+/**
+ * @param {{ github: ReleaseGitHub, context: ReleaseContext, channel: string, baseVersion: string }} options
+ */
 async function stampPrerelease({ github, context, channel, baseVersion }) {
   const { data } = await github.rest.actions.getWorkflowRun({
     ...context.repo,
@@ -234,6 +279,7 @@ async function stampPrerelease({ github, context, channel, baseVersion }) {
   return `${baseVersion}-${channel}.${date}.${context.runNumber}`;
 }
 
+/** @param {import("./release-inputs").ForkReleaseOptions} options */
 async function planForkRelease({
   github,
   context,
@@ -281,7 +327,11 @@ async function planForkRelease({
     throw new Error("Signing validation requires a manual Nightly run from main.");
   }
   if (scheduled && pauseNightly) {
-    return { shouldBuild: false, channel, reason: "Scheduled Nightly is paused." };
+    return {
+      shouldBuild: /** @type {const} */ (false),
+      channel,
+      reason: "Scheduled Nightly is paused.",
+    };
   }
   if (channel !== "preview" && context.payload.repository?.default_branch !== "main") {
     throw new Error("The fork default branch must be main for Stable and Nightly releases.");
@@ -304,16 +354,14 @@ async function planForkRelease({
   const { latestStable, latestNightly } = await readForkReleaseHistory(github, context.repo);
   if (scheduled) {
     const reason = await nightlySkipReason({ github, context, latestNightly });
-    if (reason) return { shouldBuild: false, channel, reason };
+    if (reason) return { shouldBuild: /** @type {const} */ (false), channel, reason };
   }
 
   let ref = context.sha;
   let version;
   if (channel === "stable") {
     let target = requestedStable;
-    if (cliOnly) {
-      target ??= requireStableVersion(nextStableVersion(latestStable));
-    } else if (!pushedTag) {
+    if (!cliOnly && !pushedTag) {
       if (!latestNightly) throw new Error("No published fork Nightly is available to promote.");
       target ??= requireStableVersion(latestNightly.version);
       const { data } = await github.rest.repos.getCommit({
@@ -323,6 +371,8 @@ async function planForkRelease({
       ref = data.sha;
       await assertCommitOnDefaultBranch({ github, context, sha: ref });
     }
+    // A pushed tag always names its version; only a CLI-only promotion reaches this default.
+    target ??= requireStableVersion(nextStableVersion(latestStable));
     if (latestStable && !isNewerVersion(target, latestStable)) {
       throw new Error(
         `A fork Stable version must be newer than published Stable v${latestStable.version}.`,
@@ -343,7 +393,7 @@ async function planForkRelease({
   const draft = channel === "preview";
   const publish = publishEnabled && !validateSigning;
   // Per-architecture updater manifests merge only for a platform that ships both architectures.
-  const shipsBothArchitectures = (platform) =>
+  const shipsBothArchitectures = (/** @type {string} */ platform) =>
     ["arm64", "x64"].every((arch) =>
       targets.desktop.some((target) => target.platform === platform && target.arch === arch),
     );
@@ -356,7 +406,7 @@ async function planForkRelease({
       validateSigning || (signsPublishedRelease && signingModes[platform] === "required"),
   );
   return {
-    shouldBuild: true,
+    shouldBuild: /** @type {const} */ (true),
     distribution,
     channel,
     ref,
@@ -390,12 +440,10 @@ async function planForkRelease({
     })),
     cliTargets: targets.cli
       .filter((target) => !targets.desktop.includes(target))
-      .map(({ cli, platform, arch, rust_target }) => ({
-        runner: cli.runner,
-        platform,
-        arch,
-        rust_target,
-      })),
+      .map(({ cli, platform, arch, rust_target }) => {
+        if (!cli) throw new Error(`The ${platform} ${arch} CLI target has no runner.`);
+        return { runner: cli.runner, platform, arch, rust_target };
+      }),
   };
 }
 
