@@ -11,7 +11,10 @@ import {
   cliArchivePlatformKey,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
+  desktopUpdateChannelOf,
   newestCliReleaseVersion,
+  releaseUpdateInstaller,
+  type ReleaseUpdateTarget,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { msg } from "gt-react-native";
@@ -69,19 +72,31 @@ async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
   return response;
 }
 
-/** Only a release carrying the environment's CLI archive counts: a Windows-only release has no
- * macOS archive. A platform without archives is refused rather than offered unfiltered releases. */
+/** Only a release listing what the environment installs from counts: a Windows-only release has no
+ * macOS archive and no Linux desktop feed. A platform without archives is refused rather than
+ * offered unfiltered releases. */
 export async function findEnvironmentUpdate(
   currentVersion: string,
   { os, arch }: Pick<ExecutionEnvironmentPlatform, "os" | "arch">,
+  capabilities: Pick<ExecutionEnvironmentCapabilities, "serverSelfUpdate" | "desktopAppUpdate">,
   signal: AbortSignal,
 ) {
-  const target =
-    os === "unknown" ? undefined : cliArchivePlatformKey(os === "windows" ? "win32" : os, arch);
-  if (target === undefined) {
+  const platform = os === "windows" ? "win32" : os;
+  const archive = platform === "unknown" ? undefined : cliArchivePlatformKey(platform, arch);
+  if (archive === undefined) {
     throw new Error(m(msg("Updates are not published for this machine's platform.")));
   }
-  const channel = cliReleaseChannelOf(currentVersion);
+  const target: ReleaseUpdateTarget =
+    releaseUpdateInstaller(capabilities) === "desktop"
+      ? { installer: "desktop", platform, arch }
+      : { installer: "cli", archive };
+  // A desktop app follows its update track, which takes a preview build to Stable.
+  const channel =
+    target.installer === "cli"
+      ? cliReleaseChannelOf(currentVersion)
+      : desktopUpdateChannelOf(currentVersion) === "nightly"
+        ? "nightly"
+        : "stable";
   // Public release pages avoid the anonymous API quota shared by devices on the same network.
   const response = await fetchReleases(
     channel === "stable" ? `${CLI_RELEASES_PAGE_URL}/latest` : `${CLI_RELEASES_PAGE_URL}.atom`,

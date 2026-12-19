@@ -67,13 +67,14 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
   channel: CliReleaseChannel,
 ) {
   // Unsupported hosts stay unfiltered; the archive install then rejects them by name.
-  const target = cliArchivePlatformKey(
+  const archive = cliArchivePlatformKey(
     yield* HostProcess.Platform,
     yield* HostProcess.Architecture,
   );
-  const version = yield* findNewestCliReleaseVersion(channel, target).pipe(
-    Effect.mapError(({ reason }) => new CliUpdateError({ reason })),
-  );
+  const version = yield* findNewestCliReleaseVersion(
+    channel,
+    archive === undefined ? undefined : { installer: "cli", archive },
+  ).pipe(Effect.mapError(({ reason }) => new CliUpdateError({ reason })));
   if (version === undefined) {
     return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
   }
