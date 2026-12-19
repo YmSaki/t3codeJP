@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { Argument, Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { mobileDevClient } from "../../apps/mobile/app-identity.core.mts";
 import { ScenarioError } from "./shell.ts";
 
 // The dev runner's web port is 5733 plus an offset. Mirror of BASE_WEB_PORT in dev-runner.ts.
@@ -218,10 +219,19 @@ const startApp = Effect.fn("startApp")(function* (input: {
   const metro = yield* start({
     cwd: path.join(checkout, "apps/mobile"),
     command: "npx",
-    args: ["expo", "start", "--dev-client", "--scheme", "t3code-dev", "--lan", "--port", metroPort],
+    args: [
+      "expo",
+      "start",
+      "--dev-client",
+      "--scheme",
+      mobileDevClient.scheme,
+      "--lan",
+      "--port",
+      metroPort,
+    ],
     env: {
       ...env,
-      APP_VARIANT: "development",
+      APP_VARIANT: mobileDevClient.variant,
       CI: "1",
       // Lazily fetched chunks sometimes arrive broken on pool devices.
       EXPO_NO_METRO_LAZY: "1",
