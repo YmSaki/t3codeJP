@@ -226,7 +226,8 @@ export function resolveRenderedSelection(
   const endIndex = lines.findLastIndex((line) => line.start < to);
   const last = lines[endIndex]!;
   const quoted = source.slice(lines[startIndex]!.start, last.start + last.text.length);
-  if (occurrences(quoted, source.slice(from, to)).length !== 1) return null;
+  const selected = source.slice(from, to).trim();
+  if (!selected || occurrences(quoted, selected).length !== 1) return null;
   return extractLineSelection(markdown, { startLine: startIndex + 1, endLine: endIndex + 1 });
 }
 

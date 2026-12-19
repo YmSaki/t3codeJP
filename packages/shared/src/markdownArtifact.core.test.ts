@@ -200,6 +200,23 @@ describe("line selections", () => {
         });
       }
     }
+    const spaced = { nodeText: "foo foo", nodeStart: 0 };
+    for (const [from, to] of [
+      [0, 4],
+      [3, 7],
+      [3, 4],
+    ] as const) {
+      expect
+        .soft(
+          resolveRenderedSelection(
+            spaced.nodeText,
+            [spaced.nodeText],
+            { ...spaced, offset: from },
+            { ...spaced, offset: to },
+          ),
+        )
+        .toBeNull();
+    }
     const repeated = { nodeText: "to be or not to be", nodeStart: 0 };
     expect(
       resolveRenderedSelection(
