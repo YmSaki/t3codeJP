@@ -1261,6 +1261,7 @@
   "1a601a10fbd55d93": "Inicia sesión en Codex con ChatGPT para ver los límites de la cuenta.",
   "ca434c7ffdb693d2": "No se pudo verificar el endpoint de ChatGPT para consultar los límites de la cuenta.",
   "2c95a559f2b35e51": "No hay límites de uso disponibles para este endpoint personalizado.",
+  "a2f1eb0a79e81d41": "Límites de la cuenta de ChatGPT (referencia)",
   "2d10e245575079e7": "Límites de la cuenta de ChatGPT (referencia)",
   "e27d2cb964df5dd5": "{source}: no se informaron cuentas.",
   "1b503134018285f4": "{days} d {hours} h",
