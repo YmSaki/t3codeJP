@@ -853,14 +853,14 @@ export const make = Effect.gen(function* () {
       // The remarks a closing read found still arrive, with the end. A post still running keeps
       // its watch until it names its remarks, and the first complete read after it ends the watch.
       return yield* eachTarget(group, (target) => {
-        if (posting.includes(target)) {
+        const targetRemarks = remarksFor(target);
+        // Persist the hold if settings blocked evaluation and the next read fails too.
+        if (posting.includes(target) || (targetRemarks === null && remarks !== null)) {
           return target.watch.remarksHeld === true
             ? Effect.void
             : record(target, { ...target.watch, remarksHeld: true });
         }
-        const targetRemarks = remarksFor(target);
-        // Settings can block a complete list even if the post ended before our first read.
-        if (targetRemarks === null && (remarks !== null || owesRemarks(target, commentsFailed))) {
+        if (targetRemarks === null && owesRemarks(target, commentsFailed)) {
           return Effect.void;
         }
         const report = evaluatePullRequestWatch(

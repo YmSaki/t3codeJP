@@ -8622,7 +8622,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const recovers = ending !== "merged-truncated";
         // Failed reads keep the watch past the failure limit; a list that never reads complete
         // holds an ended pull request's watch only that long.
-        for (let read = 0; read < 8; read++) yield* reactor.sweep;
+        if (missedPost) {
+          settingsUnavailable = false;
+          commentsUnreadable = true;
+          yield* reactor.sweep;
+          assert.isDefined(
+            (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+          );
+        } else {
+          for (let read = 0; read < 8; read++) yield* reactor.sweep;
+        }
         if (recovers) {
           yield* worker.drain();
           assert.lengthOf(yield* wakes, 0);
