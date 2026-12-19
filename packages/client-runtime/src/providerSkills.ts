@@ -19,7 +19,14 @@ import { Atom } from "effect/reactivity";
 import { deadlineStore } from "./clock.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
 
-export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
+export type ProviderSkillSourceKind =
+  | "app"
+  | "repo"
+  | "project"
+  | "personal"
+  | "system"
+  | "shared"
+  | "other";
 
 function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
@@ -88,6 +95,9 @@ export function resolveProviderSkillSourceKind(
       return "personal";
     case "system":
       return "system";
+    // T3 home's shared skills folder, offered under every provider.
+    case "t3":
+      return "shared";
     case undefined:
     case "":
       return "other";
