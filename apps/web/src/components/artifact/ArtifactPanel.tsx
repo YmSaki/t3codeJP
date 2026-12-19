@@ -57,6 +57,8 @@ import { toastManager } from "../ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { buildMarkdownRevisionAction, reviseMarkdownTask } from "./ArtifactPanel.logic";
 
+const isArtifactStateConflict = Schema.is(ArtifactStateConflictError);
+
 type ArtifactTab = "preview" | "source" | "state" | "diff";
 
 export interface ArtifactPanelProps {
@@ -66,8 +68,6 @@ export interface ArtifactPanelProps {
   readonly onSendPrompt?: ((promptText: string) => void | Promise<void>) | undefined;
   readonly onClose?: (() => void) | undefined;
 }
-
-const isArtifactStateConflict = Schema.is(ArtifactStateConflictError);
 
 function createBridgeSecret(artifactId: ArtifactId, version: number): string {
   return `${artifactId}:${version}:${randomUUID()}`;
@@ -118,7 +118,13 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
   const [activeTab, setActiveTab] = useState<ArtifactTab>("preview");
   const [fullscreen, setFullscreen] = useState(false);
 
-  const artifactQuery = useArtifact(props.environmentId, props.artifactId, selectedVersion);
+  const latestArtifactQuery = useArtifact(props.environmentId, props.artifactId);
+  const selectedArtifactQuery = useArtifact(
+    props.environmentId,
+    selectedVersion === undefined ? null : props.artifactId,
+    selectedVersion,
+  );
+  const artifactQuery = selectedVersion === undefined ? latestArtifactQuery : selectedArtifactQuery;
   const versionsQuery = useArtifactVersions(props.environmentId, props.artifactId);
   const commands = useArtifactCommands();
 
@@ -400,14 +406,16 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      showLatestVersion();
+      const error = squashAtomCommandFailure(result);
+      if (isArtifactStateConflict(error)) {
+        latestArtifactQuery.refresh();
+        versionsQuery.refresh();
+        setSelectedVersion(undefined);
+      }
       toastManager.add({
         type: "error",
         title: gt("Could not update checkbox"),
-        description: formatErrorDescription(
-          squashAtomCommandFailure(result),
-          gt("Failed to revise markdown artifact."),
-        ),
+        description: formatErrorDescription(error, gt("Failed to revise markdown artifact.")),
       });
     }
   };
