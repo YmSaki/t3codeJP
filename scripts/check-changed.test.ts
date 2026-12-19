@@ -67,7 +67,18 @@ describe("check:changed", () => {
     "runs every Linux gate for the unknown change %j",
     (files) => {
       const { outputs } = decide(files, readWorkspace(), false);
-      const { test_packages, mobile_native, ...gates } = outputs;
+      const {
+        test_packages,
+        test_packages_1,
+        test_packages_2,
+        test_1_desktop,
+        test_2_desktop,
+        mobile_native,
+        ...gates
+      } = outputs;
+      assert.isNotEmpty(test_packages_1);
+      assert.isNotEmpty(test_packages_2);
+      assert.notStrictEqual(test_1_desktop, test_2_desktop);
       assert.deepStrictEqual(
         Object.values(gates),
         Object.values(gates).map(() => true),
@@ -455,7 +466,7 @@ function launcherFixture(
     }),
   );
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
-  const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
+  const source = "packages/example/space & (draft) %PATH% ! 遐皮ｩｶ.ts";
   write(source, "export const value = 1;\n");
   write(
     "node_modules/vite-plus/package.json",

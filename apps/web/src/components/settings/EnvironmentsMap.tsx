@@ -602,7 +602,7 @@ interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
   readonly onFind: (stackId: string, memberId: string) => void;
 }
 
-function FleetCanvas({
+export function FleetCanvas({
   shapeKey: graphKey,
   onClearTicked,
   onLinkSeveral,
@@ -895,6 +895,7 @@ function FleetCanvas({
               autoComplete="off"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   goToFirstMatch();

@@ -23,10 +23,18 @@ const github = {
   graphql: async () => ({
     repository: { releases: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
   }),
+  paginate: {
+    async *iterator() {
+      yield { data: [] };
+    },
+  },
   rest: {
+    pulls: { list: () => undefined },
     actions: { getWorkflowRun: async () => ({ data: { created_at: "2026-11-24T23:55:00Z" } }) },
     repos: {
-      compareCommitsWithBasehead: async () => ({ data: { status: "ahead" } }),
+      compareCommitsWithBasehead: async () => ({
+        data: { status: "ahead", total_commits: 0, commits: [] },
+      }),
       // Only a Stable promotion of a Nightly reads a commit.
       getCommit: async (): Promise<never> => {
         throw new Error("Unexpected getCommit.");

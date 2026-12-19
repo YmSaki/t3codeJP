@@ -32,7 +32,22 @@ export interface ForkReleaseGitHub {
       };
     };
   }>;
+  paginate: {
+    iterator(
+      endpoint: ForkReleaseGitHub["rest"]["pulls"]["list"],
+      params: Repo & {
+        base: string;
+        state: "closed";
+        sort: "updated";
+        direction: "desc";
+        per_page: number;
+      },
+    ): AsyncIterable<{
+      data: ReadonlyArray<{ merged_at: string | null; merge_commit_sha: string | null }>;
+    }>;
+  };
   rest: {
+    pulls: { list: () => unknown };
     actions: {
       getWorkflowRun(
         params: Repo & { readonly run_id: number },
@@ -40,8 +55,14 @@ export interface ForkReleaseGitHub {
     };
     repos: {
       compareCommitsWithBasehead(
-        params: Repo & { readonly basehead: string; readonly per_page: number },
-      ): Promise<{ data: { status: string } }>;
+        params: Repo & {
+          readonly basehead: string;
+          readonly per_page: number;
+          readonly page?: number;
+        },
+      ): Promise<{
+        data: { status: string; total_commits: number; commits: ReadonlyArray<{ sha: string }> };
+      }>;
       getCommit: GetCommit;
     };
   };
@@ -75,7 +96,6 @@ export interface ForkReleaseOptions {
   readonly validateSigning?: boolean;
   readonly signingMode?: string | undefined;
   readonly distribution?: string;
-  readonly now?: number;
 }
 
 export interface ForkWebReleaseOptions {

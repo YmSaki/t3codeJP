@@ -9,17 +9,22 @@ const REQUIRED_JOBS = [
   "lint",
   "build",
   "test",
-  "test_web",
+  "test_2",
+  "test_mobile",
+  "test_web_unit",
+  "test_web_browser",
   "test_server",
   "rust",
   "mobile_native_static_analysis",
   "release_smoke",
 ];
 
-// Gates are keyed by job name, except merged Build and the macOS lint.
+// Gates are keyed by job name, except merged Build, split Web suites, and the macOS lint.
 /** @type {Record<string, ReadonlyArray<string>>} */
 const GATES = {
   build: ["build", "typecheck", "desktop_launch"],
+  test_web_unit: ["test_web"],
+  test_web_browser: ["test_web"],
   mobile_native_static_analysis: ["mobile_native"],
 };
 
