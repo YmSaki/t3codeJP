@@ -859,7 +859,9 @@ export const make = Effect.gen(function* () {
             : record(target, { ...target.watch, remarksHeld: true });
         }
         const targetRemarks = remarksFor(target);
-        if (targetRemarks === null && owesRemarks(target, commentsFailed)) return Effect.void;
+        if (targetRemarks === null && owesRemarks(target, commentsFailed || settingsUnavailable)) {
+          return Effect.void;
+        }
         const report = evaluatePullRequestWatch(
           watchOf(target),
           detail,

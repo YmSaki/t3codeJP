@@ -8398,6 +8398,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { ending: "merged-truncated", restart: false },
     // The comments read, but a later page of review replies fails for a while.
     { ending: "merged-pages", restart: false },
+    { ending: "merged-settings", restart: false },
     // The server restarts after the post named its remarks, before they were passed on.
     { ending: "merged", restart: true },
     { ending: "closed", restart: true },
@@ -8418,6 +8419,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let commentsUnreadable = false;
         let truncated = false;
         let pagesUnreadable = false;
+        let settingsUnavailable = false;
+        const settings = yield* ServerSettings.ServerSettingsService;
         const failure = (operation: string) =>
           new PullRequestOperationError({
             operation,
@@ -8447,6 +8450,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const host = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            ...settings,
+            getTrustedSettings: Effect.suspend(() =>
+              settingsUnavailable
+                ? Effect.fail(
+                    new ServerSettingsError({
+                      settingsPath: "/settings.json",
+                      operation: "read-file",
+                      cause: "Temporarily unavailable",
+                    }),
+                  )
+                : settings.getSettings,
+            ),
+          }),
           Layer.mock(PullRequestService.PullRequestService)({
             watchFingerprint: () =>
               Effect.sync(() => ({
@@ -8570,6 +8587,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* Queue.takeAll(detailReads);
         // The first reads after the post fail to fetch its comments, or the merged pull request.
         if (ending === "merged-truncated") truncated = true;
+        else if (ending === "merged-settings") settingsUnavailable = true;
         else if (ending === "merged-pages") pagesUnreadable = true;
         else if (ending !== "merged-snapshot") commentsUnreadable = true;
         if (restart) yield* Scope.close(firstRun, Exit.void);
@@ -8604,6 +8622,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           // The host recovers, and the next read passes the held review on.
           unreadable = false;
           commentsUnreadable = false;
+          settingsUnavailable = false;
           pagesUnreadable = false;
           yield* reactor.sweep;
         }
