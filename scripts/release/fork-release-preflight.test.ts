@@ -25,7 +25,13 @@ const github = {
   }),
   rest: {
     actions: { getWorkflowRun: async () => ({ data: { created_at: "2026-11-24T23:55:00Z" } }) },
-    repos: { compareCommitsWithBasehead: async () => ({ data: { status: "ahead" } }) },
+    repos: {
+      compareCommitsWithBasehead: async () => ({ data: { status: "ahead" } }),
+      // Only a Stable promotion of a Nightly reads a commit.
+      getCommit: async (): Promise<never> => {
+        throw new Error("Unexpected getCommit.");
+      },
+    },
   },
 };
 
