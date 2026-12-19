@@ -19,6 +19,7 @@ import * as Sink from "effect/Sink";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { MANAGED_POLICY_LOCATIONS } from "@t3tools/shared/managedPolicyFile";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import { build } from "vite-plus";
 
@@ -641,6 +642,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notProperty(unbundled, "compression");
       assert.deepNestedPropertyVal(bundled, "nsis.preCompressedFileExtensions", [".tar.gz"]);
       assert.notNestedProperty(unbundled, "nsis.preCompressedFileExtensions");
+    }),
+  );
+
+  it.effect("installs Windows builds outside the folder holding the managed policy file", () =>
+    Effect.gen(function* () {
+      const policyFile = MANAGED_POLICY_LOCATIONS.product.file("win32").toLowerCase();
+      for (const version of ["1.0.0", "1.0.1-nightly.20261208.1"]) {
+        const config = yield* createBuildConfig("win", "nsis", version, false, null, undefined);
+        // electron-builder installs per-machine into %ProgramFiles%\<productName> unless the user may
+        // pick the folder, and its uninstaller removes that folder whole.
+        assert.notNestedPropertyVal(config, "nsis.allowToChangeInstallationDirectory", true);
+        const installDirectory = `c:\\program files\\${String(config.productName).toLowerCase()}\\`;
+        assert.isFalse(
+          policyFile.startsWith(installDirectory),
+          `${policyFile} is removed on uninstall`,
+        );
+      }
     }),
   );
 
