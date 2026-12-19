@@ -200,7 +200,7 @@ function sourceOffset(
 
 /**
  * The source lines of a selection made in rendered Markdown, or `null` when either boundary's
- * text cannot be placed in the source, or the selected source repeats within those lines.
+ * text cannot be placed in the source, or the source or rendered selection repeats in its lines.
  */
 export function resolveRenderedSelection(
   markdown: string,
@@ -228,6 +228,17 @@ export function resolveRenderedSelection(
   const quoted = source.slice(lines[startIndex]!.start, last.start + last.text.length);
   const selected = source.slice(from, to).trim();
   if (!selected || occurrences(quoted, selected).length !== 1) return null;
+  // The prompt quotes visible text, so distinct Markdown spans can name the same passage.
+  const visible = rendered.join("");
+  const first = start.nodeStart + start.offset;
+  const after = end.nodeStart + end.offset;
+  const passage = visible.slice(first, after).trim();
+  const lineEnd = visible.indexOf("\n", after);
+  const visibleLines = visible.slice(
+    visible.lastIndexOf("\n", first - 1) + 1,
+    lineEnd === -1 ? undefined : lineEnd,
+  );
+  if (!passage || occurrences(visibleLines, passage).length !== 1) return null;
   return extractLineSelection(markdown, { startLine: startIndex + 1, endLine: endIndex + 1 });
 }
 

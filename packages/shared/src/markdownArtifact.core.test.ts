@@ -200,6 +200,14 @@ describe("line selections", () => {
         });
       }
     }
+    expect(
+      resolveRenderedSelection(
+        "foo **bar** and foo bar",
+        ["foo ", "bar", " and foo bar"],
+        { nodeText: "foo ", nodeStart: 0, offset: 0 },
+        { nodeText: "bar", nodeStart: 4, offset: 3 },
+      ),
+    ).toBeNull();
     const spaced = { nodeText: "foo foo", nodeStart: 0 };
     for (const [from, to] of [
       [0, 4],
