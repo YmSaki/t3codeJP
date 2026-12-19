@@ -1247,6 +1247,84 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   };
 });
 
+describe("AntigravityAdapterV2 checklist", () => {
+  it.effect("projects update_steps once per snapshot into one checklist for the turn", () =>
+    Effect.gen(function* () {
+      const first = {
+        toolCallId: "trajectory:1",
+        kind: "other",
+        title: "Run update_steps",
+        rawInput: {
+          steps: [
+            { title: "Read first file", status: "in_progress" },
+            { title: "Read second file", status: "pending" },
+          ],
+        },
+      } as const;
+      const second = {
+        toolCallId: "trajectory:3",
+        kind: "other",
+        title: "Run update_steps",
+        rawInput: {
+          steps: [
+            { title: "Read first file", status: "done" },
+            { title: "Read second file", status: "in_progress" },
+            { title: "Summarize", status: "pending" },
+          ],
+        },
+      } as const;
+      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          initialToolCalls: [
+            { sessionUpdate: "tool_call", ...first, status: "in_progress" },
+            { sessionUpdate: "tool_call", ...second, status: "in_progress" },
+            { sessionUpdate: "tool_call_update", ...first, status: "completed" },
+            { sessionUpdate: "tool_call_update", ...second, status: "completed" },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "trajectory:4",
+              title: "Run update_steps",
+              status: "pending",
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "trajectory:4",
+              status: "completed",
+              rawInput: { steps: [] },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const items = (yield* throughTerminal).flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "todo_list"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.deepEqual(
+        items.map((item) => item.steps.map(({ text, status }) => [text, status])),
+        [
+          [
+            ["Read first file", "running"],
+            ["Read second file", "pending"],
+          ],
+          [
+            ["Read first file", "completed"],
+            ["Read second file", "running"],
+            ["Summarize", "pending"],
+          ],
+          [],
+        ],
+      );
+      assert.strictEqual(new Set(items.map((item) => item.id)).size, 1);
+      assert.strictEqual(new Set(items.map((item) => item.planId)).size, 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapterV2 work after the prompt ends", () => {
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.

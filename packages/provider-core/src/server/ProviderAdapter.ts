@@ -75,6 +75,20 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
+export function canAutoApproveShell(
+  policy: Pick<
+    ProviderAdapterV2RuntimePolicy,
+    "runtimeMode" | "interactionMode" | "approvalPolicy" | "sandboxPolicy"
+  >,
+) {
+  return (
+    policy.runtimeMode === "full-access" &&
+    policy.interactionMode === "default" &&
+    policy.approvalPolicy === undefined &&
+    policy.sandboxPolicy === undefined
+  );
+}
+
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
   messageId: MessageId,
   text: Schema.String,

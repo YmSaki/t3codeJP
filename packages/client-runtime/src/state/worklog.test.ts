@@ -1,5 +1,5 @@
 import {
-  type AgentWorklogEntry,
+  AgentWorklogEntry,
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   type AuthSessionState,
@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -56,6 +57,8 @@ import {
   shiftWorklogAnchorMs,
 } from "./worklog.ts";
 
+const decodeWorklogEntry = Schema.decodeUnknownSync(AgentWorklogEntry);
+
 function makeWorklogEntry(
   overrides: Partial<AgentWorklogEntry> & { readonly id: string },
 ): AgentWorklogEntry {
@@ -87,6 +90,82 @@ function makeWorklogEntry(
 }
 
 describe("client-runtime worklog state", () => {
+  it.each(["raw", "merged"] as const)(
+    "preserves stored labels while separating queried servers in %s mode",
+    (mode) => {
+      const response = () => ({
+        entries: [
+          decodeWorklogEntry(
+            makeWorklogEntry({
+              id: WorklogEntryId.make("wl-shared"),
+              runId: RunId.make("run-shared"),
+              environmentId: EnvironmentId.make("env-local"),
+            }),
+          ),
+        ],
+        blocks: [],
+        dailySummaries: [],
+        dayLayouts: {},
+      });
+      const first = response();
+      const second = response();
+      const sources = [
+        { environmentId: EnvironmentId.make("server-a"), entries: first.entries },
+        { environmentId: EnvironmentId.make("server-b"), entries: second.entries },
+      ];
+      const merged = mergeEnvironmentWorklogs({
+        entriesByEnvironment: sources,
+        mode,
+        timeZone: "UTC",
+      });
+      expect(
+        merged.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+      ).toEqual([
+        ["server-a", "env-local"],
+        ["server-b", "env-local"],
+      ]);
+      expect(merged.blocks).toHaveLength(2);
+      expect(new Set(merged.blocks.map((block) => block.id)).size).toBe(2);
+      expect(merged.stats.totalEntriesCount).toBe(2);
+      expect(first.entries[0]?.environmentId).toBe("env-local");
+      const filtered = mergeEnvironmentWorklogs({
+        entriesByEnvironment: sources,
+        mode,
+        timeZone: "UTC",
+        filter: { environmentIds: [EnvironmentId.make("server-b")] },
+      });
+      expect(
+        filtered.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+      ).toEqual([["server-b", "env-local"]]);
+    },
+  );
+
+  it.each(["raw", "merged"] as const)(
+    "filters by queried connection despite a backfilled label in %s mode",
+    (mode) => {
+      const row = makeWorklogEntry({
+        id: WorklogEntryId.make("shared"),
+        environmentId: EnvironmentId.make("env-b"),
+        threadId: ThreadId.make("shared-thread"),
+      });
+      const sources = [
+        { environmentId: EnvironmentId.make("env-a"), entries: [row] },
+        { environmentId: EnvironmentId.make("env-b"), entries: [row] },
+      ];
+      for (const selected of ["env-a", "env-b"]) {
+        const result = mergeEnvironmentWorklogs({
+          entriesByEnvironment: sources,
+          mode,
+          timeZone: "UTC",
+          filter: { environmentIds: [EnvironmentId.make(selected)] },
+        });
+        expect(
+          result.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+        ).toEqual([[selected, "env-b"]]);
+      }
+    },
+  );
+
   it("merges entries across multiple environments, deduplicates overlapping imported CLI runs, and computes daily layout & stats", () => {
     const hubEntry = makeWorklogEntry({
       id: WorklogEntryId.make("wl-hub-1"),
@@ -121,7 +200,10 @@ describe("client-runtime worklog state", () => {
     });
 
     const merged = mergeEnvironmentWorklogs({
-      entriesByEnvironment: [[hubEntry, overlappingCli], [workerPcEntry]],
+      entriesByEnvironment: [
+        { environmentId: hubEntry.environmentId, entries: [hubEntry, overlappingCli] },
+        { environmentId: workerPcEntry.environmentId, entries: [workerPcEntry] },
+      ],
       mode: "merged",
       gapToleranceMinutes: 5,
       timeZone: "UTC",
@@ -158,6 +240,64 @@ describe("client-runtime worklog state", () => {
     });
     expect(dayOnly.days).toHaveLength(1);
     expect(dayOnly.days[0]?.dayKey).toBe("2026-11-21");
+  });
+
+  it.each([
+    {
+      timeZone: "Pacific/Kiritimati",
+      anchor: "2023-12-31T12:00:00.000Z",
+      firstDay: "2024-01-01",
+      lastDay: "2024-01-31",
+      since: "2023-12-31T10:00:00.000Z",
+      until: "2024-01-31T10:00:00.000Z",
+      previous: "2023-12-01",
+      nextLastDay: "2024-02-29",
+    },
+    {
+      timeZone: "America/Los_Angeles",
+      anchor: "2026-04-01T06:30:00.000Z",
+      firstDay: "2026-03-01",
+      lastDay: "2026-03-31",
+      since: "2026-03-01T08:00:00.000Z",
+      until: "2026-04-01T07:00:00.000Z",
+      previous: "2026-02-01",
+      nextLastDay: "2026-04-30",
+    },
+  ])("builds and shifts complete local months in $timeZone", (example) => {
+    const anchorMs = Date.parse(example.anchor);
+    const { timeZone } = example;
+    const month = buildWorklogWindowRange({ anchorMs, viewMode: "month", timeZone });
+
+    expect(month.sinceIso).toBe(example.since);
+    expect(month.untilIso).toBe(example.until);
+    expect(month.days.map((day) => day.dayKey)).toEqual(
+      Array.from(
+        { length: 31 },
+        (_, index) => `${example.firstDay.slice(0, 7)}-${String(index + 1).padStart(2, "0")}`,
+      ),
+    );
+    const last = month.days.at(-1)!;
+    const day = buildWorklogWindowRange({
+      anchorMs: (last.dayStartMs + last.dayEndMs) / 2,
+      viewMode: "day",
+      timeZone,
+    });
+    expect(day.days[0]?.dayKey).toBe(example.lastDay);
+
+    const previous = buildWorklogWindowRange({
+      anchorMs: shiftWorklogAnchorMs(anchorMs, -1, "month", timeZone),
+      viewMode: "month",
+      timeZone,
+    });
+    const next = buildWorklogWindowRange({
+      anchorMs: shiftWorklogAnchorMs(anchorMs, 1, "month", timeZone),
+      viewMode: "month",
+      timeZone,
+    });
+    expect(previous.days[0]?.dayKey).toBe(example.previous);
+    expect(previous.untilIso).toBe(month.sinceIso);
+    expect(next.sinceIso).toBe(month.untilIso);
+    expect(next.days.at(-1)?.dayKey).toBe(example.nextLastDay);
   });
 
   it.effect(

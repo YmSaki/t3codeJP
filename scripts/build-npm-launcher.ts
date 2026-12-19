@@ -11,7 +11,9 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { CLI_RELEASE_DEFAULT_BASE_URL, CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { DEFAULT_HOME_DIRECTORY } from "@t3tools/shared/productIdentity";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
@@ -30,7 +32,10 @@ export class NpmLauncherCommandFailedError extends Schema.TaggedError<NpmLaunche
   }
 }
 
-/** engines requires import.meta.dirname and fetch. `t3code` is read back by npmReleaseDatabaseMigration. */
+/**
+ * engines requires import.meta.dirname and fetch. The dependency-free launcher reads its defaults
+ * from `t3code`, which npmReleaseDatabaseMigration also reads back.
+ */
 export function npmLauncherPackageManifest(version: string, databaseMigration: number) {
   return {
     name: NPM_LAUNCHER_PACKAGE_NAME,
@@ -42,7 +47,12 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
     bin: { t3: "./bin/t3.mjs" },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
-    t3code: { databaseMigration },
+    t3code: {
+      databaseMigration,
+      homeDirectory: DEFAULT_HOME_DIRECTORY,
+      releaseBaseUrl: CLI_RELEASE_DEFAULT_BASE_URL,
+      releasesPageUrl: CLI_RELEASES_PAGE_URL,
+    },
   };
 }
 

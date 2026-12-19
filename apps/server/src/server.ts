@@ -118,7 +118,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
-import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
+import { cloudPublicConfigStatus, hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -197,6 +197,7 @@ import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmStore from "./pm/PmStore.ts";
 import * as PmRuntimeWiring from "./pm/PmRuntimeWiring.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ArtifactStore from "./artifact/ArtifactStore.ts";
 import * as ArtifactRuntimeWiring from "./artifact/ArtifactRuntimeWiring.ts";
 import * as RepoMonitorStore from "./repoMonitor/RepoMonitorStore.ts";
@@ -913,6 +914,7 @@ const layerRemoteDelegation = RemoteDelegation.layer.pipe(
 const layerWebPush = WebPushService.layer.pipe(Layer.provide(WebPushStore.layer));
 const layerMetaProject = MetaProjectService.layer.pipe(
   Layer.provide(MetaProjectStore.layer),
+  Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(MetaProjectRuntimeWiring.layer),
   Layer.provide(layerPeerCore),
 );
@@ -921,6 +923,7 @@ const layerPm = PmRuntimeWiring.layer.pipe(
   Layer.provide(layerPmStore),
   Layer.provide(layerMetaProject),
   Layer.provide(layerRemoteDelegation),
+  Layer.provide(layerPeerStack),
 );
 const layerArtifact = ArtifactRuntimeWiring.layer.pipe(Layer.provide(ArtifactStore.layer));
 const layerRepoMonitorSnapshotSource = RepoMonitorRuntimeWiring.snapshotSourceLayer.pipe(
@@ -938,6 +941,7 @@ const layerUnifiedImport = UnifiedImportService.layer.pipe(
   Layer.provide(ExtendedAgentSessionScanner.layer()),
   Layer.provide(
     UnifiedImportThreadPersister.layer.pipe(
+      Layer.provide(ThreadCommandExecutor.layer),
       Layer.provide(ProjectionStoreV2.layer),
       Layer.provide(EventStore.layer),
       Layer.provide(EventSink.layer),
@@ -1341,6 +1345,11 @@ const layerMakeServer = Layer.unwrap(
                 ),
               ),
             }).pipe(Effect.forkScoped);
+            if (cloudPublicConfigStatus._tag === "invalid") {
+              yield* Effect.logWarning("T3 Connect is off: its configuration is invalid", {
+                reason: cloudPublicConfigStatus.message,
+              });
+            }
             const wantsCliLink = hasCloudPublicConfig
               ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
                   Effect.catch((cause) =>

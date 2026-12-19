@@ -4,6 +4,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -33,9 +34,10 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { metaProjectEnvironment, useMetaProjectTree } from "../state/metaProjects";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { olderSettledThreads } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { useUiStateStore } from "../uiStateStore";
+import { parsePersistedState, PERSISTED_STATE_KEY, useUiStateStore } from "../uiStateStore";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
@@ -165,6 +167,98 @@ describe("sidebar header new thread", () => {
       }
     },
   );
+});
+
+it("preserves a manual folder move when a grouped checkout reconnects", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  useUiStateStore.setState({
+    projectOrder: [
+      "local:/projects/alpha",
+      "remote:/projects/alpha",
+      "local:/projects/beta",
+      "local:/projects/charlie",
+    ],
+    sidebarProjectScopeKeys: [],
+  });
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarLayout: "projects",
+    sidebarProjectGroupingMode: "repository",
+  });
+  const alphaProject = {
+    ...project("alpha"),
+    repositoryIdentity: {
+      canonicalKey: "github.com/example/alpha",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/alpha.git",
+      },
+    },
+  };
+  const remoteAlpha = {
+    ...alphaProject,
+    id: ProjectId.make("remote-alpha"),
+    environmentId: EnvironmentId.make("remote"),
+  };
+  const projects = [
+    alphaProject,
+    project("beta"),
+    project("charlie"),
+    { ...project("pinned"), pinnedAt: "2026-01-01T00:00:00.000Z" },
+  ];
+  vi.mocked(useProjects).mockReturnValue(projects);
+  stack.defer(() => vi.mocked(useProjects).mockReset());
+
+  const tree = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  await using screen = await render(tree());
+  const alpha = screen.getByRole("button", { name: "alpha", exact: true });
+  const beta = screen.getByRole("button", { name: "beta", exact: true });
+  await expect.element(alpha).toBeVisible();
+  await expect.element(beta).toBeVisible();
+  const dragAlphaOnto = (destination: typeof beta) =>
+    act(() => {
+      const source = alpha.element();
+      const target = destination.element();
+      const dataTransfer = new DataTransfer();
+      const dragEvent = (type: string) =>
+        new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
+      source.dispatchEvent(dragEvent("dragstart"));
+      const accepted = !target.dispatchEvent(dragEvent("dragover"));
+      if (accepted) target.dispatchEvent(dragEvent("drop"));
+      source.dispatchEvent(dragEvent("dragend"));
+      return accepted;
+    });
+
+  expect(await dragAlphaOnto(beta)).toBe(false);
+  __setClientSettingsForTests({ ...getClientSettings(), sidebarProjectSortOrder: "manual" });
+  await screen.rerender(tree());
+  const pinned = screen.getByRole("button", { name: "pinned", exact: true });
+  expect(await dragAlphaOnto(pinned)).toBe(false);
+  const charlie = screen.getByRole("button", { name: "charlie", exact: true });
+  expect(await dragAlphaOnto(charlie)).toBe(true);
+  const folders = screen.getByTestId("sidebar-project-folder");
+  await expect
+    .element(folders.nth(3).getByRole("button", { name: "alpha", exact: true }))
+    .toBeVisible();
+  window.dispatchEvent(new Event("beforeunload"));
+  const saved = parsePersistedState(JSON.parse(localStorage.getItem(PERSISTED_STATE_KEY)!));
+  expect(saved.projectOrder).toContain("remote:/projects/alpha");
+  await act(() => useUiStateStore.setState(saved));
+
+  vi.mocked(useProjects).mockReturnValue([...projects, remoteAlpha]);
+  await screen.rerender(tree());
+  await expect
+    .element(folders.nth(3).getByRole("button", { name: "alpha", exact: true }))
+    .toBeVisible();
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
@@ -614,9 +708,135 @@ describe("sidebar project folder drops", () => {
   });
 });
 
+it("shows conversations five at a time and restores the initial project folder view", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], projectExpandedById: {} });
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "projects" });
+  const atlas = project("Atlas");
+  const beacon = project("Beacon");
+  const threads = [
+    ...Array.from({ length: 10 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: atlas.environmentId,
+        projectId: atlas.id,
+        id: ThreadId.make(`atlas-release-${index}`),
+        title: `Atlas release ${index}`,
+        settledOverride: "settled",
+        settledAt: `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`,
+      }),
+    ),
+    makeThreadFixture({
+      environmentId: beacon.environmentId,
+      projectId: beacon.id,
+      id: ThreadId.make("beacon-release"),
+      title: "Beacon release",
+      settledOverride: "settled",
+      settledAt: "2026-01-11T00:00:00.000Z",
+    }),
+  ];
+  const cut = "2026-01-03T00:00:00.000Z";
+  const older = { before: cut, beforeMs: Date.parse(cut), counts: new Map([[atlas.id, 0]]) };
+  const shelfAtom = (pages: OlderSettledShelfEnvironment["pages"]) =>
+    Atom.make<ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>(
+      new Map([[atlas.environmentId, { older, pages }]]),
+    );
+  const firstPage = shelfAtom({ reads: [], frontier: { settledAt: cut }, status: "ready" });
+  const lastPage = shelfAtom({ reads: [], frontier: null, status: "ready" });
+  using _shelf = vi
+    .spyOn(olderSettledThreads, "shelfAtom")
+    .mockImplementation((scopes) => (scopes.some(({ pages }) => pages > 0) ? lastPage : firstPage));
+  const show = vi.fn().mockResolvedValue(null);
+  vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+  vi.mocked(readEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useProjects).mockReturnValue([atlas, beacon]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads.slice(2));
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        atlas.environmentId,
+        {
+          scratchWorkspaceRoot: null,
+          environment: { capabilities: {} },
+        } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  const more = screen.getByRole("button", { name: "Show more" });
+  const less = screen.getByRole("button", { name: "Show less" });
+  const atlasRows = screen.getByRole("button", { name: /^Atlas release [0-9],/ });
+  const olderRow = screen.getByRole("button", { name: /^Atlas release 2,/ });
+  await expect.element(screen.getByRole("button", { name: /^Atlas release 9,/ })).toBeVisible();
+  expect(atlasRows.all()).toHaveLength(3);
+
+  await userEvent.click(more);
+  await expect.element(olderRow).toBeVisible();
+  expect(atlasRows.all()).toHaveLength(8);
+  // The count still reports zero older rows, but the scoped page has a next cursor.
+  await expect.element(more).toBeVisible();
+  await expect.element(less).not.toBeInTheDocument();
+  const newestRow = screen.getByRole("button", { name: /^Atlas release 9,/ });
+  expect(
+    olderRow.element().closest("[data-sidebar-parent]")?.getAttribute("data-sidebar-parent"),
+  ).toBe(newestRow.element().closest("[data-sidebar-parent]")?.getAttribute("data-sidebar-parent"));
+  await expect.element(screen.getByText("Beacon release", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+  await userEvent.click(olderRow, { button: "right" });
+  await vi.waitFor(() =>
+    expect(show.mock.lastCall?.[0]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "archive" }),
+        expect.objectContaining({ id: "delete" }),
+      ]),
+    ),
+  );
+
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  await userEvent.click(more);
+  await expect.element(screen.getByRole("button", { name: /^Atlas release 0,/ })).toBeVisible();
+  expect(atlasRows.all()).toHaveLength(10);
+  await expect.element(more).not.toBeInTheDocument();
+
+  await userEvent.click(less);
+  await expect.element(more).toBeVisible();
+  await expect.element(less).not.toBeInTheDocument();
+  expect(atlasRows.all()).toHaveLength(3);
+
+  await expect
+    .element(screen.getByRole("button", { name: "Atlas", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(atlas.environmentId, threads[0]!.id),
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByRole("button", { name: /^Atlas release 0,/ })).toBeVisible();
+  expect(atlasRows.all()).toHaveLength(3);
+});
+
 describe("sidebar settled pagination", () => {
   it("keeps the viewport in place when showing more settled threads", async () => {
     using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "list" });
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);

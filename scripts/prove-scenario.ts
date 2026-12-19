@@ -240,11 +240,20 @@ const runSide = Effect.fn("prove.runSide")(function* (
   const outDir = path.join(scripts, ".e2e/prove", side);
   yield* fs.remove(outDir, { recursive: true, force: true });
   const environment = yield* HostProcess.Environment;
+  const node = yield* HostProcess.ExecutablePath;
   yield* withCheckout(sha, (appDir) =>
     // The scenario and e2e come from this checkout; only the app comes from `appDir`.
     run(
-      path.join(scripts, "node_modules/.bin/e2e"),
-      ["run", scenarioPath, "--target", target, "--output", path.relative(scripts, outDir)],
+      node,
+      [
+        path.join(scripts, "node_modules/e2e/dist/cli/bin.js"),
+        "run",
+        scenarioPath,
+        "--target",
+        target,
+        "--output",
+        path.relative(scripts, outDir),
+      ],
       {
         cwd: scripts,
         env: { ...environment, T3_SCENARIO_APP_DIR: appDir, E2E_TELEMETRY_DISABLED: "1" },

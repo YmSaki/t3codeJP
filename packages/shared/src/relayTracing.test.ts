@@ -8,6 +8,8 @@ import * as Tracer from "effect/Tracer";
 import {
   nonInterferingTracer,
   RelayClientTracer,
+  RelayTraceConsent,
+  withEnvironmentRelayClientTracing,
   withLocalTracing,
   withRelayClientTracing,
 } from "./relayTracing.ts";
@@ -44,6 +46,32 @@ describe("withRelayClientTracing", () => {
 
       expect(userSpans).toEqual(["user.operation"]);
       expect(productSpans).toEqual(["relay.operation"]);
+    }),
+  );
+
+  it.effect("exports each environment's relay spans only under that environment's consent", () =>
+    Effect.gen(function* () {
+      const productSpans: Array<string> = [];
+      const relay = (name: string, environmentId?: string) =>
+        Effect.void.pipe(
+          Effect.withSpan(name),
+          environmentId === undefined
+            ? withRelayClientTracing
+            : withEnvironmentRelayClientTracing(environmentId),
+        );
+
+      yield* Effect.all([
+        relay("relay.account"),
+        relay("relay.consenting", "consenting"),
+        relay("relay.refusing", "refusing"),
+        // Account-level relay work nested in a refusing environment's operation stays local.
+        relay("relay.refusing.nested").pipe(withEnvironmentRelayClientTracing("refusing")),
+      ]).pipe(
+        Effect.provideService(RelayClientTracer, Option.some(collectingTracer(productSpans))),
+        Effect.provideService(RelayTraceConsent, (environmentId) => environmentId !== "refusing"),
+      );
+
+      expect(productSpans).toEqual(["relay.account", "relay.consenting"]);
     }),
   );
 });

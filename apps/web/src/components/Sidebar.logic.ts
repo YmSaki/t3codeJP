@@ -1,7 +1,14 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
+  isShownUnderParent,
+  type OlderSettledShelfEnvironment,
+} from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
@@ -21,7 +28,7 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import {
   type ContextMenuItem,
   type EnvironmentId,
-  type ResolvedKeybindingsConfig,
+  type ProjectId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -35,6 +42,7 @@ import {
 import {
   getThreadSortTimestamp,
   planPinnedReorder,
+  planSingleActiveReorder,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
@@ -44,31 +52,24 @@ import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
-import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
-import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
-import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
-import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
+import { isTerminalFocused } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
-import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPickerVisibility";
-import { shortcutModifierStore } from "../shortcutModifierState";
+import { isModelPickerOpen } from "../modelPickerVisibility";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 
-export function shouldNavigateAfterThreadPark(input: {
+export function shouldNavigateAfterThreadSnooze(input: {
   readonly threadKey: string;
   readonly currentThreadKey: string | null;
-  readonly action: "settle" | "snooze";
   readonly now: string;
-  readonly thread: (ThreadSnoozeShell & Pick<SidebarThreadSummary, "settledOverride">) | null;
+  readonly thread: ThreadSnoozeShell | null;
 }): boolean {
   return (
     input.threadKey === input.currentThreadKey &&
     input.thread !== null &&
-    (input.action === "settle"
-      ? input.thread.settledOverride === "settled"
-      : effectiveSnoozed(input.thread, { now: input.now }))
+    effectiveSnoozed(input.thread, { now: input.now })
   );
 }
 
@@ -109,65 +110,6 @@ export function useSidebarRowSubscriptionLease(isActive: boolean): {
       });
     },
   };
-}
-
-const fileDragClears = new Set<(active: false) => void>();
-function clearFileDrags() {
-  const clears = [...fileDragClears];
-  fileDragClears.clear();
-  for (const clear of clears) clear(false);
-}
-
-/**
- * A file drag that ends outside every drop target (Escape, or a drop elsewhere)
- * sends no dragleave to the row it last entered, so the window's dragend clears it.
- */
-export function setFileDragActive(setActive: (active: boolean) => void, active: boolean) {
-  setActive(active);
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads window; pass the browser value as an input
-  if (typeof window === "undefined") return;
-  if (!active) {
-    if (fileDragClears.delete(setActive) && fileDragClears.size === 0) {
-      // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads window; pass the browser value as an input
-      window.removeEventListener("dragend", clearFileDrags);
-    }
-    return;
-  }
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads window; pass the browser value as an input
-  if (fileDragClears.size === 0) window.addEventListener("dragend", clearFileDrags, { once: true });
-  fileDragClears.add(setActive);
-}
-
-/**
- * A clock that advances exactly when a snooze wake time passes, so a woken
- * thread leaves the shelf on time without a per-second clock.
- */
-export function useSnoozeWakeClock(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null | undefined }>,
-): number {
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads the wall clock; take now as an input
-  const [clockMs, setClockMs] = React.useState(() => Date.now());
-  const wakeTimes: number[] = [];
-  let nextWakeAt: number | null = null;
-  for (const thread of threads) {
-    const wakeAt = thread.snoozedUntil == null ? Number.NaN : Date.parse(thread.snoozedUntil);
-    if (!(wakeAt > clockMs)) continue;
-    wakeTimes.push(wakeAt);
-    if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
-  }
-  const woke = useDeadlinePassed(nextWakeAt);
-  // Advancing to the latest wake that has passed skips every wake that elapsed
-  // meanwhile, e.g. across a laptop sleep. Stepping one wake at a time would
-  // re-render once per elapsed wake and hit React's limit.
-  if (woke && nextWakeAt !== null) {
-    let nextClockMs = nextWakeAt;
-    for (const wakeAt of wakeTimes) {
-      if (wakeAt > nextClockMs && deadlineStore(wakeAt).getSnapshot()) nextClockMs = wakeAt;
-    }
-    setClockMs(nextClockMs);
-    return nextClockMs;
-  }
-  return clockMs;
 }
 
 // Live status that says the cwd is not a repository means the checkout was removed. A worktree
@@ -387,6 +329,7 @@ export function planSidebarThreadDrop(input: {
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly activeReorderableKeys?: ReadonlySet<string>;
   readonly activeTimeOrdered?: boolean;
+  readonly projectReorder?: "atomic" | "single";
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -462,7 +405,22 @@ export function planSidebarThreadDrop(input: {
       ) {
         return { kind: "none" };
       }
-      const assignments = arrange(order, activeKeysById, activeReorderableKeys);
+      const single =
+        input.projectReorder === undefined
+          ? null
+          : planSingleActiveReorder({
+              currentIds: activeOrder,
+              orderedIds: order,
+              keysById: activeKeysById,
+              movedId: activeKey,
+              writable: activeReorderableKeys,
+            });
+      const assignments =
+        single !== null
+          ? [single]
+          : input.projectReorder === "single"
+            ? null
+            : arrange(order, activeKeysById, activeReorderableKeys);
       if (assignments === null) return { kind: "none" };
       return {
         kind: "move-active",
@@ -687,88 +645,6 @@ export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
     isWeb: !isElectron,
     isDesktop: isElectron,
   };
-}
-
-/** Whether the current modifier combination, including none, has been held unchanged for `delayMs`. */
-function createModifierHoldStore(delayMs: number): ClockStore<boolean> {
-  const listeners = new Set<() => void>();
-  let held = false;
-  let stopDeadline = () => {};
-  let stopModifiers: (() => void) | null = null;
-
-  const setHeld = (next: boolean) => {
-    if (held === next) return;
-    held = next;
-    for (const listener of listeners) listener();
-  };
-  const onModifiersChange = () => {
-    stopDeadline();
-    const deadline = deadlineStore(deadlineAfter(delayMs));
-    stopDeadline = deadline.subscribe(() => setHeld(true));
-    // A deadline another subscriber already passed never notifies a late joiner.
-    setHeld(deadline.getSnapshot());
-  };
-
-  return {
-    subscribe: (listener) => {
-      listeners.add(listener);
-      if (stopModifiers === null) {
-        stopModifiers = shortcutModifierStore.subscribe(onModifiersChange);
-        onModifiersChange();
-      }
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size > 0) return;
-        stopModifiers?.();
-        stopModifiers = null;
-        stopDeadline();
-        stopDeadline = () => {};
-        held = false;
-      };
-    },
-    getSnapshot: () => held,
-  };
-}
-
-const threadJumpModifierHold = createModifierHoldStore(THREAD_JUMP_HINT_SHOW_DELAY_MS);
-
-function subscribeToThreadJumpHintInputs(listener: () => void): () => void {
-  const unsubscribeHold = threadJumpModifierHold.subscribe(listener);
-  // The snapshot reads the modifiers; the hold stays silent when it is true across a change.
-  const unsubscribeModifiers = shortcutModifierStore.subscribe(listener);
-  const unsubscribeFocus = subscribeToTerminalFocusChanges(listener);
-  const unsubscribeTerminals = useTerminalUiStateStore.subscribe(listener);
-  const unsubscribeRightPanels = useRightPanelStore.subscribe(listener);
-  const unsubscribeModelPicker = subscribeToModelPickerVisibility(listener);
-  return () => {
-    unsubscribeHold();
-    unsubscribeModifiers();
-    unsubscribeFocus();
-    unsubscribeTerminals();
-    unsubscribeRightPanels();
-    unsubscribeModelPicker();
-  };
-}
-
-/**
- * Thread jump hints appear once the jump modifier has been held for a moment,
- * so a quick shortcut never flashes them, and hide as soon as it is released.
- * The snapshot is the visibility itself, so a quick shortcut never re-renders the caller.
- */
-export function useThreadJumpHintsVisible(
-  keybindings: ResolvedKeybindingsConfig,
-  routeThreadRef: ScopedThreadRef | null,
-): boolean {
-  return React.useSyncExternalStore(
-    subscribeToThreadJumpHintInputs,
-    () =>
-      threadJumpModifierHold.getSnapshot() &&
-      shouldShowThreadJumpHintsForModifiers(shortcutModifierStore.getSnapshot(), keybindings, {
-        // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads navigator; pass the platform as an input
-        platform: navigator.platform,
-        context: threadShortcutContext(routeThreadRef),
-      }),
-  );
 }
 
 export function resolveThreadLastVisitedAt(
@@ -1106,6 +982,35 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
+export function projectRecentHistoryScopes(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>;
+  readonly supportsRefill: (environmentId: EnvironmentId) => boolean;
+  readonly now: string;
+}): ReadonlyMap<EnvironmentId, ReadonlySet<ProjectId>> {
+  const scopes = new Map<EnvironmentId, Set<ProjectId>>();
+  if (input.delegatedUnderParent.size === 0) return scopes;
+  for (const thread of input.threads) {
+    const { environmentId, projectId } = thread;
+    if (
+      !input.supportsRefill(environmentId) ||
+      thread.settledOverride !== "settled" ||
+      !input.delegatedUnderParent.has(threadKey(scopeThreadRef(environmentId, thread.id))) ||
+      effectiveSnoozed(thread, { now: input.now }) ||
+      (input.scopedProjectKeys !== null &&
+        !input.scopedProjectKeys.has(`${environmentId}:${projectId}`)) ||
+      (input.environments.get(environmentId)?.older?.counts.get(projectId) ?? 0) === 0
+    )
+      continue;
+    const projects = scopes.get(environmentId) ?? new Set<ProjectId>();
+    projects.add(projectId);
+    scopes.set(environmentId, projects);
+  }
+  return scopes;
+}
+
 export type SidebarV2TopStatusKind =
   | "approval"
   | "done"
@@ -1137,8 +1042,6 @@ export {
 export { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
 
-const EMPTY_CONTENT_MATCH_KEYS: ReadonlySet<string> = new Set<string>();
-
 /**
  * Sidebar search results: title, branch, and pull request matches ranked as
  * the command palette ranks them, then threads listed only because their
@@ -1152,9 +1055,8 @@ export function searchSidebarThreads<
 >(
   threads: readonly T[],
   query: string,
-  contentMatchKeys: ReadonlySet<string> = EMPTY_CONTENT_MATCH_KEYS,
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads the wall clock; take now as an input
-  now = Date.now(),
+  contentMatchKeys: ReadonlySet<string>,
+  now: number,
 ): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
