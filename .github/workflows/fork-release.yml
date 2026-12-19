@@ -478,10 +478,12 @@ jobs:
           if [[ "$RELEASE_PRERELEASE" == "true" ]]; then
             args+=(--prerelease)
           fi
+          attribution="T3CodeJP is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), maintained independently and not affiliated with or endorsed by T3 Tools, Inc."
           if [[ "$RELEASE_DRAFT" == "true" ]]; then
-            args+=(--notes "Maintainer preview. This draft has no update feed.")
+            args+=(--notes "$attribution"$'\n\n'"Maintainer preview. This draft has no update feed.")
           else
-            args+=(--generate-notes)
+            # gh prepends --notes to the generated notes.
+            args+=(--notes "$attribution" --generate-notes)
           fi
           gh release create "$RELEASE_TAG" release-assets/* "${args[@]}"
           if [[ "$RELEASE_DRAFT" != "true" ]]; then

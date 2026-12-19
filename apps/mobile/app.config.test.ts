@@ -1,3 +1,6 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import eas from "./eas.json";
@@ -62,14 +65,41 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 });
 
 it.each([
-  [undefined, "io.github.ymsaki.t3codejp", "t3codejp"],
-  ["production", "io.github.ymsaki.t3codejp", "t3codejp"],
-  ["development", "io.github.ymsaki.t3codejp.dev", "t3codejp-dev"],
-  ["preview", "io.github.ymsaki.t3codejp.preview", "t3codejp-preview"],
+  [undefined, "io.github.ymsaki.t3codejp", "t3codejp", "production"],
+  ["production", "io.github.ymsaki.t3codejp", "t3codejp", "production"],
+  ["development", "io.github.ymsaki.t3codejp.dev", "t3codejp-dev", "development"],
+  ["preview", "io.github.ymsaki.t3codejp.preview", "t3codejp-preview", "nightly"],
 ])(
-  "isolates the fork's %s app and disables OTA without a fork project",
-  async (appVariant, id, scheme) => {
+  "isolates the fork's %s app, ships fork artwork, and disables OTA without a fork project",
+  async (appVariant, id, scheme, brand) => {
     const config = await loadConfig(appVariant);
+    const plugin = (name: string) =>
+      config.plugins?.find((entry) => Array.isArray(entry) && entry[0] === name)?.[1];
+    const splash = plugin("expo-splash-screen");
+    const shortcut = plugin("expo-quick-actions").androidIcons.shortcut_icon;
+    const artwork = [
+      config.icon,
+      config.ios?.icon,
+      config.android?.icon,
+      config.android?.adaptiveIcon?.foregroundImage,
+      config.android?.adaptiveIcon?.backgroundImage,
+      config.android?.adaptiveIcon?.monochromeImage,
+      config.web?.favicon,
+      splash.image,
+      splash.dark.image,
+      splash.android.image,
+      splash.android.dark.image,
+      plugin("expo-notifications").icon,
+      shortcut.foregroundImage,
+      shortcut.backgroundImage,
+    ].filter((file) => file !== undefined);
+    expect(artwork).toHaveLength(12);
+    for (const file of artwork) {
+      expect(file).toMatch(/^\.\.\/\.\.\/assets\/fork\//);
+      expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, file))).toBe(true);
+    }
+    expect(config.ios?.icon).toBe(`../../assets/fork/${brand}/ios-1024.png`);
+    expect(splash.android.image).toBe(`../../assets/fork/${brand}/android-splash-1024.png`);
     expect(config.ios?.bundleIdentifier).toBe(id);
     expect(config.ios?.appleTeamId).toBeUndefined();
     expect(config.ios?.associatedDomains).toEqual([]);
