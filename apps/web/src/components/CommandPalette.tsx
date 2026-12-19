@@ -1,3 +1,4 @@
+import { TriageReportDialog } from "./TriageReportDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { decodeMsg, msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -335,6 +336,7 @@ const NEW_THREAD_NO_PROJECT_VALUE = "new-thread-in:no-project";
 
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
+  const [report, setReport] = useState<EnvironmentId | null>(null);
   const navigate = useNavigate();
   const [handoffDialogThreadRef, setHandoffDialogThreadRef] = useState<ReturnType<
     typeof scopeThreadRef
@@ -369,9 +371,13 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           setOpen={setOpen}
           openChildSearch={openChildSearch}
           initialContext={state.restoredSearch}
+          onReport={setReport}
           onHandoff={setHandoffDialogThreadRef}
         />
       </CommandDialog>
+      {report ? (
+        <TriageReportDialog environmentId={report} onClose={() => setReport(null)} />
+      ) : null}
       {handoffDialogThreadRef ? (
         <ThreadHandoffDialog
           open
@@ -395,6 +401,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 }
 
 function CommandPaletteDialog(props: {
+  readonly onReport: (id: EnvironmentId) => void;
   readonly onHandoff: (threadRef: ReturnType<typeof scopeThreadRef>) => void;
   readonly mode: SearchOverlayMode;
   readonly session: number;
@@ -447,6 +454,7 @@ function CommandPaletteDialog(props: {
           setOpen={props.setOpen}
           openChildSearch={props.openChildSearch}
           initialContext={props.initialContext}
+          onReport={props.onReport}
           onHandoff={props.onHandoff}
         />
       )}
@@ -455,6 +463,7 @@ function CommandPaletteDialog(props: {
 }
 
 function OpenCommandPaletteDialog(props: {
+  readonly onReport: (id: EnvironmentId) => void;
   readonly onHandoff: (threadRef: ReturnType<typeof scopeThreadRef>) => void;
   readonly openIntent: CommandPaletteOpenIntent | null;
   readonly setOpen: (open: boolean) => void;
@@ -779,6 +788,10 @@ function OpenCommandPaletteDialog(props: {
       .map((environment) => environment.environmentId),
     supportsTriage,
   });
+  const canReport =
+    useAtomValue(serverEnvironment.triageReport.permissionAtom(triageEnvironmentId)) &&
+    environments.find((e) => e.environmentId === triageEnvironmentId)?.serverConfig?.environment
+      .capabilities.triageReport === true;
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
@@ -1427,6 +1440,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (triageEnvironmentId !== null && canReport) {
+    actionItems.push({
+      kind: "action",
+      value: "action:triage-report",
+      title: gt("Review triage report"),
+      searchTerms: ["issue", "report", "comment", "triage"],
+      icon: <BugIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        props.onReport(triageEnvironmentId);
+      },
+    });
+  }
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",

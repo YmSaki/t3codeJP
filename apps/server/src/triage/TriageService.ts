@@ -1,9 +1,19 @@
 import {
   type AuthClientPresentationMetadata,
+  type AuthSessionId,
+  IssueTrackerKind,
+  TriageReportError,
+  type TriageReportInput,
+  type TriageReportResult,
   ServerPrepareTriageError,
   type ServerPrepareTriageInput,
   type ServerPrepareTriageResult,
 } from "@t3tools/contracts";
+import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +43,7 @@ const GIT_ENV = {
 export class TriageService extends Context.Service<
   TriageService,
   {
+    readonly report: ReturnType<typeof makeReport>;
     readonly prepare: (
       input: ServerPrepareTriageInput,
     ) => Effect.Effect<ServerPrepareTriageResult, ServerPrepareTriageError>;
@@ -65,6 +76,60 @@ export const pickSourceRef = (lsRemoteOutput: string, version: string) => {
   if (tagCommit !== undefined) return { ref: tag, commit: tagCommit };
   const mainCommit = commits.get("refs/heads/main");
   return mainCommit === undefined ? undefined : { ref: "main", commit: mainCommit };
+};
+
+type ReportTracker = Pick<IssueTrackerApi, "getRepositoryIdentity" | "create" | "comment">;
+type Review = Extract<TriageReportResult, { status: "review" }>;
+
+// A replacement review invalidates the previous one. Restarting forgets all drafts.
+export const makeReport = (cwd: string, tracker: ReportTracker | null) => {
+  const pending = new Map<AuthSessionId, { review: Review; expires: number }>();
+  const target = { host: "github.com", scope: CLI_RELEASE_REPOSITORY };
+  return Effect.fn("TriageService.report")(function* (
+    session: AuthSessionId,
+    input: TriageReportInput,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    for (const [key, entry] of pending) if (entry.expires <= now) pending.delete(key);
+    if (input.action === "review") {
+      const id = yield* (yield* SecureRandom.SecureRandom).uuidV4();
+      const draft = { ...input.draft };
+      const destination =
+        draft.kind === "issue"
+          ? T3CODE_REPOSITORY_URL
+          : T3CODE_REPOSITORY_URL + "/issues/" + draft.number;
+      const review: Review = { status: "review", id, draft, destination };
+      if (pending.size >= 128 && !pending.has(session))
+        return yield* new TriageReportError({ reason: "unavailable" });
+      pending.set(session, { review, expires: now + 10 * 60_000 });
+      return { ...review, draft: { ...draft } };
+    }
+    const entry = pending.get(session);
+    if (!entry || input.id !== entry.review.id)
+      return yield* new TriageReportError({ reason: "expired" });
+    // Consume synchronously before any I/O. Never replay an ambiguous write.
+    pending.delete(session);
+    if (input.action === "cancel") return { status: "cancelled" } as const;
+    const { draft } = entry.review;
+    const unavailable = () => new TriageReportError({ reason: "unavailable" });
+    if (!tracker?.getRepositoryIdentity) return yield* unavailable();
+    const repo = yield* tracker.getRepositoryIdentity(target).pipe(Effect.mapError(unavailable));
+    if (repo.scope.toLowerCase() !== target.scope.toLowerCase()) return yield* unavailable();
+    const common = { ...target, cwd, body: draft.body };
+    const unknown = () => new TriageReportError({ reason: "unknown" });
+    if (draft.kind === "issue") {
+      if (!tracker.create) return yield* unavailable();
+      yield* tracker
+        .create({ ...common, title: draft.title, labels: ["via-triage"], assignees: [] })
+        .pipe(Effect.mapError(unknown));
+    } else {
+      if (!tracker.comment) return yield* unavailable();
+      yield* tracker
+        .comment({ ...common, key: String(draft.number) })
+        .pipe(Effect.mapError(unknown));
+    }
+    return { status: "posted" } as const;
+  });
 };
 
 const make = Effect.gen(function* () {
@@ -168,13 +233,27 @@ const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => ""),
           )
         : "";
-      return head === source.commit
-        ? ({ _tag: "cloned", directory, serverVersion, ...source } as const)
-        : ({
-            _tag: "failed",
-            serverVersion,
-            reason: `${directory} exists but is not a complete checkout of ${source.commit}. Remove it first.`,
-          } satisfies TriageSourceClone);
+      if (head !== source.commit) {
+        return {
+          _tag: "failed",
+          serverVersion,
+          reason: `${directory} exists but is not a complete checkout of ${source.commit}.`,
+        } satisfies TriageSourceClone;
+      }
+      const status = yield* runGit(
+        "checkSourceChanges",
+        directory,
+        ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"],
+        10_000,
+      );
+      if (status.stdoutTruncated || status.stdout !== "") {
+        return {
+          _tag: "failed",
+          serverVersion,
+          reason: `${directory} contains local changes to ${source.commit}.`,
+        } satisfies TriageSourceClone;
+      }
+      return { _tag: "cloned", directory, serverVersion, ...source } as const;
     }
     if (!cloning.has(source.commit)) {
       cloning.add(source.commit);
@@ -213,7 +292,11 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TriageService.of({ prepare });
+  const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
+  return TriageService.of({
+    prepare,
+    report: makeReport(config.baseDir, registry.get(IssueTrackerKind.make("github"))),
+  });
 });
 
 export const layer = Layer.effect(TriageService, make);

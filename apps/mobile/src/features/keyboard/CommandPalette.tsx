@@ -10,7 +10,7 @@ import {
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { type EnvironmentId, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
@@ -222,6 +222,7 @@ function PaletteRow(props: {
 
 /** Mounted only while open, so the app root does not subscribe to the full thread catalog. */
 export function CommandPalette(props: {
+  readonly onReport: (id: EnvironmentId) => void;
   readonly pathname: string;
   readonly onClose: () => void;
   readonly onCommand: (command: HardwareKeyboardCommand) => void;
@@ -287,6 +288,11 @@ export function CommandPalette(props: {
     supportsTriage: (environmentId) =>
       serverConfigs.get(environmentId)?.environment.capabilities.triage === true,
   });
+  const onReport = props.onReport;
+  const canReport =
+    useAtomValue(serverEnvironment.triageReport.permissionAtom(triageEnvironmentId)) &&
+    triageEnvironmentId !== null &&
+    serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triageReport === true;
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
@@ -356,6 +362,14 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+    if (canReport && triageEnvironmentId !== null)
+      actions.push({
+        key: "triage-report",
+        kind: "action",
+        title: gt("Review triage report"),
+        searchTerms: ["issue", "report", "comment", "triage"],
+        run: () => onReport(triageEnvironmentId),
+      });
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -506,6 +520,8 @@ export function CommandPalette(props: {
     activeThreadRef,
     environments.length,
     canTriage,
+    canReport,
+    onReport,
     canShareWithGuest,
     navigation,
     projects,
