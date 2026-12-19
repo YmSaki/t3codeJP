@@ -495,8 +495,11 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       const runPayload = safeParseJsonObject(row.run_payload_json);
       const runStatus = normalizeRunStatus(row.status, row.completed_at);
       const runStartedAt = asNonEmptyString(runPayload.startedAt);
-      // Cancellation (including thread deletion) does not turn queue wait into execution.
-      if ((runStatus === "running" || runStatus === "cancelled") && runStartedAt === undefined) {
+      // A queued run can fail or be cancelled before execution begins.
+      if (
+        runStartedAt === undefined &&
+        (runStatus === "running" || runStatus === "cancelled" || runStatus === "failed")
+      ) {
         return [];
       }
       const threadPayload = safeParseJsonObject(row.thread_payload_json);

@@ -228,6 +228,16 @@ describe("WorklogRuntimeWiring", () => {
       );
 
       const service = yield* WorklogService;
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET status = 'failed', completed_at = '2026-11-22T08:29:00.000Z',
+            payload_json = '{"startedAt":null}'
+        WHERE run_id = 'run-queued'
+      `;
+      const failedStart = yield* service.recordRuns([RunId.make("run-queued")], {
+        environmentId: "env-local",
+      });
+      assert.deepStrictEqual(failedStart.entries, []);
       yield* service.createIcalFeed({
         name: "Live history",
         rawToken: "live-history",
