@@ -6,7 +6,12 @@
  */
 import * as NodeModule from "node:module";
 
-import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
+import {
+  managedInheritedFeedRefusal,
+  ManagedPolicyDocument,
+  type ManagedPolicyOrigin,
+  type ManagedPolicySummary,
+} from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -18,8 +23,8 @@ import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  MANAGED_POLICY_LOCATIONS,
   ManagedPolicyFileError,
-  managedPolicyPath,
   layerWindowsRegistry,
   readManagedPolicy,
   readManagedPolicyFile,
@@ -35,6 +40,8 @@ export class ManagedPolicy extends Context.Service<
   {
     /** Where the policy is read from, whether or not a file exists there. */
     readonly path: string;
+    /** Whether `path` is the product's own location or the shared one it inherits. */
+    readonly origin: ManagedPolicyOrigin;
     readonly document: ManagedPolicyDocument | undefined;
     readonly settings: ManagedSettings.ManagedSettings;
     readonly providers: ManagedProviders.ManagedProviders;
@@ -79,10 +86,12 @@ export function deniedBy(
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
   document: ManagedPolicyDocument | undefined,
+  origin: ManagedPolicyOrigin = "product",
 ) {
   if (document === undefined) {
     return ManagedPolicy.of({
       path,
+      origin,
       document: undefined,
       settings: ManagedSettings.unmanagedSettings,
       providers: ManagedProviders.unmanagedProviders,
@@ -108,18 +117,21 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
     return yield* new ManagedPolicyFileError({ path, reason: providers.reason });
   }
   const lockedInstanceFields = providers?.providers.lockedInstanceFields ?? {};
+  const updatesOff = managedInheritedFeedRefusal({ origin, document }) !== undefined;
   return ManagedPolicy.of({
     path,
+    origin,
     document,
     settings: settings.settings,
     providers: providers?.providers ?? ManagedProviders.unmanagedProviders,
     summary: {
       organization: document.organization,
       ...(document.supportUrl === undefined ? {} : { supportUrl: document.supportUrl }),
+      origin,
       lockedSettings: settings.settings.lockedPaths,
       ...(document.limits === undefined
         ? {}
-        : { limits: summarizeLimits(document, lockedInstanceFields) }),
+        : { limits: summarizeLimits(document, lockedInstanceFields, updatesOff) }),
     },
   });
 });
@@ -128,6 +140,7 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
 function summarizeLimits(
   document: ManagedPolicyDocument,
   lockedInstanceFields: Readonly<Record<string, ReadonlyArray<string>>>,
+  updatesOff: boolean,
 ): LimitsSummary {
   const {
     maxRuntimeMode,
@@ -162,7 +175,7 @@ function summarizeLimits(
       ? {}
       : {
           updates: {
-            mode: updates.mode,
+            mode: updatesOff ? "off" : updates.mode,
             ...(updates.allowNightly === undefined ? {} : { allowNightly: updates.allowNightly }),
           },
         }),
@@ -192,7 +205,11 @@ const make = Effect.gen(function* () {
         ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
       ).pipe(
         Effect.flatMap((found) =>
-          fromDocument(found?.source ?? managedPolicyPath(platform), found?.document),
+          fromDocument(
+            found?.source ?? MANAGED_POLICY_LOCATIONS.product.file(platform),
+            found?.document,
+            found?.origin,
+          ),
         ),
       ),
   });
@@ -200,6 +217,7 @@ const make = Effect.gen(function* () {
   if (policy.summary !== undefined) {
     yield* Effect.logInfo("Managed policy applies.", {
       path,
+      origin: policy.origin,
       organization: policy.summary.organization,
       lockedSettings: policy.summary.lockedSettings,
     });

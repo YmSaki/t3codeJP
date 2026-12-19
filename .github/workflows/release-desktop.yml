@@ -539,8 +539,8 @@ jobs:
               convert -version
           fi
 
-      # The WSL backend runs the Linux CLI archive inside the distro, so the
-      # Windows desktop embeds the same-arch archive the release attaches.
+      # The WSL backend downloads the Linux CLI archive the release attaches, so
+      # the Windows desktop pins the digest of the same-arch archive.
       # This job starts alongside that Linux job instead of after it, and the
       # Linux job uploads the archive partway through, so the wait is placed
       # after all other setup. It stops early if the Linux job ended without
@@ -679,8 +679,8 @@ jobs:
               echo "macOS signing disabled (missing one or more Apple signing secrets)."
             fi
           elif [[ "${{ inputs.platform }}" == "win" ]]; then
-            # Embed the Linux CLI archive built by the same-arch Linux job as
-            # the WSL runtime. Required for a working WSL backend on Windows.
+            # Pin the Linux CLI archive built by the same-arch Linux job as the
+            # WSL runtime, which the app downloads on first WSL use.
             args+=(--wsl-runtime "$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz)
             if has_all \
               "$AZURE_TENANT_ID" \
@@ -872,6 +872,9 @@ jobs:
               [[ "$manifest" == */builder-debug.yml ]] && continue
               mv "$manifest" "${manifest%.yml}-win-${{ inputs.arch }}.yml"
             done
+            # The digest the installer pins; the release refuses a Linux archive that differs.
+            sha256sum wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz | cut -d ' ' -f 1 \
+              > release-publish/wsl-runtime.sha256
           fi
 
       - name: Collect resource monitor
