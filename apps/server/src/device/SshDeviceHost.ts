@@ -36,6 +36,7 @@ import {
   canForgetRegistrations,
   markRegistrationStopped,
   planLaunch,
+  canResolveRegistrationBlock,
   resolveRegistrations,
   reportedFailure,
   retirementBlock,
@@ -869,6 +870,13 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   const resolveRegistrationsOf = (resolution: SshRegistrationResolution) =>
     lock.withPermit(
       Effect.gen(function* () {
+        if (!canResolveRegistrationBlock(block, resolution)) {
+          return yield* new DeviceHost.DeviceHostError({
+            hostId: config.id,
+            step: "resolving earlier devices",
+            cause: new Error("The registration state has changed. Refresh and try again."),
+          });
+        }
         const target = yield* registrationTarget;
         const now = yield* nowIso;
         yield* provide(

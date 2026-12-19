@@ -77,6 +77,74 @@ it.effect("names the remote owner from the environment id, state directory, and 
   ),
 );
 
+it.effect("rejects a stale discard after a retry finds the earlier registration locked", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const server = yield* writeEnvironmentId(home);
+    const ledgerPath = `${server.stateDir}/device/ssh/test.json`;
+    const recorded = (owner: string) => ({
+      target: "test.example",
+      port: null,
+      root: SSH_DEVICE_ROOT,
+      owner,
+      stateDir: server.stateDir,
+      status: "active",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    });
+    const original = JSON.stringify({ registrations: [recorded("previous-owner")] });
+    yield* fs.makeDirectory(`${server.stateDir}/device/ssh`, { recursive: true });
+    yield* fs.writeFileString(ledgerPath, original);
+    let locked = false;
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        const script = yield* scriptOf(command);
+        const output = script.includes('const mode = "probe"')
+          ? { nodePath: "/node", platforms: [{ platform: "ios", available: true }] }
+          : locked
+            ? { locked: true }
+            : { unmatched: true };
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.make(new TextEncoder().encode(JSON.stringify(output))),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+      }),
+    );
+    const host = yield* SshDeviceHost.make({
+      kind: "ssh",
+      id: "test",
+      label: "Test",
+      target: "test.example",
+    }).pipe(
+      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("No HTTP expected")),
+      ),
+    );
+    const failedLaunch = Effect.flip(host.ensureReady(() => Effect.void));
+    expect((yield* failedLaunch).cause).toMatchObject({ reason: "unmatched" });
+    locked = true;
+    expect((yield* failedLaunch).cause).toMatchObject({ reason: "locked" });
+    expect(yield* Effect.isFailure(host.resolveRegistrations("discard"))).toBe(true);
+    expect((yield* host.summary).registrationBlock).toBe("locked");
+    expect(JSON.parse(yield* fs.readFileString(ledgerPath))).toEqual(JSON.parse(original));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+  ),
+);
+
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "starts only after earlier registrations on the host are stopped or discarded",
   () =>

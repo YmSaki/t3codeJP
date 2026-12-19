@@ -70,6 +70,24 @@ export const planLaunch = (
     : { _tag: "Retire", registrations: pending };
 };
 
+export const canResolveRegistrationBlock = (
+  block: SshRegistrationBlockReason | undefined,
+  resolution: SshRegistrationResolution,
+): boolean => {
+  switch (block) {
+    case "state_dir_changed":
+      return resolution === "adopt" || resolution === "separate";
+    case "unmatched":
+    case "missing_executable":
+    case "untrusted_executable":
+    case "stop_failed":
+      return resolution === "discard";
+    case "locked":
+    case undefined:
+      return false;
+  }
+};
+
 /** Null once both processes are verified gone or were never recorded. */
 export const retirementBlock = (report: SshStopReport): SshRegistrationBlockReason | null => {
   if ("locked" in report) return "locked";
