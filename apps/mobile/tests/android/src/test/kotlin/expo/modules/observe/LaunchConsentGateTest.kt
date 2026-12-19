@@ -44,7 +44,9 @@ fun main() {
   restored.configure(false)
   restored.configure(true)
   restored.pendingDiscard()?.let(restored::didDiscard)
-  check(!restored.accepts(checkNotNull(restored.sendGeneration()), 250L)) { "restoreDoesNotSurviveRevocation" }
+  check(!restored.accepts(checkNotNull(restored.sendGeneration()), 250L)) {
+    "restoreDoesNotSurviveRevocation"
+  }
   check(!LaunchConsentGate().canSend()) { "restartNeverRetainsConsent" }
   println(
     "PASS nativeStartsClosed, confirmationWaitsForDiscard, opensOnlyAfterDiscard, " +
