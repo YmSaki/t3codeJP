@@ -2,6 +2,7 @@ import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { type EnvironmentId, type ProviderInstanceId } from "@t3tools/contracts";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
+  createProviderWorkspaceSnapshotsScanningAtomFamily,
   isProviderWorkspaceSnapshotScanning,
   type ProviderWorkspaceSnapshotRefreshState,
 } from "@t3tools/client-runtime/providerSkills";
@@ -34,6 +35,19 @@ export function ProviderSkillWorkspaceSnapshotRefresh(input: {
 const idleRefreshAtom: Atom.Atom<ProviderWorkspaceSnapshotRefreshState | undefined> = Atom.make<
   ProviderWorkspaceSnapshotRefreshState | undefined
 >(undefined).pipe(Atom.withLabel("provider-workspace-snapshot-refresh:idle"));
+
+const workspaceSnapshotsScanning = createProviderWorkspaceSnapshotsScanningAtomFamily(
+  providerWorkspaceSnapshotRefresh,
+);
+
+/** Keeps several providers' snapshots of `cwd` fresh while mounted; true while any still scans. */
+export function useProviderWorkspaceSnapshotsScanning(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+}): boolean {
+  return useAtomValue(workspaceSnapshotsScanning(input));
+}
 
 /**
  * Keeps a provider's workspace snapshot fresh for the composer's cwd while

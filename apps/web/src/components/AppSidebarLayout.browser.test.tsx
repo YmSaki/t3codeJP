@@ -1,6 +1,8 @@
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
+
 import { render } from "../../test/render";
 
 vi.mock(import("../state/server"), async (original) => {
@@ -16,6 +18,41 @@ vi.mock(import("../state/server"), async (original) => {
 vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
+
+describe("navigation rail", () => {
+  it("sits left of the thread sidebar, hides it when collapsed, and leaves narrow screens", async () => {
+    await page.viewport(1280, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div />
+      </AppSidebarLayout>,
+    );
+    const rail = screen.getByRole("navigation", { name: "Main navigation" });
+    await expect.element(rail).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Home" }))
+      .toHaveAttribute("aria-current", "page");
+    const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+    const container = screen.container.querySelector('[data-slot="sidebar-container"]')!;
+    const railBox = rail.element().getBoundingClientRect();
+    expect(railBox.left).toBe(0);
+    expect(container.getBoundingClientRect().left).toBe(railBox.right);
+
+    const toggle = screen.getByRole("button", { name: "Toggle main sidebar" });
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    await vi.waitFor(() =>
+      expect(container.getBoundingClientRect().right).toBeLessThanOrEqual(railBox.right),
+    );
+    // The open state persists, so leave it expanded for the next test.
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+
+    await page.viewport(600, 800);
+    await expect.element(rail).not.toBeInTheDocument();
+  });
+});
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
