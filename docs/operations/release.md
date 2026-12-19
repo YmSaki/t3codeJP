@@ -122,8 +122,15 @@ Manual stable promotion uses a published fork nightly on `main`, rather than whi
 commit happens to be newest when stable ships. An explicit stable tag identifies the
 commit to build. Preview is the default manual channel. Its unsigned builds stay in a
 draft with no update feed or updater manifests when publication is enabled. Otherwise
-its files remain Actions artifacts. Never publish a preview draft by hand. Scheduled nightlies
-keep the upstream new-commit and six-hour publication-gap checks.
+its files remain Actions artifacts. Never publish a preview draft by hand.
+
+The fork checks for a Nightly at **00:00, 06:00, 12:00 and 18:00 JST**.
+At each slot it builds the scheduled `main` commit if it contains a PR merged into
+`main` since the latest published fork Nightly. A direct push alone leaves the next
+slot idle. Several merges share one build, including a merge followed by a direct
+push. Before the first Nightly, the candidate must already contain a merged PR.
+Queued runs check publication after taking the release lock. A build that fails
+before publication leaves its merges eligible at the next slot.
 
 ### Standalone CLI releases
 
