@@ -17,6 +17,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
+  type WindowShareConnection,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -53,6 +54,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCaptureChannel.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1064,6 +1066,88 @@ it.effect("terminates HTTP MCP sessions with DELETE", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("binds window capture and revocation to an authenticated external MCP session", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const captured = yield* Deferred.make<WindowShareConnection>();
+      const ended = yield* Deferred.make<WindowShareConnection>();
+      const layerServer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.layerExternalWindowCapture,
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({ resolve: () => Effect.undefined }),
+        ),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: () =>
+              Effect.succeed({
+                ...invocation,
+                thread: undefined,
+                client: { sessionId: "oauth-window", label: "Window QA", access: "read-only" },
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(DesktopWindowCaptureChannel.DesktopWindowCaptureChannel, {
+            available: true,
+            capture: (connection) =>
+              Deferred.succeed(captured, connection).pipe(
+                Effect.map((first) =>
+                  first
+                    ? ({ _tag: "approval_required", approvalCode: "004189" } as const)
+                    : ({ _tag: "image", png: "iVBORw0KGgo=" } as const),
+                ),
+              ),
+            endShare: (connection) => Deferred.succeed(ended, connection).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const http = (yield* HttpClient.HttpClient).pipe(
+        HttpClient.mapRequest(HttpClientRequest.bearerToken("external-window-client")),
+      );
+      const rpc = (id: number, method: string, params: unknown, session?: string) =>
+        http.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            ...(session === undefined ? {} : { "mcp-session-id": session }),
+          },
+          body: HttpBody.text(
+            JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+            "application/json",
+          ),
+        });
+      const initialized = yield* rpc(1, "initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "external-window-client", version: "1" },
+      });
+      const session = initialized.headers["mcp-session-id"]!;
+      expect(initialized.status).toBe(200);
+      expect(session).toBeTruthy();
+      const screenshot = (id: number) =>
+        rpc(id, "tools/call", { name: "t3_window_screenshot", arguments: {} }, session);
+      const pending = yield* screenshot(2);
+      expect(pending.status).toBe(200);
+      const pendingBody = yield* pending.text;
+      expect(pendingBody).toContain('"status":"approval_required","approvalCode":"004189"');
+      expect(pendingBody).toContain("code 004189");
+      const call = yield* screenshot(3);
+      expect(call.status).toBe(200);
+      expect(yield* call.text).toContain('"type":"image"');
+      const expected = { authSessionId: "oauth-window", mcpSessionId: session };
+      expect(yield* Deferred.await(captured)).toEqual(expected);
+      const termination = yield* http.del("/mcp", { headers: { "mcp-session-id": session } });
+      expect(termination.status).toBe(204);
+      expect(yield* Deferred.await(ended)).toEqual(expected);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize fallback", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2031,10 +2115,32 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             }),
           ),
           McpHttpServer.layerToolSearch,
+          McpHttpServer.layerExternalWindowCapture,
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: (request) =>
+              Effect.succeed(
+                request.headers.authorization === "Bearer externalToken"
+                  ? {
+                      ...scopeFor("externalToken"),
+                      thread: undefined,
+                      client: { sessionId: "oauth-window", label: "External", access: "read-only" },
+                    }
+                  : undefined,
+              ),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(DesktopWindowCaptureChannel.DesktopWindowCaptureChannel, {
+            available: true,
+            capture: () => Effect.succeed({ _tag: "capture_unsupported" }),
+            endShare: () => Effect.void,
+          }),
+        ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -2100,6 +2206,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
 
       const deferring = yield* session("deferringToken", true);
       const other = yield* session("otherToken", false);
+      const external = yield* session("externalToken", false);
+      expect(yield* external.listed).toContain("t3_window_screenshot");
+      expect((yield* external.call("t3_window_screenshot", {})).structuredContent).toEqual({
+        status: "capture_unsupported",
+      });
+      expect(
+        (yield* deferring.call("tool_search", { query: "t3_window_screenshot" })).structuredContent,
+      ).toEqual({ tools: [] });
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
       // Unlisted tools stay callable.
