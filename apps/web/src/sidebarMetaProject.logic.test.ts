@@ -17,6 +17,7 @@ import {
   parseMetaProjectDropId,
   resolveMetaProjectNewThreadTarget,
   parseSidebarProjectDragPayload,
+  isActiveMetaProjectThread,
   summarizeMetaProjectCounts,
   toggleMetaProjectExpanded,
   toggleUncategorizedExpanded,
@@ -176,6 +177,13 @@ describe("sidebarMetaProject.logic", () => {
     const filtered = filterMetaProjectTree(sampleTree, "sandbox");
     expect(filtered.metaProjects).toEqual([]);
     expect(filtered.uncategorizedRepositories.map((r) => r.projectId)).toEqual(["proj-solo"]);
+  });
+
+  it("marks a workspace thread row active only in its own environment", () => {
+    const row = { environmentId: envLocal, threadId: "th-pm" as ThreadId };
+    expect(isActiveMetaProjectThread(row, row)).toBe(true);
+    expect(isActiveMetaProjectThread(row, { ...row, environmentId: envRemote })).toBe(false);
+    expect(isActiveMetaProjectThread(row, null)).toBe(false);
   });
 
   it("starts a new thread directly only on a sole reachable member, never on another", () => {

@@ -917,6 +917,9 @@ const layerMetaProject = MetaProjectService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(MetaProjectRuntimeWiring.layer),
   Layer.provide(layerPeerCore),
+  Layer.provide(layerPullRequestService),
+  Layer.provide(layerIssueService),
+  Layer.provide(ProjectionStoreV2.layer),
 );
 const layerPmStore = PmStore.layer;
 const layerPm = PmRuntimeWiring.layer.pipe(

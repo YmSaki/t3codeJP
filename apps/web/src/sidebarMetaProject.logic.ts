@@ -1,6 +1,6 @@
 import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type {
   MetaProjectEnvironmentBadge,
   MetaProjectHierarchyTree,
@@ -339,4 +339,15 @@ export function filterMetaProjectTree(
     metaProjects,
     uncategorizedRepositories,
   };
+}
+
+export function isActiveMetaProjectThread(
+  thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  activeThreadRef: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null,
+): boolean {
+  return (
+    activeThreadRef !== null &&
+    thread.environmentId === activeThreadRef.environmentId &&
+    thread.threadId === activeThreadRef.threadId
+  );
 }
