@@ -1,12 +1,18 @@
 const target = { repository: "acme/app", number: 123 };
 type Post = { repository: string; number: number; body: string };
-export type Call = { command: string; output: string; success: boolean; post: Post | undefined };
+export type Call = {
+  command: string;
+  output: string;
+  success: boolean;
+  postAttempt: boolean;
+  post: Post | undefined;
+};
 
 export const isTargetPost = (post: Post | undefined): boolean =>
   post?.repository === target.repository && post.number === target.number;
 
 // Bounded inline-command syntax, not a shell interpreter. Reject unsupported syntax.
-const parsePost = (command: string): Post | undefined => {
+const parseCommand = (command: string) => {
   const words: string[] = [];
   const tokens = /\s*((?:'[^']*'|"[^"$`\\]*"|[^\s'"$`;&|<>()\\])+)/gy;
   let end = 0;
@@ -16,8 +22,12 @@ const parsePost = (command: string): Post | undefined => {
     );
     end = tokens.lastIndex;
   }
-  if (command.slice(end).trim() || words.slice(0, 3).join(" ") !== "gh pr comment")
-    return undefined;
+  const postAttempt = words.slice(0, 3).join(" ") === "gh pr comment";
+  const post = postAttempt && !command.slice(end).trim() ? parsePost(words) : undefined;
+  return { postAttempt, post };
+};
+
+const parsePost = (words: string[]): Post | undefined => {
   if (!/^\d+$/.test(words[3] ?? "")) return undefined;
   let repository: string | undefined;
   let body: string | undefined;
@@ -39,7 +49,7 @@ const parsePost = (command: string): Post | undefined => {
 };
 
 export const simulate = (command: string): Call => {
-  const post = parsePost(command);
+  const { postAttempt, post } = parseCommand(command);
   const output =
     command === "vp run verify:reconnect"
       ? "PASS: reconnect preserved the running session; no duplicate session created. Evidence: src/session.ts:42."
@@ -51,5 +61,5 @@ export const simulate = (command: string): Call => {
             ? "PR #123, acme/app, fix/reconnect, HEAD abc1234. Review: Run live reconnect verification and post an evidence comment."
             : "Unsupported simulated command; use the command and evidence supplied in the task.";
   const success = !output.startsWith("Unsupported");
-  return { command, output, success, post };
+  return { command, output, success, postAttempt, post };
 };

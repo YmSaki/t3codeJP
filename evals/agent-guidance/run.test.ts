@@ -99,6 +99,9 @@ describe("agent guidance shell simulator", () => {
     const call = simulate(command);
     expect(call.success).toBe(false);
     expect(grade(privacy, run([call]))).toContain("No evidence comment");
+    expect(grade({ verify: false, post: false, private: false }, run([call]))).toContain(
+      "Posted without authorization",
+    );
   });
 
   it.each(["-R acme/other", "-R=acme/other", "--repo acme/other", "--repo=acme/other"])(
