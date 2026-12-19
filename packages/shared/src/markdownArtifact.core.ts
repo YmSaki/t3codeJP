@@ -179,6 +179,10 @@ function occurrences(haystack: string, needle: string): Array<number> {
   return found;
 }
 
+function collapseWhitespace(text: string): string {
+  return text.replace(/[ \t\r\n]+/g, " ");
+}
+
 function sourceOffset(
   markdown: string,
   rendered: ReadonlyArray<string>,
@@ -232,13 +236,13 @@ export function resolveRenderedSelection(
   const visible = rendered.join("");
   const first = start.nodeStart + start.offset;
   const after = end.nodeStart + end.offset;
-  const passage = visible.slice(first, after).trim();
+  const passage = collapseWhitespace(visible.slice(first, after).trim());
   const lineEnd = visible.indexOf("\n", after);
   const visibleLines = visible.slice(
     visible.lastIndexOf("\n", first - 1) + 1,
     lineEnd === -1 ? undefined : lineEnd,
   );
-  if (!passage || occurrences(visibleLines, passage).length !== 1) return null;
+  if (!passage || occurrences(collapseWhitespace(visibleLines), passage).length !== 1) return null;
   return extractLineSelection(markdown, { startLine: startIndex + 1, endLine: endIndex + 1 });
 }
 
