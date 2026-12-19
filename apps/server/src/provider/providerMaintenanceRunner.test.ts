@@ -552,18 +552,22 @@ describe("providerMaintenanceRunner", () => {
               executable: "/work/codex-home/packages/standalone/bin/codex",
               args: ["update"],
               lockKey: "codex-native",
-              env: { CODEX_HOME: "/work/codex-home" },
+              env: { CODEX_HOME: "/work/codex-home", VITE_TEST_SETTING: "configured" },
             },
           }),
       });
 
       yield* updater.updateProvider(CODEX_DRIVER);
-      assert.deepStrictEqual(seen, [{ CODEX_HOME: "/work/codex-home" }]);
+      assert.deepStrictEqual(seen, [{ PATH: "/fixture/bin", CODEX_HOME: "/work/codex-home" }]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
           layerNonWindowsPlatform,
           layerLatestVersionHttpClient("1.0.0"),
+          Layer.succeed(HostProcess.Environment, {
+            PATH: "/fixture/bin",
+            T3CODE_TEST_SETTING: "parent",
+          }),
           layerMockSpawner((_command, _args, options) => {
             seen.push(options.env);
             return { stdout: "updated" };
@@ -1241,7 +1245,10 @@ describe("providerMaintenanceRunner", () => {
       );
       assert.deepEqual(call.args, []);
       assert.strictEqual(call.shell, true);
-      assert.deepStrictEqual(call.env, { PATH: "C:\\fake\\npm" });
+      assert.deepStrictEqual(call.env, {
+        PATH: "C:\\fake\\npm",
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      });
       assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
     }).pipe(
       Effect.provide(
