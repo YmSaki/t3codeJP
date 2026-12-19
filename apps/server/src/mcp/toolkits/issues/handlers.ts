@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -24,6 +25,7 @@ import {
   type IssueTargetInput,
   IssueThreadNotFoundError,
   IssueThreadRequiredError,
+  TriageWriteDeniedError,
   type ListThreadIssuesResult,
 } from "./tools.ts";
 
@@ -59,6 +61,30 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+
+  // Check the authenticated caller, even for an explicit project or URL. A child
+  // cannot lift the restriction by delegating or forking the diagnostic thread.
+  const requireDirectWrite = Effect.fn("IssuesToolkit.requireDirectWrite")(function* () {
+    const { thread } = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (thread === undefined) return;
+    const seen = new Set<ThreadId>();
+    let id: ThreadId | null = thread.threadId;
+    while (id !== null) {
+      if (seen.has(id)) return yield* new TriageWriteDeniedError();
+      seen.add(id);
+      const shell: OrchestrationV2ThreadShell | null = yield* engine
+        .getThreadShell(id)
+        .pipe(Effect.mapError(() => new TriageWriteDeniedError()));
+      if (shell === null || shell.deletedAt !== null) return yield* new TriageWriteDeniedError();
+      const { messages } = yield* engine
+        .getThreadRecords(id, ["messages"], { messageRoles: ["user"] })
+        .pipe(Effect.mapError(() => new TriageWriteDeniedError()));
+      if (messages.some((message) => isTriagePrompt(message.text))) {
+        return yield* new TriageWriteDeniedError();
+      }
+      id = shell.lineage.parentThreadId;
+    }
+  });
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -233,6 +259,7 @@ const make = Effect.gen(function* () {
     ),
     create_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
+        yield* requireDirectWrite();
         const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
         const created = yield* issues.create({
           ...scope,
@@ -251,6 +278,7 @@ const make = Effect.gen(function* () {
     ),
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
+        yield* requireDirectWrite();
         const target = yield* resolveTarget(input);
         yield* issues.comment({ ...refOf(target), body: input.body });
         return identityOf(target);
@@ -258,6 +286,7 @@ const make = Effect.gen(function* () {
     ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
+        yield* requireDirectWrite();
         const target = yield* resolveTarget(input);
         yield* issues.setState({
           ...refOf(target),

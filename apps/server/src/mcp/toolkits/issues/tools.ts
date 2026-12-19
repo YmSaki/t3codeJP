@@ -116,7 +116,17 @@ export class IssueLinkFailedError extends Schema.TaggedError<IssueLinkFailedErro
   }
 }
 
+export class TriageWriteDeniedError extends Schema.TaggedError<TriageWriteDeniedError>()(
+  "TriageWriteDeniedError",
+  {},
+) {
+  override get message(): string {
+    return "Direct issue writes are unavailable for this session. Show the user the destination and complete draft. Do not post through other tools.";
+  }
+}
+
 export const IssueToolError = Schema.Union([
+  TriageWriteDeniedError,
   OrchestratorMcpFailure,
   McpCapabilityUnavailableError,
   IssueUnavailableError,
