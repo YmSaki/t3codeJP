@@ -1,8 +1,14 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -19,7 +25,7 @@ import {
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 
-function makeFakeCodexAppServers() {
+function makeFakeCodexAppServers(localPlugin: { root: string; icon: string; outsideIcon: string }) {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
@@ -37,11 +43,13 @@ function makeFakeCodexAppServers() {
     interface: {
       displayName: "Drive",
       shortDescription: "Find files",
+      composerIconUrl: "https://plugins.example.test/drive.svg",
       capabilities: [],
       screenshots: [],
       screenshotUrls: [],
     },
   };
+  const pluginRequestUnanswered = Deferred.makeUnsafe<void>();
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -88,16 +96,20 @@ function makeFakeCodexAppServers() {
               }
               helper.requests.push({ method: frame.method, params: frame.params });
               if (frame.method === "plugin/installed") {
-                if (frame.params?.cwds[0] === "/old-codex") {
+                const failure = {
+                  "/old-codex": { code: -32601, message: "Method not found" },
+                  "/plugin-error": { code: -32603, message: "marketplace unavailable" },
+                }[frame.params?.cwds[0] ?? ""];
+                if (failure) {
                   return Queue.offer(
                     output,
                     new TextEncoder().encode(
-                      JSON.stringify({
-                        id: frame.id,
-                        error: { code: -32601, message: "Method not found" },
-                      }) + "\n",
+                      JSON.stringify({ id: frame.id, error: failure }) + "\n",
                     ),
                   );
+                }
+                if (frame.params?.cwds[0] === "/plugin-timeout") {
+                  return Deferred.succeed(pluginRequestUnanswered, undefined);
                 }
                 return respond(frame.id, {
                   marketplaces: [
@@ -105,6 +117,26 @@ function makeFakeCodexAppServers() {
                       name: "team",
                       plugins: [
                         drive,
+                        {
+                          ...drive,
+                          id: "local@team",
+                          source: { type: "local", path: localPlugin.root },
+                          interface: {
+                            ...drive.interface,
+                            composerIconUrl: "http://plugins.example.test/drive.svg",
+                            composerIcon: localPlugin.icon,
+                          },
+                        },
+                        {
+                          ...drive,
+                          id: "outside@team",
+                          source: { type: "local", path: localPlugin.root },
+                          interface: {
+                            ...drive.interface,
+                            composerIconUrl: "file:///private.svg",
+                            composerIcon: localPlugin.outsideIcon,
+                          },
+                        },
                         { ...drive, id: "disabled@team", enabled: false },
                         { ...drive, id: "uninstalled@team", installed: false },
                         { ...drive, id: "blocked@team", availability: "DISABLED_BY_ADMIN" },
@@ -141,12 +173,26 @@ function makeFakeCodexAppServers() {
       });
     }),
   );
-  return { helpers, spawner };
+  return { helpers, spawner, pluginRequestUnanswered };
 }
 
 it.effect("reuses one Codex workspace helper per launch until it idles out", () =>
   Effect.gen(function* () {
-    const { helpers, spawner } = makeFakeCodexAppServers();
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temp = yield* fs.makeTempDirectoryScoped();
+    const root = path.join(temp, "plugin");
+    const icon = path.join(root, "icon.svg");
+    const outsideIcon = path.join(temp, "outside.svg");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    yield* fs.makeDirectory(root);
+    yield* fs.writeFileString(icon, svg);
+    yield* fs.writeFileString(outsideIcon, svg);
+    const { helpers, spawner, pluginRequestUnanswered } = makeFakeCodexAppServers({
+      root,
+      icon,
+      outsideIcon,
+    });
     const providerScope = yield* Scope.make();
     const probe = yield* makeCodexWorkspaceProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -169,6 +215,22 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
         displayName: "Drive",
         marketplace: "team",
         description: "Find files",
+        iconUrl: "https://plugins.example.test/drive.svg",
+      },
+      {
+        id: "local@team",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "team",
+        description: "Find files",
+        iconUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
+      },
+      {
+        id: "outside@team",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "team",
+        description: "Find files",
       },
       {
         id: "drive@other",
@@ -176,6 +238,7 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
         displayName: "Drive",
         marketplace: "other",
         description: "Find files",
+        iconUrl: "https://plugins.example.test/drive.svg",
       },
     ]);
     assert.deepStrictEqual(yield* skillNames("/beta"), ["skill-in-/beta"]);
@@ -193,6 +256,17 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
       ["skill-in-/old-codex"],
     );
     assert.deepStrictEqual(legacy.plugins, []);
+    assert.strictEqual(legacy.pluginsStatus, "unsupported");
+    assert.strictEqual((yield* read("/plugin-error")).pluginsStatus, "failed");
+    const timedOut = yield* read("/plugin-timeout").pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Deferred.await(pluginRequestUnanswered);
+    yield* TestClock.adjust("3 seconds");
+    const timedOutInventory = yield* Fiber.join(timedOut);
+    assert.deepStrictEqual(timedOutInventory.plugins, []);
+    assert.strictEqual(timedOutInventory.pluginsStatus, "failed");
+    assert.strictEqual(alpha.pluginsStatus, "ready");
 
     // Another home is another launch identity; the previous helper retires at once.
     assert.deepStrictEqual(yield* skillNames("/alpha", "/home-b"), ["skill-in-/alpha"]);
@@ -214,7 +288,10 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
 
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
-  }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+  ),
 );
 
 it("maps current Codex model capability fields", () => {

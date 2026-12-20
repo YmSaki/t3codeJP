@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ReleaseCiJob } from "../../.github/scripts/release-inputs.d.ts";
 import { run } from "./fork-release-preflight.ts";
 import { captureCore, specificationRejection } from "./preflightTesting.ts";
 
@@ -23,9 +24,23 @@ const github = {
   graphql: async () => ({
     repository: { releases: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
   }),
+  paginate: {
+    async *iterator() {
+      yield { data: [] };
+    },
+  },
   rest: {
+    pulls: { list: () => undefined },
     actions: { getWorkflowRun: async () => ({ data: { created_at: "2026-11-24T23:55:00Z" } }) },
-    repos: { compareCommitsWithBasehead: async () => ({ data: { status: "ahead" } }) },
+    repos: {
+      compareCommitsWithBasehead: async () => ({
+        data: { status: "ahead", total_commits: 0, commits: [] },
+      }),
+      // Only a Stable promotion of a Nightly reads a commit.
+      getCommit: async (): Promise<never> => {
+        throw new Error("Unexpected getCommit.");
+      },
+    },
   },
 };
 
@@ -51,6 +66,7 @@ describe("fork release preflight", () => {
     await plan({ ...nightly, WEB_PUBLISH_ENABLED: "true", ...web, ...connect }, core);
     expect(core.outputs).toEqual({
       should_build: true,
+      run_quality: true,
       release_channel: "nightly",
       ref: sha,
       version: "1.0.0-nightly.20261124.23",
@@ -61,7 +77,8 @@ describe("fork release preflight", () => {
       make_latest: false,
       has_update_feed: true,
       publish: true,
-      require_signing: true,
+      signing_platforms: "mac,win",
+      mac_update_feed: true,
       distribution: "all",
       desktop_matrix: expect.stringContaining('"label":"macOS arm64"'),
       cli_matrix: JSON.stringify({ include: [] }),
@@ -87,7 +104,8 @@ describe("fork release preflight", () => {
       distribution: "windows",
       publish: true,
       has_update_feed: true,
-      require_signing: true,
+      signing_platforms: "win",
+      mac_update_feed: false,
       has_cli_jobs: true,
       manifest_platforms: "win",
     });
@@ -136,7 +154,7 @@ describe("fork release preflight", () => {
       publish: true,
       draft: false,
       has_update_feed: true,
-      require_signing: false,
+      signing_platforms: "",
     });
   });
 
@@ -175,7 +193,7 @@ describe("fork release preflight", () => {
     ],
     [
       { T3CODEJP_RELEASE_SIGNING_MODE: "off" },
-      "T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.",
+      "T3CODEJP_RELEASE_SIGNING_MODE must be required, unsigned, or a comma-separated list of mac:<mode> and win:<mode>.",
     ],
   ])("rejects %j before planning outputs", async (overrides, message) => {
     const core = captureCore();
@@ -194,5 +212,95 @@ describe("fork release preflight", () => {
     );
     expect(core.outputs).toEqual({ should_build: false, release_channel: "nightly" });
     expect(core.notices).toEqual(["Scheduled Nightly is paused."]);
+  });
+
+  it("skips duplicate quality checks only when full main CI equivalence passed and force_quality is false", async () => {
+    const completeJobs = [
+      { name: "Changes", status: "completed", conclusion: "success" },
+      { name: "Lint", status: "completed", conclusion: "success" },
+      { name: "Build and Typecheck", status: "completed", conclusion: "success" },
+      { name: "Test", status: "completed", conclusion: "success" },
+      { name: "Test 2", status: "completed", conclusion: "success" },
+      { name: "Test Mobile 1", status: "completed", conclusion: "success" },
+      { name: "Test Mobile 2", status: "completed", conclusion: "success" },
+      { name: "Test Web Unit", status: "completed", conclusion: "success" },
+      { name: "Test Web Browser 1", status: "completed", conclusion: "success" },
+      { name: "Test Web Browser 2", status: "completed", conclusion: "success" },
+      { name: "Test Web Browser 3", status: "completed", conclusion: "success" },
+      { name: "Test Server 1", status: "completed", conclusion: "success" },
+      { name: "Test Server 2", status: "completed", conclusion: "success" },
+      { name: "Test Server 3", status: "completed", conclusion: "success" },
+      { name: "Test Server 4", status: "completed", conclusion: "success" },
+      { name: "Rust", status: "completed", conclusion: "success" },
+      { name: "Windows Capture", status: "completed", conclusion: "success" },
+      { name: "Release Smoke", status: "completed", conclusion: "success" },
+      { name: "Mobile Native Static Analysis", status: "completed", conclusion: "skipped" },
+      { name: "Check", status: "completed", conclusion: "success" },
+    ];
+    const makeGithubWithJobs = (jobs: ReleaseCiJob[]) => ({
+      ...github,
+      rest: {
+        ...github.rest,
+        actions: {
+          ...github.rest.actions,
+          listWorkflowRuns: async () => ({
+            data: {
+              workflow_runs: [
+                {
+                  id: 777,
+                  head_sha: sha,
+                  event: "push",
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                },
+              ],
+            },
+          }),
+          listJobsForWorkflowRun: async () => ({
+            data: { total_count: jobs.length, jobs },
+          }),
+        },
+      },
+    });
+    const ciVerifiedGithub = makeGithubWithJobs(completeJobs);
+    const partialCheckOnlyGithub = makeGithubWithJobs([
+      { name: "Check", status: "completed", conclusion: "success" },
+    ]);
+    const ctx = {
+      eventName: "workflow_dispatch",
+      ref: "refs/heads/main",
+      repo: { owner: "YmSaki", repo: "t3codeJP" },
+      payload: { repository: { default_branch: "main" } },
+      sha,
+      runId: 100,
+      runNumber: 23,
+    };
+    const skippedCore = captureCore();
+    await run({
+      github: ciVerifiedGithub,
+      context: ctx,
+      core: skippedCore,
+      env: { ...nightly, ...connect },
+    });
+    expect(skippedCore.outputs.run_quality).toBe(false);
+
+    const partialCore = captureCore();
+    await run({
+      github: partialCheckOnlyGithub,
+      context: ctx,
+      core: partialCore,
+      env: { ...nightly, ...connect },
+    });
+    expect(partialCore.outputs.run_quality).toBe(true);
+
+    const forcedCore = captureCore();
+    await run({
+      github: ciVerifiedGithub,
+      context: ctx,
+      core: forcedCore,
+      env: { ...nightly, ...connect, FORCE_QUALITY: "true" },
+    });
+    expect(forcedCore.outputs.run_quality).toBe(true);
   });
 });

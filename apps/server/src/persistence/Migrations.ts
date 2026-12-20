@@ -120,6 +120,10 @@ import Migration0109 from "./Migrations/109_RepoMonitors.ts";
 import Migration0110 from "./Migrations/110_Worklog.ts";
 import Migration0111 from "./Migrations/111_WebPushSubscriptions.ts";
 import Migration0112 from "./Migrations/112_PmDispatchIdempotency.ts";
+import Migration0113 from "./Migrations/113_AuthPairingCredentialDigests.ts";
+import Migration0114 from "./Migrations/114_MetaProjectAppearance.ts";
+import Migration0115 from "./Migrations/115_ProjectionThreadLastExecution.ts";
+import Migration0116 from "./Migrations/116_SessionMonitors.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -235,6 +239,10 @@ const migrationEntries = [
   [110, "Worklog", Migration0110],
   [111, "WebPushSubscriptions", Migration0111],
   [112, "PmDispatchIdempotency", Migration0112],
+  [113, "AuthPairingCredentialDigests", Migration0113],
+  [114, "MetaProjectAppearance", Migration0114],
+  [115, "ProjectionThreadLastExecution", Migration0115],
+  [116, "SessionMonitors", Migration0116],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

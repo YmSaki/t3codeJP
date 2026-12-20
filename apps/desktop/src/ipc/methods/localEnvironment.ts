@@ -2,11 +2,34 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
+import { officialConnectEnabled } from "../../app/desktopConnect.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod, makeSyncIpcMethod } from "../DesktopIpc.ts";
+
+export const getOfficialConnectEnabled = makeSyncIpcMethod({
+  channel: IpcChannels.GET_OFFICIAL_CONNECT_CHANNEL,
+  result: Schema.NullOr(Schema.Boolean),
+  handler: Effect.fn("desktop.ipc.getOfficialConnectEnabled")(function* () {
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    return officialConnectEnabled((yield* settings.get).officialConnectEnabled);
+  }),
+});
+
+export const setOfficialConnectEnabled = makeIpcMethod({
+  channel: IpcChannels.SET_OFFICIAL_CONNECT_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.setOfficialConnectEnabled")(function* (enabled) {
+    if (officialConnectEnabled(enabled) === null) return;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+    const change = yield* settings.setOfficialConnectEnabled(enabled);
+    if (change.changed) yield* lifecycle.relaunch("official Connect preference changed");
+  }),
+});
 
 export const getLocalEnvironmentEnabled = makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL,

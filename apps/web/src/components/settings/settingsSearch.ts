@@ -32,6 +32,7 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
+  | "/settings/computer-use"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
   | "/settings/worktrees"
@@ -82,6 +83,7 @@ export interface SettingsSearchItem {
 export interface SettingsSearchAvailability {
   readonly localEnvironmentDisabled?: boolean;
   readonly hasCloudPublicConfig: boolean;
+  readonly canChooseOfficialConnect?: boolean;
   readonly hasEnvironment: boolean;
   readonly hasProviderSettingsEnvironment: boolean;
   readonly canManageLocalBackend: boolean;
@@ -110,6 +112,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
+  "/settings/computer-use": msg("Computer Use"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -160,6 +163,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
+      "/settings/computer-use",
       "/settings/scheduled-tasks",
     ],
   },
@@ -779,7 +783,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "product-telemetry",
-    title: msg("Share anonymous usage telemetry"),
+    title: msg("Share usage telemetry"),
     to: "/settings/general",
     searchTerms: [msg("analytics telemetry posthog tracking privacy opt-in usage")],
   },
@@ -1158,6 +1162,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("simulator support xcode android studio sdk avd runtime")],
   },
   {
+    id: "computer-use-enabled",
+    title: msg("Computer Use"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("desktop automation operate apps windows click type cua driver agents")],
+  },
+  {
+    id: "computer-use-foreground",
+    title: msg("When an action needs the front"),
+    to: "/settings/computer-use",
+    targetId: "computer-use-enabled",
+    searchTerms: [msg("foreground background focus front window stop")],
+  },
+  {
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
@@ -1403,6 +1420,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     wslAvailableOnly: true,
   },
   {
+    id: "official-connect",
+    title: msg("Official T3 Connect"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
+    desktopOnly: true,
+    localBackendManagementOnly: true,
+  },
+  {
     id: "t3-connect",
     localEnvironmentOnly: true,
     title: msg("T3 Connect"),
@@ -1534,6 +1560,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
+  "/settings/computer-use": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
@@ -1688,6 +1715,7 @@ export function filterAvailableSettingsSearchItems(
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
+      (item.id !== "official-connect" || availability.canChooseOfficialConnect === true) &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&

@@ -52,8 +52,10 @@ query IssueDetail($owner: String!, $name: String!, $number: Int!) {
   }
   repository(owner: $owner, name: $name) {
     viewerPermission
+    isArchived
     issue(number: $number) {
       ...IssueRow
+      locked
       assignees(first: 100) {
         pageInfo {
           hasNextPage

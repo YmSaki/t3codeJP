@@ -307,16 +307,54 @@ layer("BitbucketPullRequestApi.layer", (it) => {
 
   it.effect("posts a comment as a JSON document, so the body stays text", () =>
     Effect.gen(function* () {
-      mockedRequest.mockReturnValue(Effect.succeed(response("{}")));
+      mockedRequest.mockReturnValue(Effect.succeed(response('{"id":501}')));
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
-      yield* api.comment({ repository: "acme/web", number: 7, body: "true" });
+      const postedIds = yield* api.comment({ repository: "acme/web", number: 7, body: "true" });
 
+      expect(postedIds).toEqual(["501"]);
       expect(callAt(0)).toMatchObject({
         method: "POST",
         url: "/repositories/acme/web/pullrequests/7/comments",
         body: '{"content":{"raw":"true"}}',
       });
+    }),
+  );
+
+  it.effect("returns the reader's comment ids for a review and a reply, never the vote", () =>
+    Effect.gen(function* () {
+      mockedRequest
+        .mockReturnValueOnce(Effect.succeed(response('{"id":601}')))
+        .mockReturnValueOnce(Effect.succeed(response('{"id":602}')))
+        .mockReturnValueOnce(Effect.succeed(response("{}")))
+        .mockReturnValueOnce(Effect.succeed(response('{"id":603}')))
+        .mockReturnValueOnce(Effect.succeed(response("")));
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const reviewIds = yield* api.submitReview({
+        repository: "acme/web",
+        number: 7,
+        verdict: "approve",
+        body: "Looks right.",
+        comments: [{ path: "src/a.ts", position: { kind: "added", newLine: 4 }, body: "nit" }],
+      });
+      const replyIds = yield* api.replyToComment({
+        repository: "acme/web",
+        number: 7,
+        commentId: "601",
+        body: "ok",
+      });
+      const unreadable = yield* api.replyToComment({
+        repository: "acme/web",
+        number: 7,
+        commentId: "601",
+        body: "ok",
+      });
+
+      expect(reviewIds).toEqual(["601", "602"]);
+      expect(callAt(2).url).toBe("/repositories/acme/web/pullrequests/7/approve");
+      expect(replyIds).toEqual(["603"]);
+      expect(unreadable).toBeUndefined();
     }),
   );
 

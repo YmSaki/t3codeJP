@@ -32,6 +32,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildSessionMonitorClassificationPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -394,6 +395,14 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+  const classifySessionMonitorRecords: ProviderTextGeneration["classifySessionMonitorRecords"] =
+    Effect.fn("MuseTextGeneration.classifySessionMonitorRecords")(function* (input) {
+      return yield* runMuseJson({
+        operation: "classifySessionMonitorRecords",
+        ...buildSessionMonitorClassificationPrompt({ records: input.records }),
+        modelSelection: input.modelSelection,
+      });
+    });
   return {
     generateCommitMessage,
     generatePrContent,
@@ -401,5 +410,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    classifySessionMonitorRecords,
   } satisfies ProviderTextGeneration;
 });

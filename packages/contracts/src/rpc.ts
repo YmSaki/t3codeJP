@@ -6,6 +6,11 @@ import {
   KanbanMoveCardInput,
 } from "./kanban.ts";
 import {
+  ManagedMcpImportError,
+  ManagedMcpImportInput,
+  ManagedMcpImportResult,
+} from "./managedMcp.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -359,6 +364,7 @@ import {
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceResolveRegistrationsInput,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -484,6 +490,7 @@ import {
 } from "./selfHost.ts";
 import {
   MetaProjectAddMemberResult,
+  MetaProjectAppearance,
   MetaProjectCreateResult,
   MetaProjectDeleteResult,
   MetaProjectError,
@@ -508,6 +515,12 @@ import {
   PmWorkerStatus,
   ThreadRole,
 } from "./pm.ts";
+import {
+  SessionMonitorError,
+  SessionMonitorSetInput,
+  SessionMonitorThreadInput,
+  SessionMonitorThreadState,
+} from "./sessionMonitor.ts";
 import {
   ThreadHandoffError,
   ThreadHandoffInput,
@@ -610,6 +623,7 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  providerImportMcpServers: "provider.importMcpServers",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -671,6 +685,7 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  deviceResolveRegistrations: "device.resolveRegistrations",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -839,6 +854,8 @@ export const WS_METHODS = {
   pmSetKillSwitch: "pm.setKillSwitch",
   pmDispatchBatch: "pm.dispatchBatch",
   pmStopAllWorkers: "pm.stopAllWorkers",
+  sessionMonitorSet: "sessionMonitor.set",
+  sessionMonitorSubscribe: "sessionMonitor.subscribe",
 
   threadHandoff: "thread.handoff",
 
@@ -1939,6 +1956,12 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const WsProviderImportMcpServersRpc = Rpc.make(WS_METHODS.providerImportMcpServers, {
+  payload: ManagedMcpImportInput,
+  success: ManagedMcpImportResult,
+  error: Schema.Union([ManagedMcpImportError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -2219,6 +2242,12 @@ const WsDeviceDetailRpc = Rpc.make(WS_METHODS.deviceDetail, {
 const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   payload: DeviceActionInput,
   success: DeviceDetail,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceResolveRegistrationsRpc = Rpc.make(WS_METHODS.deviceResolveRegistrations, {
+  payload: DeviceResolveRegistrationsInput,
+  success: DeviceServiceState,
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
@@ -2623,6 +2652,7 @@ const MetaProjectTreeNodeRpcSchema = Schema.Struct({
   metaProjectId: Schema.String,
   title: Schema.String,
   description: Schema.NullOr(Schema.String),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   pinned: Schema.Boolean,
   archived: Schema.Boolean,
   pmThreads: Schema.Array(MetaProjectThreadNodeRpcSchema),
@@ -2880,6 +2910,19 @@ const WsPmSetKillSwitchRpc = Rpc.make(WS_METHODS.pmSetKillSwitch, {
     threadId: Schema.optional(ThreadId),
   }),
   error: PmRpcError,
+});
+
+const WsSessionMonitorSetRpc = Rpc.make(WS_METHODS.sessionMonitorSet, {
+  payload: SessionMonitorSetInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionMonitorSubscribeRpc = Rpc.make(WS_METHODS.sessionMonitorSubscribe, {
+  payload: SessionMonitorThreadInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsPmDispatchBatchRpc = Rpc.make(WS_METHODS.pmDispatchBatch, {
@@ -3363,6 +3406,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsProviderImportMcpServersRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
@@ -3411,6 +3455,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDeviceResolveRegistrationsRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
@@ -3460,6 +3505,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPmSetKillSwitchRpc,
   WsPmDispatchBatchRpc,
   WsPmStopAllWorkersRpc,
+  WsSessionMonitorSetRpc,
+  WsSessionMonitorSubscribeRpc,
   WsThreadHandoffRpc,
   WsArtifactsListRpc,
   WsArtifactsGetRpc,

@@ -27,6 +27,11 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
+export {
+  isWorklogHistoryEmpty,
+  resolveWorklogEnvironmentSelection,
+} from "./worklogSelection.core.ts";
+
 export interface MergedWorklogViewModel {
   readonly entries: ReadonlyArray<WorklogCoreEntry>;
   readonly blocks: ReadonlyArray<MergedWorklogCoreBlock>;
@@ -123,7 +128,43 @@ export function createWorklogEnvironmentAtoms<R, E>(
   };
 }
 
-function agentWorklogEntryToCore(entry: AgentWorklogEntry): WorklogCoreEntry {
+export async function runWorklogBackfill(input: {
+  readonly targets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly backfill: (
+    environmentId: EnvironmentId,
+  ) => Promise<{ readonly _tag: "Success" | "Failure" }>;
+  readonly refresh: () => void;
+  readonly setBackfilling: (value: boolean) => void;
+  readonly onFailure: (labels: ReadonlyArray<string>) => void;
+}) {
+  input.setBackfilling(true);
+  try {
+    const outcomes = await Promise.allSettled(
+      input.targets.map(async ({ environmentId }) => input.backfill(environmentId)),
+    );
+    input.refresh();
+    const failedLabels = input.targets
+      .filter((_, index) => {
+        const outcome = outcomes[index];
+        return outcome?.status !== "fulfilled" || outcome.value._tag === "Failure";
+      })
+      .map((target) => target.label);
+    if (failedLabels.length > 0) input.onFailure(failedLabels);
+  } finally {
+    input.setBackfilling(false);
+  }
+}
+
+// A running run's stored end is when it was last recorded, so it runs on to now until it ends.
+function agentWorklogEntryToCore(entry: AgentWorklogEntry, nowMs?: number): WorklogCoreEntry {
+  const startedAtMs = Date.parse(entry.startedAt);
+  const liveEndMs =
+    entry.status === "running" && nowMs !== undefined && nowMs > Date.parse(entry.endedAt)
+      ? nowMs
+      : null;
   return {
     id: entry.id,
     source: entry.source,
@@ -142,8 +183,9 @@ function agentWorklogEntryToCore(entry: AgentWorklogEntry): WorklogCoreEntry {
     ...(entry.summary !== undefined ? { summary: entry.summary } : {}),
     status: entry.status,
     startedAt: entry.startedAt,
-    endedAt: entry.endedAt,
-    durationMs: entry.durationMs,
+    endedAt:
+      liveEndMs === null ? entry.endedAt : DateTime.formatIso(DateTime.makeUnsafe(liveEndMs)),
+    durationMs: liveEndMs === null ? entry.durationMs : Math.max(0, liveEndMs - startedAtMs),
     turnCount: entry.turnCount,
     stats: entry.stats,
     ...(entry.threadUrl !== undefined ? { threadUrl: entry.threadUrl } : {}),
@@ -161,7 +203,9 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
   if (
     filter.environmentIds !== undefined &&
     filter.environmentIds.length > 0 &&
-    !(filter.environmentIds as ReadonlyArray<string>).includes(entry.environmentId)
+    !(filter.environmentIds as ReadonlyArray<string>).includes(
+      entry.queriedEnvironmentId ?? entry.environmentId,
+    )
   ) {
     return false;
   }
@@ -232,8 +276,15 @@ function matchesClientWorklogFilter(entry: WorklogCoreEntry, filter?: WorklogFil
   return true;
 }
 
+export interface EnvironmentWorklogEntries {
+  readonly environmentId: EnvironmentId;
+  readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  /** Now on this environment's clock, which stamped its entries; running entries extend to it. */
+  readonly nowMs?: number | undefined;
+}
+
 export function mergeEnvironmentWorklogs(input: {
-  readonly entriesByEnvironment: ReadonlyArray<ReadonlyArray<AgentWorklogEntry>>;
+  readonly entriesByEnvironment: ReadonlyArray<EnvironmentWorklogEntries>;
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly timeZone: string;
@@ -243,13 +294,21 @@ export function mergeEnvironmentWorklogs(input: {
   readonly topProjectsLimit?: number | undefined;
 }): MergedWorklogViewModel {
   const byCompositeKey = new Map<string, WorklogCoreEntry>();
-  for (const envEntries of input.entriesByEnvironment) {
+  for (const { environmentId, entries: envEntries, nowMs } of input.entriesByEnvironment) {
     for (const entry of envEntries) {
-      const core = agentWorklogEntryToCore(entry);
+      const core: WorklogCoreEntry = {
+        queriedEnvironmentId: environmentId,
+        ...agentWorklogEntryToCore(entry, nowMs),
+      };
       if (!matchesClientWorklogFilter(core, input.filter)) {
         continue;
       }
-      const key = `${core.environmentId}:${core.source}:${core.runId ?? core.id}`;
+      const key = JSON.stringify([
+        core.queriedEnvironmentId,
+        core.environmentId,
+        core.source,
+        core.runId ?? core.id,
+      ]);
       const existing = byCompositeKey.get(key);
       if (!existing || core.endedAt >= existing.endedAt) {
         byCompositeKey.set(key, core);
@@ -292,6 +351,53 @@ export function mergeEnvironmentWorklogs(input: {
     dayLayouts,
     stats,
   };
+}
+
+/** Selected providers stay listed so a filter can always be cleared; matching is exact. */
+export function deriveWorklogProviderOptions(input: {
+  readonly configuredProviders: ReadonlyArray<string>;
+  readonly entries: ReadonlyArray<{ readonly provider: string }>;
+  readonly selectedProviders: ReadonlyArray<string>;
+}): ReadonlyArray<string> {
+  const providers = new Set<string>();
+  for (const provider of [
+    ...input.configuredProviders,
+    ...input.entries.map((entry) => entry.provider),
+    ...input.selectedProviders,
+  ]) {
+    const trimmed = provider.trim();
+    if (trimmed.length > 0) {
+      providers.add(trimmed);
+    }
+  }
+  return [...providers].sort((a, b) => {
+    const lowerA = a.toLowerCase();
+    const lowerB = b.toLowerCase();
+    if (lowerA !== lowerB) return lowerA < lowerB ? -1 : 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
+export function resolveWorklogBackfillEnvironmentIds(
+  statuses: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly isConnected: boolean;
+    readonly canOperate: boolean;
+  }>,
+  selectedEnvironmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<EnvironmentId> {
+  const targets = new Set<EnvironmentId>();
+  for (const status of statuses) {
+    if (!status.isConnected || !status.canOperate) continue;
+    if (
+      selectedEnvironmentIds.length > 0 &&
+      !selectedEnvironmentIds.includes(status.environmentId)
+    ) {
+      continue;
+    }
+    targets.add(status.environmentId);
+  }
+  return [...targets];
 }
 
 export function buildWorklogWindowRange(input: {

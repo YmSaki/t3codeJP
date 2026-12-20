@@ -152,7 +152,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   localServerStop: Schema.optionalKey(Schema.Boolean),
   /** Honors `enablePreviewTunnel`; hide the switch where absent, since the tunnel stays on there. */
   previewTunnelSetting: Schema.optionalKey(Schema.Boolean),
+  metaProjectAppearance: Schema.optionalKey(Schema.Boolean),
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
+  /** Serves `sessionMonitor.set` and `sessionMonitor.subscribe`; hide the monitor where absent. */
+  sessionMonitor: Schema.optionalKey(Schema.Boolean),
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
@@ -270,6 +273,12 @@ export const RepositoryIdentity = Schema.Struct({
   origin: Schema.optionalKey(RepositoryOrigin),
 });
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
+
+export const LocalRepository = Schema.Struct({
+  commonDir: TrimmedNonEmptyString,
+  rootPath: TrimmedNonEmptyString,
+});
+export type LocalRepository = typeof LocalRepository.Type;
 
 export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;

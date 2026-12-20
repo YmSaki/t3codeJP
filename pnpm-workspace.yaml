@@ -100,6 +100,7 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  expo-observe: 58.0.18
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   "@vitest/browser": 5.0.5
@@ -231,6 +232,7 @@ packageExtensions:
       vite-plus: "catalog:"
 
 patchedDependencies:
+  expo-observe@58.0.18: patches/expo-observe@58.0.18.patch
   react-native-image-viewing@0.2.2: patches/react-native-image-viewing@0.2.2.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
@@ -245,6 +247,8 @@ patchedDependencies:
   "@effect/vitest@4.1.5": patches/@effect__vitest@4.1.5.patch
   expo-sharing@58.0.22: patches/expo-sharing@58.0.22.patch
   expo-widgets@58.0.27: patches/expo-widgets@58.0.27.patch
+  # Render from the selected locale while Android persists it across the native bridge.
+  gt-react-native@11.4.18: patches/gt-react-native@11.4.18.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
   "@expo/ui@58.0.27": patches/@expo__ui@58.0.27.patch

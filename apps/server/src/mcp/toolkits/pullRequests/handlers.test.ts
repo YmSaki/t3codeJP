@@ -19,6 +19,15 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { driver as githubDriver } from "@t3tools/source-control-github/server/driver";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
@@ -28,6 +37,15 @@ import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
 import * as GitManager from "../../../git/GitManager.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
+import * as TextGeneration from "../../../textGeneration/TextGeneration.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
   type PullRequestTestThread,
@@ -164,6 +182,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const posts = yield* Ref.make<ReadonlyArray<unknown>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -179,7 +198,14 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
-    Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.mock(PullRequestWatchService.PullRequestWatchService)({
+      postAsThread: (_threadId, pullRequest, post) =>
+        post.pipe(
+          Effect.flatMap((remarkIds) =>
+            Ref.update(posts, (recorded) => [...recorded, { pullRequest, remarkIds }]),
+          ),
+        ),
+    }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
@@ -233,7 +259,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, posts, call };
 });
 
 describe("pull request toolkit handlers", () => {
@@ -1176,6 +1202,302 @@ describe("source control tools", () => {
     }),
   );
 
+  it.live.each([
+    { origin: "YmSaki/t3codeJP", upstreamPr: false, mirror: false },
+    { origin: "YmSaki/t3code", upstreamPr: false, mirror: false },
+    { origin: "YmSaki/t3codeJP", upstreamPr: true, mirror: false },
+    { origin: "YmSaki/t3code", upstreamPr: true, mirror: false },
+    { origin: "YmSaki/t3codeJP", upstreamPr: false, mirror: true },
+    { origin: "YmSaki/t3code", upstreamPr: false, mirror: true },
+    { origin: "YmSaki/t3codeJP", upstreamPr: true, mirror: true },
+    { origin: "YmSaki/t3code", upstreamPr: true, mirror: true },
+  ])(
+    "creates and links the default fork PR: $origin, upstream PR $upstreamPr, mirror $mirror",
+    ({ origin, upstreamPr, mirror }) => {
+      const requests: string[] = [];
+      const lookups: string[] = [];
+      const creations: unknown[] = [];
+      let created = false;
+      const repository = origin.toLowerCase();
+      const node = (target: string, number: number) => ({
+        number,
+        title: "Add tools",
+        url: `https://github.com/${target}/pull/${number}`,
+        baseRefName: "fork-main",
+        headRefName: "tools",
+        headRefOid: "f".repeat(40),
+        state: "OPEN",
+        isDraft: true,
+        mergedAt: null,
+        closedAt: null,
+        isCrossRepository: target !== repository,
+        updatedAt: "2026-01-02T00:00:00Z",
+        headRepository: { name: origin.split("/")[1], nameWithOwner: origin },
+        headRepositoryOwner: { __typename: "User", login: "YmSaki" },
+      });
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          requests.push(`${request.method} ${request.url}`);
+          let body: unknown = {};
+          if (request.url.endsWith("/graphql")) {
+            if (request.body._tag !== "Uint8Array") throw new Error("Expected GraphQL body");
+            const sent = JSON.parse(new TextDecoder().decode(request.body.body)) as {
+              variables: Record<string, unknown>;
+            };
+            const prefixes = [
+              ...new Set(Object.keys(sent.variables).flatMap((key) => /^_\d+_/.exec(key) ?? [])),
+            ];
+            body = {
+              data: Object.fromEntries(
+                (prefixes.length ? prefixes : [""]).map((prefix) => {
+                  const target =
+                    `${sent.variables[`${prefix}owner`]}/${sent.variables[`${prefix}name`]}`.toLowerCase();
+                  lookups.push(target);
+                  return [
+                    `${prefix}repository`,
+                    {
+                      pullRequests: {
+                        nodes:
+                          target === "pingdotgg/t3code"
+                            ? upstreamPr
+                              ? [node(target, 99)]
+                              : []
+                            : created
+                              ? [node(target, 43)]
+                              : [],
+                      },
+                    },
+                  ];
+                }),
+              ),
+            };
+          } else if (request.method === "GET") {
+            body = {
+              full_name: repository,
+              html_url: `https://github.com/${repository}`,
+              ssh_url: `git@github.com:${repository}.git`,
+              default_branch: "fork-main",
+            };
+          } else if (request.url.endsWith("/pulls")) {
+            if (request.body._tag !== "Uint8Array") throw new Error("Expected PR body");
+            creations.push(JSON.parse(new TextDecoder().decode(request.body.body)));
+            created = true;
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }),
+      );
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        SourceControlRateLimit.layer,
+        Layer.succeed(HttpClient.HttpClient, http),
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              Effect.succeed(
+                TestSourceControlHost.processOutput(
+                  input.command === "git" && input.args[0] === "remote"
+                    ? `origin git@github.com:${origin}.git (fetch)\nupstream git@github.com:pingdotgg/t3code.git (fetch)${mirror ? "\nmirror git@gitlab.com:example/t3code.git (fetch)" : ""}`
+                    : "",
+                ),
+              ),
+          },
+        }),
+      );
+      return Effect.gen(function* () {
+        const provider = (yield* githubDriver.make).sourceControl;
+        const manager = yield* GitManager.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.mock(GitVcsDriver.GitVcsDriver)({
+                statusDetails: () =>
+                  Effect.succeed({
+                    branch: "tools",
+                    hasUpstream: true,
+                    upstreamRef: "origin/tools",
+                    aheadCount: 0,
+                  } as GitVcsDriver.GitStatusDetails),
+                resolvePushTarget: () => Effect.succeed(null),
+                readConfigValue: (_cwd, key) =>
+                  Effect.succeed(key === "branch.tools.remote" ? "origin" : null),
+                readBranchBase: () => Effect.succeed(null),
+                execute: () =>
+                  Effect.succeed(
+                    TestSourceControlHost.processOutput(`git@github.com:${origin}.git`),
+                  ),
+              }),
+              Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+                resolveLink: (input) => provider.resolveLink?.(input),
+                resolve: () => Effect.succeed(provider),
+                resolveHandle: (input) =>
+                  Effect.succeed({ provider, context: input.context ?? null }),
+              }),
+              Layer.mock(TextGeneration.TextGeneration)({}),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+              Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+              Layer.mock(ProjectStore.ProjectStoreV2)({}),
+              Layer.mock(PullRequestService.PullRequestService)({}),
+              ServerSettings.ServerSettingsService.layerTest(),
+              Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+            ),
+          ),
+        );
+        const harness = yield* makeHarness({ git: manager });
+        const result = yield* harness.call("pull_request_create", {
+          title: "Add tools",
+          body: "Adds tools.",
+        });
+        expect(result).toMatchObject({
+          number: 43,
+          url: `https://github.com/${repository}/pull/43`,
+        });
+        expect(creations).toMatchObject([{ base: "fork-main", head: "tools" }]);
+        expect(lookups.length).toBeGreaterThan(0);
+        expect(new Set(lookups)).toEqual(new Set([repository]));
+        expect(requests).toContain(`GET https://api.github.com/repos/${repository}`);
+        expect(requests).toContain(`POST https://api.github.com/repos/${repository}/pulls`);
+        expect(requests.some((request) => request.includes("repos/pingdotgg/t3code"))).toBe(false);
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.link", repository, number: 43, source: "created" },
+        ]);
+      }).pipe(
+        Effect.provide(dependencies),
+        Effect.provideService(HostProcess.Environment, { GH_TOKEN: "test-token", GH_REPO: "" }),
+        Effect.provideService(HostProcess.WorkingDirectory, "/workspace/project"),
+      );
+    },
+  );
+
+  it.effect.each([
+    { origin: "YmSaki/t3codeJP", target: "pingdotgg/t3code", blocked: true, envRepository: "" },
+    { origin: "YmSaki/t3code", target: "pingdotgg/t3code", blocked: true, envRepository: "" },
+    { origin: "YmSaki/t3codeJP", target: "YmSaki/t3codeJP", blocked: false, envRepository: "" },
+    { origin: "contributor/t3code", target: "pingdotgg/t3code", blocked: false, envRepository: "" },
+    {
+      origin: "YMSAKI/T3CODEJP",
+      target: "pingdotgg/t3code",
+      blocked: true,
+      envRepository: "pingdotgg/t3code",
+    },
+  ])(
+    "guards fork PR creation through thread linking: $origin -> $target",
+    ({ origin, target, blocked, envRepository }) => {
+      const requests: string[] = [];
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          requests.push(`${request.method} ${request.url}`);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response("{}", {
+              status: 201,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }),
+      );
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        SourceControlRateLimit.layer,
+        Layer.succeed(HttpClient.HttpClient, http),
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              Effect.succeed(
+                TestSourceControlHost.processOutput(
+                  input.command !== "git"
+                    ? ""
+                    : input.args[0] === "remote"
+                      ? `origin git@github.com:${origin}.git (fetch)\nupstream git@github.com:pingdotgg/t3code.git (fetch)`
+                      : `remote.origin.gh-resolved ${target}`,
+                ),
+              ),
+          },
+        }),
+      );
+      return Effect.gen(function* () {
+        const provider = (yield* githubDriver.make).sourceControl;
+        const fs = yield* FileSystem.FileSystem;
+        const bodyFile = yield* fs.makeTempFileScoped();
+        yield* fs.writeFileString(bodyFile, "Adds tools.");
+        const url = `https://github.com/${target}/pull/43`;
+        const harness = yield* makeHarness({
+          git: {
+            createPullRequest: (input) =>
+              provider
+                .createChangeRequest({
+                  cwd: input.cwd,
+                  title: input.title ?? "Add tools",
+                  bodyFile,
+                  baseRefName: "main",
+                  headSelector: "tools",
+                  ...(input.draft === undefined ? {} : { draft: input.draft }),
+                })
+                .pipe(
+                  Effect.as({
+                    status: "created" as const,
+                    url,
+                    number: 43,
+                    baseBranch: "main",
+                    headBranch: "tools",
+                    title: "Add tools",
+                  }),
+                ),
+          },
+        });
+        const result = yield* harness
+          .call("pull_request_create", {
+            title: "Add tools",
+            body: "Adds tools.",
+            draft: true,
+          })
+          .pipe(Effect.result);
+        // Check the real HTTP boundary even when creation failed before linking.
+        if (origin.startsWith("YmSaki/"))
+          expect(requests).not.toContain(
+            "POST https://api.github.com/repos/pingdotgg/t3code/pulls",
+          );
+        if (blocked) {
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { detail: expect.stringContaining("must not target upstream") },
+          });
+          expect(requests).toEqual([]);
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+        } else {
+          expect(result).toMatchObject({ _tag: "Success" });
+          expect(requests).toEqual([
+            `POST https://api.github.com/repos/${target.toLowerCase()}/pulls`,
+          ]);
+          expect(yield* Ref.get(harness.commands)).toMatchObject([
+            {
+              type: "thread.pull-request.link",
+              repository: target.toLowerCase(),
+              number: 43,
+              source: "created",
+            },
+          ]);
+        }
+      }).pipe(
+        Effect.provide(dependencies),
+        Effect.provideService(HostProcess.Environment, {
+          GH_TOKEN: "test-token",
+          GH_REPO: envRepository,
+        }),
+        Effect.provideService(HostProcess.WorkingDirectory, "/workspace/project"),
+      );
+    },
+  );
+
   it.effect("opens a PR from the thread's worktree and links it even if dismissed", () =>
     Effect.gen(function* () {
       const opened: Array<{ readonly cwd: string; readonly draft: boolean | undefined }> = [];
@@ -1217,7 +1539,11 @@ describe("source control tools", () => {
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
-          replyToThread: (input) => Effect.sync(() => calls.push(`reply ${input.threadId}`)),
+          replyToThread: (input) =>
+            Effect.sync(() => {
+              calls.push(`reply ${input.threadId}`);
+              return [`reply-to-${input.threadId}`];
+            }),
           setThreadResolution: (input) =>
             input.threadId === "locked-thread"
               ? Effect.fail(
@@ -1236,6 +1562,10 @@ describe("source control tools", () => {
       });
       expect(result).toMatchObject({ replied: true, resolved: true });
       expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
+      // Only the reply the host made is the thread's own, so anything else posted then arrives.
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        { pullRequest: { number: 42 }, remarkIds: ["reply-to-open-thread"] },
+      ]);
       const partial = yield* harness
         .call("pull_request_respond", {
           reviewThreadId: "locked-thread",
@@ -1272,7 +1602,11 @@ describe("source control tools", () => {
         thread: branchThread,
         pullRequests: {
           diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
-          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+          submitReview: (input) =>
+            Effect.sync(() => {
+              reviews.push(input);
+              return ["review-1", "review-1-comment-1", "review-1-comment-2"];
+            }),
         },
       });
       yield* harness.call("pull_request_review", {
@@ -1296,6 +1630,12 @@ describe("source control tools", () => {
             },
             { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
           ],
+        },
+      ]);
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        {
+          pullRequest: { number: 42 },
+          remarkIds: ["review-1", "review-1-comment-1", "review-1-comment-2"],
         },
       ]);
 

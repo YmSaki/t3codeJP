@@ -13,8 +13,7 @@ import * as Layer from "effect/Layer";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import * as MetaProjectStore from "../metaProject/MetaProjectStore.ts";
-import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
-import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as PmStore from "./PmStore.ts";
 import * as PmTurnContext from "./PmTurnContext.ts";
 
@@ -58,8 +57,7 @@ it.effect(
   "injects PM context for PM threads, shared context for member threads, and nothing else",
   () =>
     Effect.gen(function* () {
-      yield* migrate107;
-      yield* migrate112;
+      yield* runMigrations({ toMigrationInclusive: 114 });
       const context = yield* PmTurnContext.PmTurnContext;
       const metaProjects = yield* MetaProjectService.MetaProjectService;
       const store = yield* PmStore.PmStore;
@@ -113,8 +111,7 @@ it.effect("rejects the turn when the PM state cannot be read", () =>
 
 it.effect("rejects context-bearing turns on providers that cannot receive app context", () =>
   Effect.gen(function* () {
-    yield* migrate107;
-    yield* migrate112;
+    yield* runMigrations({ toMigrationInclusive: 114 });
     const context = yield* PmTurnContext.PmTurnContext;
     const metaProjects = yield* MetaProjectService.MetaProjectService;
     const store = yield* PmStore.PmStore;

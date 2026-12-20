@@ -1319,7 +1319,7 @@ export const make = Effect.gen(function* () {
             Written,
           ),
         ),
-        Effect.asVoid,
+        Effect.as(undefined),
       ),
     updateComment: Effect.fn("GitCafePullRequestProvider.updateComment")(function* (input) {
       if (!isId(input.commentId))

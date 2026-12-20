@@ -58,6 +58,7 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { AgentProfileSnapshot } from "./agentProfile.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
   ThreadLinkedPullRequest,
@@ -67,6 +68,8 @@ import {
   ThreadPullRequestSnapshot,
   ThreadPullRequestStack,
   ThreadPullRequestWatch,
+  PullRequestOwnPostWindow,
+  PullRequestWatchHandoff,
   PullRequestWatchUntil,
 } from "./threadPullRequest.ts";
 import {
@@ -423,12 +426,21 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
 });
 export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2ProviderCapabilities.Type;
 
+export const OrchestrationV2LimitRecoveryCancelReason = Schema.Literals([
+  "provider_changed",
+  "provider_disabled",
+]);
+export type OrchestrationV2LimitRecoveryCancelReason =
+  typeof OrchestrationV2LimitRecoveryCancelReason.Type;
+
 export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  /** Why the server turned auto-resume off on its own. Absent from older servers. */
+  cancelledReason: Schema.optional(OrchestrationV2LimitRecoveryCancelReason),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -473,6 +485,15 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+/** Which provider and model actually executed, as reported by the provider or a source transcript. */
+export const OrchestrationV2ExecutionIdentity = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  /** Null when the provider or transcript did not name one; never filled from the next-turn selection. */
+  model: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type OrchestrationV2ExecutionIdentity = typeof OrchestrationV2ExecutionIdentity.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -491,8 +512,12 @@ export const OrchestrationV2AppThread = Schema.Struct({
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
+  /** Written once by a session import from the source transcript; read only to seed the shell summary. */
+  importedExecution: Schema.optional(OrchestrationV2ExecutionIdentity),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  /** The agent profile the thread was launched from, as resolved at launch. */
+  agentProfile: Schema.optional(AgentProfileSnapshot),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
@@ -790,6 +815,8 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
     baseRef: TrimmedNonEmptyString,
     branch: Schema.optional(TrimmedNonEmptyString),
     startFromOrigin: Schema.optional(Schema.Boolean),
+    // The launch fixed `baseRef` to a commit, so preparation never swaps in another base.
+    pinned: Schema.optional(Schema.Boolean),
     repositories: Schema.optional(
       Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
         .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
@@ -825,6 +852,8 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Queued to notify an idle thread: it waits for a person to send it, whatever else runs. */
+  notifyOnly: Schema.optional(Schema.Boolean),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -858,6 +887,11 @@ export const OrchestrationV2Run = Schema.Struct({
   output: Schema.optional(OrchestrationV2RunOutput),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
+
+/** A held run pauses the queue behind it; a held notice only waits for a person to send it. */
+export const runHoldsQueue = (
+  run: Pick<OrchestrationV2Run, "status" | "queueHeld" | "notifyOnly">,
+): boolean => run.status === "queued" && run.queueHeld === true && run.notifyOnly !== true;
 
 export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   runId: RunId,
@@ -1489,6 +1523,11 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
+    /** A session monitor's finding about the thread it watches; older clients read background_task. */
+    Schema.Struct({
+      kind: Schema.Literal("session_monitor"),
+      findingKey: TrimmedNonEmptyString,
+    }),
   ],
   (kind) => Schema.Struct({ kind }),
   () => ({ kind: "background_task" }),
@@ -2369,6 +2408,14 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
+/** What the provider reported running for the thread's newest started run, or what an import recorded. */
+export const OrchestrationV2ThreadLastExecution = Schema.Struct({
+  ...OrchestrationV2ExecutionIdentity.fields,
+  source: Schema.Literals(["run", "import"]),
+  runId: Schema.optional(RunId),
+});
+export type OrchestrationV2ThreadLastExecution = typeof OrchestrationV2ThreadLastExecution.Type;
+
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -2398,6 +2445,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
+  /** The latest run is the server's automatic continuation of a usage-limit stop. Absent from older servers. */
+  latestRunUsageLimitContinuation: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(Schema.NullOr(Schema.Literals(ACTIVE_RUN_STATUSES))),
@@ -2422,6 +2471,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
+  /** Absent when unknown: older servers, threads that never ran, or history this server did not record. */
+  lastExecution: Schema.optional(OrchestrationV2ThreadLastExecution),
   itemCount: NonNegativeInt,
   visibleItemCount: NonNegativeInt,
   createdAt: Schema.DateTimeUtc,
@@ -3321,6 +3372,8 @@ export const OrchestrationV2Command = Schema.Union([
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    /** Only the server sets this, from a profile it resolved in this environment. */
+    agentProfile: Schema.optional(AgentProfileSnapshot),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3529,6 +3582,11 @@ export const OrchestrationV2Command = Schema.Union([
     watching: Schema.Boolean,
     /** With `watching`, sets how long the watch holds its thread; absent keeps the current one. */
     until: Schema.optional(PullRequestWatchUntil),
+    /**
+     * With `watching`, keeps the thread subscribed without holding it, and says whether news only
+     * notifies or resumes it. Absent makes the watch hold its thread again.
+     */
+    handoff: Schema.optional(PullRequestWatchHandoff),
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
     checksPending: Schema.optional(Schema.Boolean),
     link: Schema.optional(
@@ -3591,6 +3649,8 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
     notification: Schema.optional(OrchestrationV2Notification),
+    /** On an idle thread, queue it held for a person to send instead of starting a turn. */
+    notifyOnly: Schema.optional(Schema.Boolean),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
     ...OrchestrationV2CreationFields,
@@ -3862,6 +3922,52 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.pull-request-watch.checks-reopen"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  /** Turns off the one usage-limit reservation it names, after the server found it cannot run. */
+  Schema.Struct({
+    type: Schema.Literal("thread.limit-recovery.cancel"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    resetAt: IsoDateTime,
+    requestId: Schema.optional(CommandId),
+    reason: OrchestrationV2LimitRecoveryCancelReason,
+  }),
+  /** The thread posts to the host over this window, so posts from the reading account then are its own. */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.own-post"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    window: PullRequestOwnPostWindow,
+    /** The pull request posted to; absent for every watch. A CLI command may name only its number. */
+    pullRequest: Schema.optional(
+      Schema.Struct({
+        number: PositiveInt,
+        host: Schema.optional(TrimmedNonEmptyString),
+        repository: Schema.optional(TrimmedNonEmptyString),
+      }),
+    ),
+  }),
+  /** The thread is posting to this pull request through T3. */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.posting"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    host: TrimmedNonEmptyString,
+    repository: TrimmedNonEmptyString,
+    number: PositiveInt,
+    postId: TrimmedNonEmptyString,
+  }),
+  /** A post through T3 ended, having made these remarks (none when it failed or the host can't say). */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.own-remarks"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    host: TrimmedNonEmptyString,
+    repository: TrimmedNonEmptyString,
+    number: PositiveInt,
+    postId: TrimmedNonEmptyString,
+    remarkIds: Schema.Array(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

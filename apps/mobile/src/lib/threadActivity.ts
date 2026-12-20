@@ -499,6 +499,7 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "thread_created" ||
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
+    (item.type === "todo_list" && item.steps.length > 0) ||
     item.type === "secret_request" ||
     item.type === "link_request"
   );
@@ -560,6 +561,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       case "command":
         return "command";
       case "monitor":
+      case "session_monitor":
         return "eye";
       case "background_task":
       case "system":
@@ -2619,7 +2621,7 @@ export function buildThreadFeed(
     const row = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (item.type === "checkpoint") continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&

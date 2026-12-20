@@ -3,18 +3,22 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   authScopeResponse,
   AuthAdministrativeClientScopes,
+  AuthStandardClientScopes,
   connectDeviceVerificationCode,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import migrate113 from "../persistence/Migrations/113_AuthPairingCredentialDigests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
@@ -420,6 +424,78 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect(
             (yield* serverAuth.listPairingLinks()).some((link) => link.connectDeviceRequest),
           ).toBe(false);
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect(
+      "keeps a T3 Connect denial made before credentials were stored as digests until it expires",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sql = yield* SqlClient.SqlClient;
+          const deviceKey = "Kq3vZ8sYbTn0eW1pLr5uXc7dHf9gJm2aQs4tVw6yBzE";
+          const legacyCredential = "LEGACYDENYED";
+          const now = yield* DateTime.now;
+          const exchange = (credential: string) =>
+            serverAuth.exchangeBootstrapCredentialForAccessToken(
+              credential,
+              undefined,
+              requestMetadata,
+              { proofKeyThumbprint: deviceKey },
+            );
+          yield* sql`
+          INSERT INTO auth_pairing_links (
+            id, credential, method, scopes, subject, label, proof_key_thumbprint,
+            requires_connect_approval, connect_denied, created_at, expires_at, revoked_at
+          ) VALUES (
+            'legacy-denied', ${legacyCredential}, 'one-time-token',
+            ${JSON.stringify(AuthStandardClientScopes)}, ${EnvironmentAuth.CLOUD_CONNECT_SUBJECT},
+            'T3 Connect', ${deviceKey}, 1, 1, ${DateTime.formatIso(now)},
+            ${DateTime.formatIso(DateTime.add(now, { minutes: 10 }))}, ${DateTime.formatIso(now)}
+          )
+        `;
+          yield* migrate113;
+          const retry = serverAuth.issueConnectCredential({
+            proofKeyThumbprint: deviceKey,
+            requireApproval: true,
+          });
+          const connectRequests = serverAuth
+            .listPairingLinks()
+            .pipe(
+              Effect.map((links) =>
+                links.filter((link) => link.connectDeviceRequest !== undefined),
+              ),
+            );
+
+          // The plaintext code is gone; it matches nothing.
+          expect(yield* exchange(legacyCredential).pipe(Effect.flip)).toMatchObject({
+            _tag: "ServerAuthInvalidCredentialError",
+            cause: { _tag: "UnknownBootstrapCredentialError" },
+          });
+          // Until the denial expires, retries get the denied request back, not a new prompt.
+          const denied = yield* retry;
+          expect((yield* retry).credential).toBe(denied.credential);
+          expect(denied.credential).not.toBe(legacyCredential);
+          expect(yield* exchange(denied.credential).pipe(Effect.flip)).toMatchObject({
+            _tag: "ServerAuthInvalidCredentialError",
+            cause: { _tag: "UnavailableBootstrapCredentialError" },
+          });
+          expect(yield* connectRequests).toEqual([]);
+
+          // Once it expires, the device may ask again.
+          yield* TestClock.adjust(Duration.minutes(11));
+          const renewed = yield* retry;
+          expect(renewed.credential).not.toBe(denied.credential);
+          expect((yield* exchange(renewed.credential).pipe(Effect.flip))._tag).toBe(
+            "ServerAuthConnectApprovalPendingError",
+          );
+          const [request] = yield* connectRequests;
+          expect(request?.id).not.toBe("legacy-denied");
+          expect(yield* serverAuth.approveConnectDevice(request!.id)).toBe(true);
+          yield* exchange(renewed.credential);
+          expect(
+            (yield* serverAuth.listConnectDevices()).map((device) => device.proofKeyThumbprint),
+          ).toEqual([deviceKey]);
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
