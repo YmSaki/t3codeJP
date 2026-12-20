@@ -13,6 +13,7 @@ import type {
   ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { withoutReservedProviderEnvironment } from "./instanceEnvironment.ts";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -37,7 +38,8 @@ export const resolveProviderProbeTimeoutMs = (
   defaultTimeoutMs: number,
   environment: NodeJS.ProcessEnv = process.env,
 ): number => {
-  const timeoutMs = Number(environment[`T3CODE_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`]);
+  const name = `T3CODE_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`;
+  const timeoutMs = Number(environment[name] ?? process.env[name]);
   // Overrides only extend: callers nest these deadlines and size optional work inside them
   // against the defaults. Node timers overflow above a signed 32-bit delay.
   return Number.isInteger(timeoutMs) && timeoutMs > defaultTimeoutMs && timeoutMs <= 2_147_483_647
@@ -89,7 +91,7 @@ export function isCommandMissingCause(error: unknown): boolean {
  * Sessions and user-started commands keep the plain environment, so mise still installs there.
  */
 export function providerProbeEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...environment, MISE_OFFLINE: "1" };
+  return { ...withoutReservedProviderEnvironment(environment), MISE_OFFLINE: "1" };
 }
 
 export function parseGenericCliVersion(output: string): string | null {

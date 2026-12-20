@@ -1,10 +1,14 @@
-import { AgentWorklogEntry, type WorklogFilter } from "@t3tools/contracts";
+import {
+  AgentWorklogEntry,
+  type OrchestrationV2DomainEvent,
+  type WorklogFilter,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -24,24 +28,55 @@ export const WORKLOG_PEER_TOOL = "worklog_query_local";
 
 const PeerWorklogResult = Schema.Struct({ entries: Schema.Array(AgentWorklogEntry) });
 
-/** Records every run as it reaches completion. Runs finished while no server ran need a backfill. */
+/**
+ * Records every run as running once it starts executing, and again when it completes. Running
+ * entries left by a stopped server or a deleted thread are re-read on start and on deletion. Runs
+ * finished while no server ran need a backfill.
+ */
 export const runWorklogEventSubscription = Effect.fn("WorklogRuntimeWiring.runEventSubscription")(
   function* (options?: BackfillOrchestrationV2Options) {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
     const worklog = yield* WorklogService;
-    yield* Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      event.type === "run.updated" && event.payload.completedAt !== null
-        ? worklog.recordRuns([event.payload.id], options).pipe(
-            Effect.asVoid,
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not record a completed run in the worklog", {
-                runId: event.payload.id,
-                cause,
-              }),
-            ),
-          )
-        : Effect.void,
-    ).pipe(
+    const warn = (message: string, detail: Record<string, unknown>) =>
+      Effect.catchCause((cause) => Effect.logWarning(message, { ...detail, cause }));
+    const reconcile = worklog
+      .reconcileRunningEntries(options)
+      .pipe(warn("Could not reconcile running worklog entries", {}));
+    // Replay from before reconciliation so runs that start and finish during startup are kept.
+    const eventSink = yield* EventSink.EventSinkV2;
+    const afterSequence = yield* eventSink.latestSequence();
+    yield* reconcile;
+    // run.updated repeats while a run executes; its start needs recording only once.
+    const recordedStarts = new Set<string>();
+    const recordEvent = (event: OrchestrationV2DomainEvent) => {
+      if (event.type === "thread.deleted") {
+        return worklog
+          .reconcileRunningEntries({ ...options, threadId: event.threadId })
+          .pipe(warn("Could not end a deleted thread's running worklog entries", {}));
+      }
+      if (event.type !== "run.created" && event.type !== "run.updated") return Effect.void;
+      const run = event.payload;
+      if (run.completedAt !== null) {
+        recordedStarts.delete(run.id);
+      } else if (run.startedAt === null || recordedStarts.has(run.id)) {
+        return Effect.void;
+      }
+      return worklog.recordRuns([run.id], options).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (
+              run.completedAt === null &&
+              result.entries.some((entry) => entry.runId === run.id)
+            ) {
+              recordedStarts.add(run.id);
+            }
+          }),
+        ),
+        Effect.asVoid,
+        warn("Could not record a run in the worklog", { runId: run.id }),
+      );
+    };
+    yield* eventSink.stream({ afterSequence }).pipe(
+      Stream.runForEach((stored) => recordEvent(stored.event)),
       Effect.catchCause((cause) => Effect.logWarning("worklog run event stream failed", { cause })),
     );
   },

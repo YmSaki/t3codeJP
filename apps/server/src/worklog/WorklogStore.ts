@@ -269,7 +269,8 @@ function computeDurationMs(startedAt: string, endedAt: string, explicit?: number
 export function matchesWorklogFilter(entry: AgentWorklogEntry, filter?: WorklogFilter): boolean {
   if (!filter) return true;
 
-  if (filter.since !== undefined && entry.endedAt < filter.since) {
+  // A running entry's stored end is when it was last recorded; it still runs until now.
+  if (filter.since !== undefined && entry.endedAt < filter.since && entry.status !== "running") {
     return false;
   }
   if (filter.until !== undefined && entry.startedAt > filter.until) {
@@ -414,7 +415,7 @@ const make = Effect.gen(function* () {
     execute: ({ since, until }) => sql`
       SELECT ${entryColumns}
       FROM agent_worklog_entries
-      WHERE (${since} IS NULL OR ended_at >= ${since})
+      WHERE (${since} IS NULL OR ended_at >= ${since} OR status = 'running')
         AND (${until} IS NULL OR started_at <= ${until})
       ORDER BY started_at ASC, ended_at ASC, id ASC
     `,

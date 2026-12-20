@@ -23,41 +23,58 @@ if (!__DEV__) {
   });
 }
 
+// A separate preferences read can fail after startup has already enabled reporting.
+let reportingEnabled = false;
+const listeners = new Set<() => void>();
+
+export const getCrashReportsEnabled = () => reportingEnabled;
+
+export function subscribeCrashReports(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 let latestConfiguration = 0;
 
-// While sending is off, a dispatch pass drops what it finds, so one runs before turning it back on.
-// Best effort: Observe skips the pass while it is backing off from a failed send.
-export async function setCrashReportsEnabled(enabled: boolean) {
-  const configuration = ++latestConfiguration;
+function configureDispatching(enabled: boolean, restoreConsent = false) {
   const dispatchingEnabled = crashReportingAvailable && enabled;
-  if (dispatchingEnabled) {
-    await Observe.dispatchEvents();
-    if (configuration !== latestConfiguration) return;
-  }
   Observe.configure({
+    ...(restoreConsent ? { restoreConsent: true } : {}),
     dispatchingEnabled,
     ...(typeof appVariant === "string" ? { environment: appVariant } : {}),
   });
+  if (reportingEnabled !== dispatchingEnabled) {
+    reportingEnabled = dispatchingEnabled;
+    for (const listener of listeners) listener();
+  }
 }
 
-if (!crashReportingAvailable) {
-  void setCrashReportsEnabled(false);
-} else {
-  // Observe keeps its last configuration across launches; configuring it off while the setting
-  // loads would drop the last session's native crash. Imported lazily so the persistence graph
-  // never runs ahead of the imports `index.ts` orders first.
-  const changedSinceLoad = () => latestConfiguration !== 0;
-  void import("../../persistence/imperative")
-    .then(({ loadPreferences }) => loadPreferences())
-    .then(
-      (preferences) =>
-        changedSinceLoad()
-          ? undefined
-          : setCrashReportsEnabled(preferences.crashReportsEnabled !== false),
-      // Observe keeps the last choice it was given, which stands in for the unreadable one.
-      (error: unknown) => console.warn("[observe] could not read the crash report setting", error),
-    )
-    .catch((error: unknown) => {
-      console.warn("[observe] could not apply the crash report setting", error);
-    });
+// The native per-launch gate discards the backlog before dispatch can open, independently of retries.
+export async function setCrashReportsEnabled(enabled: boolean) {
+  ++latestConfiguration;
+  configureDispatching(enabled);
+  if (crashReportingAvailable && enabled) await Observe.dispatchEvents();
 }
+
+// Keep the JS handoff closed while settings load; the native gate also starts closed.
+configureDispatching(false);
+
+// Imported lazily so the persistence graph never runs ahead of the imports `index.ts` orders first.
+export const savedCrashReportSettingApplied: Promise<void> = crashReportingAvailable
+  ? import("../../persistence/imperative")
+      .then(({ loadPreferences }) => loadPreferences())
+      .then(
+        async (preferences) => {
+          if (latestConfiguration !== 0 || preferences.crashReportsEnabled !== true) return;
+          configureDispatching(true, true);
+          await Observe.dispatchEvents();
+        },
+        (error: unknown) =>
+          console.warn("[observe] could not read the crash report setting", error),
+      )
+      .catch((error: unknown) => {
+        console.warn("[observe] could not apply the crash report setting", error);
+      })
+  : Promise.resolve();

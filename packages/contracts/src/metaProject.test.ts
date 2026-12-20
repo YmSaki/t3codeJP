@@ -118,6 +118,21 @@ describe("metaProject contracts", () => {
     expect(metaProject.title).toBe("Platform V2");
     expect(metaProject.members).toHaveLength(1);
     expect(metaProject.threadLinks).toHaveLength(1);
+    expect(metaProject.appearance).toBeUndefined();
+
+    const withAppearance = { ...metaProject, appearance: { icon: "globe", color: "success" } };
+    expect(decodeMetaProject(withAppearance).appearance).toEqual({
+      icon: "globe",
+      color: "success",
+    });
+    expect(decodeMetaProject({ ...metaProject, appearance: null }).appearance).toBeNull();
+    expect(() =>
+      decodeMetaProject({ ...metaProject, appearance: { icon: "rocket", color: "success" } }),
+    ).toThrow();
+    expect(() =>
+      decodeMetaProject({ ...metaProject, appearance: { icon: "globe", color: "purple" } }),
+    ).toThrow();
+    expect(() => decodeMetaProject({ ...metaProject, appearance: { icon: "globe" } })).toThrow();
 
     const snapshot = decodeMetaProjectSnapshot({
       metaProjects: [metaProject, { invalid: true }],
@@ -139,6 +154,28 @@ describe("metaProject contracts", () => {
       archived: false,
     });
     expect(updateInput.pinned).toBe(true);
+
+    expect(
+      decodeMetaProjectMutation({
+        type: "metaProject.create",
+        title: "Core Platform",
+        appearance: { icon: "cpu", color: "info" },
+      }),
+    ).toMatchObject({ appearance: { icon: "cpu", color: "info" } });
+    expect(
+      decodeMetaProjectMutation({
+        type: "metaProject.update",
+        metaProjectId: "mp-1",
+        appearance: null,
+      }),
+    ).toMatchObject({ appearance: null });
+    expect(() =>
+      decodeMetaProjectMutation({
+        type: "metaProject.update",
+        metaProjectId: "mp-1",
+        appearance: { icon: "cpu", color: "neon" },
+      }),
+    ).toThrow();
 
     const deleteInput = decodeMetaProjectDeleteInput({
       metaProjectId: "mp-1",

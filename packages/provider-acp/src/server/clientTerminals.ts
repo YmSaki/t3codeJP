@@ -13,6 +13,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  isReservedProviderEnvironmentName,
+  withoutReservedProviderEnvironment,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 const MAX_LIVE_TERMINALS = 16;
@@ -246,19 +250,16 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               `ACP terminal/create exceeded the limit of ${MAX_LIVE_TERMINALS} concurrent terminals.`,
             );
           }
-          // Thread credentials and identity must come from the requesting session.
-          const inheritedEnvironment = Object.fromEntries(
-            Object.entries(options.environment ?? (yield* HostProcess.Environment)).filter(
-              ([name]) =>
-                !name.toUpperCase().startsWith("T3_ACP_MCP_") &&
-                name.toUpperCase() !== "T3CODE_THREAD_ID",
-            ),
+          const inheritedEnvironment = withoutReservedProviderEnvironment(
+            options.environment ?? (yield* HostProcess.Environment),
           );
           const sessionEnvironment = options.environmentForSession?.(request.sessionId);
           const environment = mergeEnvironments(isWindows, [
             Object.entries(inheritedEnvironment),
             Object.entries(sessionEnvironment ?? {}),
-            (request.env ?? []).map((variable) => [variable.name, variable.value] as const),
+            (request.env ?? [])
+              .filter(({ name }) => !isReservedProviderEnvironmentName(name))
+              .map(({ name, value }) => [name, value] as const),
           ]);
           // Agents that send shell source write bash; Node's shell on Windows is cmd.exe.
           const gitExecutable =

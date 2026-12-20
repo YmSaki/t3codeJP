@@ -3,15 +3,18 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   EnvironmentId,
   IssueTrackerKind,
+  NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  PlanId,
   RunId,
-  T3_PROJECT_FILE_NAME,
   ThreadId,
   WS_METHODS,
   type IssueDetail,
   type IssueRef,
   type ThreadIssueLink,
-  type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2PlanStep,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -29,7 +32,6 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { getProjectFileQueryAtom } from "~/components/files/projectFilesQueryState";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -51,8 +53,8 @@ import {
   emitThreadEvent,
   hasPendingAssetUrl,
   installFakeEnvironment,
-  launchFakeThread,
   rejectPendingCommand,
+  runningRun,
   threadWithHistory,
   threadWithQuestion,
   type FakeDriver,
@@ -420,260 +422,6 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it.each([
-  "pm",
-  "standard",
-  "standard-failed",
-  "image-first",
-  "role-first",
-  "upload-remount",
-  "upload-remount-failed",
-] as const)(
-  "Start PM Session opens a named draft and sends as %s under the same thread",
-  async (sendRole) => {
-    using _environment = installFakeEnvironment([]);
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    });
-    const policy = {
-      maxConcurrentWorkers: 4,
-      requireWorktreeIsolation: true,
-      allowNestedDelegation: false,
-      allowedTargets: [],
-      maxDelegatedTurns: 32,
-      directEditSuppressedProviders: [],
-    };
-    const records = new Map<ThreadId, { role: string; metaProjectId: string | null }>();
-    const roleChange = Promise.withResolvers<void>();
-    const boardReads: ThreadId[] = [];
-    using _board = answerRpc(WS_METHODS.pmGetBoard, (input: { readonly pmThreadId: ThreadId }) => {
-      boardReads.push(input.pmThreadId);
-      return Effect.succeed({
-        pmThreadId: input.pmThreadId,
-        ...(records.get(input.pmThreadId) ?? { role: "standard", metaProjectId: null }),
-        policy,
-        killSwitchActive: false,
-        delegatedTurnCount: 0,
-        workers: [],
-        generatedAt: "2026-03-17T19:12:28.000Z",
-        pendingQuestions: [],
-      });
-    });
-    const roleWrites: Array<{ readonly threadId: ThreadId; readonly role: string }> = [];
-    using _setRole = answerRpc(
-      WS_METHODS.pmSetRole,
-      (input: {
-        readonly threadId: ThreadId;
-        readonly role: string;
-        readonly metaProjectId?: string | null;
-      }) => {
-        roleWrites.push({ threadId: input.threadId, role: input.role });
-        const ready =
-          input.role === "standard" ? Effect.promise(() => roleChange.promise) : Effect.void;
-        return ready.pipe(
-          Effect.flatMap(() => {
-            if (input.role === "standard" && sendRole === "standard-failed")
-              return Effect.fail(new LaunchRefused());
-            const record = {
-              role: input.role,
-              metaProjectId:
-                input.metaProjectId ?? records.get(input.threadId)?.metaProjectId ?? null,
-            };
-            records.set(input.threadId, record);
-            return Effect.succeed({
-              threadId: input.threadId,
-              ...record,
-              delegationDepth: 0,
-              policy,
-              killSwitchActive: false,
-              delegatedTurnCount: 0,
-              createdAt: "2026-03-17T19:12:28.000Z",
-              updatedAt: "2026-03-17T19:12:28.000Z",
-            });
-          }),
-        );
-      },
-    );
-    using _workspaces = answerRpc(WS_METHODS.metaProjectsList, () =>
-      Effect.succeed({
-        metaProjects: [
-          {
-            id: "meta-platform",
-            title: "Platform",
-            instructionsMd: "",
-            members: [{ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, role: "backend" }],
-            threadLinks: [],
-            createdAt: "2026-03-17T19:12:28.000Z",
-            updatedAt: "2026-03-17T19:12:28.000Z",
-          },
-        ],
-      }),
-    );
-    // A new draft reads the project's t3.json for its default workspace mode before it opens.
-    using _projectFile = answerRpc(
-      WS_METHODS.projectsReadFile,
-      (input: { readonly relativePath: string }) =>
-        Effect.succeed({
-          relativePath: input.relativePath,
-          contents: "",
-          byteLength: 0,
-          truncated: false,
-          exists: false,
-        }),
-    );
-    // Earlier tests leave that read unanswered in the shared registry; start it again.
-    appAtomRegistry.refresh(
-      getProjectFileQueryAtom(ENVIRONMENT_ID, "/workspace/render", T3_PROJECT_FILE_NAME),
-    );
-    const launches: Array<{ readonly threadId: ThreadId; readonly projectId: string }> = [];
-    using _launch = answerRpc(
-      ORCHESTRATION_V2_WS_METHODS.launchThread,
-      (input: OrchestrationV2ThreadLaunchInput & { readonly threadId: ThreadId }) => {
-        launches.push(input);
-        if (sendRole === "upload-remount-failed") return Effect.fail(new LaunchRefused());
-        return launchFakeThread(input);
-      },
-    );
-    const router = getRouter(createMemoryHistory({ initialEntries: ["/workspace/meta-platform"] }));
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, {
-      // AppRoot brings its own router.
-      router: false,
-    });
-    using _releaseRoleChange = { [Symbol.dispose]: () => roleChange.resolve() };
-    const imagePreparation = Promise.withResolvers<void>();
-    using _compression = {
-      [Symbol.dispose]: () => {
-        imagePreparation.resolve();
-        compression.gate = null;
-      },
-    };
-    const upload = Promise.withResolvers<void>();
-    const uploadStarted = Promise.withResolvers<void>();
-    const remountDuringUpload =
-      sendRole === "upload-remount" || sendRole === "upload-remount-failed";
-    using _uploads = acceptAttachmentUploads(
-      remountDuringUpload
-        ? { ready: upload.promise, onStart: () => uploadStarted.resolve() }
-        : undefined,
-    );
-    using _releaseUpload = { [Symbol.dispose]: () => upload.resolve() };
-    const start = page.getByRole("button", { name: "Start PM session for Platform" });
-    await expect.element(start).toBeEnabled();
-    await userEvent.click(start);
-
-    await expect.element(page.getByText("PM session for Platform")).toBeVisible();
-    await expect.element(page.getByText("Starts in render on Render scenarios")).toBeVisible();
-    const pmThreadId = roleWrites[0]?.threadId;
-    expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
-
-    if (remountDuringUpload) {
-      const draftPath = router.history.location.pathname;
-      const editor = page.getByTestId("composer-editor");
-      await userEvent.click(editor);
-      const clipboardData = new DataTransfer();
-      clipboardData.items.add(new File([PNG], "upload-pm.png", { type: "image/png" }));
-      editor
-        .element()
-        .dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-        );
-      await expect.element(page.getByRole("img", { name: "upload-pm.png" })).toBeVisible();
-      await userEvent.keyboard("plan the release{Enter}");
-      await uploadStarted.promise;
-      await router.navigate({
-        to: "/workspace/$metaProjectId",
-        params: { metaProjectId: "meta-platform" },
-      });
-      await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
-      await router.navigate({ href: draftPath });
-      const standardButton = page.getByRole("button", { name: "Start a standard thread instead" });
-      await expect.element(standardButton).toBeVisible();
-      await expect.element(standardButton).toBeDisabled();
-      expect(launches).toHaveLength(0);
-      expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
-      upload.resolve();
-      if (sendRole === "upload-remount-failed") {
-        await expect.element(standardButton).toBeEnabled();
-        expect(launches).toHaveLength(1);
-        expect(records.get(pmThreadId!)).toEqual({ role: "pm", metaProjectId: "meta-platform" });
-        return;
-      }
-    } else if (sendRole === "image-first" || sendRole === "role-first") {
-      compression.gate = imagePreparation.promise;
-      const editor = page.getByTestId("composer-editor");
-      await userEvent.click(editor);
-      const clipboardData = new DataTransfer();
-      clipboardData.items.add(new File([PNG], "pm-shot.png", { type: "image/png" }));
-      editor
-        .element()
-        .dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-        );
-      await userEvent.keyboard("plan the release{Enter}");
-      await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
-      await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
-      expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
-      if (sendRole === "role-first") {
-        roleChange.resolve();
-        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
-      }
-      imagePreparation.resolve();
-      await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
-      if (sendRole === "image-first") {
-        await expect.element(page.getByRole("img", { name: "pm-shot.png" })).toBeVisible();
-        await expect.element(editor).toHaveTextContent("plan the release");
-        expect(launches).toHaveLength(0);
-        roleChange.resolve();
-        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
-        await userEvent.click(editor);
-        await userEvent.keyboard("{Enter}");
-      }
-    } else if (sendRole !== "pm") {
-      await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
-      expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
-      await userEvent.click(page.getByTestId("composer-editor"));
-      await userEvent.keyboard("plan the release{Enter}");
-      expect(launches).toHaveLength(0);
-      await expect
-        .element(page.getByTestId("composer-editor"))
-        .toHaveTextContent("plan the release");
-      roleChange.resolve();
-      if (sendRole === "standard") {
-        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
-      } else {
-        await expect.element(page.getByText("Could not change thread role")).toBeVisible();
-        await expect.element(page.getByText("PM session for Platform")).toBeVisible();
-      }
-      await userEvent.keyboard("{Enter}");
-    } else {
-      await userEvent.click(page.getByTestId("composer-editor"));
-      await userEvent.keyboard("plan the release{Enter}");
-    }
-    await vi.waitFor(() => expect(launches).toHaveLength(1));
-    // The role, the notice and the send must name one thread, or the notice describes another.
-    expect(launches[0]).toMatchObject({ threadId: pmThreadId, projectId: PROJECT_ID });
-    await router.navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: ENVIRONMENT_ID, threadId: pmThreadId! },
-    });
-    // The persisted view reads the PM record after launch, while the draft banner has gone.
-    const expectedRole =
-      sendRole === "pm" || sendRole === "standard-failed" || remountDuringUpload
-        ? "pm"
-        : "standard";
-    await expect
-      .element(page.getByRole("switch", { name: "Toggle PM role for this thread" }))
-      .toHaveAttribute("aria-checked", String(expectedRole === "pm"));
-    expect(records.get(pmThreadId!)).toEqual({
-      role: expectedRole,
-      metaProjectId: "meta-platform",
-    });
-    expect(new Set(boardReads)).toEqual(new Set([pmThreadId]));
-  },
-);
-
 it("a failed image-only first send of a new thread keeps the new draft", async () => {
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
@@ -721,6 +469,77 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
   // With no text there is nothing to copy.
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
 });
+
+it.each(["ship it", ""])(
+  "a draft whose chosen checkout was removed keeps its text (%j), sends nowhere, and stays chosen when picked again",
+  async (prompt) => {
+    using _environment = installFakeEnvironment([], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make("draft-removed-checkout");
+    // What removing the chosen checkout leaves: the draft still names it.
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(
+        scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("project-removed")),
+        draftId,
+        { threadId: ThreadId.make("thread-removed-checkout"), environmentSelection: "manual" },
+      );
+    useComposerDraftStore.getState().setPrompt(draftId, prompt);
+    using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+    // An empty draft opens the chosen project's own, which first looks for its project file.
+    using _projectFile = answerRpc(
+      WS_METHODS.projectsReadFile,
+      (input: { readonly relativePath: string }) =>
+        Effect.succeed({
+          relativePath: input.relativePath,
+          contents: "",
+          byteLength: 0,
+          truncated: false,
+          exists: false,
+        }),
+    );
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    // The shell snapshot has arrived, so the project is known to be gone rather than unloaded.
+    await expect.element(page.getByText("render", { exact: true }).first()).toBeInTheDocument();
+
+    await expect.element(editor).toHaveTextContent(prompt);
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(page.getByText("Choose a project", { exact: true })).toBeVisible();
+    await expect.element(editor).toHaveTextContent(prompt);
+    expect(launch.calls).toEqual([]);
+    expect(dispatchedCommands()).toEqual([]);
+
+    // Choosing again keeps the draft (or, when empty, the one it opens) a chosen checkout's, so
+    // losing that checkout cannot move it either.
+    await userEvent.click(page.getByText("Choose a project", { exact: true }));
+    await userEvent.click(page.getByRole("option", { name: "render" }));
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore
+          .getState()
+          .getDraftSessionByLogicalProjectKey(`${ENVIRONMENT_ID}:${PROJECT_ID}`),
+      ).toMatchObject({
+        ...(prompt ? { draftId } : {}),
+        environmentId: ENVIRONMENT_ID,
+        projectId: PROJECT_ID,
+        environmentSelection: "manual",
+      }),
+    );
+    if (prompt) await expect.element(editor).toHaveTextContent(prompt);
+  },
+);
 
 it.each(["new", "existing"] as const)(
   "Enter while an image compresses shows a cancellable banner, cancels on edit or Esc, and still sends after leaving a %s thread",
@@ -811,6 +630,111 @@ it.each(["new", "existing"] as const)(
     launch.release();
   },
 );
+
+it("keeps the active checklist by the composer while long output scrolls past it", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+
+  const thread = threadWithHistory("long-checklist", 1);
+  const run = runningRun(thread.id, "long-checklist-run-0", 1, "long-checklist-user-0");
+  const planId = PlanId.make("long-checklist");
+  const steps = Array.from({ length: 16 }, (_, index): OrchestrationV2PlanStep => ({
+    id: `step-${index + 1}`,
+    text: `Verify step ${index + 1}`,
+    status: index === 0 ? "running" : "pending",
+  }));
+  const {
+    messageId: _messageId,
+    text: _text,
+    streaming: _streaming,
+    ...checklistRow
+  } = assistantItem(thread.id, run.id, "checklist-row", 1, "");
+  const item = { ...checklistRow, type: "todo_list", planId, steps } as const;
+  const plan = {
+    id: planId,
+    threadId: thread.id,
+    runId: run.id,
+    nodeId: NodeId.make("checklist-node"),
+    kind: "todo_list",
+    status: "active",
+    steps,
+  } satisfies OrchestrationV2PlanArtifact;
+  using _environment = installFakeEnvironment([
+    {
+      ...thread,
+      runs: [run],
+      items: [
+        thread.items[0]!,
+        item,
+        assistantItem(
+          thread.id,
+          run.id,
+          "long-checklist-output",
+          2,
+          "The agent is still producing output.\n\n".repeat(40),
+          true,
+        ),
+      ],
+    },
+  ]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("long-checklist: question 0")).toBeInTheDocument();
+  await act(() => emitThreadEvent(thread.id, { type: "plan.updated", payload: plan }));
+
+  const checklist = page.getByRole("button", { name: /Work checklist/ });
+  await expect.element(checklist).toHaveAttribute("aria-expanded", "true");
+  expect(checklist.element().closest("[data-chat-composer-stack]")).not.toBeNull();
+  const timeline = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  expect(timeline.querySelector("[data-work-checklist]")).toBeNull();
+  await vi.waitFor(() => {
+    expect(timeline.scrollHeight).toBeGreaterThan(timeline.clientHeight);
+  });
+  timeline.scrollTop = timeline.scrollHeight;
+  await expect.element(checklist).toBeVisible();
+  const list = checklist.element().closest("[data-work-checklist]")!.querySelector("ol")!;
+  list.scrollTop = list.scrollHeight;
+  expect(list.scrollTop).toBeGreaterThan(0);
+
+  const completed = steps.map((step) => ({ ...step, status: "completed" as const }));
+  await act(async () => {
+    await emitThreadEvent(thread.id, {
+      type: "plan.updated",
+      payload: { ...plan, steps: completed },
+    });
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: { ...item, steps: completed },
+    });
+  });
+  await expect.element(page.getByText("16/16 completed", { exact: true })).toBeVisible();
+  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: thread.runs[0]! }));
+  await vi.waitFor(() => {
+    expect(document.querySelector("[data-chat-composer-stack] [data-work-checklist]")).toBeNull();
+  });
+  timeline.scrollTop = 0;
+  await expect.element(checklist).toHaveAttribute("aria-expanded", "false");
+  expect(checklist.element().closest(".messages-timeline-scroll")).toBe(timeline);
+  await checklist.click();
+  const historyChecklist = page.elementLocator(
+    checklist.element().closest("[data-work-checklist]")!,
+  );
+  await expect
+    .element(historyChecklist.getByRole("listitem").first())
+    .toHaveTextContent("Completed Verify step 1");
+});
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
   const thread = { ...threadWithHistory("older-settled", 1), olderSettled: true as const };

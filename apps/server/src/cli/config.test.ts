@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 
 import { assert, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -356,6 +357,26 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
+  it.effect("holds secrets for T3CODE_SECRET_CACHE_TTL and rejects an unreadable one", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-secret-ttl-" })),
+      );
+      const resolveWith = (env: Record<string, string>) =>
+        resolveServerConfig(minimalDesktopFlags(baseDir), Option.none()).pipe(
+          Effect.provide(
+            Layer.mergeAll(ConfigProvider.layer(ConfigProvider.fromEnv({ env })), NetService.layer),
+          ),
+        );
+
+      expect((yield* resolveWith({})).secretCacheTtl).toBeUndefined();
+      const configured = yield* resolveWith({ T3CODE_SECRET_CACHE_TTL: "15 minutes" });
+      expect(configured.secretCacheTtl).toEqual(Duration.minutes(15));
+      const rejected = yield* resolveWith({ T3CODE_SECRET_CACHE_TTL: "soon" }).pipe(Effect.flip);
+      expect(String(rejected)).toContain("T3CODE_SECRET_CACHE_TTL");
+    }),
+  );
+
   it.effect("preserves explicit false CLI boolean flags over env and bootstrap values", () =>
     Effect.gen(function* () {
       const { join } = yield* Path.Path;
@@ -440,6 +461,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           t3Home: "/tmp/t3-bootstrap-home",
           noBrowser: false,
           desktopBootstrapToken: "desktop-token",
+          officialConnectEnabled: true,
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
         }),
@@ -500,6 +522,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         noBrowser: true,
         startupPresentation: "browser",
         desktopBootstrapToken: "desktop-token",
+        officialConnectEnabled: true,
         autoBootstrapProjectFromCwd: true,
         logWebSocketEvents: true,
         tailscaleServeEnabled: false,

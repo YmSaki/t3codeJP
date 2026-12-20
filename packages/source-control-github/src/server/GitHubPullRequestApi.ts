@@ -138,6 +138,7 @@ import {
   type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderListCursor,
+  type PostedRemarkIds,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class GitHubPullRequestReadError extends Schema.TaggedError<GitHubPullRequestReadError>()(
@@ -801,7 +802,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly body: string;
-    }) => Effect.Effect<void, GitHubPullRequestApiError>;
+    }) => Effect.Effect<PostedRemarkIds, GitHubPullRequestApiError>;
 
     readonly submitReview: (input: {
       readonly cwd: string;
@@ -811,7 +812,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
-    }) => Effect.Effect<void, GitHubPullRequestApiError>;
+    }) => Effect.Effect<PostedRemarkIds, GitHubPullRequestApiError>;
 
     readonly replyToReviewThread: (input: {
       readonly cwd: string;
@@ -819,7 +820,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly threadId: string;
       readonly body: string;
-    }) => Effect.Effect<void, GitHubPullRequestApiError>;
+    }) => Effect.Effect<PostedRemarkIds, GitHubPullRequestApiError>;
 
     readonly setReviewThreadResolution: (input: {
       readonly cwd: string;
@@ -863,6 +864,13 @@ export class GitHubPullRequestApi extends Context.Service<
 
 const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
 const NOT_A_JOB = "This check is not a GitHub Actions job, so GitHub cannot re-run it.";
+// REST `node_id` is the ID GraphQL reads remarks back by.
+const decodeNodeId = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Number, node_id: Schema.String })),
+);
+const decodeNodeIds = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ node_id: Schema.String }))),
+);
 const decodeActionsJob = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ run_id: Schema.Number })),
 );
@@ -2929,7 +2937,10 @@ export const make = Effect.gen(function* () {
             .AddComment({ subjectId, body: input.body })
             .pipe(graphql({ ...input, operation: "commentOnPullRequest" })),
         ),
-        Effect.asVoid,
+        Effect.map((result) => {
+          const id = result.addComment?.commentEdge?.node?.id;
+          return id === undefined ? undefined : [id];
+        }),
       );
     }),
 
@@ -3107,27 +3118,48 @@ export const make = Effect.gen(function* () {
       });
     }),
 
-    submitReview: Effect.fn("GitHubPullRequestApi.submitReview")(function (input) {
+    submitReview: Effect.fn("GitHubPullRequestApi.submitReview")(function* (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
-      return api
+      const reviews = `repos/${owner}/${name}/pulls/${input.number}/reviews`;
+      const posted = yield* api.rest({
+        host: input.host,
+        operation: "submitReview",
+        method: "POST",
+        path: reviews,
+        body: buildReviewSubmission({
+          verdict: input.verdict,
+          body: input.body,
+          comments: input.comments,
+        }),
+      });
+      // The review is posted, so an unreadable answer only loses the IDs, never fails the post.
+      const review = yield* decodeNodeId(posted.body).pipe(Effect.option);
+      if (Option.isNone(review)) return undefined;
+      if (input.comments.length === 0) return [review.value.node_id];
+      const comments = yield* api
         .rest({
           host: input.host,
           operation: "submitReview",
-          method: "POST",
-          path: `repos/${owner}/${name}/pulls/${input.number}/reviews`,
-          body: buildReviewSubmission({
-            verdict: input.verdict,
-            body: input.body,
-            comments: input.comments,
-          }),
+          path: `${reviews}/${review.value.id}/comments?per_page=100`,
         })
-        .pipe(Effect.asVoid);
+        .pipe(
+          Effect.flatMap((response) => decodeNodeIds(response.body)),
+          Effect.option,
+        );
+      return [
+        review.value.node_id,
+        ...Option.getOrElse(comments, () => []).map((comment) => comment.node_id),
+      ];
     }),
 
     replyToReviewThread: Effect.fn("GitHubPullRequestApi.replyToReviewThread")(function (input) {
-      return client
-        .AddReviewThreadReply({ threadId: input.threadId, body: input.body })
-        .pipe(graphql({ ...input, operation: "replyToReviewThread" }), Effect.asVoid);
+      return client.AddReviewThreadReply({ threadId: input.threadId, body: input.body }).pipe(
+        graphql({ ...input, operation: "replyToReviewThread" }),
+        Effect.map((result) => {
+          const id = result.addPullRequestReviewThreadReply?.comment?.id;
+          return id === undefined ? undefined : [id];
+        }),
+      );
     }),
 
     getPullRequestFilesViewed: Effect.fn("GitHubPullRequestApi.getPullRequestFilesViewed")(

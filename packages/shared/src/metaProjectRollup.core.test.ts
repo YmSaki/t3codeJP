@@ -148,7 +148,27 @@ describe("metaProjectRollup.core", () => {
     expect(rollup.issues).toHaveLength(2);
     expect(rollup.issues.map((i) => i.key)).toEqual(["55", "ACME-101"]);
     expect(rollup.issues[1]?.isMentioned).toBe(true);
+    expect(rollup.issues[1]?.isAssignedToViewer).toBeUndefined();
     expect(rollup.issues[1]?.sources).toHaveLength(2);
+    for (const [left, right, expected] of [
+      [undefined, undefined, undefined],
+      [undefined, false, undefined],
+      [false, undefined, undefined],
+      [false, false, false],
+      [undefined, true, true],
+      [true, undefined, true],
+      [false, true, true],
+    ] as const) {
+      const merged = buildMetaProjectRollup({
+        pullRequests: [],
+        threads: [],
+        issues: [
+          { ...rollup.issues[0]!, isAssignedToViewer: left },
+          { ...rollup.issues[0]!, isAssignedToViewer: right },
+        ],
+      });
+      expect(merged.issues[0]?.isAssignedToViewer).toBe(expected);
+    }
 
     expect(rollup.activeThreads.map((t) => t.threadId)).toEqual(["th-pm", "th-1"]);
 

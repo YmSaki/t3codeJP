@@ -221,8 +221,9 @@ the error in a bug report.
 
 T3CodeJP checks its own GitHub Releases for server versions and downloads.
 A missing fork archive is unavailable; an official build is not substituted.
-`T3CODE_RELEASE_BASE_URL` can select an archive mirror on the server, but does
-not change the repository used to discover versions.
+`T3CODE_RELEASE_BASE_URL` can select an archive mirror on the server, and for
+the desktop app's WSL runtime download, but does not change the repository used
+to discover versions.
 
 Provider updates still use the package manager that installed each provider.
 For npm-installed providers, configure npm's registry, authentication, and proxy
