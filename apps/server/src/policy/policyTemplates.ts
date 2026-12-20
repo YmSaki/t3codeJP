@@ -1,10 +1,15 @@
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
-  WINDOWS_POLICY_KEY,
+  MANAGED_POLICY_LOCATIONS,
   WINDOWS_POLICY_GROUPS,
   WINDOWS_POLICY_LISTS,
   WINDOWS_POLICY_VALUES,
 } from "@t3tools/shared/managedPolicyFile";
+import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
+
+// Templates target the product's own location, so they install beside upstream T3 Code's.
+const { macosDomain: MACOS_POLICY_DOMAIN, windowsSubkey: ADMX_KEY } =
+  MANAGED_POLICY_LOCATIONS.product;
 
 import { knownDriverLabels } from "./managedProviders.ts";
 
@@ -190,8 +195,6 @@ const escapeXml = (text: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
-// ADMX keys are relative to the hive the policy class picks.
-const ADMX_KEY = WINDOWS_POLICY_KEY.replace(/^HKLM\\/, "");
 const elementId = (element: Element) =>
   element.kind === "checkbox" && element.list !== undefined
     ? `${element.list}_${element.name}`
@@ -243,7 +246,7 @@ export function windowsAdmx(): string {
   return `<?xml version="1.0" encoding="utf-8"?>
 <policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <policyNamespaces>
-    <target prefix="t3code" namespace="T3Tools.Policies.T3Code" />
+    <target prefix="${PRODUCT_SLUG}" namespace="${PRODUCT_NAME}.Policies" />
   </policyNamespaces>
   <resources minRequiredRevision="1.0" />
   <supportedOn>
@@ -276,8 +279,8 @@ const presentationElement = (element: Element) => {
 /** The en-US strings and dialog layouts for `windowsAdmx`. */
 export function windowsAdml(): string {
   const strings: Array<readonly [string, string]> = [
-    ["T3Code", "T3 Code"],
-    ["SUPPORTED_T3Code", "T3 Code with managed policy support"],
+    ["T3Code", PRODUCT_NAME],
+    ["SUPPORTED_T3Code", `${PRODUCT_NAME} with managed policy support`],
   ];
   const presentations: Array<string> = [];
   for (const policy of policies()) {
@@ -297,8 +300,8 @@ export function windowsAdml(): string {
   }
   return `<?xml version="1.0" encoding="utf-8"?>
 <policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
-  <displayName>T3 Code</displayName>
-  <description>Policies for T3 Code</description>
+  <displayName>${PRODUCT_NAME}</displayName>
+  <description>Policies for ${PRODUCT_NAME}</description>
   <resources>
     <stringTable>
 ${strings.map(([id, text]) => `      <string id="${id}">${escapeXml(text)}</string>`).join("\n")}
@@ -343,7 +346,7 @@ const nullPath = (
   return undefined;
 };
 
-/** A device configuration profile that installs `document` for `com.t3tools.t3code`. */
+/** A device configuration profile that installs `document` for `MACOS_POLICY_DOMAIN`. */
 export function macosProfile(
   document: ManagedPolicyDocument,
   uuids: { readonly profile: string; readonly payload: string },
@@ -363,17 +366,17 @@ export function macosProfile(
   const profile = {
     PayloadContent: [
       {
-        PayloadDisplayName: "T3 Code policy",
-        PayloadIdentifier: `com.t3tools.t3code.policy.${uuids.payload}`,
-        PayloadType: "com.t3tools.t3code",
+        PayloadDisplayName: `${PRODUCT_NAME} policy`,
+        PayloadIdentifier: `${MACOS_POLICY_DOMAIN}.policy.${uuids.payload}`,
+        PayloadType: MACOS_POLICY_DOMAIN,
         PayloadUUID: uuids.payload,
         PayloadVersion: 1,
         ...document,
       },
     ],
-    PayloadDescription: "Configures T3 Code for every user on this Mac.",
-    PayloadDisplayName: `T3 Code policy for ${document.organization}`,
-    PayloadIdentifier: `com.t3tools.t3code.policy`,
+    PayloadDescription: `Configures ${PRODUCT_NAME} for every user on this Mac.`,
+    PayloadDisplayName: `${PRODUCT_NAME} policy for ${document.organization}`,
+    PayloadIdentifier: `${MACOS_POLICY_DOMAIN}.policy`,
     PayloadOrganization: document.organization,
     PayloadScope: "System",
     PayloadType: "Configuration",

@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RunId, ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -88,6 +93,8 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     pendingRuntimeRequest: null,
     limitRecovery: null,
     snoozedUntil: null,
+    providerInstanceId: ProviderInstanceId.make("claude"),
+    latestRunProviderInstanceId: ProviderInstanceId.make("claude"),
   };
   return candidate;
 };

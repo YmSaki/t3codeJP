@@ -189,6 +189,8 @@ export class DesktopTelemetryReceiver extends Context.Service<
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
     /** Tells the desktop parent that the server accepts requests, so it can skip readiness polling. */
     readonly announceServerReady: Effect.Effect<void, DesktopTelemetryControlError>;
+    /** Emits each time the desktop app applies a login shell's environment, retries included. */
+    readonly shellEnvironmentChanges: Stream.Stream<void>;
     readonly requestDesktopUpdate: (
       requestId: string,
       trackSwitch?: DesktopTrackSwitch,
@@ -405,6 +407,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   const applyShellSnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, platform);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const latest = yield* Ref.make(Option.none<DesktopHostTelemetrySnapshot>());
+  const shellEnvironmentApplied = yield* PubSub.sliding<void>(1);
   const receiverStartedAt = yield* DateTime.now;
   const lastContactAtMs = yield* Ref.make(
     initialDesktopTelemetryContactAt(
@@ -599,7 +602,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         }
 
         if (message.type === "shellEnvironment") {
-          return recordContact.pipe(Effect.andThen(applyShellSnapshot(message)));
+          return recordContact.pipe(
+            Effect.andThen(applyShellSnapshot(message)),
+            Effect.andThen(PubSub.publish(shellEnvironmentApplied, undefined)),
+            Effect.asVoid,
+          );
         }
 
         if (message.type === "desktopUpdateStatus") {
@@ -722,6 +729,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     announceServerReady: sendControlMessage({ version: 1, type: "serverReady" }).pipe(
       Effect.withSpan("DesktopTelemetryReceiver.announceServerReady"),
     ),
+    shellEnvironmentChanges: Stream.fromPubSub(shellEnvironmentApplied),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
       function (requestId, trackSwitch) {
         return sendControlMessage({
@@ -793,6 +801,7 @@ export const layerTest = (
         return Effect.void;
       }),
       announceServerReady: Effect.void,
+      shellEnvironmentChanges: overrides.shellEnvironmentChanges ?? Stream.empty,
       requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(function () {
         return Effect.void;
       }),

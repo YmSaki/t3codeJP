@@ -535,6 +535,38 @@ it.effect("leaves a task delegated from a linked environment out of the top-leve
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("keeps a profile's snapshot on the thread through later thread changes", () => {
+  const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const agentProfile = {
+      name: "reviewer",
+      scope: "project" as const,
+      version: 1 as const,
+      instructions: "Review the diff for correctness.",
+      modelSelection,
+    };
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "command:profiled", thread: "thread:profiled" }),
+      agentProfile,
+    });
+    const plain = yield* launches.launch(
+      launchInput({ command: "command:plain", thread: "thread:plain" }),
+    );
+    yield* threads.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("command:profiled:switch"),
+      threadId: launched.threadId,
+      modelSelection: claudeModelSelection,
+    });
+    const stored = (yield* threads.getThreadProjection(launched.threadId)).thread;
+    assert.deepEqual(stored.agentProfile, agentProfile);
+    assert.deepEqual(stored.modelSelection, claudeModelSelection);
+    assert.isUndefined((yield* threads.getThreadProjection(plain.threadId)).thread.agentProfile);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(
@@ -1599,6 +1631,149 @@ it.effect("re-bases a stored base that no longer exists on the remote default br
   ),
 );
 
+it.effect("fixes a default-branch base on the remote's default branch commit at launch", () =>
+  withRealGitRepo(({ directory, cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      const remote = `${directory}/remote.git`;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+      yield* command(cwd, ["init", "--bare", remote]);
+      yield* command(cwd, ["remote", "add", "origin", remote]);
+      yield* command(cwd, ["push", "-u", "origin", "beta"]);
+      yield* command(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"]);
+      const defaultHead = (yield* command(cwd, ["rev-parse", "beta"])).stdout.trim();
+      // The shared checkout works on its own branch, which a delegated worktree must not follow.
+      yield* command(cwd, ["checkout", "-b", "work"]);
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "local only"]);
+
+      const launchHarness = harness();
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const pinned = yield* launches.pinDefaultWorktreeBase({ projectId });
+        assert.equal(pinned.commitSha, defaultHead);
+
+        // The default branch moves on after the launch was accepted.
+        yield* command(cwd, ["commit", "--allow-empty", "-m", "later on the default branch"]);
+        yield* command(cwd, ["push", "origin", "HEAD:refs/heads/beta"]);
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:pinned-default",
+            thread: "thread:launch:pinned-default",
+            message: "Build the feature",
+            workspace: {
+              type: "worktree",
+              baseRef: pinned.commitSha,
+              branch: "feature",
+              startFromOrigin: false,
+            },
+          }),
+        );
+        assert.equal((yield* preparationSettled(launched.threadId)).runs[0]?.status, "starting");
+      }).pipe(Effect.provide(launchHarness.layer));
+      assert.equal(
+        (yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(),
+        defaultHead,
+      );
+    }),
+  ),
+);
+
+it.effect.each([
+  {
+    name: "has no remote",
+    setup: (_remote: string) => [] as ReadonlyArray<ReadonlyArray<string>>,
+    reason: "no remote",
+  },
+  {
+    name: "cannot fetch its default branch",
+    setup: (remote: string) => [
+      ["remote", "add", "origin", remote],
+      ["push", "-u", "origin", "beta"],
+      ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"],
+      ["remote", "set-url", "origin", `${remote}-missing`],
+    ],
+    reason: "could not fetch origin/beta",
+  },
+  {
+    name: "records no default branch for its remote",
+    setup: (remote: string) => [
+      ["remote", "add", "origin", remote],
+      ["push", "-u", "origin", "beta"],
+    ],
+    reason: "no default branch",
+  },
+])("refuses a default-branch worktree when the project $name", ({ setup, reason }) =>
+  withRealGitRepo(({ directory, cwd, command, harness }) =>
+    Effect.gen(function* () {
+      const remote = `${directory}/remote.git`;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+      yield* command(cwd, ["init", "--bare", remote]);
+      for (const args of setup(remote)) yield* command(cwd, [...args]);
+
+      const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
+        Effect.flatMap((launches) => launches.pinDefaultWorktreeBase({ projectId })),
+        Effect.flip,
+        Effect.provide(harness().layer),
+      );
+      assert.instanceOf(result, ThreadLaunch.ThreadLaunchDefaultBaseError);
+      assert.include(result.message, reason);
+    }),
+  ),
+);
+
+it.effect("fails the run instead of re-basing when a base fixed at launch is gone", () => {
+  // hasCommit stays false: the fixed commit no longer resolves when preparation starts.
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:pinned-gone",
+        thread: "thread:launch:pinned-gone",
+        message: "Build the feature",
+        workspace: {
+          type: "worktree",
+          baseRef: "3333333333333333333333333333333333333333",
+          startFromOrigin: false,
+          pinned: true,
+        },
+      }),
+    );
+    yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+      Stream.filter(
+        (stored) => stored.event.type === "run.updated" && stored.event.payload.status === "failed",
+      ),
+      Stream.runHead,
+    );
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    assert.equal(projection.runs[0]?.status, "failed");
+    assert.equal(projection.thread.worktreePath, null);
+    assert.include(
+      projection.turnItems.find((item) => item.type === "error")?.failure.message ?? "",
+      "3333333333333333333333333333333333333333",
+    );
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+    assert.equal(harness.runSetup.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("refuses a default-branch worktree for a folder of several repositories", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness({
+      taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+        plan: () => Effect.succeed({ projectIsRepository: false } as never),
+      }),
+    });
+    const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
+      Effect.flatMap((launches) => launches.pinDefaultWorktreeBase({ projectId })),
+      Effect.flip,
+      Effect.provide(harness.layer),
+    );
+    assert.instanceOf(result, ThreadLaunch.ThreadLaunchDefaultBaseError);
+    assert.include(result.message, "several repositories");
+  }),
+);
+
 it.effect("keeps a `:/` commit-search base instead of re-basing", () =>
   withRealGitRepo(({ cwd, worktreePath, command, harness }) =>
     Effect.gen(function* () {
@@ -2189,7 +2364,9 @@ it.effect("replays a server-allocated launch", () =>
         message: "Only once",
         workspace: { type: "worktree", baseRef: "main" },
       });
+      assert.isNull(yield* launches.acceptedLaunch(rest));
       const first = yield* launches.launch(rest);
+      assert.equal(yield* launches.acceptedLaunch(rest), first.threadId);
       // One commit holds the thread and its first run, so no client sees the thread idle between.
       const launchCommits = yield* threads
         .streamStoredEventsFrom({ threadId: first.threadId })
@@ -2226,6 +2403,13 @@ it.effect("replays a server-allocated launch", () =>
             stored.event.type === "run.updated",
         ),
         Stream.runHead,
+      );
+      // An accepted receipt of another command type names no launch to replay.
+      assert.isNull(
+        yield* launches.acceptedLaunch({
+          ...rest,
+          commandId: CommandId.make(`${rest.commandId}:release`),
+        }),
       );
       const settled = yield* launches.launch(rest);
       assert.equal(settled.threadId, first.threadId);
@@ -2774,7 +2958,9 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
               }),
             ),
           ),
+        acceptedLaunch: launches.acceptedLaunch,
         checkWorktreeBase: launches.checkWorktreeBase,
+        pinDefaultWorktreeBase: launches.pinDefaultWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,

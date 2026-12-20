@@ -40,7 +40,7 @@ it.effect("answers only the main window's top frame", () =>
         handler: () => Effect.succeed("secret"),
       }),
     );
-    yield* ipc.handleSync({ channel: "token-sync", handler: () => Effect.succeed("secret") });
+    yield* ipc.handleSync({ channel: "token-sync", handler: (raw) => Effect.succeed(raw) });
 
     const senders = {
       app: { sender: { id: 1 }, senderFrame: mainFrame },
@@ -50,7 +50,7 @@ it.effect("answers only the main window's top frame", () =>
     const results: Record<string, unknown> = {};
     for (const [name, sender] of Object.entries(senders)) {
       const event = { ...sender, returnValue: "unset" as unknown };
-      sync.get("token-sync")!(event);
+      sync.get("token-sync")!(event, "sync payload");
       results[name] = [
         yield* Effect.promise(() =>
           Promise.resolve(invoke.get("token")!(sender, undefined)).catch(() => "rejected"),
@@ -59,7 +59,7 @@ it.effect("answers only the main window's top frame", () =>
       ];
     }
     assert.deepEqual(results, {
-      app: ["secret", "secret"],
+      app: ["secret", "sync payload"],
       appSubframe: ["rejected", undefined],
       previewGuest: ["rejected", undefined],
     });

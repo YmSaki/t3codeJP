@@ -123,6 +123,7 @@ import {
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { TimelineWorkChecklist } from "./TimelineWorkChecklist";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -1626,6 +1627,11 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const item =
+    row.kind === "work" && row.groupedEntries.length === 1
+      ? row.groupedEntries[0]?.structuredPayload
+      : undefined;
+  const checklist = item?.type === "todo_list" && item.steps.length > 0 ? item : null;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1670,7 +1676,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
-      {isWorkLogRow ? (
+      {checklist ? (
+        <TimelineWorkChecklist steps={checklist.steps} live={false} />
+      ) : isWorkLogRow ? (
         <WorkLogBlock
           continues={row.continuesWorkLog}
           layout={

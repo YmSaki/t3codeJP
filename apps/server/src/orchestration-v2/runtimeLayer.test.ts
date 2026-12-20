@@ -1,8 +1,14 @@
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  ServerSettingsError,
+  PullRequestUnavailableError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
+import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -44,6 +50,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -52,6 +59,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -65,6 +73,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -84,6 +93,7 @@ import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
+import { watchDeliversRemarkAt } from "./pullRequestWatch.core.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -108,8 +118,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-const layerPlatformTest = Layer.merge(
-  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+const layerPlatformTest = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
   }),
@@ -361,10 +373,10 @@ const layerTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -3256,6 +3268,101 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
   );
 });
 
+it.layer(layerTest)("Project thread reorder", (it) => {
+  it.effect("rolls back a partial save and rejects stale keys and foreign rows", () =>
+    Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const projection = yield* ProjectionStore.ProjectionStoreV2;
+      const locks = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project-thread-reorder");
+      const a = ThreadId.make("reorder-project-a");
+      const b = ThreadId.make("reorder-project-b");
+      const anchor = ThreadId.make("reorder-project-anchor");
+      const other = ThreadId.make("reorder-other-project");
+      for (const [threadId, project] of [
+        [a, projectId],
+        [b, projectId],
+        [anchor, projectId],
+        [other, ProjectId.make("other-reorder-project")],
+      ] as const) {
+        yield* engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create-${threadId}`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: project,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      const legacyWrite = (threadId: ThreadId, orderKey: string) =>
+        engine.dispatch({
+          type: "thread.active.reorder",
+          commandId: CommandId.make(`legacy-${threadId}`),
+          threadId,
+          orderKey,
+        });
+      // Older clients may have written keys outside the fractional-key alphabet.
+      yield* legacyWrite(a, "a0");
+      const readKeys = () =>
+        Effect.forEach([a, b, anchor, other], (id) =>
+          projection.getThread(id).pipe(Effect.map((thread) => thread.activeOrderKey ?? null)),
+        );
+      const command = {
+        projectId,
+        threadId: a,
+        rows: [
+          { threadId: a, expectedOrderKey: "a0", orderKey: "g" },
+          { threadId: b, expectedOrderKey: null, orderKey: "t" },
+          { threadId: anchor, expectedOrderKey: null },
+        ],
+      } as const;
+      const batch = (
+        id: string,
+        rows: Parameters<typeof engine.reorderProjectThreads>[0]["rows"] = command.rows,
+      ) => engine.reorderProjectThreads({ ...command, commandId: CommandId.make(id), rows });
+
+      yield* sql`
+        CREATE TRIGGER abort_reorder_second_row
+        BEFORE UPDATE OF payload_json ON orchestration_v2_projection_threads
+        WHEN NEW.thread_id = 'reorder-project-b'
+          AND json_extract(NEW.payload_json, '$.activeOrderKey') = 't'
+        BEGIN SELECT RAISE(ABORT, 'injected reorder failure'); END
+      `;
+      yield* batch("rollback-reorder").pipe(Effect.flip);
+      assert.deepEqual(yield* readKeys(), ["a0", null, null, null]);
+      yield* sql`DROP TRIGGER abort_reorder_second_row`;
+
+      yield* locks.withLock(b, batch("busy-reorder").pipe(Effect.flip));
+      assert.deepEqual(yield* readKeys(), ["a0", null, null, null]);
+
+      // An unchanged anchor is part of the plan and can invalidate the whole write.
+      yield* legacyWrite(anchor, "m");
+      yield* batch("stale-reorder").pipe(Effect.flip);
+      yield* batch("wrong-project-reorder", [
+        command.rows[0],
+        { threadId: other, expectedOrderKey: null, orderKey: "t" },
+      ]).pipe(Effect.flip);
+      assert.deepEqual(yield* readKeys(), ["a0", null, "m", null]);
+
+      const updated = [
+        command.rows[0],
+        command.rows[1],
+        { threadId: anchor, expectedOrderKey: "m" },
+      ] as const;
+      const saved = yield* batch("retry-reorder", updated);
+      assert.deepEqual(yield* readKeys(), ["g", "t", "m", null]);
+      assert.deepEqual(yield* batch("retry-reorder", updated), saved);
+    }),
+  );
+});
+
 it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
   it.effect("hydrates imported transcripts before commands and propagates hydration failures", () =>
     Effect.gen(function* () {
@@ -4879,6 +4986,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   it.effect.each([
     // The agent's merge of #19 needs no wake, but its command did not close #20.
     { name: "completed", status: "completed", wakes: ["#20: closed, stopped watching"] },
+    // A command that also posts still counts as the agent's merge.
+    {
+      name: "posted-first",
+      status: "completed",
+      input:
+        "gh pr comment https://github.com/pingdotgg/t3code/pull/19 -b done && gh pr merge 19 --squash",
+      wakes: ["#20: closed, stopped watching"],
+      // And is noted as a comment on that #19 alone, so a review elsewhere still arrives.
+      posted: {
+        kinds: ["issue-comment"],
+        pullRequest: { number: 19, host: "github.com", repository: "pingdotgg/t3code" },
+      },
+    },
     // A merge command that failed ended nothing itself.
     {
       name: "failed",
@@ -4899,7 +5019,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     },
   ] as const)(
     "ends a watch without a wake when the thread's own agent merged it ($name)",
-    ({ name: key, status: ended, wakes: expected, ...result }) =>
+    ({ name: key, status: ended, wakes: expected, posted, ...result }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const threadId = ThreadId.make(`runtime-pull-request-watch-own-merge-${key}`);
@@ -4946,6 +5066,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const agentRead = yield* Deferred.make<void>();
         // Each of the reactor's subscribers reads every event, as each event sink stream does.
         const agentEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>({ replay: 16 });
+        const ownPosts = yield* Queue.unbounded<unknown>();
         const host = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -4980,6 +5101,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           Layer.succeed(Orchestrator.OrchestratorV2, {
             ...orchestrator,
             streamDomainEvents: Stream.fromPubSub(agentEvents),
+            dispatch: (command) =>
+              orchestrator.dispatch(command).pipe(
+                Effect.tap(() =>
+                  command.type === "thread.pull-request-watch.own-post"
+                    ? Queue.offer(ownPosts, {
+                        kinds: command.window.kinds,
+                        pullRequest: command.pullRequest,
+                      })
+                    : Effect.void,
+                ),
+              ),
           }),
           // Only the read at a command's end asks for one thread's watches.
           Layer.effect(
@@ -5038,6 +5170,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         states.set(20, "closed");
         // The command's end reads the thread's watches in full, after that sweep.
         yield* PubSub.publish(agentEvents, yield* command(ended));
+        if (posted !== undefined) assert.deepEqual(yield* Queue.take(ownPosts), posted);
         yield* Deferred.await(agentRead);
         yield* TestClock.adjust("1 second");
         yield* Queue.take(detailReads);
@@ -7000,6 +7133,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect.each([
     "single page",
+    "same account",
+    "settings recovery",
     "paginated",
     "page failure",
     "repeated cursor",
@@ -7009,6 +7144,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   ])("wakes a watched thread once: %s", (mode) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const ownPosts = mode === "same account" || mode === "settings recovery";
+      const singlePage = mode === "single page" || ownPosts;
       const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${mode}`);
       const projectId = ProjectId.make(`pr-watch-wake-project-${mode}`);
       yield* seedProject({
@@ -7057,7 +7195,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const remark: PullRequestComment = {
         id: "review-1",
         kind: "review-comment",
-        author: { login: "reviewer", name: null, avatarUrl: null },
+        author: { login: ownPosts ? "agent-user" : "reviewer", name: null, avatarUrl: null },
         body: "One more thing.",
         createdAt: "2999-01-01T00:00:03.000Z",
         url: null,
@@ -7081,41 +7219,85 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         body: "Twelfth reply.",
         createdAt: "2999-01-01T00:00:02.000Z",
       };
-      const incomplete = mode !== "single page" && mode !== "paginated" && mode !== "hidden reply";
+      const incomplete = !singlePage && mode !== "paginated" && mode !== "hidden reply";
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const historical = {
+        ...remark,
+        id: "historical",
+        body: "Historical own post.",
+        createdAt: DateTime.formatIso(
+          DateTime.makeUnsafe(Date.parse(initialWatch!.startedAt) + 1_000),
+        ),
+      };
+      const automated: PullRequestComment = {
+        ...remark,
+        id: "automated",
+        kind: "review",
+        body: "Automated review.",
+        path: null,
+      };
+      const manual: PullRequestComment = { ...remark, body: "Manual inline review." };
+      let ownRemarks = [historical, automated, manual];
+      if (ownPosts) {
+        // The thread posted all of these, so only the opt-in lets any reach it.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`pr-watch-wake-posting-${mode}`),
+          threadId,
+          window: { from: initialWatch.startedAt, to: "2999-01-01T00:00:10.000Z" },
+        });
+        yield* TestClock.adjust("2 seconds");
+        yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+      }
       let recovering = false;
+      let settingsUnavailable = mode === "settings recovery";
       let pagesRead = 0;
-      const reactor = yield* PullRequestWatchReactor.make.pipe(
+      const makeReactor = PullRequestWatchReactor.make.pipe(
         Effect.provide(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
+            Layer.succeed(ServerSettings.ServerSettingsService, {
+              ...settings,
+              getTrustedSettings: Effect.suspend(() =>
+                settingsUnavailable
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "/settings.json",
+                        operation: "read-file",
+                        cause: "Temporarily unavailable",
+                      }),
+                    )
+                  : settings.getSettings,
+              ),
+            }),
             Layer.mock(PullRequestService.PullRequestService)({
               detail: () => Effect.succeed(detail),
               activity: () =>
                 Effect.succeed({
-                  comments:
-                    mode === "single page"
+                  comments: ownPosts
+                    ? ownRemarks
+                    : singlePage
                       ? [remark]
                       : [...firstTen, { ...remark, kind: "issue-comment" }],
-                  commentCount: mode === "single page" ? 1 : 13,
-                  commentsTruncated: mode !== "single page",
+                  commentCount: ownPosts ? ownRemarks.length : singlePage ? 1 : 13,
+                  commentsTruncated: !singlePage,
                   reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
-                  reviewThreads:
-                    mode === "single page"
-                      ? []
-                      : [
-                          {
-                            id: "review-thread",
-                            path: "src/index.ts",
-                            line: 1,
-                            side: "right",
-                            isResolved: false,
-                            isOutdated: false,
-                            comments: firstTen,
-                            commentCount: mode === "hidden reply" ? 13 : 12,
-                            nextCommentsCursor: "after-10",
-                          },
-                        ],
+                  reviewThreads: singlePage
+                    ? []
+                    : [
+                        {
+                          id: "review-thread",
+                          path: "src/index.ts",
+                          line: 1,
+                          side: "right",
+                          isResolved: false,
+                          isOutdated: false,
+                          comments: firstTen,
+                          commentCount: mode === "hidden reply" ? 13 : 12,
+                          nextCommentsCursor: "after-10",
+                        },
+                      ],
                   commits: [],
                 }),
               threadComments: (input) => {
@@ -7149,6 +7331,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ),
         ),
       );
+      const reactor = yield* makeReactor;
+      if (settingsUnavailable) {
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const held = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.equal(held?.remarksThrough, initialWatch?.remarksThrough);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+          [],
+        );
+        settingsUnavailable = false;
+      }
       if (incomplete) {
         yield* reactor.sweep;
         const held = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
@@ -7161,6 +7355,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         recovering = true;
       }
       yield* reactor.sweep;
+      yield* worker.drain();
       const pagesBefore = pagesRead;
       yield* reactor.sweep;
       assert.equal(pagesRead, pagesBefore);
@@ -7172,7 +7367,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ),
         ["#7: new comments"],
       );
-      if (mode !== "single page") {
+      if (ownPosts) {
+        const wake = messages.at(-1)?.text ?? "";
+        assert.include(wake, "Automated review.");
+        assert.include(wake, "Manual inline review.");
+        assert.notInclude(wake, "Historical own post.");
+      } else if (!singlePage) {
         const wake = messages.at(-1);
         assert.include(wake?.text ?? "", "3 new comments");
         assert.include(wake?.text ?? "", "Eleventh reply.");
@@ -7180,15 +7380,255 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }
       const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
       assert.equal(watch?.remarksThrough, remark.createdAt);
-      assert.deepEqual(watch?.remarkIds, [remark.id]);
+      assert.deepEqual(watch?.remarkIds, ownPosts ? [automated.id, manual.id] : [remark.id]);
       assert.deepEqual(
         { headSha: watch?.headSha, failedChecks: watch?.failedChecks, wakes: watch?.wakes },
         { headSha: "abc1234def", failedChecks: ["lint"], wakes: 1 },
       );
+      if (ownPosts) {
+        const restarted = yield* makeReactor;
+        yield* restarted.sweep;
+        yield* worker.drain();
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`pr-watch-wake-stop-own-${mode}`),
+          threadId,
+          ...key,
+          watching: false,
+        });
+        ownRemarks = [
+          ...ownRemarks,
+          { ...remark, id: "after-stop", createdAt: "2999-01-01T00:00:04.000Z" },
+        ];
+        yield* (yield* makeReactor).sweep;
+        yield* worker.drain();
+        const stopped = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        assert.deepEqual(stopped.messages, messages);
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+        );
+        yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: false });
+      }
     }),
   );
 
-  const createWatchedThread = Effect.fnUntraced(function* (name: string, reopened = false) {
+  const pullRequestOwnPostConsumptionModes = [
+    "suppression",
+    "rewatch",
+    "malformed settings",
+    "third-party only",
+    "historical before cursor",
+    "historical delivered",
+    "historical suppressed",
+    "non-GitHub",
+  ] as const;
+  it.effect.each(pullRequestOwnPostConsumptionModes)(
+    "retains own-post consumption across %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { threadId, key, watch } = yield* createWatchedThread(`own-post-consumption-${mode}`);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`${threadId}-posting`),
+          threadId,
+          window: {
+            from: watch.startedAt,
+            to: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(watch.startedAt) + 1000)),
+          },
+        });
+        const settingsLayer = ServerSettings.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provide(SqlitePersistence.layerMemory),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "own-post-settings-" }),
+          ),
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provide(NodeCrypto.layer),
+        );
+        const settingsContext = yield* Layer.build(settingsLayer);
+        const settings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.provide(settingsContext),
+        );
+        const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(settingsContext));
+        const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+        const at = DateTime.formatIso(
+          DateTime.makeUnsafe(Math.floor(Date.parse(watch.startedAt) / 1000) * 1000),
+        );
+        const own: PullRequestComment = {
+          id: "own",
+          kind: "issue-comment",
+          author: { login: "agent-user", name: null, avatarUrl: null },
+          body: "Own post",
+          createdAt: at,
+          url: null,
+          path: null,
+          reviewState: null,
+        };
+        let comments: PullRequestComment[] = [];
+        const detail = {
+          ...watchedPullRequestDetail({
+            projectId: ProjectId.make("own-post-project"),
+            number: 7,
+            at,
+          }),
+          checks: [],
+        };
+        if (mode === "non-GitHub") detail.provider = SourceControlProviderKind.make("gitlab");
+        const makeReactor = PullRequestWatchReactor.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.succeed(ServerSettings.ServerSettingsService, settings),
+              Layer.mock(PullRequestService.PullRequestService)({
+                detail: () => Effect.succeed(detail),
+                activity: () =>
+                  Effect.succeed({
+                    comments,
+                    commentCount: comments.length,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    commits: [],
+                  }),
+              }),
+            ),
+          ),
+        );
+        yield* (yield* makeReactor).sweep;
+        if (mode !== "suppression" && mode !== "historical suppressed") {
+          yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+        }
+        comments = [own];
+        if (mode.startsWith("historical")) {
+          if (mode === "historical before cursor") {
+            comments = [
+              { ...own, createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) - 2000)) },
+            ];
+          } else {
+            yield* (yield* makeReactor).sweep;
+            yield* worker.drain();
+          }
+          comments.push({
+            ...own,
+            id: "third-party",
+            body: "Third-party feedback",
+            author: { ...own.author!, login: "reviewer" },
+            createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 2000)),
+          });
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.isTrue(messages.some((message) => message.text.includes("Third-party feedback")));
+          return;
+        }
+        if (mode === "third-party only" || mode === "non-GitHub") {
+          comments = [
+            {
+              ...own,
+              id: "third-party",
+              body: "Third-party feedback",
+              author: { ...own.author!, login: "reviewer" },
+              createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 2000)),
+            },
+          ];
+          if (mode === "non-GitHub") comments.push(own);
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.include(messages.at(-1)?.text ?? "", "Third-party feedback");
+          return;
+        }
+        if (mode === "malformed settings") {
+          comments.push({
+            ...own,
+            id: "other",
+            body: "Third-party feedback",
+            author: { ...own.author!, login: "reviewer" },
+            createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 4000)),
+          });
+          yield* TestClock.adjust("2 seconds");
+          const later = yield* createWatchedThread(
+            "own-post-later-watch",
+            false,
+            ProjectId.make(`${threadId}-project`),
+          );
+          const reactor = yield* makeReactor;
+          const valid = yield* fs.readFileString(config.settingsPath);
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* reactor.sweep;
+          yield* worker.drain();
+          assert.equal(
+            (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch
+              ?.remarksThrough,
+            watch.remarksThrough,
+          );
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+            [],
+          );
+          const laterMessages = (yield* orchestrator.getThreadRecords(later.threadId, ["messages"]))
+            .messages;
+          assert.lengthOf(laterMessages, 1);
+          assert.notInclude(laterMessages[0]!.text, "Own post");
+          assert.include(laterMessages[0]!.text, "reviewer");
+          yield* fs.writeFileString(config.settingsPath, valid);
+          yield* settings.updateSettings({});
+          yield* reactor.sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.lengthOf(messages, 1);
+          assert.include(messages.at(-1)?.text ?? "", "Own post");
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(later.threadId, ["messages"])).messages,
+            laterMessages,
+          );
+          return;
+        }
+        yield* (yield* makeReactor).sweep;
+        yield* worker.drain();
+        const consumed = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        if (mode === "suppression") {
+          assert.deepEqual(consumed?.suppressedRemarks, [{ id: own.id, at }]);
+          yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+            [],
+          );
+        } else {
+          assert.include(consumed?.remarkIds ?? [], own.id);
+        }
+        yield* TestClock.adjust("1 millis");
+        for (const watching of [false, true]) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-toggle-${watching}`),
+            threadId,
+            ...key,
+            watching,
+          });
+        }
+        yield* (yield* makeReactor).sweep;
+        yield* worker.drain();
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        assert.lengthOf(messages, mode === "suppression" ? 0 : 1);
+      }),
+  );
+
+  const createWatchedThread = Effect.fnUntraced(function* (
+    name: string,
+    reopened = false,
+    projectId = ProjectId.make(`pr-wake-${name}-project`),
+  ) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make(`pr-wake-${name}`);
     yield* orchestrator.dispatch({
@@ -7197,7 +7637,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       creationSource: "web",
       commandId: CommandId.make(`${threadId}-create`),
       threadId,
-      projectId: ProjectId.make(`${threadId}-project`),
+      projectId,
       title: "Watch wake",
       modelSelection,
       runtimeMode: "full-access",
@@ -7482,6 +7922,342 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("a handed-off watch passes news on and leaves it for the user", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { threadId, key, watch, snapshotSyncedAt } = yield* createWatchedThread("handoff");
+      const watchOf = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      const userMessage = (id: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-${id}`),
+          text: id,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      const handOff = (id: string, handoff?: "notify" | "resume") =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          ...key,
+          watching: true,
+          ...(handoff === undefined ? {} : { handoff }),
+        });
+      const wake = (id: string, recorded: typeof watch) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: recorded,
+          wake: {
+            messageId: MessageId.make(`${threadId}-${id}`),
+            text: "New review",
+            notification: { source: { kind: "monitor" }, outcome: "updated", summary: "#7" },
+            includesRemarks: true,
+          },
+        });
+      const runFor = (id: string) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+          projection.runs.find((run) => run.userMessageId === MessageId.make(`${threadId}-${id}`)),
+        );
+      const complete = (run: OrchestrationV2Run) =>
+        Effect.gen(function* () {
+          const completedAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${run.id}-completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: completedAt,
+                payload: { ...run, status: "completed", completedAt },
+              },
+            ],
+          });
+        });
+
+      yield* userMessage("active");
+      const activeRun = yield* runFor("active");
+      assert.isDefined(activeRun);
+      yield* handOff("hand-off", "notify");
+      assert.deepEqual(yield* watchOf, { ...watch, handoff: "notify" });
+
+      // A post's closing window replaces the open one its start noted.
+      const opening = { from: "2026-10-02T12:00:00.000Z", to: "2026-10-02T12:02:00.000Z" };
+      const window = { from: opening.from, to: "2026-10-02T12:00:10.000Z" };
+      for (const [id, noted] of [
+        ["post-start", opening],
+        ["post-end", window],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          window: noted,
+        });
+      }
+      // A read that began before the hand-off and the post must keep both.
+      yield* wake("news-while-running", { ...watch, headSha: "abc123" });
+      assert.deepEqual(yield* watchOf, {
+        ...watch,
+        headSha: "abc123",
+        handoff: "notify",
+        ownPostWindows: [window],
+      });
+      // News for a running thread is queued after the run, as before the hand-off.
+      const queuedWhileRunning = yield* runFor("news-while-running");
+      assert.equal(queuedWhileRunning?.status, "queued");
+      assert.isUndefined(queuedWhileRunning?.queueHeld);
+      assert.isUndefined(queuedWhileRunning?.notifyOnly);
+      assert.isDefined(queuedWhileRunning);
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`${threadId}-cancel-running-news`),
+        threadId,
+        runId: queuedWhileRunning.id,
+      });
+
+      yield* complete(activeRun);
+      for (const id of ["news-while-idle", "news-later"]) {
+        yield* wake(id, { ...watch, headSha: "abc123" });
+      }
+      // Resuming the queue leaves each notice for the user to send on its own.
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make(`${threadId}-resume`),
+        threadId,
+      });
+      for (const id of ["news-while-idle", "news-later"]) {
+        const held = yield* runFor(id);
+        assert.isTrue(held?.queueHeld);
+        assert.isTrue(held?.notifyOnly);
+      }
+      // The user's own message runs without taking the held news with it.
+      yield* userMessage("follow-up");
+      assert.equal((yield* runFor("follow-up"))?.status, "starting");
+      for (const id of ["news-while-idle", "news-later"]) {
+        const held = yield* runFor(id);
+        assert.equal(held?.status, "queued");
+        assert.isTrue(held?.queueHeld);
+      }
+      // Sending one notice leaves the others held.
+      const followUp = yield* runFor("follow-up");
+      assert.isDefined(followUp);
+      yield* complete(followUp);
+      const picked = yield* runFor("news-while-idle");
+      assert.isDefined(picked);
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make(`${threadId}-send-notice`),
+        threadId,
+        runId: picked.id,
+      });
+      const sent = yield* runFor("news-while-idle");
+      assert.isFalse(sent?.queueHeld);
+      assert.isTrue((yield* runFor("news-later"))?.queueHeld);
+      assert.isDefined(sent);
+      yield* complete(sent);
+
+      // Watching again holds the thread.
+      yield* handOff("rewatch");
+      assert.isUndefined((yield* watchOf)?.handoff);
+
+      // The notice that ends a handed-off watch waits for the user too.
+      yield* handOff("hand-off-again", "notify");
+      const handedOff = yield* watchOf;
+      assert.isDefined(handedOff);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make(`${threadId}-merged`),
+        threadId,
+        ...key,
+        startedAt: handedOff.startedAt,
+        watch: null,
+        wake: {
+          messageId: MessageId.make(`${threadId}-merged`),
+          text: "Merged, stopped watching",
+          notification: { source: { kind: "monitor" }, outcome: "completed", summary: "#7" },
+        },
+      });
+      assert.isUndefined(yield* watchOf);
+      const endNotice = yield* runFor("merged");
+      assert.isTrue(endNotice?.queueHeld);
+      assert.isTrue(endNotice?.notifyOnly);
+      // A notice the user picks after the merge still goes as they saw it.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-link.sync",
+        commandId: CommandId.make(`${threadId}-merged-snapshot`),
+        threadId,
+        ...key,
+        snapshot: {
+          state: "merged",
+          title: "Watched pull request",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: snapshotSyncedAt,
+        },
+        stack: null,
+      });
+      const later = yield* runFor("news-later");
+      assert.isDefined(later);
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make(`${threadId}-send-later`),
+        threadId,
+        runId: later.id,
+      });
+      assert.equal((yield* runFor("news-later"))?.status, "starting");
+      // A hand-off never starts a subscription.
+      yield* handOff("late-hand-off", "notify");
+      assert.isUndefined(yield* watchOf);
+    }),
+  );
+
+  it.effect("notes a post only on the watched pull request it went to", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key } = yield* createWatchedThread("own-post-target");
+      const fork = { ...key, repository: "someone/t3code" };
+      for (const other of [{ ...key, number: 8 }, fork]) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-watch-${other.repository}-${other.number}`),
+          threadId,
+          ...other,
+          watching: true,
+          link: {
+            url: `https://github.com/${other.repository}/pull/${other.number}`,
+            source: "agent",
+          },
+        });
+      }
+      const watches = Effect.map(orchestrator.getThreadShell(threadId), (thread) =>
+        Object.fromEntries(
+          (thread?.pullRequests ?? []).map((link) => [
+            `${link.repository}#${link.number}`,
+            link.watch,
+          ]),
+        ),
+      );
+      const windowsByNumber = Effect.map(watches, (byKey) => ({
+        7: byKey["pingdotgg/t3code#7"]?.ownPostWindows,
+        8: byKey["pingdotgg/t3code#8"]?.ownPostWindows,
+      }));
+      const forkWindows = Effect.map(watches, (byKey) => byKey["someone/t3code#7"]?.ownPostWindows);
+      const post = (
+        id: string,
+        window: { from: string; to: string },
+        pullRequest?: { number: number; host?: string; repository?: string },
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-post",
+          commandId: CommandId.make(`${threadId}-${id}`),
+          threadId,
+          window,
+          ...(pullRequest === undefined ? {} : { pullRequest }),
+        });
+      // A command naming the pull request's URL leaves the same number elsewhere alone.
+      const reply = {
+        from: "2026-10-02T12:00:00.000Z",
+        to: "2026-10-02T12:00:10.000Z",
+        kinds: ["review-comment" as const],
+      };
+      yield* post("reply-7", reply, key);
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: undefined });
+      assert.isUndefined(yield* forkWindows);
+      // `-R OWNER/REPO` names the repository but not the host.
+      const forked = { from: "2026-10-02T12:00:30.000Z", to: "2026-10-02T12:00:40.000Z" };
+      yield* post("fork-7", forked, { number: 7, repository: fork.repository });
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: undefined });
+      assert.deepEqual(yield* forkWindows, [forked]);
+      // One naming only its number may have gone to any repository's pull request of that number.
+      const cli = { from: "2026-10-02T12:01:00.000Z", to: "2026-10-02T12:01:10.000Z" };
+      yield* post("cli-8", cli, { number: 8 });
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply], 8: [cli] });
+      assert.deepEqual(yield* forkWindows, [forked]);
+      // One that names none, like a bare `gh pr comment`, may have gone to any.
+      const bare = { from: "2026-10-02T12:02:00.000Z", to: "2026-10-02T12:02:10.000Z" };
+      yield* post("bare", bare);
+      assert.deepEqual(yield* windowsByNumber, { 7: [reply, bare], 8: [cli, bare] });
+      assert.deepEqual(yield* forkWindows, [forked, bare]);
+      // A T3 tool's post runs, then is known by the remarks the host made, on that pull request alone.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.posting",
+        commandId: CommandId.make(`${threadId}-posting-7`),
+        threadId,
+        ...key,
+        postId: "post-1",
+      });
+      const posting = yield* watches;
+      assert.deepEqual(
+        posting["pingdotgg/t3code#7"]?.postsInFlight?.map((post) => post.id),
+        ["post-1"],
+      );
+      assert.isUndefined(posting["pingdotgg/t3code#8"]?.postsInFlight);
+      assert.isUndefined(posting["someone/t3code#7"]?.postsInFlight);
+      // A read recorded while the post runs keeps it running.
+      const { postsInFlight: _running, ...read } = posting["pingdotgg/t3code#7"]!;
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make(`${threadId}-read-7`),
+        threadId,
+        ...key,
+        startedAt: read.startedAt,
+        watch: { ...read, wakes: read.wakes + 1 },
+      });
+      assert.deepEqual(
+        (yield* watches)["pingdotgg/t3code#7"]?.postsInFlight?.map((post) => post.id),
+        ["post-1"],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.own-remarks",
+        commandId: CommandId.make(`${threadId}-remarks-7`),
+        threadId,
+        ...key,
+        postId: "post-1",
+        remarkIds: ["review-1"],
+      });
+      const byKey = yield* watches;
+      assert.deepEqual(byKey["pingdotgg/t3code#7"]?.ownRemarkIds, ["review-1"]);
+      assert.isUndefined(byKey["pingdotgg/t3code#7"]?.postsInFlight);
+      assert.isUndefined(byKey["pingdotgg/t3code#8"]?.ownRemarkIds);
+      assert.isUndefined(byKey["someone/t3code#7"]?.ownRemarkIds);
+    }),
+  );
+
+  it.effect("leaves Repo Monitor a comment posted before the watch started", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const postedBefore = DateTime.formatIso(yield* DateTime.now);
+      yield* TestClock.adjust("1 minute");
+      const { threadId } = yield* createWatchedThread("monitor-before-watch");
+      yield* TestClock.adjust("1 minute");
+      const postedAfter = DateTime.formatIso(yield* DateTime.now);
+      const links = (yield* orchestrator.getThreadShell(threadId))?.pullRequests ?? [];
+      const comment = "https://github.com/pingdotgg/t3code/pull/7#issuecomment-1";
+      // The watch reads only what came after it, so the monitor's webhook still sends the older.
+      assert.isFalse(watchDeliversRemarkAt(links, comment, postedBefore));
+      assert.isTrue(watchDeliversRemarkAt(links, comment, postedAfter));
+    }),
+  );
+
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(
     "revalidates a pull-request wake before idle dispatch: %s",
     (mode) =>
@@ -7612,6 +8388,279 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(yield* readHead(21), "abc1234def");
       assert.equal(yield* readHead(22), "abc1234def");
     }),
+  );
+
+  it.effect.each([
+    { ending: "open", restart: false },
+    { ending: "merged", restart: false },
+    { ending: "closed", restart: false },
+    { ending: "merged-snapshot", restart: false },
+    { ending: "merged-truncated", restart: false },
+    // The comments read, but a later page of review replies fails for a while.
+    { ending: "merged-pages", restart: false },
+    { ending: "merged-settings", restart: false },
+    { ending: "merged-settings", restart: true },
+    { ending: "open-settings", restart: true },
+    // The server restarts after the post named its remarks, before they were passed on.
+    { ending: "merged", restart: true },
+    { ending: "closed", restart: true },
+    { ending: "merged-snapshot", restart: true },
+    // The pull request had already closed when a read held the remarks.
+    { ending: "closed-early", restart: true },
+  ] as const)(
+    "holds remarks a read finds while the thread's post runs, then skips its own ($ending, restart $restart)",
+    ({ ending, restart }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { threadId, key } = yield* createWatchedThread(
+          `posting-${ending}${restart ? "-restart" : ""}`,
+        );
+        let state: PullRequestDetail["state"] = "open";
+        let unreadable = false;
+        let commentsUnreadable = false;
+        let truncated = false;
+        let pagesUnreadable = false;
+        let settingsUnavailable = false;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const failure = (operation: string) =>
+          new PullRequestOperationError({
+            operation,
+            detail: "host unreadable",
+            cause: new PullRequestProviderError({
+              provider: SourceControlProviderKind.make("github"),
+              operation,
+              reason: "failed",
+              detail: "host unreadable",
+            }),
+          });
+        const remark = (id: string, login: string, body: string): PullRequestComment => ({
+          id,
+          kind: "review",
+          author: { login, name: null, avatarUrl: null },
+          body,
+          createdAt: "2999-01-01T00:00:00.000Z",
+          url: null,
+          path: null,
+          reviewState: "COMMENTED",
+        });
+        let comments: ReadonlyArray<PullRequestComment> = [];
+        let fingerprints = 0;
+        const detailReads = yield* Queue.unbounded<void>();
+        const events = yield* Queue.unbounded<void>();
+        const following = yield* Deferred.make<void>();
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            ...settings,
+            getTrustedSettings: Effect.suspend(() =>
+              settingsUnavailable
+                ? Effect.fail(
+                    new ServerSettingsError({
+                      settingsPath: "/settings.json",
+                      operation: "read-file",
+                      cause: "Temporarily unavailable",
+                    }),
+                  )
+                : settings.getSettings,
+            ),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({
+            watchFingerprint: () =>
+              Effect.sync(() => ({
+                status: String(++fingerprints),
+                remarks: String(fingerprints),
+              })),
+            detail: (input) =>
+              Queue.offer(detailReads, undefined).pipe(
+                Effect.andThen(unreadable ? Effect.fail(failure("detail")) : Effect.void),
+                Effect.as({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`pr-wake-posting-${ending}-project`),
+                    number: input.number,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  state,
+                }),
+              ),
+            activity: () =>
+              commentsUnreadable
+                ? Effect.fail(failure("activity"))
+                : Effect.sync(() => ({
+                    comments,
+                    commentCount: comments.length,
+                    commentsTruncated: truncated,
+                    reviewThreads:
+                      ending === "merged-pages" && comments.length > 0
+                        ? [
+                            {
+                              id: "review-thread",
+                              path: "src/index.ts",
+                              line: 1,
+                              side: "right" as const,
+                              isResolved: false,
+                              isOutdated: false,
+                              comments: [],
+                              commentCount: 1,
+                              nextCommentsCursor: "page-2",
+                            },
+                          ]
+                        : [],
+                    commits: [],
+                  })),
+            threadComments: () =>
+              pagesUnreadable
+                ? Effect.fail(failure("threadComments"))
+                : Effect.succeed({
+                    comments: [remark("reply-1", "reviewer", "Thread reply.")],
+                    nextCursor: null,
+                  }),
+            invalidate: () => Effect.void,
+            changes: () =>
+              Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+                Stream.concat(Stream.fromQueue(events)),
+              ),
+          }),
+        );
+        const wakes = Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), (records) =>
+          records.messages.filter((message) => message.notification != null),
+        );
+        let reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        const firstRun = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(firstRun, Exit.void));
+        const missedPost = ending === "open-settings" || (ending === "merged-settings" && restart);
+        if (!missedPost) {
+          yield* reactor.start().pipe(Effect.provideService(Scope.Scope, firstRun));
+          yield* Deferred.await(following);
+          yield* Queue.take(detailReads);
+        }
+
+        // The thread starts a review; the host publishes it with another session's on the same login.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.posting",
+          commandId: CommandId.make(`${threadId}-posting`),
+          threadId,
+          ...key,
+          postId: "post-1",
+        });
+        comments = [
+          remark("own-1", "agent-user", "Own review."),
+          remark("other-1", "agent-user", "Please fix."),
+        ];
+        if (ending === "closed-early") state = "closed";
+        if (!missedPost) {
+          // The host's event reads the review before the post has fetched its comment IDs.
+          yield* Queue.offer(events, undefined);
+          yield* Queue.take(detailReads);
+          yield* reactor.sweep;
+          yield* worker.drain();
+          assert.lengthOf(yield* wakes, 0);
+        }
+        if (!missedPost && ending !== "open") {
+          // The pull request ends before the post does, which must not drop what was held.
+          if (ending === "merged-snapshot") {
+            // A merged snapshot ends a watch whose host cannot be read, but not while it posts.
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request-link.sync",
+              commandId: CommandId.make(`${threadId}-merged`),
+              threadId,
+              ...key,
+              snapshot: {
+                state: "merged",
+                title: "Watched pull request",
+                headBranch: "feature",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: null,
+                syncedAt: "2026-10-02T12:30:00.000Z",
+                mergedAt: "2026-10-02T12:30:00.000Z",
+              },
+              stack: null,
+            });
+            unreadable = true;
+          }
+          state = ending === "closed" || ending === "closed-early" ? "closed" : "merged";
+          yield* Queue.offer(events, undefined);
+          yield* Queue.take(detailReads);
+          yield* reactor.sweep;
+          yield* worker.drain();
+          assert.lengthOf(yield* wakes, 0);
+          assert.isDefined(
+            (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+          );
+        }
+        // The sweep read too; only a read the post's end starts may answer the next take.
+        if (!missedPost) yield* Queue.takeAll(detailReads);
+        // The first reads after the post fail to fetch its comments, or the merged pull request.
+        if (ending === "merged-truncated") truncated = true;
+        else if (ending === "merged-settings" || ending === "open-settings")
+          settingsUnavailable = true;
+        else if (ending === "merged-pages") pagesUnreadable = true;
+        else if (ending !== "merged-snapshot") commentsUnreadable = true;
+        if (restart && !missedPost) yield* Scope.close(firstRun, Exit.void);
+
+        // The post ends naming its remarks, which reads the held ones without waiting for a sweep.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.own-remarks",
+          commandId: CommandId.make(`${threadId}-posted`),
+          threadId,
+          ...key,
+          postId: "post-1",
+          remarkIds: ["own-1"],
+        });
+        if (restart) {
+          if (missedPost && ending === "merged-settings") state = "merged";
+          // A new reactor reads the watch the projection kept, and its first read fails.
+          reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+          if (!missedPost) yield* reactor.start();
+        }
+        if (!missedPost) yield* Queue.take(detailReads);
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, 0);
+        assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+
+        const recovers = ending !== "merged-truncated";
+        // Failed reads keep the watch past the failure limit; a list that never reads complete
+        // holds an ended pull request's watch only that long.
+        if (missedPost) {
+          state = "merged";
+          settingsUnavailable = false;
+          commentsUnreadable = true;
+          yield* reactor.sweep;
+          assert.isDefined(
+            (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+          );
+        } else {
+          for (let read = 0; read < 8; read++) yield* reactor.sweep;
+        }
+        if (recovers) {
+          yield* worker.drain();
+          assert.lengthOf(yield* wakes, 0);
+          // The host recovers, and the next read passes the held review on.
+          unreadable = false;
+          commentsUnreadable = false;
+          settingsUnavailable = false;
+          pagesUnreadable = false;
+          yield* reactor.sweep;
+        }
+        yield* worker.drain();
+        const woken = yield* wakes;
+        assert.lengthOf(woken, 1);
+        const text = woken[0]!.text;
+        assert.lengthOf(text.split("Please fix."), recovers ? 2 : 1);
+        assert.notInclude(text, "Own review.");
+        assert.equal(text.includes("Thread reply."), ending === "merged-pages");
+        const endings = text.split("so T3 Code stopped watching it").length - 1;
+        assert.equal(endings, ending === "open" ? 0 : 1);
+        // An ended watch does not tell the agent it wakes on the next change.
+        assert.equal(text.includes("wakes you on the next change"), ending === "open");
+        const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.equal(watch === undefined, ending !== "open");
+        // The read that passed the held remarks on cleared the hold with its watermark.
+        assert.isUndefined(watch?.remarksHeld);
+      }),
   );
 
   it.effect("persists rejected command receipts across retries", () =>
@@ -13379,6 +14428,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "stop",
     "stop-before-arm",
     "stop-before-arm-mismatched-recovery",
+    "provider-switch",
+    "arm-after-provider-switch",
+    "snooze-after-provider-switch",
+    "legacy-provider-switch",
+    "provider-disabled",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -13555,6 +14609,163 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             snooze: false,
           },
         );
+        return;
+      }
+      if (scenario === "provider-switch" || scenario === "arm-after-provider-switch") {
+        const switchProvider = orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`recovery:switch:${scenario}`),
+          threadId,
+          modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+        });
+        const arm = orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:arm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        if (scenario === "provider-switch") {
+          yield* arm;
+          yield* switchProvider;
+        } else {
+          yield* switchProvider;
+          yield* arm;
+        }
+        const cancelled = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        assert.deepInclude(cancelled.limitRecovery, {
+          runId: run.id,
+          resetAt,
+          autoResume: false,
+          cancelledReason: "provider_changed",
+        });
+        yield* TestClock.adjust("1 minute");
+        assert.isNull(
+          limitRecoveryCommand(cancelled, true, DateTime.toEpochMillis(yield* DateTime.now)),
+        );
+        return;
+      }
+      const listedRecovery = Effect.map(
+        orchestrator.getShellSnapshot(),
+        (snapshot) => snapshot.threads.find((thread) => thread.id === threadId)?.limitRecovery,
+      );
+      const switchTo = (instanceId: ProviderInstanceId, step: string) =>
+        orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`recovery:switch:${step}:${scenario}`),
+          threadId,
+          modelSelection: { ...modelSelection, instanceId },
+        });
+      if (scenario === "snooze-after-provider-switch") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:arm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        yield* switchTo(alternateInstanceId, "away");
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:snooze:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, snooze: true },
+        });
+        assert.deepInclude(yield* listedRecovery, {
+          autoResume: false,
+          snooze: true,
+          cancelledReason: "provider_changed",
+        });
+        yield* switchTo(modelSelection.instanceId, "back");
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:rearm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        const rearmed = yield* listedRecovery;
+        assert.deepInclude(rearmed, { autoResume: true, snooze: true });
+        assert.isUndefined(rearmed?.cancelledReason);
+        return;
+      }
+      // The shared layer's scheduler ignores this test's clock, so run the worker's sweep directly.
+      const sweepOnce = Effect.gen(function* () {
+        const sweeps = new Map<string, Effect.Effect<void>>();
+        yield* Layer.build(
+          UsageLimitRecoveryWorker.layer.pipe(
+            Layer.provide(
+              Layer.succeed(Scheduler.Scheduler, {
+                register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                  Effect.map(Effect.context<R>(), (context) => {
+                    sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                  }),
+              }),
+            ),
+          ),
+        );
+        yield* sweeps.get("usage-limit-recovery")!;
+      });
+      if (scenario === "legacy-provider-switch") {
+        // Servers before provider-switch cancellation stored the switch with the reservation armed.
+        const current = yield* orchestrator.getThreadProjection(threadId);
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`recovery:legacy-armed:${scenario}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...current.thread,
+                providerInstanceId: alternateInstanceId,
+                modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+                limitRecovery: { runId: run.id, resetAt, autoResume: true, snooze: false },
+              },
+            },
+          ],
+        });
+        const legacyShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        const legacyResume = limitRecoveryCommand(legacyShell, false, Date.parse(resetAt));
+        assert(legacyResume?.type === "message.dispatch");
+        // The older server's resume attempt left a receipt; dispatching it again only re-reads it.
+        yield* orchestrator.dispatch(legacyResume);
+        yield* orchestrator.dispatch(legacyResume);
+        assert.deepInclude(yield* listedRecovery, { autoResume: true });
+        yield* sweepOnce;
+        assert.deepInclude(yield* listedRecovery, {
+          runId: run.id,
+          resetAt,
+          autoResume: false,
+          cancelledReason: "provider_changed",
+        });
+        yield* TestClock.adjust("1 minute");
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+        return;
+      }
+      if (scenario === "provider-disabled") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:arm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+          },
+        });
+        yield* TestClock.adjust("1 minute");
+        yield* sweepOnce;
+        assert.deepInclude(yield* listedRecovery, {
+          runId: run.id,
+          resetAt,
+          autoResume: false,
+          cancelledReason: "provider_disabled",
+        });
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
         return;
       }
       const snooze = scenario === "wake" || scenario === "cancel-resume-keep-snooze";

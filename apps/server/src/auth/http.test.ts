@@ -1,3 +1,4 @@
+// @effect-diagnostics globalFetch:off -- The network fixture drives the real Vite proxy with browser-compatible Requests.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -19,6 +20,10 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpRouter from "effect/http/HttpRouter";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Network fixture bridges the real proxy to the auth web handler.
+import * as NodeHttp from "node:http";
+import * as NodeURL from "node:url";
+import { createServer, loadConfigFromFile } from "vite-plus";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -67,6 +72,74 @@ const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
 );
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const withDevProxy = async (
+  handler: (request: Request) => Promise<Response>,
+  use: (publicOrigin: string, backendOrigin: string) => Promise<void>,
+) => {
+  await using resources = new AsyncDisposableStack();
+  const backend = NodeHttp.createServer(async (request, response) => {
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const result = await handler(
+        new Request(`http://${request.headers.host}${request.url}`, {
+          method: request.method ?? "GET",
+          headers: request.headers as Record<string, string>,
+          ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
+        }),
+      );
+      response.statusCode = result.status;
+      for (const [name, value] of result.headers) response.setHeader(name, value);
+      if (result.headers.has("set-cookie"))
+        response.setHeader("set-cookie", result.headers.getSetCookie());
+      response.end(Buffer.from(await result.arrayBuffer()));
+    } catch {
+      response.writeHead(500).end();
+    }
+  });
+  resources.defer(async () => {
+    backend.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      backend.close((error) => (error ? reject(error) : resolve())),
+    );
+  });
+  await new Promise<void>((resolve) => backend.listen(0, "localhost", resolve));
+  const address = backend.address();
+  if (!address || typeof address === "string") throw new Error("Missing backend address");
+  const previousEnv = { ...process.env };
+  let loaded;
+  try {
+    process.env.T3CODE_PORT = String(address.port);
+    loaded = await loadConfigFromFile(
+      { command: "serve", mode: "development" },
+      NodeURL.fileURLToPath(new URL("../../../web/vite.config.ts", import.meta.url)),
+    );
+  } finally {
+    for (const name of Object.keys(process.env)) {
+      if (!(name in previousEnv)) delete process.env[name];
+    }
+    Object.assign(process.env, previousEnv);
+  }
+  if (!loaded?.config.server?.proxy) throw new Error("Missing web dev proxy configuration");
+  const proxy = await createServer({
+    configFile: false,
+    appType: "custom",
+    server: { middlewareMode: true, hmr: false, watch: null, proxy: loaded.config.server.proxy },
+  });
+  resources.defer(() => proxy.close());
+  const frontend = NodeHttp.createServer(proxy.middlewares);
+  resources.defer(async () => {
+    frontend.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      frontend.close((error) => (error ? reject(error) : resolve())),
+    );
+  });
+  await new Promise<void>((resolve) => frontend.listen(0, "localhost", resolve));
+  const publicAddress = frontend.address();
+  if (!publicAddress || typeof publicAddress === "string") throw new Error("Missing proxy address");
+  await use(`http://localhost:${publicAddress.port}`, `http://localhost:${address.port}`);
+};
 const postJson = (path: string, body: unknown, headers?: Readonly<Record<string, string>>) =>
   new Request(`http://127.0.0.1${path}`, {
     method: "POST",
@@ -260,6 +333,114 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
           expect(badProof.status).toBe(401);
           expect(badProof.headers.get("www-authenticate")).toBe("DPoP");
           expect(written).toEqual([]);
+
+          await withDevProxy(
+            (request) => environment.handler(request, requestContext),
+            async (publicOrigin, backendOrigin) => {
+              const exchange = await fetch(`${publicOrigin}/oauth/token`, {
+                method: "POST",
+                headers: {
+                  dpop: key.sign({
+                    method: "POST",
+                    url: `${publicOrigin}/oauth/token`,
+                    token: "",
+                    iat,
+                  }),
+                },
+                body: new URLSearchParams({
+                  grant_type: AuthTokenExchangeGrantType,
+                  subject_token: DEV_TOKEN,
+                  subject_token_type: AuthEnvironmentBootstrapTokenType,
+                  requested_token_type: AuthAccessTokenType,
+                }),
+              });
+              expect(exchange.status).toBe(200);
+              const token = (await exchange.json()) as { access_token: string };
+              const ticketUrl = `${publicOrigin}/api/auth/websocket-ticket/rpc`;
+              const proof = key.sign({
+                method: "POST",
+                url: ticketUrl,
+                token: token.access_token,
+                iat,
+              });
+              const ticket = (dpop: string) =>
+                fetch(ticketUrl, {
+                  method: "POST",
+                  headers: { authorization: `DPoP ${token.access_token}`, dpop },
+                });
+              const valid = await ticket(proof);
+              const validBody = (await valid.json()) as {
+                dpopFailureReason?: string;
+                ticket?: string;
+              };
+              expect({ status: valid.status, reason: validBody.dpopFailureReason }).toEqual({
+                status: 200,
+                reason: undefined,
+              });
+              expect(validBody).toHaveProperty("ticket");
+              for (const invalidProof of [
+                proof,
+                key.sign({
+                  method: "POST",
+                  url: `${backendOrigin}/api/auth/websocket-ticket/rpc`,
+                  token: token.access_token,
+                  iat,
+                }),
+                makeDpopKey().sign({
+                  method: "POST",
+                  url: ticketUrl,
+                  token: token.access_token,
+                  iat,
+                }),
+              ]) {
+                expect((await ticket(invalidProof)).status).toBe(401);
+              }
+              const browser = await fetch(`${publicOrigin}/api/auth/browser-session`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: encodeJson({ credential: DEV_TOKEN }),
+              });
+              expect(browser.status).toBe(200);
+              const cookie = browser.headers
+                .getSetCookie()
+                .find((value) => value.startsWith("t3_dev_session_"))
+                ?.split(";")[0];
+              expect(cookie).toBeDefined();
+              for (const [origin, status] of [
+                [publicOrigin, 200],
+                ["http://untrusted.invalid", 401],
+                [
+                  `http://localhost:${new URL(publicOrigin).port === "3000" ? "3001" : "3000"}`,
+                  401,
+                ],
+              ] as const) {
+                expect(
+                  (
+                    await fetch(ticketUrl, {
+                      method: "POST",
+                      headers: { cookie: cookie!, origin },
+                    })
+                  ).status,
+                ).toBe(status);
+              }
+              expect(
+                (
+                  await fetch(`${backendOrigin}/api/auth/websocket-ticket/rpc`, {
+                    method: "POST",
+                    headers: {
+                      authorization: `DPoP ${token.access_token}`,
+                      dpop: key.sign({
+                        method: "POST",
+                        url: `${backendOrigin}/api/auth/websocket-ticket/rpc`,
+                        token: token.access_token,
+                        iat,
+                      }),
+                    },
+                  })
+                ).status,
+              ).toBe(200);
+            },
+          );
         }),
       (environment) => Effect.promise(() => environment.dispose()),
     );

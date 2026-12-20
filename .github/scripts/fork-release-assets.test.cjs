@@ -31,6 +31,8 @@ const cli = [
   ["win-x64", "win32-x64.zip"],
 ];
 
+const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
+
 function linuxManifest(version, installers) {
   const sha512 = (name) => createHash("sha512").update(name).digest("base64");
   return [
@@ -75,10 +77,13 @@ function fixture(t, channel = "stable", distribution) {
     writeFileSync(join(dir, name), contents);
   };
   const prefix = channel === "stable" ? "latest" : "nightly";
-  const desktopTargets =
-    distribution === "cli"
-      ? []
-      : desktop.filter(([target]) => distribution !== "windows" || target.startsWith("win-"));
+  const shipsDesktop =
+    {
+      cli: () => false,
+      windows: (target) => target.startsWith("win-"),
+      "windows-mac-arm64": (target) => target.startsWith("win-") || target === "mac-arm64",
+    }[distribution] ?? (() => true);
+  const desktopTargets = desktop.filter(([target]) => shipsDesktop(target));
   for (const [target, extensions, manifest] of desktopTargets) {
     const artifact = "desktop-" + target;
     const arch = target.split("-")[1];
@@ -104,6 +109,10 @@ function fixture(t, channel = "stable", distribution) {
       put(artifact, prefix + "-" + manifest + ".yml", contents);
     }
     put(artifact, "builder-debug.yml");
+    if (target.startsWith("win-")) {
+      const linuxArchive = "t3-" + options.version + "-linux-" + arch + ".tar.gz";
+      put(artifact, "wsl-runtime.sha256", sha256(linuxArchive) + "\n");
+    }
   }
   const cliTargets = cli.filter(
     ([target]) => distribution !== "windows" || !target.startsWith("mac-"),
@@ -125,6 +134,7 @@ for (const [channel, distribution] of [
   ["stable", "windows"],
   ["nightly", "windows"],
   ["preview", "windows"],
+  ["nightly", "windows-mac-arm64"],
 ]) {
   test(`stages the ${distribution ?? "default"} ${channel} matrix with version-matched metadata and source installer scripts`, async (t) => {
     const { options, archives, scripts } = fixture(t, channel, distribution);
@@ -154,6 +164,15 @@ for (const [channel, distribution] of [
           ...Object.keys(scripts),
           "SHA256SUMS",
         ].sort(),
+      );
+    } else if (distribution === "windows-mac-arm64") {
+      const version = options.version;
+      assert.ok(files.includes("T3CodeJP-" + version + "-arm64.dmg"));
+      assert.ok(files.includes("T3CodeJP-" + version + "-arm64.zip"));
+      assert.ok(files.includes("nightly-mac.yml"));
+      assert.ok(files.includes("t3-" + version + "-darwin-arm64.tar.gz"));
+      assert.ok(
+        !files.some((name) => /^T3CodeJP-.*-x64\.(?:dmg|zip)$|mac-x64|AppImage|\.deb$/.test(name)),
       );
     } else if (distribution !== "cli" && channel === "nightly") {
       assert.ok(files.includes("nightly-win-x64.yml"));
@@ -261,6 +280,20 @@ test("refuses a Windows-only release without the Linux WSL archives or with othe
   }
   rmSync(join(options.inputDir, "desktop-win-x64", "latest-win-x64.yml"));
   await assert.rejects(stageForkReleaseAssets(options), /Missing manifest latest-win-x64\.yml/);
+});
+
+test("refuses a Windows installer whose pinned WSL runtime is not the released Linux archive", async (t) => {
+  for (const pin of [undefined, sha256("rebuilt linux archive") + "\n"]) {
+    const { options, put } = fixture(t, "stable", "windows");
+    const pinPath = join(options.inputDir, "desktop-win-arm64", "wsl-runtime.sha256");
+    if (pin === undefined) rmSync(pinPath);
+    else put("desktop-win-arm64", "wsl-runtime.sha256", pin);
+    await assert.rejects(
+      stageForkReleaseAssets(options),
+      pin === undefined ? /must contain wsl-runtime\.sha256/ : /pins a WSL runtime other than/,
+    );
+    assert.equal(existsSync(options.outputDir), false);
+  }
 });
 
 test("rejects an unknown distribution before staging assets", async (t) => {

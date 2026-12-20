@@ -6,7 +6,10 @@ import {
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
+import type { RpcSession } from "../rpc/session.ts";
+
 export interface ServerConfigProjection {
+  readonly session?: RpcSession;
   readonly config: ServerConfig;
   readonly latestEvent: ServerConfigStreamEvent;
   readonly source: "cache" | "live";

@@ -12,17 +12,63 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
+import { cloudCliOAuthConfig } from "./publicConfig.ts";
+
+const deviceAuthorizationLogin = (
+  showPrompt: (prompt: CliTokenManager.DeviceAuthorizationPrompt) => Effect.Effect<void>,
+) =>
+  cloudCliOAuthConfig.pipe(
+    Effect.flatMap((oauth) => CliTokenManager.deviceAuthorizationLogin(oauth, showPrompt)),
+  );
 
 const TEST_ENV = {
   T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
   T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
   T3CODE_HOSTED_APP_URL: "https://hosted.example.test",
+  T3CODE_RELAY_URL: "https://relay.example.test",
 };
+
+const CURRENT_AUTHORITY = {
+  issuer: "https://clerk.example.test",
+  clientId: "oauth_client_test",
+  relayOrigin: "https://relay.example.test",
+};
+
+const encodeStoredToken = (record: {
+  readonly expiresAtEpochMs: number;
+  readonly binding?: typeof CURRENT_AUTHORITY;
+}) =>
+  new TextEncoder().encode(
+    JSON.stringify({
+      accessToken: "stored-access",
+      refreshToken: "refresh-token-1",
+      expiresAtEpochMs: record.expiresAtEpochMs,
+      ...(record.binding === undefined ? {} : { version: 2, binding: record.binding }),
+    }),
+  );
+
+// The record shape binaries before connection binding decode; a rollback must still read new records.
+const decodePreBindingStoredToken = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      accessToken: Schema.String,
+      refreshToken: Schema.String,
+      expiresAtEpochMs: Schema.Number,
+      identity: Schema.optional(Schema.String),
+    }),
+  ),
+);
+const decodeStoredBindingJson = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.Number, binding: Schema.Unknown })),
+);
+const decodeStoredBinding = (bytes: Uint8Array) =>
+  decodeStoredBindingJson(new TextDecoder().decode(bytes));
 
 interface RecordedTokenRequest {
   readonly url: string;
@@ -110,15 +156,48 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
 const tokenRequests = (requests: ReadonlyArray<RecordedTokenRequest>) =>
   requests.filter((request) => request.url.endsWith("/oauth/token"));
 
-const expiredStoredToken = new TextEncoder().encode(
-  JSON.stringify({ accessToken: "expired", refreshToken: "refresh-token-1", expiresAtEpochMs: 0 }),
-);
+const expiredStoredToken = encodeStoredToken({ expiresAtEpochMs: 0, binding: CURRENT_AUTHORITY });
+
+function makeMemorySecrets(initial: Uint8Array | undefined) {
+  const state = { stored: initial, writes: 0 };
+  const layer = Layer.mock(ServerSecretStore.ServerSecretStore)({
+    get: () => Effect.sync(() => Option.fromNullishOr(state.stored)),
+    set: (_name, value) =>
+      Effect.sync(() => {
+        state.writes++;
+        state.stored = new Uint8Array(value);
+      }),
+    remove: () =>
+      Effect.sync(() => {
+        state.writes++;
+        state.stored = undefined;
+      }),
+  });
+  return { state, layer };
+}
+
+const recordingHttpClient = (requests: Array<string>) =>
+  HttpClient.make((request) =>
+    Effect.sync(() => {
+      requests.push(request.url);
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json({
+          access_token: "refreshed-access",
+          refresh_token: "refreshed-refresh",
+          expires_in: 3600,
+          token_type: "bearer",
+        }),
+      );
+    }),
+  );
 
 const provideRefreshManager = (
   httpClient: HttpClient.HttpClient,
   secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
     get: () => Effect.succeedSome(expiredStoredToken),
   }),
+  env: Record<string, string> = TEST_ENV,
 ) =>
   Effect.provide(
     CliTokenManager.layer.pipe(
@@ -131,9 +210,62 @@ const provideRefreshManager = (
           NodeCrypto.layer,
         ),
       ),
-      Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV }))),
+      Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
     ),
   );
+
+it.effect.each(["refresh", "device exchange"] as const)(
+  "rejects redirects at the Fetch boundary during $0 and preserves the stored record",
+  (operation) => {
+    const original = expiredStoredToken;
+    const secrets = makeMemorySecrets(original);
+    const requests: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.endsWith("/device_authorization")) {
+        return new Response(DEVICE_AUTHORIZATION_BODY, {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new TypeError("fetch failed: redirect rejected");
+    };
+    return Effect.gen(function* () {
+      const httpClient = yield* HttpClient.HttpClient;
+      yield* Effect.gen(function* () {
+        const manager = yield* CliTokenManager.CloudCliTokenManager;
+        if (operation === "refresh") {
+          const error = yield* manager.getExisting.pipe(Effect.flip);
+          assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
+          assert.isFalse(error.requiresLogin);
+        } else {
+          // End the device flow after the first rejected poll, without waiting for expiry.
+          const requested = yield* Deferred.make<void>();
+          const fiber = yield* manager
+            .loginHeadless(() => Deferred.succeed(requested, undefined))
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(requested);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.interrupt(fiber);
+        }
+        const tokenRequests = requests.filter(({ url }) => url.endsWith("/oauth/token"));
+        assert.lengthOf(tokenRequests, 1);
+        assert.equal(tokenRequests[0]!.init?.redirect, "error");
+        assert.equal(
+          new URLSearchParams(String(tokenRequests[0]!.init?.body)).get("grant_type"),
+          operation === "refresh"
+            ? "refresh_token"
+            : "urn:ietf:params:oauth:grant-type:device_code",
+        );
+        assert.equal(secrets.state.writes, 0);
+        assert.deepEqual(secrets.state.stored, original);
+      }).pipe(provideRefreshManager(httpClient, secrets.layer));
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+    );
+  },
+);
 
 it.effect(
   "persists rotated credentials under the lock despite shutdown, while queued callers can cancel",
@@ -204,9 +336,11 @@ it.effect(
         assert.equal(reads, 1, "credential lock must cover persistence");
         yield* Deferred.succeed(releasePersist, undefined);
         yield* Fiber.join(interruption);
-        const token = Option.getOrThrow(yield* Fiber.join(reader));
-        assert.equal(token.refreshToken, "rotated-refresh");
-        assert.equal(token.accessToken, "rotated-access");
+        const credential = Option.getOrThrow(yield* Fiber.join(reader));
+        assert.equal(credential.token.refreshToken, "rotated-refresh");
+        assert.equal(credential.token.accessToken, "rotated-access");
+        assert.equal(credential.relayOrigin, "https://relay.example.test");
+        assert.deepEqual(decodeStoredBinding(stored), { version: 2, binding: CURRENT_AUTHORITY });
       }).pipe(
         Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
         Effect.ensuring(Deferred.succeed(releasePersist, undefined)),
@@ -253,6 +387,122 @@ it.effect.each([
     ),
 );
 
+it.effect("reuses an unexpired credential bound to the current authority without a request", () => {
+  const requests: Array<string> = [];
+  const secrets = makeMemorySecrets(
+    encodeStoredToken({ expiresAtEpochMs: Number.MAX_SAFE_INTEGER, binding: CURRENT_AUTHORITY }),
+  );
+  return Effect.gen(function* () {
+    const manager = yield* CliTokenManager.CloudCliTokenManager;
+    const credential = Option.getOrThrow(yield* manager.getExisting);
+    assert.equal(credential.token.accessToken, "stored-access");
+    assert.equal(credential.relayOrigin, "https://relay.example.test");
+    assert.deepEqual(requests, []);
+    assert.equal(secrets.state.writes, 0);
+  }).pipe(provideRefreshManager(recordingHttpClient(requests), secrets.layer));
+});
+
+it.effect.each(
+  [
+    { mismatch: "issuer", binding: { ...CURRENT_AUTHORITY, issuer: "https://clerk.other.test" } },
+    { mismatch: "client", binding: { ...CURRENT_AUTHORITY, clientId: "oauth_client_other" } },
+    {
+      mismatch: "relay",
+      binding: { ...CURRENT_AUTHORITY, relayOrigin: "https://relay.other.test" },
+    },
+    { mismatch: "unbound", binding: undefined },
+  ].flatMap((row) => [
+    { ...row, expiry: "unexpired", expiresAtEpochMs: Number.MAX_SAFE_INTEGER },
+    { ...row, expiry: "expired", expiresAtEpochMs: 0 },
+  ]),
+)(
+  "withholds an $expiry credential with a $mismatch mismatch and keeps it",
+  ({ mismatch, binding, expiresAtEpochMs }) => {
+    const requests: Array<string> = [];
+    const original = encodeStoredToken({
+      expiresAtEpochMs,
+      ...(binding === undefined ? {} : { binding }),
+    });
+    const secrets = makeMemorySecrets(original);
+    // A fresh layer per attempt stands in for a restart or retry.
+    const attempt = Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      return yield* manager.getExisting.pipe(Effect.flip);
+    }).pipe(provideRefreshManager(recordingHttpClient(requests), secrets.layer));
+    return Effect.gen(function* () {
+      for (const error of [yield* attempt, yield* attempt]) {
+        assert.instanceOf(error, CliTokenManager.CloudCliCredentialBindingError);
+        assert.equal(error.reason, mismatch);
+        assert.include(error.message, "t3 connect login");
+      }
+      assert.deepEqual(requests, []);
+      assert.equal(secrets.state.writes, 0);
+      assert.deepEqual(secrets.state.stored, original);
+    });
+  },
+);
+
+it.effect.each([
+  { expiry: "unexpired", expiresAtEpochMs: Number.MAX_SAFE_INTEGER },
+  { expiry: "expired", expiresAtEpochMs: 0 },
+])("withholds an $expiry credential while no relay is configured", ({ expiresAtEpochMs }) => {
+  const requests: Array<string> = [];
+  const original = encodeStoredToken({ expiresAtEpochMs, binding: CURRENT_AUTHORITY });
+  const secrets = makeMemorySecrets(original);
+  const { T3CODE_RELAY_URL: _relay, ...envWithoutRelay } = TEST_ENV;
+  return Effect.gen(function* () {
+    const manager = yield* CliTokenManager.CloudCliTokenManager;
+    const error = yield* manager.getExisting.pipe(Effect.flip);
+    assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
+    assert.isFalse(error.requiresLogin);
+    assert.deepEqual(requests, []);
+    assert.equal(secrets.state.writes, 0);
+    assert.deepEqual(secrets.state.stored, original);
+  }).pipe(provideRefreshManager(recordingHttpClient(requests), secrets.layer, envWithoutRelay));
+});
+
+it.effect(
+  "a new login replaces a mismatched record with one bound to the current authority",
+  () => {
+    const secrets = makeMemorySecrets(
+      encodeStoredToken({
+        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+        binding: { ...CURRENT_AUTHORITY, relayOrigin: "https://relay.other.test" },
+      }),
+    );
+    return Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      const login = yield* manager.loginHeadless(() => Effect.void).pipe(Effect.forkChild);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(login);
+      const stored = secrets.state.stored;
+      assert.isDefined(stored);
+      assert.deepEqual(decodeStoredBinding(stored), { version: 2, binding: CURRENT_AUTHORITY });
+      const rolledBack = yield* decodePreBindingStoredToken(new TextDecoder().decode(stored));
+      assert.equal(rolledBack.accessToken, "access-token-1");
+      const credential = Option.getOrThrow(yield* manager.getExisting);
+      assert.equal(credential.token.accessToken, "access-token-1");
+      assert.equal(credential.relayOrigin, CURRENT_AUTHORITY.relayOrigin);
+    }).pipe(
+      provideRefreshManager(
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              request.url.endsWith("/device_authorization")
+                ? Response.json(JSON.parse(DEVICE_AUTHORIZATION_BODY))
+                : new Response(tokenGranted.body, {
+                    headers: { "content-type": "application/json" },
+                  }),
+            ),
+          ),
+        ),
+        secrets.layer,
+      ),
+    );
+  },
+);
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "CliTokenManager.deviceAuthorizationLogin",
   (it) => {
@@ -264,7 +514,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         };
         const prompts: Array<CliTokenManager.DeviceAuthorizationPrompt> = [];
 
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin((prompt) =>
+        const fiber = yield* deviceAuthorizationLogin((prompt) =>
           Effect.sync(() => {
             prompts.push(prompt);
           }),
@@ -309,7 +559,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       Effect.gen(function* () {
         const server: DeviceFlowServer = { requests: [], tokenReplies: ["stall", tokenGranted] };
 
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+        const fiber = yield* deviceAuthorizationLogin(() => Effect.void).pipe(
           Effect.provide(layerDeviceFlow(server)),
           provideTestEnv,
           Effect.forkChild,
@@ -330,7 +580,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           tokenReplies: [oauthError("access_denied")],
         };
 
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+        const fiber = yield* deviceAuthorizationLogin(() => Effect.void).pipe(
           Effect.provide(layerDeviceFlow(server)),
           provideTestEnv,
           Effect.flip,

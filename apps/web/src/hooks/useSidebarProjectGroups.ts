@@ -1,9 +1,8 @@
 import type { EnvironmentId, SidebarProjectSortOrder } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 
-import { orderItemsByPreferredIds, sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";
+import { sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";
 import {
-  getProjectOrderKey,
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -12,7 +11,7 @@ import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import type { Project } from "../types";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../state/entities";
-import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
+import { type ProjectOrderEntry, useUiStateStore } from "../uiStateStore";
 import { useClientSettings } from "./useSettings";
 
 export function useSidebarProjectGroups() {
@@ -48,7 +47,7 @@ export function useSidebarProjectGroups() {
 export function buildSidebarProjectGroups(
   input: {
     readonly projects: ReadonlyArray<Project>;
-    readonly projectOrder: ReadonlyArray<string>;
+    readonly projectOrder: ReadonlyArray<ProjectOrderEntry>;
     readonly sortOrder: SidebarProjectSortOrder;
     readonly settings: ProjectGroupingSettings;
     readonly primaryEnvironmentId: EnvironmentId | null;
@@ -58,18 +57,8 @@ export function buildSidebarProjectGroups(
 ) {
   return buildSidebarProjectSnapshots(
     {
-      projects:
-        input.sortOrder === "manual"
-          ? orderItemsByPreferredIds({
-              items: input.projects,
-              preferredIds: input.projectOrder,
-              getId: getProjectOrderKey,
-              getPreferenceIds: (project) => [
-                getProjectOrderKey(project),
-                legacyProjectCwdPreferenceKey(project.workspaceRoot),
-              ],
-            })
-          : input.projects,
+      projects: input.projects,
+      ...(input.sortOrder === "manual" ? { projectOrder: input.projectOrder } : {}),
       groupScratchProjects: true,
       settings: input.settings,
       primaryEnvironmentId: input.primaryEnvironmentId,
