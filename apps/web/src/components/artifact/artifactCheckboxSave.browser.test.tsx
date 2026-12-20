@@ -11,6 +11,7 @@ import {
 import * as Cause from "effect/Cause";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import "../../index.css";
@@ -152,7 +153,7 @@ it("saves against the selected panel version and returns to the latest after a c
   );
   await expect.element(screen.getByText("Second revision", { exact: true })).toBeVisible();
   await screen.getByRole("combobox", { name: "Artifact version" }).click();
-  await screen.getByRole("option", { name: "v1 (agent)" }).click();
+  await page.getByRole("option", { name: "v1 (agent)" }).click();
   await expect.element(screen.getByText("First task", { exact: true })).toBeVisible();
 
   const elsewhere = "- [ ] Edited elsewhere\n";
