@@ -27,7 +27,6 @@ const SqliteFlag = Schema.Literals([0, 1]);
 
 export const AuthPairingLinkRecord = Schema.Struct({
   id: Schema.String,
-  credential: Schema.String,
   method: Schema.Literals(["desktop-bootstrap", "one-time-token"]),
   scopes: Schema.fromJsonString(AuthEnvironmentScopes),
   subject: Schema.String,
@@ -44,9 +43,10 @@ export const AuthPairingLinkRecord = Schema.Struct({
 });
 export type AuthPairingLinkRecord = typeof AuthPairingLinkRecord.Type;
 
+/** The `credential` column holds only this keyed digest; see PairingGrantStore. */
 export const CreateAuthPairingLinkInput = Schema.Struct({
   id: Schema.String,
-  credential: Schema.String,
+  credentialDigest: Schema.String,
   method: Schema.Literals(["desktop-bootstrap", "one-time-token"]),
   scopes: AuthEnvironmentScopes,
   subject: Schema.String,
@@ -59,7 +59,7 @@ export const CreateAuthPairingLinkInput = Schema.Struct({
 export type CreateAuthPairingLinkInput = typeof CreateAuthPairingLinkInput.Type;
 
 export const ConsumeAuthPairingLinkInput = Schema.Struct({
-  credential: Schema.String,
+  credentialDigest: Schema.String,
   proofKeyThumbprint: Schema.NullOr(Schema.String),
   requestedScopes: Schema.optionalKey(AuthEnvironmentScopes),
   requiredScopes: Schema.optionalKey(AuthEnvironmentScopes),
@@ -81,10 +81,11 @@ export const RevokeAuthPairingLinkInput = Schema.Struct({
 });
 export type RevokeAuthPairingLinkInput = typeof RevokeAuthPairingLinkInput.Type;
 
-export const GetAuthPairingLinkByCredentialInput = Schema.Struct({
-  credential: Schema.String,
+export const GetAuthPairingLinkByCredentialDigestInput = Schema.Struct({
+  credentialDigest: Schema.String,
 });
-export type GetAuthPairingLinkByCredentialInput = typeof GetAuthPairingLinkByCredentialInput.Type;
+export type GetAuthPairingLinkByCredentialDigestInput =
+  typeof GetAuthPairingLinkByCredentialDigestInput.Type;
 
 export const GetActiveAuthPairingLinkByIdInput = Schema.Struct({
   id: Schema.String,
@@ -110,6 +111,12 @@ export const RevokeUnspentByProofKeyInput = Schema.Struct({
 });
 export type RevokeUnspentByProofKeyInput = typeof RevokeUnspentByProofKeyInput.Type;
 
+export const RestoreCredentialDigestInput = Schema.Struct({
+  id: Schema.String,
+  credentialDigest: Schema.String,
+});
+export type RestoreCredentialDigestInput = typeof RestoreCredentialDigestInput.Type;
+
 export const RecordConnectRequestClientInput = Schema.Struct({
   id: Schema.String,
   client: Schema.fromJsonString(AuthClientMetadata),
@@ -118,7 +125,6 @@ export type RecordConnectRequestClientInput = typeof RecordConnectRequestClientI
 
 const AuthPairingLinkRawDbRow = Schema.Struct({
   id: Schema.String,
-  credential: Schema.Unknown,
   method: Schema.Unknown,
   scopes: Schema.Unknown,
   subject: Schema.Unknown,
@@ -135,6 +141,20 @@ const AuthPairingLinkRawDbRow = Schema.Struct({
 
 const decodeAuthPairingLinkDbRow = Schema.decodeUnknownEffect(AuthPairingLinkRecord);
 
+export const PendingConnectPairingLinkRecord = Schema.Struct({
+  ...AuthPairingLinkRecord.fields,
+  /** Migration 113 dropped this link's code, so it must get a digest before it can answer. */
+  credentialRetired: SqliteFlag,
+});
+export type PendingConnectPairingLinkRecord = typeof PendingConnectPairingLinkRecord.Type;
+
+const PendingConnectRawDbRow = Schema.Struct({
+  ...AuthPairingLinkRawDbRow.fields,
+  credentialRetired: Schema.Unknown,
+});
+
+const decodePendingConnectDbRow = Schema.decodeUnknownEffect(PendingConnectPairingLinkRecord);
+
 export class AuthPairingLinkRepository extends Context.Service<
   AuthPairingLinkRepository,
   {
@@ -150,8 +170,8 @@ export class AuthPairingLinkRepository extends Context.Service<
     readonly revoke: (
       input: RevokeAuthPairingLinkInput,
     ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
-    readonly getByCredential: (
-      input: GetAuthPairingLinkByCredentialInput,
+    readonly getByCredentialDigest: (
+      input: GetAuthPairingLinkByCredentialDigestInput,
     ) => Effect.Effect<Option.Option<AuthPairingLinkRecord>, AuthPairingLinkRepositoryError>;
     readonly getActiveById: (
       input: GetActiveAuthPairingLinkByIdInput,
@@ -159,7 +179,10 @@ export class AuthPairingLinkRepository extends Context.Service<
     /** The device's open or denied request, so its retries do not stack up or re-prompt. */
     readonly findPendingConnect: (
       input: FindPendingConnectPairingLinkInput,
-    ) => Effect.Effect<Option.Option<AuthPairingLinkRecord>, AuthPairingLinkRepositoryError>;
+    ) => Effect.Effect<
+      Option.Option<PendingConnectPairingLinkRecord>,
+      AuthPairingLinkRepositoryError
+    >;
     /** Keeps the first description a device gave, so it cannot be swapped while someone decides. */
     readonly recordConnectRequestClient: (
       input: RecordConnectRequestClientInput,
@@ -167,6 +190,10 @@ export class AuthPairingLinkRepository extends Context.Service<
     readonly revokeUnspentByProofKey: (
       input: RevokeUnspentByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
+    /** Gives a link whose code migration 113 dropped the digest of its re-derived code. */
+    readonly restoreCredentialDigest: (
+      input: RestoreCredentialDigestInput,
+    ) => Effect.Effect<void, AuthPairingLinkRepositoryError>;
   }
 >()("t3/persistence/AuthPairingLinks/AuthPairingLinkRepository") {}
 
@@ -209,7 +236,7 @@ export const make = Effect.gen(function* () {
         )
         VALUES (
           ${input.id},
-          ${input.credential},
+          ${input.credentialDigest},
           ${input.method},
           ${JSON.stringify(input.scopes)},
           ${input.subject},
@@ -228,7 +255,7 @@ export const make = Effect.gen(function* () {
     Request: ConsumeAuthPairingLinkInput,
     Result: AuthPairingLinkRawDbRow,
     execute: ({
-      credential,
+      credentialDigest,
       proofKeyThumbprint,
       requestedScopes,
       requiredScopes,
@@ -239,7 +266,7 @@ export const make = Effect.gen(function* () {
       sql`
         UPDATE auth_pairing_links
         SET consumed_at = ${consumedAt}
-        WHERE credential = ${credential}
+        WHERE credential = ${credentialDigest}
           AND revoked_at IS NULL
           AND consumed_at IS NULL
           AND expires_at > ${now}
@@ -271,7 +298,6 @@ export const make = Effect.gen(function* () {
           )
         RETURNING
           id AS "id",
-          credential AS "credential",
           method AS "method",
           scopes AS "scopes",
           subject AS "subject",
@@ -297,7 +323,6 @@ export const make = Effect.gen(function* () {
       sql`
         SELECT
           id AS "id",
-          credential AS "credential",
           method AS "method",
           scopes AS "scopes",
           subject AS "subject",
@@ -342,38 +367,8 @@ export const make = Effect.gen(function* () {
       `,
   });
 
-  const getPairingLinkRowByCredential = SqlSchema.findOneOption({
-    Request: GetAuthPairingLinkByCredentialInput,
-    Result: AuthPairingLinkRawDbRow,
-    execute: ({ credential }) =>
-      sql`
-        SELECT
-          id AS "id",
-          credential AS "credential",
-          method AS "method",
-          scopes AS "scopes",
-          subject AS "subject",
-          label AS "label",
-          proof_key_thumbprint AS "proofKeyThumbprint",
-          created_at AS "createdAt",
-          expires_at AS "expiresAt",
-          consumed_at AS "consumedAt",
-          revoked_at AS "revokedAt",
-          requires_connect_approval AS "requiresConnectApproval",
-          EXISTS (
-            SELECT 1 FROM auth_connect_devices
-            WHERE auth_connect_devices.proof_key_thumbprint = auth_pairing_links.proof_key_thumbprint
-          ) AS "connectApproved",
-          requested_client_json AS "requestedClient"
-        FROM auth_pairing_links
-        WHERE credential = ${credential}
-      `,
-  });
-
-  const selectRow = sql`
-    SELECT
+  const rowColumns = sql`
       id AS "id",
-      credential AS "credential",
       method AS "method",
       scopes AS "scopes",
       subject AS "subject",
@@ -389,8 +384,18 @@ export const make = Effect.gen(function* () {
         WHERE auth_connect_devices.proof_key_thumbprint = auth_pairing_links.proof_key_thumbprint
       ) AS "connectApproved",
       requested_client_json AS "requestedClient"
-    FROM auth_pairing_links
   `;
+  const selectRow = sql`SELECT ${rowColumns} FROM auth_pairing_links`;
+
+  const getPairingLinkRowByCredentialDigest = SqlSchema.findOneOption({
+    Request: GetAuthPairingLinkByCredentialDigestInput,
+    Result: AuthPairingLinkRawDbRow,
+    execute: ({ credentialDigest }) =>
+      sql`
+        ${selectRow}
+        WHERE credential = ${credentialDigest}
+      `,
+  });
 
   const getActivePairingLinkRowById = SqlSchema.findOneOption({
     Request: GetActiveAuthPairingLinkByIdInput,
@@ -407,10 +412,11 @@ export const make = Effect.gen(function* () {
 
   const findPendingConnectPairingLinkRow = SqlSchema.findOneOption({
     Request: FindPendingConnectPairingLinkInput,
-    Result: AuthPairingLinkRawDbRow,
+    Result: PendingConnectRawDbRow,
     execute: ({ proofKeyThumbprint, now }) =>
       sql`
-        ${selectRow}
+        SELECT ${rowColumns}, credential = 'revoked:' || id AS "credentialRetired"
+        FROM auth_pairing_links
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
           AND requires_connect_approval = 1
           -- A denied request stays the device's answer until it expires, so retries get a
@@ -472,7 +478,22 @@ export const make = Effect.gen(function* () {
           "AuthPairingLinkRepository.findPendingConnect:decodeRow",
         ),
       ),
-      Effect.flatMap(decodeOptionalRow("AuthPairingLinkRepository.findPendingConnect:decodeRow")),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: (row) =>
+            decodePendingConnectDbRow(row).pipe(
+              Effect.mapError((cause) =>
+                PersistenceDecodeError.fromSchemaError(
+                  "AuthPairingLinkRepository.findPendingConnect:decodeRow",
+                  cause,
+                  { pairingLinkId: row.id },
+                ),
+              ),
+              Effect.asSome,
+            ),
+        }),
+      ),
     );
 
   const recordConnectRequestClient: AuthPairingLinkRepository["Service"]["recordConnectRequestClient"] =
@@ -521,6 +542,30 @@ export const make = Effect.gen(function* () {
         ),
       ),
       Effect.map((rows) => rows.map((row) => row.id)),
+    );
+
+  const restoreCredentialDigestRow = SqlSchema.void({
+    Request: RestoreCredentialDigestInput,
+    execute: ({ id, credentialDigest }) =>
+      sql`
+        UPDATE auth_pairing_links
+        SET credential = ${credentialDigest}
+        WHERE id = ${id}
+          AND credential = 'revoked:' || id
+      `,
+  });
+
+  const restoreCredentialDigest: AuthPairingLinkRepository["Service"]["restoreCredentialDigest"] = (
+    input,
+  ) =>
+    restoreCredentialDigestRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.restoreCredentialDigest:query",
+          "AuthPairingLinkRepository.restoreCredentialDigest:encodeRequest",
+          { pairingLinkId: input.id },
+        ),
+      ),
     );
 
   const create: AuthPairingLinkRepository["Service"]["create"] = (input) =>
@@ -596,30 +641,19 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.length > 0),
     );
 
-  const getByCredential: AuthPairingLinkRepository["Service"]["getByCredential"] = (input) =>
-    getPairingLinkRowByCredential(input).pipe(
+  const getByCredentialDigest: AuthPairingLinkRepository["Service"]["getByCredentialDigest"] = (
+    input,
+  ) =>
+    getPairingLinkRowByCredentialDigest(input).pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
-          "AuthPairingLinkRepository.getByCredential:query",
-          "AuthPairingLinkRepository.getByCredential:decodeRow",
+          "AuthPairingLinkRepository.getByCredentialDigest:query",
+          "AuthPairingLinkRepository.getByCredentialDigest:decodeRow",
         ),
       ),
-      Effect.flatMap((rowOption) =>
-        Option.match(rowOption, {
-          onNone: () => Effect.succeedNone,
-          onSome: (row) =>
-            decodeAuthPairingLinkDbRow(row).pipe(
-              Effect.mapError((cause) =>
-                PersistenceDecodeError.fromSchemaError(
-                  "AuthPairingLinkRepository.getByCredential:decodeRow",
-                  cause,
-                  { pairingLinkId: row.id },
-                ),
-              ),
-              Effect.asSome,
-            ),
-        }),
+      Effect.flatMap(
+        decodeOptionalRow("AuthPairingLinkRepository.getByCredentialDigest:decodeRow"),
       ),
     );
 
@@ -628,11 +662,12 @@ export const make = Effect.gen(function* () {
     consumeAvailable,
     listActive,
     revoke,
-    getByCredential,
+    getByCredentialDigest,
     getActiveById,
     findPendingConnect,
     recordConnectRequestClient,
     revokeUnspentByProofKey,
+    restoreCredentialDigest,
   } satisfies AuthPairingLinkRepository["Service"];
 });
 

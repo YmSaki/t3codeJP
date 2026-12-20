@@ -1,4 +1,4 @@
-import { minuteTickToEpochMs } from "@t3tools/client-runtime/clock";
+import { minuteTick, minuteTickToEpochMs } from "@t3tools/client-runtime/clock";
 import {
   buildWorklogWindowRange,
   shiftWorklogAnchorMs,
@@ -18,7 +18,7 @@ import {
 } from "@t3tools/shared/worklogGrouping.core";
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
 import { createFileRoute } from "@tanstack/react-router";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   BarChart3Icon,
   CalendarIcon,
@@ -27,7 +27,7 @@ import {
   FilterIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -43,6 +43,7 @@ import {
   WorklogStatsDialog,
 } from "~/components/worklog/WorklogDetailAndStats";
 import { WorklogMonthGrid } from "~/components/worklog/WorklogMonthGrid";
+import { worklogRoleMessages } from "~/components/worklog/worklogCopy";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -112,6 +113,7 @@ function resolveClientTimeZone(): string {
 
 function WorklogCalendarPage() {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale() || "en-US";
   const isMobile = useMediaQuery("max-md");
   const nowMs = minuteTickToEpochMs(useNowMinute());
@@ -177,7 +179,19 @@ function WorklogCalendarPage() {
     mode,
     gapToleranceMinutes,
     filter,
+    nowMs,
   });
+  const includesNow =
+    Date.parse(windowRange.sinceIso) <= nowMs && nowMs < Date.parse(windowRange.untilIso);
+  const hasRunningEntry = worklog.merged.entries.some((entry) => entry.status === "running");
+  const shouldRefresh = includesNow || hasRunningEntry;
+  const refreshWorklog = worklog.refresh;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs can start or finish on the server without a push; refresh the current period even when its initial snapshot is empty.
+  useEffect(
+    () => (shouldRefresh ? minuteTick.subscribe(refreshWorklog) : undefined),
+    [shouldRefresh, refreshWorklog],
+  );
 
   const blocksById = new Map<string, MergedWorklogCoreBlock>();
   for (const block of worklog.merged.blocks) {
@@ -402,7 +416,7 @@ function WorklogCalendarPage() {
                             setSelectedRoles(toggleStringItem(selectedRoles, role))
                           }
                         />
-                        <span>{role}</span>
+                        <span>{m(worklogRoleMessages[role])}</span>
                       </label>
                     ))}
                   </div>
@@ -544,6 +558,7 @@ function WorklogCalendarPage() {
                 key={selectedSlice.sliceId}
                 ref={detailRef}
                 block={selectedBlock}
+                entries={worklog.merged.entries}
                 environmentLabels={environmentLabels}
                 slice={selectedSlice}
                 timeZone={timeZone}

@@ -7,6 +7,7 @@ import type {
   PmBoardWorkerSummary,
   PmDispatchBatchInput,
   PmWorkerPolicy,
+  ScopedThreadRef,
   ThreadId,
   ThreadRole,
 } from "@t3tools/contracts";
@@ -15,12 +16,58 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { Atom } from "effect/reactivity";
 
+import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { resolvePmDraftSession } from "../pmBoard.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
 export const pmBoardEnvironment = createPmBoardEnvironmentAtoms(connectionAtomRuntime);
+
+// Where a draft's PM record was written: by Start PM Session, or under the thread the draft
+// showed as a PM session when a send began. The draft can move machine, or take a fresh thread
+// id after a failed send, before its first send; the record stays where it was written.
+export function pinPmDraftRecord(draftId: DraftId, record: ScopedThreadRef) {
+  useComposerDraftStore.setState((state) => {
+    const draft = state.draftThreadsByThreadKey[draftId];
+    if (!draft) return state;
+    return {
+      draftThreadsByThreadKey: {
+        ...state.draftThreadsByThreadKey,
+        [draftId]: { ...draft, pmSource: record },
+      },
+    };
+  });
+}
+
+/**
+ * The PM record an unsent draft reads, the PM session it starts when that record says so, and
+ * the record a send must copy to the thread it starts: the pinned one, or the one on screen.
+ */
+export function usePmDraftSession(input: {
+  readonly draftId: DraftId | null;
+  readonly environmentId: EnvironmentId;
+  /** Null when the view is not an unsent draft. */
+  readonly draftThreadId: ThreadId | null;
+}) {
+  const pinnedRecord = useComposerDraftStore((state) =>
+    input.draftId === null
+      ? null
+      : (state.draftThreadsByThreadKey[input.draftId]?.pmSource ?? null),
+  );
+  const record =
+    input.draftThreadId === null
+      ? null
+      : (pinnedRecord ?? scopeThreadRef(input.environmentId, input.draftThreadId));
+  const { board } = usePmBoard(record?.environmentId ?? null, record?.threadId ?? null);
+  const session = record === null ? null : resolvePmDraftSession({ record, board });
+  return {
+    record,
+    session,
+    copySource: record !== null && (pinnedRecord !== null || session !== null) ? record : null,
+  };
+}
 
 const pendingRoleChangesAtom = Atom.make<ReadonlyMap<string, number>>(new Map()).pipe(
   Atom.keepAlive,

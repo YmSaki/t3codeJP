@@ -14,12 +14,6 @@
   <a href="https://github.com/YmSaki/t3codeJP/issues">Issues</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/pingdotgg/t3code">
-    <img src="./.github/readme/hero.webp" width="100%" alt="上流版T3 Codeの画面例：デスクトップとスマートフォン" />
-  </a>
-</p>
-
 T3CodeJPは、手元のPCで動くコーディングエージェントを、共通の画面から操作できるアプリケーションです。デスクトップと、サーバーに同梱したWebクライアントから操作できます。
 
 Claude Code、Codex、Cursor、OpenCode、Grok Build、Antigravity、Kiro、Pi、Muse Code、fx、および[ACP対応エージェント](./docs/user/providers-acp.md)に対応しています。PCにインストール・設定済みのエージェントを接続して利用します。

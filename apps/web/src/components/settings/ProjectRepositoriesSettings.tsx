@@ -239,6 +239,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           workspaceRoot={member.workspaceRoot}
           platform={getEnvironmentBrowsePlatform(
             environment?.serverConfig?.environment.platform.os,
+            navigator.platform,
           )}
           canBrowse={access.canReadFiles}
           busy={isSaving || listQuery.isPending}

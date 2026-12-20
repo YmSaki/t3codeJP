@@ -75,11 +75,17 @@ export type ProbeWslRuntimeResult =
       readonly ok: true;
       readonly resolvedPath: string;
       readonly t3Home: string | null;
+      readonly arch: "x64" | "arm64" | null;
     }
   | {
       readonly ok: false;
       readonly reason: string;
     };
+
+export type FindWslRuntimeResult =
+  | { readonly _tag: "Ready"; readonly linuxAppRoot: string }
+  | { readonly _tag: "Missing" }
+  | { readonly _tag: "Failed"; readonly reason: string };
 
 export class DesktopWslDistroListError extends Schema.TaggedError<DesktopWslDistroListError>()(
   "DesktopWslDistroListError",
@@ -107,6 +113,11 @@ export class DesktopWslEnvironment extends Context.Service<
     readonly getUserHome: (distro: string | null) => Effect.Effect<Option.Option<string>>;
     // Use the distro IP to avoid unreliable wslhost localhost forwarding.
     readonly getDistroIp: (distro: string | null) => Effect.Effect<Option.Option<string>>;
+    readonly findRuntime: (
+      distro: string | null,
+      runtimeId: string,
+      t3Home: string | null,
+    ) => Effect.Effect<FindWslRuntimeResult>;
     // A null t3Home means the distro's login shell has no absolute T3CODE_HOME, so the default fork home applies.
     readonly prepareRuntime: (
       distro: string | null,
@@ -277,15 +288,10 @@ const runtimeParentAssignment = (t3Home: string | null): string =>
     ? `runtime_parent="$HOME/${DEFAULT_HOME_DIRECTORY}/wsl-runtime"`
     : `runtime_parent=${shellQuote(`${t3Home}/wsl-runtime`)}`;
 
-// A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
-export const buildWslRuntimeInstallScript = (
-  linuxArchivePath: string | null,
-  runtimeId: string,
-  archiveSha256: string,
-  t3Home: string | null,
-): string => {
+// Exits 0 with runtimeRoot when the cache is ready; otherwise falls through to the caller's lines.
+const wslRuntimeReadyCheck = (runtimeId: string, t3Home: string | null): ReadonlyArray<string> => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
-  const readyCheck = [
+  return [
     "set -eu",
     runtimeParentAssignment(t3Home),
     `runtime_root="$runtime_parent/${safeRuntimeId}"`,
@@ -315,6 +321,23 @@ export const buildWslRuntimeInstallScript = (
     "  exit 0",
     "fi",
   ];
+};
+
+export const WSL_RUNTIME_MISSING_EXIT_CODE = 10;
+
+// Checks the cache before the host acquires an archive, so a warm cache never needs a download.
+export const buildWslRuntimeFindScript = (runtimeId: string, t3Home: string | null): string =>
+  [...wslRuntimeReadyCheck(runtimeId, t3Home), `exit ${WSL_RUNTIME_MISSING_EXIT_CODE}`].join("\n");
+
+// A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
+export const buildWslRuntimeInstallScript = (
+  linuxArchivePath: string | null,
+  runtimeId: string,
+  archiveSha256: string,
+  t3Home: string | null,
+): string => {
+  const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
+  const readyCheck = wslRuntimeReadyCheck(runtimeId, t3Home);
   if (linuxArchivePath === null) {
     return [
       ...readyCheck,
@@ -490,7 +513,15 @@ NODE`;
 // Resolve version-managed Node for providers without making runtime readiness depend on it.
 // The install script already ran the staged t3, so running it again here only adds a second startup.
 export const buildWslRuntimeProbeScript = () =>
-  `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${T3_HOME_LINE}`)} 2>/dev/null || ${RESOLVED_PATH_LINE}`;
+  `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${T3_HOME_LINE}`)} 2>/dev/null || ${RESOLVED_PATH_LINE}
+printf 'arch:%s\\n' "$(uname -m)"`;
+
+// The CLI archive's arch for the distro's machine; null for one T3CodeJP ships no archive for.
+export const parseLinuxArch = (stdout: string): "x64" | "arm64" | null => {
+  const line = stdout.split("\n").find((candidate) => candidate.startsWith("arch:"));
+  const machine = line?.slice("arch:".length).trim();
+  return machine === "x86_64" ? "x64" : machine === "aarch64" ? "arm64" : null;
+};
 
 const TOOLCHAIN_CHECK_SCRIPT = [
   "for tool in node make g++ python3; do",
@@ -626,7 +657,43 @@ const probeWslRuntimeImpl = Effect.fn("DesktopWslEnvironment.probeWslRuntimeImpl
       reason: "WSL login-shell PATH could not be resolved during backend preflight.",
     } as const;
   }
-  return { ok: true, resolvedPath, t3Home: parseT3Home(probe.stdout) } as const;
+  return {
+    ok: true,
+    resolvedPath,
+    t3Home: parseT3Home(probe.stdout),
+    arch: parseLinuxArch(probe.stdout),
+  } as const;
+});
+
+const findWslRuntimeImpl = Effect.fn("desktop.wsl.findRuntimeImpl")(function* (
+  distro: string | null,
+  runtimeId: string,
+  t3Home: string | null,
+): Effect.fn.Return<FindWslRuntimeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const result = yield* runWslShell(
+    distro,
+    buildWslRuntimeFindScript(runtimeId, t3Home),
+    // The same ready check, lock wait and cold `t3 --version` as an install.
+    RUNTIME_INSTALL_TIMEOUT,
+    { resolveNode: false },
+  );
+  const transportFailureReason = formatWslShellTransportFailureReason(
+    result.transportFailure,
+    "its runtime cache",
+  );
+  if (transportFailureReason !== null) {
+    return { _tag: "Failed", reason: transportFailureReason } as const;
+  }
+  if (result.exitCode === WSL_RUNTIME_MISSING_EXIT_CODE) return { _tag: "Missing" } as const;
+  const linuxAppRoot = result.exitCode === 0 ? parseWslRuntimeRoot(result.stdout) : null;
+  if (linuxAppRoot === null) {
+    const trimmedTail = `${result.stdout}${result.stderr}`.trim().slice(-500);
+    return {
+      _tag: "Failed",
+      reason: `Could not check the WSL runtime cache (exit ${result.exitCode}): ${trimmedTail || "no stderr captured"}`,
+    } as const;
+  }
+  return { _tag: "Ready", linuxAppRoot } as const;
 });
 
 const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(function* (
@@ -1149,6 +1216,11 @@ export interface DesktopWslEnvironmentTestStub {
   readonly windowsToWslPath?: (distro: string | null, windowsPath: string) => Option.Option<string>;
   readonly getUserHome?: (distro: string | null) => Option.Option<string>;
   readonly getDistroIp?: (distro: string | null) => Option.Option<string>;
+  readonly findRuntime?: (
+    distro: string | null,
+    runtimeId: string,
+    t3Home: string | null,
+  ) => FindWslRuntimeResult;
   readonly prepareRuntime?: (
     distro: string | null,
     archive: WslRuntimeArchive,
@@ -1190,6 +1262,13 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
       getDistroIp: Effect.fn("DesktopWslEnvironment.getDistroIp")(function (distro) {
         return Effect.succeed(stub.getDistroIp?.(distro) ?? Option.none<string>());
       }),
+      findRuntime: Effect.fn("DesktopWslEnvironment.findRuntime")(
+        function (distro, runtimeId, t3Home) {
+          return Effect.succeed(
+            stub.findRuntime?.(distro, runtimeId, t3Home) ?? ({ _tag: "Missing" } as const),
+          );
+        },
+      ),
       prepareRuntime: Effect.fn("DesktopWslEnvironment.prepareRuntime")(
         function (distro, archive, t3Home) {
           return Effect.succeed(
@@ -1211,6 +1290,7 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
             ok: true,
             resolvedPath: "/usr/bin:/bin",
             t3Home: null,
+            arch: "x64",
           },
         );
       }),
@@ -1290,6 +1370,9 @@ export const layer = Layer.effect(
       windowsToWslPath,
       getUserHome,
       getDistroIp,
+      findRuntime: Effect.fn("desktop.wsl.findRuntime")(function (distro, runtimeId, t3Home) {
+        return provideSpawner(findWslRuntimeImpl(distro, runtimeId, t3Home));
+      }),
       prepareRuntime: Effect.fn("desktop.wsl.prepareRuntime")(function (distro, archive, t3Home) {
         return provideSpawner(
           prepareWslRuntimeImpl(distro, archive, t3Home, windowsToWslPath).pipe(

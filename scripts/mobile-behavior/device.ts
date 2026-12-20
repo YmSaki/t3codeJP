@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { Socket } from "effect/socket";
 
+import { mobileDevClient } from "../../apps/mobile/app-identity.core.mts";
 import { poolError } from "../mobile-e2e/device.ts";
 
 const InspectorTargets = Schema.Array(
@@ -29,8 +30,8 @@ export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError"
   message: Schema.String,
 }) {}
 
-export const APP_ID = "com.t3tools.t3code.dev";
-export const SCHEME = "t3code-dev";
+export const APP_ID = mobileDevClient.appId;
+export const SCHEME = mobileDevClient.scheme;
 
 export interface ProbeState {
   readonly route: {

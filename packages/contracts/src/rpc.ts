@@ -6,6 +6,11 @@ import {
   KanbanMoveCardInput,
 } from "./kanban.ts";
 import {
+  ManagedMcpImportError,
+  ManagedMcpImportInput,
+  ManagedMcpImportResult,
+} from "./managedMcp.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -359,6 +364,7 @@ import {
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceResolveRegistrationsInput,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -609,6 +615,7 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  providerImportMcpServers: "provider.importMcpServers",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -670,6 +677,7 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  deviceResolveRegistrations: "device.resolveRegistrations",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -1938,6 +1946,12 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const WsProviderImportMcpServersRpc = Rpc.make(WS_METHODS.providerImportMcpServers, {
+  payload: ManagedMcpImportInput,
+  success: ManagedMcpImportResult,
+  error: Schema.Union([ManagedMcpImportError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -2218,6 +2232,12 @@ const WsDeviceDetailRpc = Rpc.make(WS_METHODS.deviceDetail, {
 const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   payload: DeviceActionInput,
   success: DeviceDetail,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceResolveRegistrationsRpc = Rpc.make(WS_METHODS.deviceResolveRegistrations, {
+  payload: DeviceResolveRegistrationsInput,
+  success: DeviceServiceState,
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
@@ -3354,6 +3374,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsProviderImportMcpServersRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
@@ -3402,6 +3423,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDeviceResolveRegistrationsRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,

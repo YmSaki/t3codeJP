@@ -6,8 +6,10 @@
  * @module DesktopUpdatePolicy
  */
 import {
+  managedInheritedFeedRefusal,
   managedUpdatesMessage,
   type ManagedPolicyDocument,
+  type ManagedPolicyOrigin,
   type ManagedUpdatesMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -36,9 +38,18 @@ export const unmanagedUpdatePolicy: UpdatePolicy = {
   message: null,
 };
 
-function resolveUpdatePolicy(document: ManagedPolicyDocument | undefined): UpdatePolicy {
+function resolveUpdatePolicy(
+  found:
+    | { readonly origin: ManagedPolicyOrigin; readonly document: ManagedPolicyDocument }
+    | undefined,
+): UpdatePolicy {
+  const document = found?.document;
   const updates = document?.limits?.updates;
   if (document === undefined || updates === undefined) return unmanagedUpdatePolicy;
+  const inherited = managedInheritedFeedRefusal(found);
+  if (inherited !== undefined) {
+    return { mode: "off", feedUrl: undefined, allowNightly: false, message: inherited };
+  }
   return {
     mode: updates.mode,
     feedUrl: updates.feedUrl,
@@ -53,7 +64,7 @@ const make = Effect.gen(function* () {
   return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
     Effect.map((found) => ({
       source: found?.source,
-      policy: resolveUpdatePolicy(found?.document),
+      policy: resolveUpdatePolicy(found),
     })),
     Effect.tap(({ source, policy }) =>
       policy.message === null
