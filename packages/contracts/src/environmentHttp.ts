@@ -525,9 +525,12 @@ export const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
 ] as const;
 export type T3ConnectTroubleshootingSection = (typeof T3_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
+/** This fork's user guides on GitHub. In-app help links point here, never at upstream docs. */
+export const USER_DOCS_URL = "https://github.com/YmSaki/t3codeJP/blob/main/docs/user";
+
 /** Clients, the CLI, and server logs link here as "More info". */
 export function t3ConnectTroubleshootingUrl(section: T3ConnectTroubleshootingSection): string {
-  return `https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-connect-troubleshooting.md#${section}`;
+  return `${USER_DOCS_URL}/t3-connect-troubleshooting.md#${section}`;
 }
 
 const REACHABILITY_SECTION = {
@@ -545,6 +548,30 @@ const REACHABILITY_SECTION = {
 export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachabilityCause): string {
   return t3ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
+
+export const DesktopConnectAction = Schema.Literals(["start", "status", "cancel", "disconnect"]);
+export type DesktopConnectAction = typeof DesktopConnectAction.Type;
+
+export const DesktopConnectState = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("pending"),
+    verificationUrl: Schema.String,
+    userCode: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literals([
+      "idle",
+      "starting",
+      "linking",
+      "linked",
+      "failed",
+      "unavailable",
+      "unlink-failed",
+      "tunnel-failed",
+    ]),
+  }),
+]);
+export type DesktopConnectState = typeof DesktopConnectState.Type;
 
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linked: Schema.Boolean,
@@ -734,6 +761,8 @@ const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
 export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
   omitIdleSubagents: Schema.optionalKey(Schema.String),
   omitOlderSettled: Schema.optionalKey(Schema.String),
+  keepRecentSettledByProject: Schema.optionalKey(Schema.String),
+  projectRecentHiddenTags: Schema.optionalKey(Schema.fromJsonString(Schema.Array(Schema.String))),
   /**
    * The cursor of rows the client holds, loaded with the same omissions. The server answers
    * `resumable` instead of a snapshot when the socket can replay from it.
@@ -1001,6 +1030,14 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
       payload: RelayEnvironmentConfigRequest,
       success: EnvironmentCloudRelayConfigResult,
       error: [...EnvironmentHttpCloudErrors, EnvironmentCloudEndpointUnavailableError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("desktopDevice", "/api/connect/desktop-device", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ action: DesktopConnectAction }),
+      success: DesktopConnectState,
+      error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

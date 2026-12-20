@@ -19,9 +19,17 @@ const LEGACY_PERSISTED_STATE_KEYS = [
   "codething:renderer-state:v1",
 ] as const;
 
+interface ProjectGroupOrderSlot {
+  readonly groupKey: string;
+  readonly checkoutKeys: readonly string[];
+}
+
+export type ProjectOrderEntry = string | ProjectGroupOrderSlot;
+
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  projectOrderEntries?: ProjectOrderEntry[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -29,6 +37,7 @@ export interface PersistedUiState {
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
+  sidebarScopeCheckoutKeys?: string[];
   threadChangedFilesExpansionVersion?: number;
   threadChangedFilesExpandedById?: Record<string, Record<string, boolean>>;
   pullRequestMergeMethod?: string;
@@ -36,8 +45,10 @@ export interface PersistedUiState {
 
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
-  projectOrder: string[];
+  projectOrder: ProjectOrderEntry[];
   sidebarProjectScopeKeys: string[];
+  /** `environmentId:projectId` keys narrowing the scope's groups to a workspace's members; empty keeps them whole. */
+  sidebarScopeCheckoutKeys: string[];
 }
 
 export interface UiThreadState {
@@ -60,6 +71,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  sidebarScopeCheckoutKeys: [],
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
   defaultAdvertisedEndpointKey: null,
@@ -83,6 +95,39 @@ function sanitizeStringArray(value: unknown): string[] {
       value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
     ),
   ];
+}
+
+function sanitizeProjectOrderEntries(value: readonly ProjectOrderEntry[]): ProjectOrderEntry[] {
+  const seenGroups = new Set<string>();
+  const seenCheckouts = new Set<string>();
+  return value.flatMap((entry): ProjectOrderEntry[] => {
+    if (typeof entry === "string") {
+      if (!entry || seenCheckouts.has(entry)) return [];
+      seenCheckouts.add(entry);
+      return [entry];
+    }
+    if (
+      !entry ||
+      typeof entry.groupKey !== "string" ||
+      !entry.groupKey ||
+      seenGroups.has(entry.groupKey)
+    ) {
+      return [];
+    }
+    const checkoutKeys = sanitizeStringArray(entry.checkoutKeys).filter(
+      (key) => !seenCheckouts.has(key),
+    );
+    if (checkoutKeys.length === 0) return [];
+    seenGroups.add(entry.groupKey);
+    for (const key of checkoutKeys) seenCheckouts.add(key);
+    return [{ groupKey: entry.groupKey, checkoutKeys }];
+  });
+}
+
+export function projectCheckoutOrder(projectOrder: readonly ProjectOrderEntry[]): string[] {
+  return projectOrder.flatMap((entry) =>
+    typeof entry === "string" ? [entry] : entry.checkoutKeys,
+  );
 }
 
 function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
@@ -136,8 +181,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
           return migrated;
         })()
       : sanitizeBooleanRecord(parsed.projectExpandedById);
-  const projectOrder =
-    parsed.projectOrder === undefined
+  const projectOrder = Array.isArray(parsed.projectOrderEntries)
+    ? sanitizeProjectOrderEntries(parsed.projectOrderEntries)
+    : parsed.projectOrder === undefined
       ? sanitizeStringArray(parsed.projectOrderCwds).map(legacyProjectCwdPreferenceKey)
       : sanitizeStringArray(parsed.projectOrder);
 
@@ -153,6 +199,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
+    sidebarScopeCheckoutKeys: sanitizeStringArray(parsed.sidebarScopeCheckoutKeys),
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -218,7 +265,8 @@ export function persistState(state: UiState): void {
       PERSISTED_STATE_KEY,
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
-        projectOrder: state.projectOrder,
+        projectOrder: projectCheckoutOrder(state.projectOrder),
+        projectOrderEntries: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -227,6 +275,7 @@ export function persistState(state: UiState): void {
           state.sidebarProjectScopeKeys.length === 1
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
+        sidebarScopeCheckoutKeys: state.sidebarScopeCheckoutKeys,
         threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
         threadChangedFilesExpandedById: state.threadChangedFilesExpandedById,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
@@ -325,17 +374,27 @@ function setDefaultAdvertisedEndpointKey(state: UiState, key: string | null): Ui
   };
 }
 
-function setSidebarProjectScopeKeys(state: UiState, projectKeys: readonly string[]): UiState {
+const sameKeys = (left: readonly string[], right: readonly string[]) =>
+  left.length === right.length && left.every((key, index) => key === right[index]);
+
+// Every scope change replaces the checkout narrowing, so it never outlives the scope it was set with.
+function setSidebarProjectScopeKeys(
+  state: UiState,
+  projectKeys: readonly string[],
+  checkoutKeys: readonly string[] = [],
+): UiState {
   const nextKeys = sanitizeStringArray(projectKeys);
+  const nextCheckoutKeys = sanitizeStringArray(checkoutKeys);
   if (
-    nextKeys.length === state.sidebarProjectScopeKeys.length &&
-    nextKeys.every((key, index) => key === state.sidebarProjectScopeKeys[index])
+    sameKeys(nextKeys, state.sidebarProjectScopeKeys) &&
+    sameKeys(nextCheckoutKeys, state.sidebarScopeCheckoutKeys)
   ) {
     return state;
   }
   return {
     ...state,
     sidebarProjectScopeKeys: nextKeys,
+    sidebarScopeCheckoutKeys: nextCheckoutKeys,
   };
 }
 
@@ -378,48 +437,85 @@ export function setProjectExpanded(
   };
 }
 
+interface ProjectOrderGroup {
+  readonly projectKey: string;
+  readonly memberProjects: ReadonlyArray<{
+    readonly physicalProjectKey: string;
+    readonly workspaceRoot: string;
+  }>;
+}
+
 export function reorderProjects(
   state: UiState,
-  currentProjectOrder: readonly string[],
-  draggedProjectIds: readonly string[],
-  targetProjectIds: readonly string[],
+  currentGroups: readonly ProjectOrderGroup[],
+  sourceKey: string,
+  targetKey: string,
 ): UiState {
-  if (draggedProjectIds.length === 0) {
-    return state;
-  }
-  const draggedSet = new Set(draggedProjectIds);
-  const targetSet = new Set(targetProjectIds);
-  if (draggedProjectIds.every((id) => targetSet.has(id))) {
-    return state;
-  }
+  if (sourceKey === targetKey) return state;
+  const sourceIndex = currentGroups.findIndex((group) => group.projectKey === sourceKey);
+  const targetIndex = currentGroups.findIndex((group) => group.projectKey === targetKey);
+  if (sourceIndex < 0 || targetIndex < 0) return state;
 
-  const originalTargetIndex = currentProjectOrder.findIndex((id) => targetSet.has(id));
-  if (originalTargetIndex < 0) {
-    return state;
-  }
+  const orderedGroups = [...currentGroups];
+  const [source] = orderedGroups.splice(sourceIndex, 1);
+  orderedGroups.splice(targetIndex, 0, source!);
 
-  const projectOrder = [...currentProjectOrder];
-
-  const removed: string[] = [];
-  let draggedBeforeTarget = 0;
-  for (let i = projectOrder.length - 1; i >= 0; i--) {
-    if (draggedSet.has(projectOrder[i]!)) {
-      removed.unshift(projectOrder.splice(i, 1)[0]!);
-      if (i < originalTargetIndex) {
-        draggedBeforeTarget++;
-      }
+  const currentGroupKeys = new Set(currentGroups.map((group) => group.projectKey));
+  const groupByCheckout = new Map<string, string>();
+  for (const group of currentGroups) {
+    for (const member of group.memberProjects) {
+      groupByCheckout.set(member.physicalProjectKey, group.projectKey);
+      const legacyKey = legacyProjectCwdPreferenceKey(member.workspaceRoot);
+      if (!groupByCheckout.has(legacyKey)) groupByCheckout.set(legacyKey, group.projectKey);
     }
   }
-  if (removed.length === 0) {
-    return state;
-  }
+  const savedGroups = new Map(
+    state.projectOrder.flatMap((entry) =>
+      typeof entry === "string" ? [] : [[entry.groupKey, entry] as const],
+    ),
+  );
+  const orderedSlots = orderedGroups.map((group): ProjectGroupOrderSlot => ({
+    groupKey: group.projectKey,
+    checkoutKeys: [
+      ...group.memberProjects.map((member) => member.physicalProjectKey),
+      ...(savedGroups
+        .get(group.projectKey)
+        ?.checkoutKeys.filter((key) => !groupByCheckout.has(key)) ?? []),
+    ],
+  }));
 
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
-  projectOrder.splice(insertIndex, 0, ...removed);
-  return {
-    ...state,
-    projectOrder,
+  // Refill one slot per available folder and leave unavailable folders where they were saved.
+  const projectOrder: ProjectOrderEntry[] = [];
+  const replacedGroups = new Set<string>();
+  let nextSlot = 0;
+  const replaceGroup = (groupKey: string) => {
+    if (replacedGroups.has(groupKey)) return;
+    replacedGroups.add(groupKey);
+    const replacement = orderedSlots[nextSlot++];
+    if (replacement) projectOrder.push(replacement);
   };
+  const replaceCheckout = (checkoutKey: string) => {
+    const groupKey = groupByCheckout.get(checkoutKey);
+    if (groupKey !== undefined && !savedGroups.has(groupKey)) replaceGroup(groupKey);
+  };
+
+  for (const entry of state.projectOrder) {
+    if (typeof entry === "string") {
+      if (groupByCheckout.has(entry)) replaceCheckout(entry);
+      else projectOrder.push(entry);
+      continue;
+    }
+    if (currentGroupKeys.has(entry.groupKey)) {
+      replaceGroup(entry.groupKey);
+    } else {
+      const checkoutKeys = entry.checkoutKeys.filter((key) => !groupByCheckout.has(key));
+      if (checkoutKeys.length > 0) projectOrder.push({ groupKey: entry.groupKey, checkoutKeys });
+    }
+    for (const checkoutKey of entry.checkoutKeys) replaceCheckout(checkoutKey);
+  }
+  projectOrder.push(...orderedSlots.slice(nextSlot));
+
+  return { ...state, projectOrder };
 }
 
 interface UiStateStore extends UiState {
@@ -427,13 +523,16 @@ interface UiStateStore extends UiState {
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setThreadChangedFilesExpanded: (threadId: string, turnId: string, expanded: boolean) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
-  setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
+  setSidebarProjectScopeKeys: (
+    projectKeys: readonly string[],
+    checkoutKeys?: readonly string[],
+  ) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
-    currentProjectOrder: readonly string[],
-    draggedProjectIds: readonly string[],
-    targetProjectIds: readonly string[],
+    currentGroups: readonly ProjectOrderGroup[],
+    sourceKey: string,
+    targetKey: string,
   ) => void;
 }
 
@@ -447,15 +546,13 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setThreadChangedFilesExpanded(state, threadId, turnId, expanded)),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
-  setSidebarProjectScopeKeys: (projectKeys) =>
-    set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
+  setSidebarProjectScopeKeys: (projectKeys, checkoutKeys) =>
+    set((state) => setSidebarProjectScopeKeys(state, projectKeys, checkoutKeys)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
-    set((state) =>
-      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
-    ),
+  reorderProjects: (currentGroups, sourceKey, targetKey) =>
+    set((state) => reorderProjects(state, currentGroups, sourceKey, targetKey)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));

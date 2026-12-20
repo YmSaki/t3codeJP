@@ -39,6 +39,19 @@ export function assertClaudeNestedSubagentModelOutput(
   assert.equal(outer.parentNodeId, rootNodeId);
   assert.equal(outer.model, SUBAGENT_MODEL);
 
+  // The thread names what its root turn ran, not the subagents' model.
+  const rootModel = projection.providerTurns.find((turn) => turn.nodeId === rootNodeId)?.model;
+  assert.isDefined(rootModel);
+  assert.notEqual(rootModel, SUBAGENT_MODEL);
+  const rootShell = result.shellSnapshot.threads.find(
+    (thread) => thread.id === projection.thread.id,
+  );
+  assert.deepInclude(rootShell?.lastExecution, {
+    model: rootModel,
+    source: "run",
+    runId: projection.runs[0]?.id,
+  });
+
   assert.equal(nested.parentNodeId, outer.id, "a nested subagent hangs off its owner");
   assert.equal(nested.model, SUBAGENT_MODEL, "a nested subagent runs on its owner's model");
   const subagentSelection = { instanceId: outer.providerInstanceId, model: SUBAGENT_MODEL };

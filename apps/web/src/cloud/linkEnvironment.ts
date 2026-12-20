@@ -7,6 +7,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
 import {
   EnvironmentCloudEndpointUnavailableError,
+  type DesktopConnectAction,
   type EnvironmentCloudLinkStateResult,
   type EnvironmentConnectReachability,
   EnvironmentHttpBadRequestError,
@@ -265,6 +266,25 @@ const preparedEndpoint = (target: CloudLinkTarget) =>
 
 type CloudLinkServices = EnvironmentRegistry.EnvironmentRegistry | HttpClient.HttpClient;
 
+export const desktopDeviceAccess = Effect.fn("linkEnvironment.desktopDeviceAccess")(
+  function* (input: { readonly target: CloudLinkTarget; readonly action: DesktopConnectAction }) {
+    if (input.action === "start") yield* ensureRelayClientAvailable(input.target.environmentId);
+    return yield* connectRequest(
+      input.target,
+      {
+        method: "POST",
+        url: (urls) => urls.desktopDevice(),
+        request: ({ client, headers }) =>
+          client.desktopDevice({ headers, payload: { action: input.action } }),
+      },
+      {
+        message: msg("Could not read environment cloud link state."),
+        withDetail: msg("Could not read environment cloud link state: {detail}"),
+      },
+    );
+  },
+);
+
 export const readCloudLinkState: (input: {
   readonly target: CloudLinkTarget;
 }) => Effect.Effect<CloudLinkState | null, CloudEnvironmentLinkError, CloudLinkServices> =
@@ -385,6 +405,7 @@ const PUBLISH_ONLY_PROVIDER_KIND = "manual" satisfies RelayManagedEndpointProvid
 export const linkEnvironmentToCloud: (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
+  readonly relayUrl: string;
   readonly mode?: CloudLinkMode;
 }) => Effect.Effect<
   void,
@@ -393,12 +414,18 @@ export const linkEnvironmentToCloud: (input: {
 > = Effect.fn("linkEnvironment.linkEnvironmentToCloud")(function* (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
+  readonly relayUrl: string;
   readonly mode?: CloudLinkMode;
 }) {
   const configuredRelayUrl = relayUrl();
   if (!configuredRelayUrl) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg("{name} is not configured.", { name: "T3CODE_RELAY_URL" })),
+    });
+  }
+  if (configuredRelayUrl !== input.relayUrl) {
+    return yield* new CloudEnvironmentLinkError({
+      message: m(msg("The T3 Connect relay destination changed. Review it and try again.")),
     });
   }
   const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";

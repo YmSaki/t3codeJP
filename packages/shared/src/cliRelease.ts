@@ -1,3 +1,4 @@
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -12,7 +13,7 @@ export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_METADATA_FILE = "t3code-release.json";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
-// Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
+// Keep archive keys aligned with the CLI targets in .github/scripts/fork-release-targets.cjs,
 // and with the SSH runner's host check in packages/ssh/src/tunnel.ts.
 // Node single-executables do not support darwin-x64 and segfault at startup.
 const CLI_ARCHIVE_PLATFORM_KEYS = [
@@ -46,7 +47,7 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+export const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
 export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {
@@ -118,7 +119,7 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
  */
 export function updateFeedFileName(
   channel: "latest" | "nightly",
-  platform: NodeJS.Platform,
+  platform: string,
   arch: string,
 ): string {
   if (platform === "darwin") return `${channel}-mac.yml`;
@@ -140,13 +141,36 @@ export function acceptsTrackSwitchRelease(
   );
 }
 
+/** What a host installs a release from: its desktop app's update feed when that app updates it
+ * here, otherwise the CLI archive. A WSL backend reports desktop-managed without
+ * `desktopAppUpdate`, and its Windows app ships the release's Linux archive into it. */
+export type ReleaseUpdateTarget =
+  | { readonly installer: "cli"; readonly archive: CliArchivePlatformKey }
+  | { readonly installer: "desktop"; readonly platform: string; readonly arch: string };
+
+export function releaseUpdateInstaller(
+  capabilities: Pick<ExecutionEnvironmentCapabilities, "serverSelfUpdate" | "desktopAppUpdate">,
+): ReleaseUpdateTarget["installer"] | "disabled" {
+  if (capabilities.serverSelfUpdate !== "desktop-managed") return "cli";
+  // WSL and older servers omit the flag and still use the CLI archive.
+  if (capabilities.desktopAppUpdate === undefined) return "cli";
+  return capabilities.desktopAppUpdate ? "desktop" : "disabled";
+}
+
+/** The asset a release must list for `target` to install `version`. */
+export function releaseUpdateAssetName(version: string, target: ReleaseUpdateTarget): string {
+  return target.installer === "cli"
+    ? cliArchiveFileName(version, target.archive)
+    : updateFeedFileName(desktopUpdateChannelOf(version), target.platform, target.arch);
+}
+
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
 export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
-/** Draft assets are not downloadable. With a `target`, only a release listing that target's
- * archive counts: a Windows-only release has no macOS archive. */
+/** Draft assets are not downloadable. With a `target`, only a release listing what that target
+ * installs from counts: a Windows-only release has no macOS archive and no Linux desktop feed. */
 export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
@@ -154,15 +178,15 @@ export function newestCliReleaseVersion(
     readonly assets?: ReadonlyArray<{ readonly name: string }> | undefined;
   }>,
   channel: CliReleaseChannel,
-  target?: CliArchivePlatformKey,
+  target?: ReleaseUpdateTarget,
 ): string | undefined {
   for (const release of releases) {
     if (release.draft) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
     if (version === undefined || cliReleaseChannelOf(version) !== channel) continue;
     if (target !== undefined) {
-      const archive = cliArchiveFileName(version, target);
-      if (!release.assets?.some((asset) => asset.name === archive)) continue;
+      const asset = releaseUpdateAssetName(version, target);
+      if (!release.assets?.some(({ name }) => name === asset)) continue;
     }
     return version;
   }

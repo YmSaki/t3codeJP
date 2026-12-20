@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { useNowMinute } from "~/hooks/useNowMinute";
+import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import {
   buildPmPendingInbox,
   classifyPmWorkerBucket,
@@ -37,6 +37,7 @@ import {
 } from "~/pmBoard.logic";
 import { useEnvironmentIdentities } from "~/state/environments";
 import { pmBoardEnvironment, usePmBoard, usePmBoardActions } from "~/state/pmBoard";
+import { metaProjectRoleLabel } from "../metaProject/metaProjectCopy";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -90,8 +91,7 @@ function statusLabel(status: PmWorkerStatus, gt: ReturnType<typeof useGT>): stri
 export function PmControlPanel(props: PmControlPanelProps) {
   const gt = useGT();
   const resolveMessage = useMessages();
-  const nowIso = useNowMinute();
-  const nowMs = Date.parse(nowIso);
+  const nowMs = useNowMinuteMs();
   const environmentIdentities = useEnvironmentIdentities();
   const { board, error, isPending, refresh } = usePmBoard(props.environmentId, props.pmThreadId);
   const actions = usePmBoardActions();
@@ -428,7 +428,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
                         <p className="truncate text-xs font-medium text-foreground">{item.title}</p>
                         <p className="truncate text-xs text-muted-foreground">
                           {item.worker !== null
-                            ? `${environmentLabel(item.worker.environmentId)}${item.worker.targetRepoRole ? ` - ${item.worker.targetRepoRole}` : ""}`
+                            ? `${environmentLabel(item.worker.environmentId)}${item.worker.targetRepoRole ? ` - ${metaProjectRoleLabel(item.worker.targetRepoRole, gt)}` : ""}`
                             : item.workerThreadId}
                         </p>
                       </div>
@@ -523,7 +523,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
                               </Badge>
                               {worker.targetRepoRole !== null ? (
                                 <Badge variant="secondary" size="sm">
-                                  {worker.targetRepoRole}
+                                  {metaProjectRoleLabel(worker.targetRepoRole, gt)}
                                 </Badge>
                               ) : null}
                               <span>

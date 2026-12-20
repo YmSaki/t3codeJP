@@ -103,6 +103,8 @@ export interface ThreadRunSummary {
     readonly threadId: ThreadId;
     readonly planId: PlanId;
   };
+  /** The server started this run to continue a usage-limit stop after its reset. */
+  readonly usageLimitContinuation?: boolean;
 }
 
 export interface ThreadRuntimeSummary {
@@ -180,6 +182,8 @@ export interface EnvironmentThreadShell {
   >;
   readonly providerInstanceHistory: ReadonlyArray<ProviderInstanceId>;
   readonly goal: OrchestrationV2ProviderGoal | null;
+  /** Null when the server does not know what last ran, including servers that predate it. */
+  readonly lastExecution: NonNullable<OrchestrationV2ThreadShell["lastExecution"]> | null;
   readonly itemCount: number;
   readonly visibleItemCount: number;
   readonly createdAt: string;
@@ -290,6 +294,9 @@ export function presentThreadShell(
                 : null
               : nullableIso(thread.latestRunCompletedAt),
           assistantMessageId: null,
+          ...(thread.latestRunUsageLimitContinuation === true
+            ? { usageLimitContinuation: true }
+            : {}),
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
   return {
@@ -338,6 +345,7 @@ export function presentThreadShell(
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
     providerInstanceHistory: thread.providerInstanceHistory ?? [],
     goal: thread.goal ?? null,
+    lastExecution: thread.lastExecution ?? null,
     itemCount: thread.itemCount,
     visibleItemCount: thread.visibleItemCount,
     createdAt: iso(thread.createdAt),
@@ -379,9 +387,13 @@ export function scopeThreadShell(
 const THREAD_PROVIDER_STACK_LIMIT = 3;
 
 export function resolveThreadProviderStack(
-  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
+  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime"> &
+    Partial<Pick<EnvironmentThreadShell, "lastExecution">>,
 ): ReadonlyArray<ProviderInstanceId> {
-  const current = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const current =
+    thread.lastExecution?.providerInstanceId ??
+    thread.runtime?.providerInstanceId ??
+    thread.modelSelection.instanceId;
   const previous = thread.providerInstanceHistory.filter((instanceId) => instanceId !== current);
   return [...previous.slice(-(THREAD_PROVIDER_STACK_LIMIT - 1)), current];
 }
