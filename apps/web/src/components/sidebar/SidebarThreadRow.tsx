@@ -129,7 +129,7 @@ import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+import { resolveThreadProviderMark } from "./threadProviderMark.core";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
@@ -220,6 +220,7 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  className?: string;
 }) {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
@@ -242,10 +243,14 @@ function SidebarProviderStack(props: {
     />
   );
   if (stack.length === 1) {
-    return <span className="inline-flex shrink-0 items-center">{current}</span>;
+    return (
+      <span aria-hidden className={cn("inline-flex shrink-0 items-center", props.className)}>
+        {current}
+      </span>
+    );
   }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
+    <span aria-hidden className={cn("inline-flex shrink-0 items-center gap-1.5", props.className)}>
       {stack.slice(0, -1).map((instanceId) => {
         const entry = props.providerEntryByInstanceId.get(instanceId);
         if (entry === undefined) return null;
@@ -275,6 +280,7 @@ function SidebarThreadTooltip({
   providerEntryByInstanceId,
   showInstanceBadge,
   modelInstanceId,
+  providerName,
   modelLabel,
   branchMismatch,
   terminalStatus,
@@ -289,6 +295,7 @@ function SidebarThreadTooltip({
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   showInstanceBadge: boolean;
   modelInstanceId: string;
+  providerName: string;
   modelLabel: string;
   branchMismatch: {
     threadBranch: string;
@@ -350,9 +357,7 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             <ProviderInstanceIcon
               driverKind={driverKind}
-              displayName={
-                providerEntry?.displayName ?? thread.runtime?.providerName ?? modelInstanceId
-              }
+              displayName={providerName}
               accentColor={providerEntry?.accentColor}
               acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
               acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
@@ -362,9 +367,7 @@ function SidebarThreadTooltip({
               iconClassName="size-3 shrink-0 opacity-60"
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {showInstanceBadge && providerEntry
-                ? `${modelLabel} · ${providerEntry.displayName}`
-                : modelLabel}
+              {modelLabel} · {providerName}
             </div>
           </div>
         ) : null}
@@ -932,17 +935,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   });
   const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider, messages);
 
-  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
+  const providerMark = resolveThreadProviderMark(thread, props.providerEntryByInstanceId);
+  const providerEntry = providerMark.entry;
   const showInstanceBadge =
     providerEntry !== null &&
     shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === thread.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
+  const modelLabel = providerMark.modelName ?? gt("Unknown model");
 
   const isRemote = thread.environmentId !== props.currentEnvironmentId;
   const showsScratchMachine = !checkoutThread.branch && props.scratchMachineLabel !== null;
@@ -957,7 +955,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       providerEntry={providerEntry}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
       showInstanceBadge={showInstanceBadge}
-      modelInstanceId={modelInstanceId}
+      modelInstanceId={providerMark.instanceId}
+      providerName={providerMark.providerName}
       modelLabel={modelLabel}
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
@@ -1164,6 +1163,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     title: thread.title,
     statusLabel: settledFolderLabel ?? topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
+    providerLabel: `${providerMark.providerName}, ${modelLabel}`,
     isActive: props.isActive,
   });
 
@@ -1450,27 +1450,25 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <span className="text-diff-deletion-foreground">−{formatDiffCount(diff.deletions)}</span>
         </span>
       ) : null}
-      <span
-        aria-hidden
-        className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
-      >
-        {remoteMachineIcon}
-        <SidebarProviderStack
-          thread={thread}
-          providerEntryByInstanceId={props.providerEntryByInstanceId}
-        />
-      </span>
+      {remoteMachineIcon ? (
+        <span aria-hidden className="pointer-events-none ml-auto inline-flex shrink-0">
+          {remoteMachineIcon}
+        </span>
+      ) : null}
     </div>
   );
-  const titleLineIcons = metaLineEmpty ? (
-    <span aria-hidden className="inline-flex shrink-0 items-center gap-1">
-      {remoteMachineIcon}
-      <SidebarProviderStack
-        thread={thread}
-        providerEntryByInstanceId={props.providerEntryByInstanceId}
-      />
-    </span>
-  ) : null;
+  const titleLineIcons =
+    metaLineEmpty && remoteMachineIcon ? (
+      <span aria-hidden className="inline-flex shrink-0 items-center">
+        {remoteMachineIcon}
+      </span>
+    ) : null;
+  const providerStack = (
+    <SidebarProviderStack
+      thread={thread}
+      providerEntryByInstanceId={props.providerEntryByInstanceId}
+    />
+  );
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
@@ -1557,7 +1555,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   ) : null}
                   <span
                     className={cn(
-                      "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                      "inline-flex items-center justify-end gap-1.5 tabular-nums text-secondary-label transition-opacity",
                       !isWoke && "group-any-hover/sidebar-row:opacity-0",
                     )}
                   >
@@ -1676,6 +1674,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
+              {sortable?.isDragging || props.sweepAction !== null ? null : providerStack}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
             {multiline ? metaLine : null}
@@ -1886,6 +1885,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
+              {sortable?.isDragging || props.sweepAction !== null ? null : providerStack}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
             <div className="mt-1 flex min-w-0 items-center gap-1.5">
@@ -1944,13 +1944,34 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   ) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const rowStatus = resolveSidebarRowStatus(thread);
+  const statusLabel = useSidebarTopStatus({
+    status: rowStatus,
+    goalActive: thread.goal?.status === "active",
+    usageLimitResumeScheduled: deriveUsageLimitResumeState(thread)?.kind === "scheduled",
+    isWoke: false,
+    isUnread: false,
+  });
+  // Results keep the age unless the thread is running or waiting on the user.
+  const topStatus =
+    rowStatus === "preparing" ||
+    rowStatus === "working" ||
+    rowStatus === "approval" ||
+    rowStatus === "input"
+      ? statusLabel
+      : null;
+  const providerMark = resolveThreadProviderMark(thread, props.providerEntryByInstanceId);
+  const providerEntry = providerMark.entry;
+  const modelLabel = providerMark.modelName ?? gt("Unknown model");
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: null,
+    statusLabel: topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
+    providerLabel: `${providerMark.providerName}, ${modelLabel}`,
     isActive: props.isRouteActive,
   });
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
@@ -1991,17 +2012,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     activeThreadBranch: thread.branch,
     currentGitBranch: visibleGitStatus?.refName ?? null,
   });
-  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
   const showInstanceBadge =
     providerEntry !== null &&
     shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === thread.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
@@ -2106,8 +2119,24 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   settled={props.isSettled}
                 />
               </span>
-              <span className="w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
-                <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+              <span className="inline-flex min-w-8 shrink-0 items-center justify-end gap-1.5 text-xs text-muted-foreground/55 tabular-nums">
+                {topStatus ? (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 font-medium",
+                      topStatus.className,
+                    )}
+                  >
+                    <TopStatusIcon icon={topStatus.icon} className="size-3" />
+                    {topStatus.label}
+                  </span>
+                ) : (
+                  <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                )}
+                <SidebarProviderStack
+                  thread={thread}
+                  providerEntryByInstanceId={props.providerEntryByInstanceId}
+                />
               </span>
             </span>
             {props.searchMatch ? (
@@ -2130,7 +2159,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           providerEntry={providerEntry}
           providerEntryByInstanceId={props.providerEntryByInstanceId}
           showInstanceBadge={showInstanceBadge}
-          modelInstanceId={modelInstanceId}
+          modelInstanceId={providerMark.instanceId}
+          providerName={providerMark.providerName}
           modelLabel={modelLabel}
           branchMismatch={branchMismatch}
           terminalStatus={terminalStatus}

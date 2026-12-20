@@ -23,7 +23,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { makeThreadFixture } from "../test-fixtures";
+import { makeThreadFixture, NEW_THREAD_DESTINATION_SCENARIOS } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
@@ -167,6 +167,51 @@ describe("sidebar header new thread", () => {
       }
     },
   );
+
+  it.each(NEW_THREAD_DESTINATION_SCENARIOS)("button: $name", async (scenario) => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      ...(scenario.manualProjectOrder ? { sidebarProjectSortOrder: "manual" as const } : {}),
+    });
+    const previousUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previousUiState, true));
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [...scenario.scopeKeys],
+      projectOrder: [...(scenario.manualProjectOrder ?? [])],
+    });
+    const startThread = vi.fn().mockResolvedValue(null);
+    vi.mocked(useProjects).mockReturnValue(scenario.projects);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: scenario.viewed
+        ? ({ ...scenario.viewed, id: ThreadId.make("viewed") } as unknown as EnvironmentThreadShell)
+        : null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: startThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    vi.mocked(openCommandPalette).mockClear();
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }));
+
+    if (scenario.lands === "picker") {
+      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
+      expect(startThread).not.toHaveBeenCalled();
+    } else {
+      expect(openCommandPalette).not.toHaveBeenCalled();
+      expect(startThread).toHaveBeenCalledExactlyOnceWith(scenario.lands);
+    }
+  });
 });
 
 it("preserves a manual folder move when a grouped checkout reconnects", async () => {
