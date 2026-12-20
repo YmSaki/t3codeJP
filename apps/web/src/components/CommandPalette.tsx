@@ -3190,6 +3190,7 @@ function OpenCommandPaletteDialog(props: {
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
+      onClose={() => props.setOpen(false)}
       inputAccessory={inputAccessory}
       inputProps={{
         className: hasHighlightedNewProjectItem

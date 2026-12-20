@@ -1,30 +1,42 @@
-import { useEffect } from "react";
-import type { DesktopWindowCaptureBridge, DesktopWindowDraftRequest } from "@t3tools/contracts";
+import type {
+  DesktopWindowCaptureBridge,
+  DesktopWindowInputRequest,
+  WindowDraftAction,
+} from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import type { AnyRouter } from "@tanstack/react-router";
 import {
   createNewThreadHandler,
   readDefaultNewThreadProjectRef,
 } from "../../hooks/useHandleNewThread";
-import { useStableCallback } from "../../hooks/useStableCallback";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readThreadShell } from "../../state/entities";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 
+export type WindowDraftRequest = Omit<DesktopWindowInputRequest, "action"> & {
+  readonly action: WindowDraftAction;
+};
+
+export function claimBackgroundWindowInput(
+  bridge: Pick<DesktopWindowCaptureBridge, "claimInputAction">,
+  id: string,
+  hasFocus: () => boolean,
+): boolean {
+  if (hasFocus()) return false;
+  const expiresAt = bridge.claimInputAction(id);
+  return typeof expiresAt === "number" && Date.now() < expiresAt && !hasFocus();
+}
+
 export async function runWindowDraftAction(
   router: AnyRouter,
-  bridge: Pick<DesktopWindowCaptureBridge, "claimDraftAction" | "finishDraftAction">,
+  bridge: Pick<DesktopWindowCaptureBridge, "claimInputAction" | "finishInputAction">,
   hasFocus: () => boolean,
-  { id, draftId, action }: DesktopWindowDraftRequest,
+  { id, draftId, action }: WindowDraftRequest,
 ) {
   const route = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-  const claim = () => {
-    if (hasFocus()) return false;
-    const expiresAt = bridge.claimDraftAction(id);
-    return typeof expiresAt === "number" && Date.now() < expiresAt && !hasFocus();
-  };
+  const claim = () => claimBackgroundWindowInput(bridge, id, hasFocus);
   const environment = appAtomRegistry.get(primaryEnvironmentIdAtom);
   let completedDraft: string | undefined;
   try {
@@ -83,23 +95,8 @@ export async function runWindowDraftAction(
   } catch {
     completedDraft = undefined;
   }
-  await bridge.finishDraftAction({
+  await bridge.finishInputAction({
     id,
     ...(completedDraft ? { draftId: completedDraft } : {}),
   });
-}
-
-export function WindowDraftCoordinator() {
-  const router = useRouter();
-  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge?.windowCapture;
-  const run = useStableCallback(
-    (request: DesktopWindowDraftRequest) =>
-      bridge && runWindowDraftAction(router, bridge, () => document.hasFocus(), request),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to requests from the desktop owner.
-  useEffect(
-    () => bridge?.onDraftAction((request) => void run(request)?.catch(() => undefined)),
-    [bridge, run],
-  );
-  return null;
 }

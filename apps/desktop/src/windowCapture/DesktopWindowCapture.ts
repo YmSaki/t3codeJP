@@ -6,10 +6,13 @@ import {
   MAX_WINDOW_CAPTURE_PNG_BYTES,
   WINDOW_INPUT_RESULT_GRACE_MS,
   WindowElementList,
+  WINDOW_PALETTE_CLOSE_ID,
   type DesktopWindowCaptureResponse,
   type DesktopWindowCaptureResult,
-  type DesktopWindowDraftReply,
-  type WindowDraftAction,
+  type DesktopWindowInputReply,
+  type DesktopWindowInputAction,
+  type DesktopWindowInputRequest,
+  type WindowPixelBounds,
   type DesktopWindowShare,
   type WindowObservationKind,
 } from "@t3tools/contracts";
@@ -31,7 +34,7 @@ import * as WindowRendering from "../electron/WindowRendering.ts";
 import bundle from "../../../../native/window-capture/bundle.json" with { type: "json" };
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { WINDOW_CAPTURE_CHANGED_CHANNEL, WINDOW_DRAFT_ACTION_CHANNEL } from "../ipc/channels.ts";
+import { WINDOW_CAPTURE_CHANGED_CHANNEL, WINDOW_INPUT_ACTION_CHANNEL } from "../ipc/channels.ts";
 import {
   approveWindowShare,
   approveWindowInput,
@@ -48,8 +51,22 @@ const decodeCommand = Schema.decodeUnknownOption(
   Schema.fromJsonString(DesktopWindowCaptureCommand),
 );
 const decodeElements = Schema.decodeUnknownOption(Schema.fromJsonString(WindowElementList));
+type Image = Extract<DesktopWindowCaptureResult, { _tag: "image" }>;
+type Elements = Omit<Extract<DesktopWindowCaptureResult, { _tag: "elements" }>, "elements"> & {
+  readonly elements: ReadonlyArray<
+    (typeof WindowElementList.Type.elements)[number] & { readonly ref: string }
+  >;
+};
+type ObservedImage = Image & { readonly bounds?: WindowPixelBounds };
+type NativeObservation = ObservedImage | Elements | { readonly _tag: "window_unavailable" };
+type InputOutcome = Exclude<DesktopWindowCaptureResult, { _tag: "image" | "elements" }>;
+
 const unavailable = { _tag: "window_unavailable" } as const;
 const shareEnded = { _tag: "share_ended" } as const;
+
+function samePixelBounds(a: WindowPixelBounds, b: WindowPixelBounds): boolean {
+  return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
+}
 
 export class DesktopWindowCapture extends Context.Service<
   DesktopWindowCapture,
@@ -62,9 +79,9 @@ export class DesktopWindowCapture extends Context.Service<
     readonly approve: (id: string, senderId: number) => Effect.Effect<void>;
     readonly stop: (id: string, senderId: number) => Effect.Effect<void>;
     readonly approveInput: (id: string, senderId: number) => Effect.Effect<void>;
-    readonly claimDraftAction: (id: string, senderId: number) => Effect.Effect<number | undefined>;
-    readonly finishDraftAction: (
-      reply: DesktopWindowDraftReply,
+    readonly claimInputAction: (id: string, senderId: number) => Effect.Effect<number | undefined>;
+    readonly finishInputAction: (
+      reply: DesktopWindowInputReply,
       senderId: number,
     ) => Effect.Effect<void>;
   }
@@ -95,14 +112,18 @@ const probeCaptureSupport = Effect.fn("DesktopWindowCapture.probeCaptureSupport"
 
 const captureWithHelper = Effect.fn("DesktopWindowCapture.captureWithHelper")(
   (helperPath: string, hwnd: string, operation: WindowObservationKind) =>
-    Effect.callback<DesktopWindowCaptureResult>((resume, signal) => {
+    Effect.callback<NativeObservation>((resume, signal) => {
       NodeChildProcess.execFile(
         helperPath,
-        [hwnd, String(process.pid), ...(operation === "observe" ? ["--elements"] : [])],
+        [
+          hwnd,
+          String(process.pid),
+          ...(operation === "observe" ? ["--elements", WINDOW_PALETTE_CLOSE_ID] : []),
+        ],
         {
           windowsHide: true,
           timeout: 5_000,
-          maxBuffer: operation === "observe" ? 512 * 1024 : MAX_WINDOW_CAPTURE_PNG_BYTES,
+          maxBuffer: operation === "observe" ? 512 * 1024 : MAX_WINDOW_CAPTURE_PNG_BYTES + 16,
           encoding: "buffer",
           signal,
         },
@@ -129,12 +150,30 @@ const captureWithHelper = Effect.fn("DesktopWindowCapture.captureWithHelper")(
               ),
             );
           }
+          const png = output.subarray(16);
+          if (png.length < 24 || !png.subarray(0, pngHeader.length).equals(pngHeader)) {
+            return resume(Effect.succeed(unavailable));
+          }
+          const bounds = {
+            left: output.readInt32LE(0),
+            top: output.readInt32LE(4),
+            right: output.readInt32LE(8),
+            bottom: output.readInt32LE(12),
+          };
+          const width = png.readUInt32BE(16);
+          const height = png.readUInt32BE(20);
+          const hasBounds =
+            width > 0 &&
+            height > 0 &&
+            width === bounds.right - bounds.left &&
+            height === bounds.bottom - bounds.top;
           resume(
-            Effect.succeed(
-              output.subarray(0, pngHeader.length).equals(pngHeader)
-                ? { _tag: "image", png: output.toString("base64") }
-                : unavailable,
-            ),
+            Effect.succeed({
+              _tag: "image",
+              imageId: NodeCrypto.randomUUID(),
+              png: png.toString("base64"),
+              ...(hasBounds ? { bounds } : {}),
+            }),
           );
         },
       );
@@ -146,7 +185,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     helperPath: string,
     hwnd: string,
     operation: WindowObservationKind,
-  ) => Effect.Effect<DesktopWindowCaptureResult> = captureWithHelper,
+  ) => Effect.Effect<NativeObservation> = captureWithHelper,
   probeNative: (helperPath: string) => Effect.Effect<CaptureSupport> = probeCaptureSupport,
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -176,17 +215,30 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       readonly releaseRendering: () => void;
     }
   >();
-  type Elements = Extract<DesktopWindowCaptureResult, { _tag: "elements" }>;
   const latest = new Map<string, { snapshot: Elements; location: string }>();
+  const latestImage = new Map<
+    string,
+    {
+      imageId: string;
+      location: string;
+      signature: string;
+    }
+  >();
+  const imageSignature = (image: ObservedImage) =>
+    NodeCrypto.createHash("sha256")
+      .update(JSON.stringify(image.bounds) ?? "")
+      .update(image.png)
+      .digest("hex");
   const openedDrafts = new Map<string, string>();
-  const draftActions = new Map<
+  const inputActions = new Map<
     string,
     {
       readonly grant: WindowShares[number];
-      readonly observationId: string;
+      readonly reference: { readonly observationId: string } | { readonly imageId: string };
       readonly location: string;
       readonly expiresAt: number;
-      readonly completion: Deferred.Deferred<DesktopWindowDraftReply>;
+      readonly completion: Deferred.Deferred<DesktopWindowInputReply>;
+      readonly pixelContentBounds?: WindowPixelBounds;
       claimed: boolean;
     }
   >();
@@ -215,6 +267,9 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     for (const id of latest.keys()) {
       if (!next.some((share) => share.id === id)) latest.delete(id);
     }
+    for (const id of latestImage.keys()) {
+      if (!next.some((share) => share.id === id)) latestImage.delete(id);
+    }
     for (const id of openedDrafts.keys()) {
       if (!next.some((share) => share.id === id)) openedDrafts.delete(id);
     }
@@ -223,7 +278,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     );
     for (const [id, capture] of revoked) {
       capture.releaseRendering();
-      if (!draftActions.get(id)?.claimed) yield* Deferred.succeed(capture.canceled, undefined);
+      if (!inputActions.get(id)?.claimed) yield* Deferred.succeed(capture.canceled, undefined);
     }
     const main = yield* electronWindow.main;
     if (Option.isSome(main) && !main.value.isDestroyed()) {
@@ -261,61 +316,143 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         share.expiresAt > now,
     );
 
+  const referenceIsCurrent = (
+    grantId: string,
+    reference: { readonly observationId: string } | { readonly imageId: string },
+    location: string,
+  ) => {
+    if ("imageId" in reference) {
+      const saved = latestImage.get(grantId);
+      return saved?.imageId === reference.imageId && saved.location === location;
+    }
+    const saved = latest.get(grantId);
+    return saved?.snapshot.observationId === reference.observationId && saved.location === location;
+  };
+
   const runInput = Effect.fn("DesktopWindowCapture.runInput")(function* (
-    action: WindowDraftAction,
+    action: DesktopWindowInputAction,
     requestId: string,
     grant: WindowShares[number],
     main: BrowserWindow,
     hwnd: string,
     deadline: number,
   ) {
-    const prior = latest.get(grant.id);
-    if (
-      !prior ||
-      prior.snapshot.observationId !== action.observationId ||
-      prior.location !== main.webContents.getURL()
-    )
-      return { _tag: "observation_stale" } as const;
+    const stale = {
+      _tag: action._tag === "clickPixel" ? "image_stale" : "observation_stale",
+    } as const;
+    const unsupported = { _tag: "control_unavailable" } as const;
+    const location = main.webContents.getURL();
+    if (!referenceIsCurrent(grant.id, action, location)) return stale;
+
     const draftId = openedDrafts.get(grant.id);
     if (action._tag === "fillDraft" && !draftId) return { _tag: "draft_unavailable" } as const;
-    const snapshot = yield* captureNative(helperPath, hwnd, "observe");
-    const sameControls =
-      snapshot._tag === "elements" &&
-      !snapshot.truncated &&
-      !prior.snapshot.truncated &&
-      snapshot.elements.length === prior.snapshot.elements.length &&
-      snapshot.elements.every(({ name, role, enabled }, index) => {
-        const old = prior.snapshot.elements[index];
-        return old?.name === name && old.role === role && old.enabled === enabled;
-      });
+    let rendererAction: DesktopWindowInputRequest["action"];
+    let pixelContentBounds: WindowPixelBounds | undefined;
+    if (action._tag === "clickPixel") {
+      pixelContentBounds = ElectronWindow.windowsPhysicalContentBounds(main);
+      const saved = latestImage.get(grant.id);
+      const [image, elements] = yield* Effect.all(
+        [captureNative(helperPath, hwnd, "capture"), captureNative(helperPath, hwnd, "observe")],
+        { concurrency: 2 },
+      );
+      if (
+        image._tag !== "image" ||
+        !image.bounds ||
+        saved?.signature !== imageSignature(image) ||
+        elements._tag !== "elements"
+      )
+        return stale;
+      const { left, right, top, bottom } = image.bounds;
+      const x = left + action.x;
+      const y = top + action.y;
+      if (x >= right || y >= bottom) return unsupported;
+      const closeButtons = elements.elements.filter(
+        ({ enabled, paletteCloseBounds }) =>
+          enabled &&
+          paletteCloseBounds &&
+          paletteCloseBounds.left <= x &&
+          x < paletteCloseBounds.right &&
+          paletteCloseBounds.top <= y &&
+          y < paletteCloseBounds.bottom,
+      );
+      const elementBounds = closeButtons[0]?.paletteCloseBounds;
+      if (closeButtons.length !== 1 || !elementBounds) return unsupported;
+      const contentBounds = pixelContentBounds;
+      if (
+        x < contentBounds.left ||
+        x >= contentBounds.right ||
+        y < contentBounds.top ||
+        y >= contentBounds.bottom
+      ) {
+        return unsupported;
+      }
+      rendererAction = { _tag: "paletteClose", target: { x, y, contentBounds, elementBounds } };
+    } else {
+      const prior = latest.get(grant.id)?.snapshot;
+      const snapshot = yield* captureNative(helperPath, hwnd, "observe");
+      if (
+        !prior ||
+        snapshot._tag !== "elements" ||
+        snapshot.truncated ||
+        prior.truncated ||
+        snapshot.elements.length !== prior.elements.length ||
+        !snapshot.elements.every(({ name, role, enabled }, index) => {
+          const previous = prior.elements[index];
+          return previous?.name === name && previous.role === role && previous.enabled === enabled;
+        })
+      )
+        return stale;
+
+      switch (action._tag) {
+        case "key":
+          rendererAction = { _tag: action.key === "Ctrl+K" ? "paletteOpen" : "paletteClose" };
+          break;
+        case "clickElement": {
+          const index = prior.elements.findIndex(({ ref }) => ref === action.ref);
+          const current = snapshot.elements[index];
+          if (
+            !prior.elements[index]?.paletteCloseBounds ||
+            !current?.paletteCloseBounds ||
+            !current.enabled
+          )
+            return unsupported;
+          rendererAction = { _tag: "paletteClose" };
+          break;
+        }
+        case "scroll":
+          rendererAction = { _tag: "scroll", direction: action.direction, pixels: action.pixels };
+          break;
+        case "openDraft":
+        case "fillDraft":
+          rendererAction = action;
+          break;
+      }
+    }
+
     const now = yield* Clock.currentTimeMillis;
     if (!inputEnabled(grant, now) || main.isDestroyed()) return shareEnded;
     if (now >= deadline) return unavailable;
     if (main.isFocused()) return { _tag: "input_background_required" } as const;
-    if (
-      !sameControls ||
-      latest.get(grant.id) !== prior ||
-      main.webContents.getURL() !== prior.location
-    )
-      return { _tag: "observation_stale" } as const;
-    const completion = yield* Deferred.make<DesktopWindowDraftReply>();
-    draftActions.set(requestId, {
+    if (!referenceIsCurrent(grant.id, action, main.webContents.getURL())) return stale;
+    const completion = yield* Deferred.make<DesktopWindowInputReply>();
+    inputActions.set(requestId, {
       grant,
-      observationId: action.observationId,
-      location: prior.location,
+      reference: action,
+      location,
       expiresAt: Math.min(grant.expiresAt, deadline),
       completion,
+      ...(pixelContentBounds ? { pixelContentBounds } : {}),
       claimed: false,
     });
-    main.webContents.send(WINDOW_DRAFT_ACTION_CHANNEL, {
+    main.webContents.send(WINDOW_INPUT_ACTION_CHANNEL, {
       id: requestId,
-      action,
+      action: rendererAction,
       ...(draftId ? { draftId } : {}),
-    });
+    } satisfies DesktopWindowInputRequest);
     let reply = yield* Deferred.await(completion).pipe(
       Effect.timeoutOption(Duration.millis(deadline - now)),
     );
-    if (Option.isNone(reply) && draftActions.get(requestId)?.claimed) {
+    if (Option.isNone(reply) && inputActions.get(requestId)?.claimed) {
       reply = yield* Deferred.await(completion).pipe(
         Effect.timeoutOption(Duration.millis(WINDOW_INPUT_RESULT_GRACE_MS)),
       );
@@ -323,10 +460,15 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
     }
     const stillShared = inputEnabled(grant, yield* Clock.currentTimeMillis);
     if (Option.isNone(reply)) return stillShared ? unavailable : shareEnded;
+    if (rendererAction._tag !== "openDraft" && rendererAction._tag !== "fillDraft") {
+      if (reply.value.controlApplied) return { _tag: "control_applied" } as const;
+      if (!stillShared) return shareEnded;
+      return pixelContentBounds ? stale : unsupported;
+    }
     if (!reply.value.draftId) {
       return stillShared ? ({ _tag: "draft_unavailable" } as const) : shareEnded;
     }
-    if (action._tag === "openDraft") {
+    if (rendererAction._tag === "openDraft") {
       if (stillShared) openedDrafts.set(grant.id, reply.value.draftId);
       return { _tag: "draft_opened" } as const;
     }
@@ -380,10 +522,10 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         yield* writeShares(approveWindowInput(shares, id, main.value.id, now), now);
       }
     }),
-    claimDraftAction: Effect.fn("DesktopWindowCapture.claimDraftAction")(function* (id, senderId) {
+    claimInputAction: Effect.fn("DesktopWindowCapture.claimInputAction")(function* (id, senderId) {
       const main = yield* electronWindow.main;
       const now = yield* Clock.currentTimeMillis;
-      const pending = draftActions.get(id);
+      const pending = inputActions.get(id);
       if (
         !pending ||
         pending.claimed ||
@@ -396,18 +538,24 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         main.value.isMinimized() ||
         !main.value.isVisible() ||
         main.value.webContents.getURL() !== pending.location ||
-        latest.get(pending.grant.id)?.snapshot.observationId !== pending.observationId
+        !referenceIsCurrent(pending.grant.id, pending.reference, pending.location) ||
+        (pending.pixelContentBounds &&
+          !samePixelBounds(
+            pending.pixelContentBounds,
+            ElectronWindow.windowsPhysicalContentBounds(main.value),
+          ))
       )
         return undefined;
       // This synchronous IPC is the commit point against a share revocation.
       pending.claimed = true;
       latest.delete(pending.grant.id);
+      latestImage.delete(pending.grant.id);
       return pending.expiresAt;
     }),
-    finishDraftAction: Effect.fn("DesktopWindowCapture.finishDraftAction")(
+    finishInputAction: Effect.fn("DesktopWindowCapture.finishInputAction")(
       function* (reply, senderId) {
         const main = yield* electronWindow.main;
-        const pending = draftActions.get(reply.id);
+        const pending = inputActions.get(reply.id);
         if (
           pending &&
           Option.isSome(main) &&
@@ -427,8 +575,8 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         case "cancel": {
           const current = captures.get(command.requestId);
           current?.releaseRendering();
-          if (draftActions.get(command.requestId)?.claimed) return;
-          draftActions.delete(command.requestId);
+          if (inputActions.get(command.requestId)?.claimed) return;
+          inputActions.delete(command.requestId);
           if (current) {
             yield* Deferred.succeed(current.canceled, undefined);
           }
@@ -451,11 +599,11 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
       const reply = (result: DesktopWindowCaptureResult) =>
         PubSub.publish(replies, { requestId: command.requestId, result }).pipe(Effect.asVoid);
       if (!available) return yield* reply(unavailable);
-      if (
-        command._tag === "capture" &&
-        command.operation === "capture" &&
-        support !== "supported"
-      ) {
+      const needsScreenshot =
+        command._tag === "capture"
+          ? command.operation === "capture"
+          : command.action._tag === "clickPixel";
+      if (needsScreenshot && support !== "supported") {
         return yield* reply(
           support === "unsupported" ? { _tag: "capture_unsupported" } : unavailable,
         );
@@ -549,7 +697,7 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
         releaseRendering,
       });
       yield* Effect.gen(function* () {
-        const result = yield* (
+        const operation: Effect.Effect<NativeObservation | InputOutcome> =
           command._tag === "input"
             ? runInput(
                 command.action,
@@ -559,33 +707,47 @@ export const make = Effect.fn("DesktopWindowCapture.make")(function* (
                 hwnd.toString(),
                 command.expiresAt,
               )
-            : captureNative(helperPath, hwnd.toString(), command.operation)
-        ).pipe(Effect.raceFirst(Deferred.await(canceled).pipe(Effect.as(shareEnded))));
+            : captureNative(helperPath, hwnd.toString(), command.operation);
+        const result = yield* operation.pipe(
+          Effect.raceFirst(Deferred.await(canceled).pipe(Effect.as(shareEnded))),
+        );
         const completedAt = yield* Clock.currentTimeMillis;
         const valid =
           !main.isDestroyed() &&
           main.isVisible() &&
           !main.isMinimized() &&
           canReleaseWindowObservation(shares, grant, completedAt);
-        if (
-          valid &&
-          command._tag === "capture" &&
-          result._tag === "elements" &&
-          main.webContents.getURL() === location
-        ) {
-          latest.set(grant.id, { snapshot: result, location });
-        }
         const preserveInputResult =
           command._tag === "input" &&
           (result._tag === "draft_opened" ||
             result._tag === "draft_filled" ||
+            result._tag === "control_applied" ||
             result._tag === "input_result_unknown");
-        yield* reply(valid || preserveInputResult ? result : shareEnded);
+        if (!valid && !preserveInputResult) return yield* reply(shareEnded);
+        if (command._tag === "capture" && main.webContents.getURL() !== location) {
+          return yield* reply(unavailable);
+        }
+        if (result._tag === "elements") {
+          latest.set(grant.id, { snapshot: result, location });
+          const elements = result.elements.map(
+            ({ paletteCloseBounds: _bounds, ...element }) => element,
+          );
+          return yield* reply({ ...result, elements });
+        }
+        if (result._tag === "image") {
+          latestImage.set(grant.id, {
+            imageId: result.imageId,
+            location,
+            signature: imageSignature(result),
+          });
+          return yield* reply({ _tag: "image", imageId: result.imageId, png: result.png });
+        }
+        yield* reply(result);
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             captures.delete(command.requestId);
-            draftActions.delete(command.requestId);
+            inputActions.delete(command.requestId);
             releaseRendering();
           }),
         ),

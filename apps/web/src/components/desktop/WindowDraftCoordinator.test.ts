@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId, ProjectId, type DesktopWindowDraftRequest } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import * as newThread from "../../hooks/useHandleNewThread";
@@ -9,7 +9,7 @@ import * as entities from "../../state/entities";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { defaultProjectFallbackReadyAtom } from "../../state/projects";
 import type { Project } from "../../types";
-import { runWindowDraftAction } from "./WindowDraftCoordinator";
+import { runWindowDraftAction, type WindowDraftRequest } from "./WindowDraftCoordinator";
 
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
@@ -36,15 +36,15 @@ function routerAt(pathname: string, params: Record<string, string> = {}) {
 }
 
 function fixture() {
-  const claimDraftAction = vi
+  const claimInputAction = vi
     .fn<() => number | undefined>()
     .mockReturnValue(Number.POSITIVE_INFINITY);
-  const finishDraftAction = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  const finishInputAction = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   return {
-    claimDraftAction,
-    finishDraftAction,
-    run: (router: AnyRouter, request: DesktopWindowDraftRequest) =>
-      runWindowDraftAction(router, { claimDraftAction, finishDraftAction }, () => false, request),
+    claimInputAction,
+    finishInputAction,
+    run: (router: AnyRouter, request: WindowDraftRequest) =>
+      runWindowDraftAction(router, { claimInputAction, finishInputAction }, () => false, request),
   };
 }
 
@@ -57,11 +57,11 @@ function mockEnvironment(fallbackReady = true) {
   });
 }
 
-const openRequest: DesktopWindowDraftRequest = {
+const openRequest: WindowDraftRequest = {
   id: "open-request",
   action: { _tag: "openDraft", observationId: "observation" },
 };
-const fillRequest: DesktopWindowDraftRequest = {
+const fillRequest: WindowDraftRequest = {
   id: "fill-request",
   draftId,
   action: { _tag: "fillDraft", observationId: "observation", text: "External text" },
@@ -119,7 +119,7 @@ describe("window draft input", () => {
       await bridge.run(routerAt(pathname, params), openRequest);
 
       expect(create).not.toHaveBeenCalled();
-      expect(bridge.finishDraftAction).toHaveBeenCalledWith({ id: openRequest.id });
+      expect(bridge.finishInputAction).toHaveBeenCalledWith({ id: openRequest.id });
     },
   );
 
@@ -134,7 +134,7 @@ describe("window draft input", () => {
       const bridge = fixture();
       const checking = scenario === "detected at the final commit check";
       if (checking) {
-        bridge.claimDraftAction.mockImplementation(() => {
+        bridge.claimInputAction.mockImplementation(() => {
           store.setPrompt(draftId, existingPrompt);
           return Number.POSITIVE_INFINITY;
         });
@@ -142,9 +142,9 @@ describe("window draft input", () => {
 
       await bridge.run(routerAt(`/draft/${draftId}`, { draftId }), fillRequest);
 
-      expect(bridge.claimDraftAction).toHaveBeenCalledTimes(checking ? 1 : 0);
+      expect(bridge.claimInputAction).toHaveBeenCalledTimes(checking ? 1 : 0);
       expect(store.getComposerDraft(draftId)?.prompt).toBe(existingPrompt);
-      expect(bridge.finishDraftAction).toHaveBeenCalledWith({ id: fillRequest.id });
+      expect(bridge.finishInputAction).toHaveBeenCalledWith({ id: fillRequest.id });
     },
   );
 
@@ -157,13 +157,13 @@ describe("window draft input", () => {
       using cleanup = new DisposableStack();
       cleanup.defer(() => store.clearDraftThread(draftId));
       const bridge = fixture();
-      bridge.claimDraftAction.mockReturnValue(expiresAt);
+      bridge.claimInputAction.mockReturnValue(expiresAt);
       expect(store.getComposerDraft(draftId)?.prompt ?? "").toBe("");
       await bridge.run(routerAt(`/draft/${draftId}`, { draftId }), fillRequest);
 
       const applied = expiresAt === Number.POSITIVE_INFINITY;
       expect(store.getComposerDraft(draftId)?.prompt ?? "").toBe(applied ? "External text" : "");
-      expect(bridge.finishDraftAction).toHaveBeenCalledWith({
+      expect(bridge.finishInputAction).toHaveBeenCalledWith({
         id: fillRequest.id,
         ...(applied ? { draftId } : {}),
       });

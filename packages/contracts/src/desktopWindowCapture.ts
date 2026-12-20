@@ -33,8 +33,25 @@ const WindowElement = Schema.Struct({
   focused: Schema.Boolean,
 });
 
+const ScreenCoordinate = Schema.Int.check(
+  Schema.isBetween({ minimum: -100_000, maximum: 100_000 }),
+);
+export const WindowPixelBounds = Schema.Struct({
+  left: ScreenCoordinate,
+  top: ScreenCoordinate,
+  right: ScreenCoordinate,
+  bottom: ScreenCoordinate,
+});
+export type WindowPixelBounds = typeof WindowPixelBounds.Type;
+export const WINDOW_PALETTE_CLOSE_ID = "t3-window-palette-close";
+
 export const WindowElementList = Schema.Struct({
-  elements: Schema.Array(WindowElement).check(Schema.isMaxLength(maxWindowElements)),
+  elements: Schema.Array(
+    Schema.Struct({
+      ...WindowElement.fields,
+      paletteCloseBounds: Schema.optionalKey(WindowPixelBounds),
+    }),
+  ).check(Schema.isMaxLength(maxWindowElements)),
   truncated: Schema.Boolean,
 });
 
@@ -70,18 +87,57 @@ export const WindowDraftAction = Schema.Union([
 ]);
 export type WindowDraftAction = typeof WindowDraftAction.Type;
 
-export const DesktopWindowDraftRequest = Schema.Struct({
-  id: RequestId,
-  action: WindowDraftAction,
-  draftId: Schema.optionalKey(RequestId),
-});
-export type DesktopWindowDraftRequest = typeof DesktopWindowDraftRequest.Type;
+export const MAX_WINDOW_SCROLL_PIXELS = 1200;
+export const MAX_WINDOW_IMAGE_COORDINATE = 16_384;
+const ImagePixel = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: MAX_WINDOW_IMAGE_COORDINATE }),
+);
+const ScrollFields = {
+  direction: Schema.Literals(["up", "down"]),
+  pixels: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_WINDOW_SCROLL_PIXELS })),
+} as const;
 
-export const DesktopWindowDraftReply = Schema.Struct({
+export const WindowControlAction = Schema.Union([
+  Schema.TaggedStruct("key", {
+    observationId: RequestId,
+    key: Schema.Literals(["Ctrl+K", "Escape"]),
+  }),
+  Schema.TaggedStruct("scroll", { observationId: RequestId, ...ScrollFields }),
+  Schema.TaggedStruct("clickElement", { observationId: RequestId, ref: RequestId }),
+  Schema.TaggedStruct("clickPixel", { imageId: RequestId, x: ImagePixel, y: ImagePixel }),
+]);
+export type WindowControlAction = typeof WindowControlAction.Type;
+
+const DesktopWindowInputAction = Schema.Union([WindowDraftAction, WindowControlAction]);
+export type DesktopWindowInputAction = typeof DesktopWindowInputAction.Type;
+
+const WindowPixelTarget = Schema.Struct({
+  x: ScreenCoordinate,
+  y: ScreenCoordinate,
+  contentBounds: WindowPixelBounds,
+  elementBounds: WindowPixelBounds,
+});
+
+const RendererWindowAction = Schema.Union([
+  WindowDraftAction,
+  Schema.TaggedStruct("paletteOpen", {}),
+  Schema.TaggedStruct("paletteClose", { target: Schema.optionalKey(WindowPixelTarget) }),
+  Schema.TaggedStruct("scroll", ScrollFields),
+]);
+
+export const DesktopWindowInputRequest = Schema.Struct({
   id: RequestId,
+  action: RendererWindowAction,
   draftId: Schema.optionalKey(RequestId),
 });
-export type DesktopWindowDraftReply = typeof DesktopWindowDraftReply.Type;
+export type DesktopWindowInputRequest = typeof DesktopWindowInputRequest.Type;
+
+export const DesktopWindowInputReply = Schema.Struct({
+  id: RequestId,
+  draftId: Schema.optionalKey(RequestId),
+  controlApplied: Schema.optionalKey(Schema.Boolean),
+});
+export type DesktopWindowInputReply = typeof DesktopWindowInputReply.Type;
 
 export const WindowElementObservation = Schema.Struct({
   observationId: RequestId,
@@ -105,7 +161,7 @@ export const DesktopWindowCaptureCommand = Schema.Union([
   Schema.TaggedStruct("input", {
     requestId: RequestId,
     connection: ShareConnection,
-    action: WindowDraftAction,
+    action: DesktopWindowInputAction,
     expiresAt: Schema.Int,
   }),
   Schema.TaggedStruct("endShare", { connection: ShareConnection }),
@@ -115,6 +171,7 @@ export type DesktopWindowCaptureCommand = typeof DesktopWindowCaptureCommand.Typ
 
 export const DesktopWindowCaptureResult = Schema.Union([
   Schema.TaggedStruct("image", {
+    imageId: RequestId,
     png: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maxBase64Length)),
   }),
   Schema.TaggedStruct("elements", WindowElementObservation.fields),
@@ -130,6 +187,9 @@ export const DesktopWindowCaptureResult = Schema.Union([
   }),
   Schema.TaggedStruct("input_background_required", {}),
   Schema.TaggedStruct("observation_stale", {}),
+  Schema.TaggedStruct("image_stale", {}),
+  Schema.TaggedStruct("control_unavailable", {}),
+  Schema.TaggedStruct("control_applied", {}),
   Schema.TaggedStruct("draft_unavailable", {}),
   Schema.TaggedStruct("draft_opened", {}),
   Schema.TaggedStruct("draft_filled", {}),
@@ -157,8 +217,8 @@ export interface DesktopWindowCaptureBridge {
   readonly approve: (id: string) => Promise<void>;
   readonly stop: (id: string) => Promise<void>;
   readonly approveInput: (id: string) => Promise<void>;
-  readonly claimDraftAction: (id: string) => number | undefined;
-  readonly finishDraftAction: (reply: DesktopWindowDraftReply) => Promise<void>;
-  readonly onDraftAction: (listener: (request: DesktopWindowDraftRequest) => void) => () => void;
+  readonly claimInputAction: (id: string) => number | undefined;
+  readonly finishInputAction: (reply: DesktopWindowInputReply) => Promise<void>;
+  readonly onInputAction: (listener: (request: DesktopWindowInputRequest) => void) => () => void;
   readonly onChanged: (listener: (shares: ReadonlyArray<DesktopWindowShare>) => void) => () => void;
 }

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { DesktopWindowDraftReply } from "@t3tools/contracts";
+import { DesktopWindowInputReply } from "@t3tools/contracts";
 
 import * as DesktopWindowCapture from "../../windowCapture/DesktopWindowCapture.ts";
 import type { DesktopIpcInvokeEvent, DesktopIpcSyncEvent } from "../DesktopIpc.ts";
@@ -9,14 +9,14 @@ import {
   WINDOW_CAPTURE_APPROVE_CHANNEL,
   WINDOW_CAPTURE_LIST_CHANNEL,
   WINDOW_CAPTURE_STOP_CHANNEL,
-  WINDOW_DRAFT_APPROVE_CHANNEL,
-  WINDOW_DRAFT_CLAIM_CHANNEL,
-  WINDOW_DRAFT_FINISH_CHANNEL,
+  WINDOW_INPUT_APPROVE_CHANNEL,
+  WINDOW_INPUT_CLAIM_CHANNEL,
+  WINDOW_INPUT_FINISH_CHANNEL,
 } from "../channels.ts";
 
 const shareId = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID()));
 const inputRequestId = Schema.decodeUnknownOption(Schema.String.check(Schema.isUUID()));
-const decodeDraftReply = Schema.decodeUnknownSync(DesktopWindowDraftReply);
+const decodeInputReply = Schema.decodeUnknownSync(DesktopWindowInputReply);
 
 export const listWindowShares = {
   channel: WINDOW_CAPTURE_LIST_CHANNEL,
@@ -53,7 +53,7 @@ export const stopWindowShare = {
 };
 
 export const approveWindowInput = {
-  channel: WINDOW_DRAFT_APPROVE_CHANNEL,
+  channel: WINDOW_INPUT_APPROVE_CHANNEL,
   handler: Effect.fn("desktop.ipc.approveWindowInput")(function* (
     raw: unknown,
     event?: DesktopIpcInvokeEvent,
@@ -64,28 +64,28 @@ export const approveWindowInput = {
   }),
 };
 
-export const claimDraftAction = {
-  channel: WINDOW_DRAFT_CLAIM_CHANNEL,
-  handler: Effect.fn("desktop.ipc.claimDraftAction")(function* (
+export const claimInputAction = {
+  channel: WINDOW_INPUT_CLAIM_CHANNEL,
+  handler: Effect.fn("desktop.ipc.claimInputAction")(function* (
     raw: unknown,
     event?: DesktopIpcSyncEvent,
   ) {
     const id = inputRequestId(raw);
     const service = yield* Effect.serviceOption(DesktopWindowCapture.DesktopWindowCapture);
     return Option.isSome(service) && Option.isSome(id) && event
-      ? yield* service.value.claimDraftAction(id.value, event.sender.id)
+      ? yield* service.value.claimInputAction(id.value, event.sender.id)
       : undefined;
   }),
 };
 
-export const finishDraftAction = {
-  channel: WINDOW_DRAFT_FINISH_CHANNEL,
-  handler: Effect.fn("desktop.ipc.finishDraftAction")(function* (
+export const finishInputAction = {
+  channel: WINDOW_INPUT_FINISH_CHANNEL,
+  handler: Effect.fn("desktop.ipc.finishInputAction")(function* (
     raw: unknown,
     event?: DesktopIpcInvokeEvent,
   ) {
     const service = yield* Effect.serviceOption(DesktopWindowCapture.DesktopWindowCapture);
     if (Option.isSome(service) && event)
-      yield* service.value.finishDraftAction(decodeDraftReply(raw), event.sender.id);
+      yield* service.value.finishInputAction(decodeInputReply(raw), event.sender.id);
   }),
 };

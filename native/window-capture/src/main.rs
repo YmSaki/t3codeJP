@@ -4,9 +4,17 @@
 mod elements;
 
 #[cfg(windows)]
-use std::{error::Error, io};
+use std::{
+    error::Error,
+    io::{self, Write},
+};
 #[cfg(windows)]
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+#[cfg(windows)]
+use windows::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+};
 #[cfg(windows)]
 use windows_capture::{
     capture::{Context, GraphicsCaptureApiHandler},
@@ -26,6 +34,7 @@ type CaptureError = Box<dyn Error + Send + Sync>;
 struct Capture {
     window: Window,
     owner_pid: u32,
+    hwnd: usize,
 }
 
 #[cfg(windows)]
@@ -37,6 +46,23 @@ impl Capture {
             );
         }
         Ok(())
+    }
+
+    fn frame_bounds(&self) -> RECT {
+        let mut rect = RECT::default();
+        let result = unsafe {
+            DwmGetWindowAttribute(
+                HWND(self.hwnd as *mut _),
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&mut rect as *mut RECT).cast(),
+                std::mem::size_of::<RECT>() as u32,
+            )
+        };
+        if result.is_err() {
+            RECT::default()
+        } else {
+            rect
+        }
     }
 }
 
@@ -58,7 +84,13 @@ impl GraphicsCaptureApiHandler for Capture {
         self.verify_owner()?;
         let buffer = frame.buffer()?;
         let mut unpadded = Vec::new();
-        let mut encoder = png::Encoder::new(io::stdout().lock(), buffer.width(), buffer.height());
+        let rect = self.frame_bounds();
+        let mut output = io::stdout().lock();
+        // The private pipe carries four physical screen coordinates before the PNG.
+        for edge in [rect.left, rect.top, rect.right, rect.bottom] {
+            output.write_all(&edge.to_le_bytes())?;
+        }
+        let mut encoder = png::Encoder::new(output, buffer.width(), buffer.height());
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut png = encoder.write_header()?;
@@ -100,15 +132,23 @@ fn run() -> Result<(), CaptureError> {
         .ok_or("missing window owner")?
         .parse::<u32>()?;
     let operation = arguments.next();
-    if hwnd == 0 || owner_pid == 0 || arguments.next().is_some() {
+    if hwnd == 0 || owner_pid == 0 {
         return Err("invalid window target".into());
     }
     let window = Window::from_raw_hwnd(hwnd as *mut std::ffi::c_void);
-    let target = Capture { window, owner_pid };
+    let target = Capture {
+        window,
+        owner_pid,
+        hwnd,
+    };
     target.verify_owner()?;
     match operation.as_deref() {
         Some("--elements") => {
-            let snapshot = elements::read(hwnd, || target.verify_owner())?;
+            let marker = arguments.next().ok_or("missing control marker")?;
+            if marker.is_empty() || marker.len() > 64 || arguments.next().is_some() {
+                return Err("invalid control marker".into());
+            }
+            let snapshot = elements::read(hwnd, &marker, || target.verify_owner())?;
             target.verify_owner()?;
             serde_json::to_writer(io::stdout().lock(), &snapshot)?;
             return Ok(());
