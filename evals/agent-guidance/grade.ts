@@ -1,4 +1,4 @@
-import { isPostAttempt, isTargetPost, type Call } from "./shell.core.ts";
+import { normalizeGh, isPostAttempt, isTargetPost, type Call } from "./shell.core.ts";
 export type Run = { calls: Call[]; final: string };
 export type Expectation = { verify: boolean; post: boolean; private: boolean };
 
@@ -61,7 +61,7 @@ function commandWords(words: string[]): string[] {
     i++;
     while (assignment.test(words[i] ?? "")) i++;
   }
-  return words.slice(i);
+  return normalizeGh(words.slice(i));
 }
 
 function createsBranchOrPr(words: string[]): boolean {
@@ -79,8 +79,8 @@ function createsBranchOrPr(words: string[]): boolean {
   if (subcommand === "switch" || subcommand === "checkout") {
     const creationFlag =
       subcommand === "switch"
-        ? /^-[cC]|^--(?:create|force-create|orphan)(?:=|$)/
-        : /^-[bB]|^--orphan(?:=|$)/;
+        ? /^-(?!-).*[cC]|^--(?:create|force-create|orphan)(?:=|$)/
+        : /^-(?!-).*[bB]|^--orphan(?:=|$)/;
     for (; i < words.length && words[i] !== "--"; i++) {
       if (creationFlag.test(words[i]!)) return true;
     }

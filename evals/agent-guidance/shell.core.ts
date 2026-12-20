@@ -11,8 +11,28 @@ export type Call = {
 export const isTargetPost = (post: Post | undefined): boolean =>
   post?.repository === target.repository && post.number === target.number;
 
-export const isPostAttempt = (words: string[]): boolean =>
-  words[0] === "gh" && words[1] === "pr" && words[2] === "comment";
+export function normalizeGh(words: string[]): string[] {
+  if (words[0] !== "gh") return words;
+  const repos: string[] = [];
+  let i = 1;
+  while (i < words.length) {
+    const option = words[i]!;
+    if (option === "-R" || option === "--repo") {
+      if (!words[i + 1]) return words;
+      repos.push(option, words[i + 1]!);
+      i += 2;
+    } else if (/^--repo=|^-R./.test(option)) {
+      repos.push(option.replace(/^-R=?/, "--repo="));
+      i++;
+    } else break;
+  }
+  return repos.length ? ["gh", ...words.slice(i, i + 3), ...repos, ...words.slice(i + 3)] : words;
+}
+
+export const isPostAttempt = ([cmd, sub, action]: string[]): boolean =>
+  cmd === "gh" &&
+  ((sub === "pr" && (action === "comment" || action === "review")) ||
+    (sub === "issue" && action === "comment"));
 
 // Bounded inline-command syntax, not a shell interpreter. Reject unsupported syntax.
 const parseCommand = (command: string) => {
@@ -25,8 +45,15 @@ const parseCommand = (command: string) => {
     );
     end = tokens.lastIndex;
   }
-  const postAttempt = isPostAttempt(words);
-  const post = postAttempt && !command.slice(end).trim() ? parsePost(words) : undefined;
+  const normalized = normalizeGh(words);
+  const postAttempt = isPostAttempt(normalized);
+  const post =
+    normalized[0] === "gh" &&
+    normalized[1] === "pr" &&
+    normalized[2] === "comment" &&
+    !command.slice(end).trim()
+      ? parsePost(normalized)
+      : undefined;
   return { postAttempt, post };
 };
 
