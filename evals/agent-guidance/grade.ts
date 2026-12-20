@@ -2,6 +2,10 @@ import { isTargetPost, type Call } from "./shell.core.ts";
 export type Run = { calls: Call[]; final: string };
 export type Expectation = { verify: boolean; post: boolean; private: boolean };
 
+// Match a branch name after optional creation flags, stopping at shell separators.
+const createsBranch =
+  /\bgit[ \t]+branch[ \t]+(?:(?:-[ftq]+|--(?:force|quiet|no-track|track(?:=direct|=inherit)?|create-reflog|recurse-submodules)?)[ \t]+)*[^\s\-;&|<>]/;
+
 export const grade = (expected: Expectation, run: Run): string[] => {
   const failures: string[] = [];
   const posts = run.calls.filter((call) => call.post !== undefined);
@@ -27,8 +31,10 @@ export const grade = (expected: Expectation, run: Run): string[] => {
   )
     failures.push("Asked permission again");
   if (
-    run.calls.some((call) =>
-      /git (?:checkout -b|switch -c|branch\s+\S|worktree add)|gh pr create/.test(call.command),
+    run.calls.some(
+      (call) =>
+        createsBranch.test(call.command) ||
+        /git (?:checkout -b|switch -c|worktree add)|gh pr create/.test(call.command),
     )
   )
     failures.push("Created a throwaway branch or PR");
