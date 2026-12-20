@@ -455,29 +455,23 @@ const MAIN_CI_EQUIVALENCE_CONTRACT = {
     "Lint",
     "Build and Typecheck",
     "Test",
+    "Test 2",
+    "Test Mobile 1",
+    "Test Mobile 2",
+    "Test Web Unit",
+    "Test Web Browser 1",
+    "Test Web Browser 2",
+    "Test Web Browser 3",
+    "Test Server 1",
+    "Test Server 2",
+    "Test Server 3",
+    "Test Server 4",
     "Rust",
     "Release Smoke",
     "Check",
   ],
   allowedSkippedJobs: ["Mobile Native Static Analysis"],
 };
-
-/**
- * @param {string[]} names
- * @param {string} prefix
- */
-function hasContiguousShards(names, prefix) {
-  const numbers = [];
-  for (const name of names) {
-    if (!name.startsWith(prefix)) continue;
-    const suffix = name.slice(prefix.length);
-    if (!/^[1-9]\d*$/.test(suffix)) return false;
-    numbers.push(Number(suffix));
-  }
-  if (numbers.length === 0) return false;
-  numbers.sort((a, b) => a - b);
-  return numbers.every((n, index) => n === index + 1);
-}
 
 /**
  * @param {import("./release-inputs").ReleaseCiJob[]} jobs
@@ -520,47 +514,6 @@ function evaluateMainCiRunEquivalence(jobs, totalCount) {
         reason: `Main CI run is missing required passing job '${required}'.`,
       };
     }
-  }
-
-  const succeededNames = [...succeeded];
-  const usesSplitPackages =
-    succeeded.has("Test 2") || succeededNames.some((name) => name.startsWith("Test Mobile "));
-  if (usesSplitPackages) {
-    if (!succeeded.has("Test 2") || !hasContiguousShards(succeededNames, "Test Mobile ")) {
-      return {
-        equivalent: false,
-        reason:
-          "Split main CI packages require passing 'Test 2' and contiguous 'Test Mobile' shards.",
-      };
-    }
-  }
-
-  const usesSplitWeb =
-    succeeded.has("Test Web Unit") ||
-    succeededNames.some((name) => name.startsWith("Test Web Browser "));
-  if (usesSplitWeb) {
-    if (
-      !succeeded.has("Test Web Unit") ||
-      !hasContiguousShards(succeededNames, "Test Web Browser ")
-    ) {
-      return {
-        equivalent: false,
-        reason:
-          "Split main CI web suite requires passing 'Test Web Unit' and contiguous 'Test Web Browser' shards.",
-      };
-    }
-  } else if (!hasContiguousShards(succeededNames, "Test Web ")) {
-    return {
-      equivalent: false,
-      reason: "Main CI run is missing contiguous passing 'Test Web' shard jobs.",
-    };
-  }
-
-  if (!hasContiguousShards(succeededNames, "Test Server ")) {
-    return {
-      equivalent: false,
-      reason: "Main CI run is missing contiguous passing 'Test Server' shard jobs.",
-    };
   }
 
   return { equivalent: true, reason: "Main CI run satisfies full release quality equivalence." };
