@@ -413,10 +413,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
                 ? Deferred.await(publishingPreference).pipe(Effect.asSome)
                 : name === CLOUD_LINK_REVOKED
                   ? Effect.succeedNone
-                  : Effect.succeedSome(encode("configured")),
+                  : Effect.succeedSome(
+                      encode(name === RELAY_URL_SECRET ? "https://relay.example" : "configured"),
+                    ),
           }),
         ),
         Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+        Layer.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example" } }),
+          ),
+        ),
       );
 
       yield* Effect.gen(function* () {

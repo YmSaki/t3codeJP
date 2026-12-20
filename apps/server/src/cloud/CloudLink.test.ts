@@ -33,6 +33,7 @@ import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
   encodeActivityDestination,
+  encodeRelayConnection,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -453,7 +454,16 @@ it.effect("keeps an opted-in link across restarts and rejects a mixed issuer", (
           endpointRuntime: null,
         });
         assert.isTrue(result.ok);
-        assert.deepEqual(stored.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET), encode("updated"));
+        assert.deepEqual(
+          stored.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          encode(
+            encodeRelayConnection({
+              url: "https://relay.t3.codes",
+              issuer: "https://relay.t3.codes",
+              environmentCredential: "updated",
+            }),
+          ),
+        );
         const error = yield* link
           .applyRelayConfig({
             relayUrl: "https://relay.t3.codes",

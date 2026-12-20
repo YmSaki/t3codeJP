@@ -357,8 +357,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(
-      Layer.merge(
+      Layer.mergeAll(
         NodeCrypto.layer,
+        Layer.mock(ServerConfig.ServerConfig)({
+          officialConnectEnabled: false,
+        } as ServerConfig.ServerConfig["Service"]),
         ConfigProvider.layer(
           ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
         ),
@@ -1337,7 +1340,7 @@ it.effect.each(["direct", "after unlink"] as const)(
               "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
             endpointRuntime: null,
           });
-        yield* relink("https://relay.example.test/");
+
         yield* relay.start();
         yield* TestClock.adjust("1 second");
         yield* relay.drain;
@@ -1365,7 +1368,15 @@ it.effect.each(["direct", "after unlink"] as const)(
         assert.equal(publications.length, 1);
       }).pipe(
         Effect.provide(
-          CloudLink.layer.pipe(Layer.provide(EnvironmentKeys.layer), Layer.provide(dependencies)),
+          CloudLink.layer.pipe(
+            Layer.provide(EnvironmentKeys.layer),
+            Layer.provide(dependencies),
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://other.example.test" } }),
+              ),
+            ),
+          ),
         ),
       );
     }),

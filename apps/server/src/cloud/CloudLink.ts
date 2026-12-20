@@ -88,6 +88,7 @@ import {
   decodeConfirmedOrigin,
   decodeRuntimeConfig,
   encodeActivityDestination,
+  encodeRelayConnection,
   encodeConfirmedOriginJson,
   encodeEndpointRuntimeConfigJson,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
@@ -393,7 +394,7 @@ function normalizePemForSignedPayload(value: string): string {
 type ManagedTunnelRecoveryProofInput = {
   readonly environmentId: RelayManagedEndpointRecoveryProofPayload["environmentId"];
   readonly cloudUserId: string;
-  readonly relayUrl: string;
+  readonly relayIssuer: string;
 } & (
   | {
       readonly action: "register";
@@ -806,15 +807,15 @@ const make = Effect.gen(function* () {
   ) {
     const apply = Effect.gen(function* () {
       yield* validateRelayConfigPayload(payload);
-      const relayMismatch = relayLinkSuspension(payload.relayUrl, configuredRelayOrigin);
-      if (relayMismatch !== null) {
-        return yield* new CloudLinkRelayMismatchError({ reason: relayMismatch });
-      }
       if (
         !allowsConnectOrigin(payload.relayUrl, official) ||
         !allowsConnectOrigin(payload.relayIssuer ?? payload.relayUrl, official)
       ) {
         return yield* new CloudLinkOriginInvalidError({ origin: "relay" });
+      }
+      const relayMismatch = relayLinkSuspension(payload.relayUrl, configuredRelayOrigin);
+      if (relayMismatch !== null) {
+        return yield* new CloudLinkRelayMismatchError({ reason: relayMismatch });
       }
       yield* validateCloudMintPublicKey(payload.cloudMintPublicKey);
       // Reject unsupported runtimes before they can stop a healthy tunnel.
@@ -883,8 +884,8 @@ const make = Effect.gen(function* () {
           encodeActivityDestination(payload)
       ) {
         yield* secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET);
-        yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
       }
+      yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
       yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
       yield* secrets.set(
         RELAY_ISSUER_SECRET,
@@ -894,7 +895,13 @@ const make = Effect.gen(function* () {
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       yield* secrets.set(
         RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-        stringToBytes(payload.environmentCredential),
+        stringToBytes(
+          encodeRelayConnection({
+            url: payload.relayUrl,
+            issuer: payload.relayIssuer ?? payload.relayUrl,
+            environmentCredential: payload.environmentCredential,
+          }),
+        ),
       );
       yield* secrets.remove(CLOUD_LINK_REVOKED);
       yield* awarenessRelay.requestCatchUp();
@@ -1043,14 +1050,11 @@ const make = Effect.gen(function* () {
   const makeManagedTunnelRecoveryProof = Effect.fn(
     "environment.cloud.makeManagedTunnelRecoveryProof",
   )(function* (input: ManagedTunnelRecoveryProofInput) {
-    const configuredIssuer = yield* secrets.get(RELAY_ISSUER_SECRET);
     const now = yield* DateTime.now;
     const issuedAt = Math.floor(now.epochMilliseconds / 1_000);
     const claims = {
       iss: `t3-env:${input.environmentId}`,
-      aud: normalizeRelayIssuer(
-        Option.isSome(configuredIssuer) ? bytesToString(configuredIssuer.value) : input.relayUrl,
-      ),
+      aud: normalizeRelayIssuer(input.relayIssuer),
       sub: input.environmentId,
       jti: yield* random.uuidV4(),
       iat: issuedAt,
@@ -1084,8 +1088,11 @@ const make = Effect.gen(function* () {
   const markLinkRevoked = (credential: string, cause: RelayRequestError) =>
     endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const current = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
-        if (Option.isNone(current) || bytesToString(current.value) !== credential) {
+        const current = yield* readLink;
+        if (
+          current.status !== "active" ||
+          current.connection.environmentCredential !== credential
+        ) {
           return false;
         }
         yield* Effect.logWarning(
@@ -1131,7 +1138,7 @@ const make = Effect.gen(function* () {
       action: "register",
       environmentId,
       cloudUserId: cloudUserIdValue,
-      relayUrl: relayUrlValue,
+      relayIssuer: link.connection.issuer,
       tunnelId: config.tunnelId,
       origin,
     });
@@ -1215,7 +1222,7 @@ const make = Effect.gen(function* () {
       action: "recover",
       environmentId,
       cloudUserId: cloudUserIdValue,
-      relayUrl: relayUrlValue,
+      relayIssuer: link.connection.issuer,
       origin,
     });
     const credential = link.connection.environmentCredential;
@@ -1420,7 +1427,7 @@ const make = Effect.gen(function* () {
       relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
       relayIssuer: Option.isSome(relayIssuer) ? bytesToString(relayIssuer.value) : null,
       managedTunnelActive: Option.isSome(endpointRuntimeConfig),
-      publishAgentActivity: activityPublication?.enabled === true,
+      publishAgentActivity: link.status === "active" && activityPublication?.enabled === true,
       scopedActivityPublishing: true,
       holdWebhooksWhileOffline:
         Option.isSome(holdWebhooks) && bytesToString(holdWebhooks.value) === "true",
@@ -1874,7 +1881,7 @@ const make = Effect.gen(function* () {
         }),
         disconnect: Effect.gen(function* () {
           const state = yield* linkState();
-          if (!state.linked && !(yield* cliTokenManager.hasCredential)) return;
+          if (!state.linked && (yield* cliTokenManager.credentialStatus) === "missing") return;
           yield* unlink();
           const credential = yield* cliTokenManager.getExisting;
           if (Option.isNone(credential)) return;

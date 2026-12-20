@@ -75,19 +75,50 @@ export type RelayLink =
   | { readonly status: "suspended"; readonly reason: EnvironmentCloudLinkSuspension }
   | { readonly status: "active"; readonly connection: RelayConnection };
 
-/** Every reader of the stored link goes through here, so its credential reaches only its own relay. */
+const connectionPrefix = "t3-link-v1:";
+const decodeConnection = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      url: Schema.String,
+      issuer: Schema.String,
+      environmentCredential: Schema.String,
+    }),
+  ),
+);
+
+export const encodeRelayConnection = (connection: RelayConnection) =>
+  connectionPrefix + JSON.stringify(connection);
+
+// New writes commit the whole connection by one secret-store rename. A legacy reader
+// spanning the upgrade must discard its snapshot when the credential slot changes.
+export const readStoredRelayConnection = Effect.fn("config.readStoredRelayConnection")(function* (
+  secrets: ServerSecretStore.ServerSecretStore["Service"],
+) {
+  const read = (name: string) =>
+    secrets
+      .get(name)
+      .pipe(
+        Effect.map((bytes) =>
+          Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : null,
+        ),
+      );
+  const value = yield* read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+  if (!value) return null;
+  if (value.startsWith(connectionPrefix))
+    return Option.getOrNull(decodeConnection(value.slice(connectionPrefix.length)));
+  const url = yield* read(RELAY_URL_SECRET);
+  const issuer = yield* read(RELAY_ISSUER_SECRET);
+  if (!url || (yield* read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) !== value) return null;
+  return { url, issuer: issuer || url, environmentCredential: value };
+});
+
 export const readRelayLink = (configuredRelayOrigin: string | null) =>
-  Effect.all([
-    readNonEmptySecretString(RELAY_URL_SECRET),
-    readNonEmptySecretString(RELAY_ISSUER_SECRET),
-    readNonEmptySecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-  ]).pipe(
-    Effect.map(([url, issuer, environmentCredential]): RelayLink => {
-      if (url === null || environmentCredential === null) return { status: "unlinked" };
-      const reason = relayLinkSuspension(url, configuredRelayOrigin);
-      return reason === null
-        ? { status: "active", connection: { url, issuer: issuer ?? url, environmentCredential } }
-        : { status: "suspended", reason };
+  ServerSecretStore.ServerSecretStore.pipe(
+    Effect.flatMap(readStoredRelayConnection),
+    Effect.map((connection): RelayLink => {
+      if (!connection) return { status: "unlinked" };
+      const reason = relayLinkSuspension(connection.url, configuredRelayOrigin);
+      return reason === null ? { status: "active", connection } : { status: "suspended", reason };
     }),
   );
 
@@ -110,32 +141,24 @@ export const readActivityPublication = Effect.fn("config.readActivityPublication
         }),
       ),
     );
-  const environmentCredential = yield* read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
-  if (!environmentCredential) return null;
-  const [relayUrl, cloudUserId, issuer, revoked, preference, currentCredential] = yield* Effect.all(
-    [
-      read(RELAY_URL_SECRET),
-      read(CLOUD_LINKED_USER_ID),
-      read(RELAY_ISSUER_SECRET),
-      secrets.get(CLOUD_LINK_REVOKED),
-      read(PUBLISH_AGENT_ACTIVITY_SECRET),
-      read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-    ],
-  );
+  const connection = yield* readStoredRelayConnection(secrets);
+  if (!connection) return null;
+  const cloudUserId = yield* read(CLOUD_LINKED_USER_ID);
+  const revoked = yield* secrets.get(CLOUD_LINK_REVOKED);
+  const preference = yield* read(PUBLISH_AGENT_ACTIVITY_SECRET);
+  const current = yield* readStoredRelayConnection(secrets);
   if (
-    !relayUrl ||
     !cloudUserId ||
-    currentCredential !== environmentCredential ||
-    Option.isSome(revoked)
-  ) {
+    Option.isSome(revoked) ||
+    current?.environmentCredential !== connection.environmentCredential ||
+    current.url !== connection.url ||
+    current.issuer !== connection.issuer
+  )
     return null;
-  }
-  const destination = { relayUrl, cloudUserId };
+  const destination = { relayUrl: connection.url, cloudUserId };
   return {
     destination,
-    url: relayUrl,
-    issuer: issuer ?? relayUrl,
-    environmentCredential,
+    ...connection,
     enabled: preference === "true" || preference === encodeActivityDestination(destination),
   };
 });

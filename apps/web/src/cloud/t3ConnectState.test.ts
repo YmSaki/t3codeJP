@@ -21,10 +21,15 @@ function linkState(input: {
 
 describe("cloudChangeReplacesLink", () => {
   it("requests a fresh link when publishing resumes on a different relay", () => {
-    expect(resolveCloudPublishPlan(
-      { ...linkState({linked:true,tunnel:true}), linkSuspended:"relay_changed" },
-      undefined, {managedTunnel:true,publish:true}, "https://new.example.test", "user",
-    )).toEqual({replacesLink:true,relayUrl:"https://new.example.test"});
+    expect(
+      resolveCloudPublishPlan(
+        { ...linkState({ linked: true, tunnel: true }), linkSuspended: "relay_changed" },
+        undefined,
+        { managedTunnel: true, publish: true },
+        "https://new.example.test",
+        "user",
+      ),
+    ).toEqual({ replacesLink: true, relayUrl: "https://new.example.test" });
   });
   it.each([
     {

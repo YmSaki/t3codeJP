@@ -43,7 +43,8 @@ export function cloudChangeReplacesLink(
 ) {
   return (
     (desired.managedTunnel || desired.publish) &&
-    (!isCloudLinkForAccount(linkState, accountId) ||
+    (linkState.linkSuspended !== undefined ||
+      !isCloudLinkForAccount(linkState, accountId) ||
       isManagedTunnelActive(linkState, relayProviderKind) !== desired.managedTunnel)
   );
 }

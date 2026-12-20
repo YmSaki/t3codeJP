@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
+import { ServerConfig } from "../config.ts";
 import type { ConnectAuthority } from "./connectAuthority.core.ts";
 
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
@@ -185,9 +186,11 @@ export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
 const relayUrlConfig = makeRelayUrlConfig();
 
 /** The relay environment links may send to; `null` while none is validly configured. */
-export const resolveConfiguredRelayOrigin = relayUrlConfig.pipe(
-  Effect.orElseSucceed((): string | null => null),
-);
+export const resolveConfiguredRelayOrigin = Effect.gen(function* () {
+  const config = yield* ServerConfig;
+  if (config.officialConnectEnabled === true) return OFFICIAL_CONNECT.relayUrl;
+  return yield* relayUrlConfig.pipe(Effect.orElseSucceed((): string | null => null));
+});
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
