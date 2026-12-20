@@ -156,6 +156,8 @@ export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   slashCommandsPending: Schema.optional(Schema.Boolean),
   skills: Schema.Array(ServerProviderSkill),
   plugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
+  /** How the `plugins` read went. Absent on servers that predate it, whose empty list is ambiguous. */
+  pluginsStatus: Schema.optionalKey(Schema.Literals(["ready", "unsupported", "failed"])),
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
   // Absent means the provider's machine `models`, which keeps most snapshots small.
   models: Schema.optional(Schema.Array(ServerProviderModel)),

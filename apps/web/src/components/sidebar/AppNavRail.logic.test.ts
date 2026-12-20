@@ -1,6 +1,37 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { startHomeChat } from "./AppNavRail.logic";
+import {
+  resolveAppNavRailSection,
+  startHomeChat,
+  type AppNavRailSection,
+} from "./AppNavRail.logic";
+
+describe("resolveAppNavRailSection", () => {
+  const cases: ReadonlyArray<readonly [string, AppNavRailSection]> = [
+    ["/", "home"],
+    ["/env-1/thread-1", "home"],
+    ["/draft/draft-1", "home"],
+    ["/workspace/meta-1", "home"],
+    ["/worklog", "worklog"],
+    ["/plugins", "plugins"],
+    ["/issues", "issues"],
+    ["/pull-requests", "pullRequests"],
+    ["/usage", "usage"],
+    ["/settings", "settings"],
+    ["/settings/providers", "settings"],
+    // Near misses stay on Home rather than lighting an unrelated item.
+    ["/issuesx", "home"],
+    ["/pull-requests-archive", "home"],
+    ["/settings-foo", "home"],
+    ["/usage/x", "home"],
+    ["/worklogs", "home"],
+    ["/plugins/x", "home"],
+  ];
+
+  it.each(cases)("maps %s to %s", (pathname, item) => {
+    expect(resolveAppNavRailSection(pathname)).toBe(item);
+  });
+});
 
 describe("startHomeChat", () => {
   it.each([

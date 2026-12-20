@@ -2,7 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { CalendarDaysIcon, ChartNoAxesColumnIcon, HouseIcon, SettingsIcon } from "lucide-react";
+import {
+  CalendarDaysIcon,
+  ChartNoAxesColumnIcon,
+  HouseIcon,
+  PuzzleIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { environmentPresentations } from "../../state/presentation";
@@ -202,6 +208,12 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
           icon={<CalendarDaysIcon />}
           label={gt("Worklog")}
           onClick={() => void navigate({ to: "/worklog" })}
+        />
+        <RailItem
+          active={section === "plugins"}
+          icon={<PuzzleIcon />}
+          label={gt("Plugins")}
+          onClick={() => void navigate({ to: "/plugins" })}
         />
         {issuesSupported ? (
           <RailItem

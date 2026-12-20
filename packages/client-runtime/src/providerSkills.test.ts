@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
+  createProviderWorkspaceSnapshotsScanningAtomFamily,
   getProviderSkillsForSlashMenu,
   hasCompleteProviderWorkspaceSnapshot,
   isProviderWorkspaceSnapshotScanning,
@@ -235,6 +236,36 @@ describe("provider workspace snapshot refresh atom", () => {
     await vi.advanceTimersByTimeAsync(0);
     registry.refresh(atom);
     expect(run).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("scans each listed provider for a page's cwd and reports when the scan ends", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const { registry, family, responses, run, unmount } = setup(noSnapshot, [() => null]);
+    const scanning = createProviderWorkspaceSnapshotsScanningAtomFamily(family);
+    const scanned = (pageCwd: string) =>
+      scanning({ environmentId, cwd: pageCwd, instanceIds: [provider.instanceId] });
+
+    responses.push(() => [
+      { ...provider, workspaceSnapshots: [{ ...provider.workspaceSnapshots[0]!, cwd: "/b" }] },
+    ]);
+    const unmountFound = registry.mount(scanned("/b"));
+    expect(run).toHaveBeenLastCalledWith(expect.anything(), {
+      environmentId,
+      input: { instanceId: provider.instanceId, cwd: "/b" },
+    });
+    expect(registry.get(scanned("/b"))).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registry.get(scanned("/b"))).toBe(false);
+
+    responses.push(() => null);
+    const unmountFailed = registry.mount(scanned("/c"));
+    expect(registry.get(scanned("/c"))).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registry.get(scanned("/c"))).toBe(false);
+
+    unmountFound();
+    unmountFailed();
     unmount();
   });
 
