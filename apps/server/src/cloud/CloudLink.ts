@@ -804,7 +804,7 @@ const make = Effect.gen(function* () {
       // Revoke consent before the new destination becomes visible to activity publishers.
       const previousUrl = yield* secrets.get(RELAY_URL_SECRET);
       if (
-        Option.isSome(previousUrl) &&
+        Option.isNone(previousUrl) ||
         normalizeSecureRelayUrl(bytesToString(previousUrl.value)) !==
           normalizeSecureRelayUrl(payload.relayUrl)
       ) {
@@ -1377,7 +1377,7 @@ const make = Effect.gen(function* () {
           );
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
           return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
-        }),
+        }).pipe(preferencesLock.withPermits(1)),
       );
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("remove-relay-config")),

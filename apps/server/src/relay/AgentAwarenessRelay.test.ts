@@ -1262,79 +1262,88 @@ it.effect("catches up after startup without polling after success", () =>
   }),
 );
 
-it.effect("keeps activity private across relay changes even when saving preferences fails", () =>
-  Effect.gen(function* () {
-    const { relay, secrets, publications } = yield* makeTestRelay({ catchUpThreads: [shell()] });
-    yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user-123"));
-    let failSave = false;
-    const dependencies = Layer.mergeAll(
-      ServerSettings.ServerSettingsService.layerTest(),
-      Layer.succeed(ServerSecretStore.ServerSecretStore, {
-        ...secrets,
-        set: (name, value) =>
-          failSave && name === PUBLISH_AGENT_ACTIVITY_SECRET
-            ? Effect.fail(
-                new ServerSecretStore.SecretStorePersistError({
-                  resource: name,
-                  cause: new Error("read-only"),
-                }),
-              )
-            : secrets.set(name, value),
-      }),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("relay-environment")),
-      }),
-      Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, relay),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-        withLinkStateLock: (effect) => effect,
-        applyConfig: () => Effect.succeed({ status: "disabled" }),
-      }),
-      ManagedPolicy.layerTest(),
-      Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-      Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-      Layer.mock(HttpServer.HttpServer)({
-        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-      }),
-      Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
-      Layer.succeed(HttpClient.HttpClient, HttpClient.make(unused)),
-      NodeServices.layer,
-      NodeCrypto.layer,
-    );
-    yield* Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      const relink = (relayUrl: string) =>
-        link.applyRelayConfig({
-          relayUrl,
-          cloudUserId: "user-123",
-          environmentCredential: "credential-2",
-          cloudMintPublicKey:
-            "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
-          endpointRuntime: null,
-        });
-      yield* relink("https://relay.example.test/");
-      yield* relay.start();
-      yield* TestClock.adjust("1 second");
-      yield* relay.drain;
-      assert.equal(publications.length, 1);
-      yield* relink("https://other.example.test");
-      yield* TestClock.adjust("1 second");
-      yield* relay.drain;
-      assert.equal(publications.length, 1);
-      failSave = true;
-      yield* Effect.flip(link.updatePreferences({ publishAgentActivity: false }));
-      yield* relay.publishThread(THREAD_ID);
-      yield* relay.drain;
-      assert.equal(publications.length, 1);
-      failSave = false;
-      yield* link.updatePreferences({ publishAgentActivity: false });
-      yield* TestClock.adjust("1 second");
-      yield* relay.drain;
-      assert.equal(publications.length, 1);
-    }).pipe(
-      Effect.provide(
-        CloudLink.layer.pipe(Layer.provide(EnvironmentKeys.layer), Layer.provide(dependencies)),
-      ),
-    );
-  }),
+it.effect.each(["direct", "after unlink"] as const)(
+  "keeps activity private across relay changes (%s) even when saving preferences fails",
+  (mode) =>
+    Effect.gen(function* () {
+      const { relay, secrets, publications } = yield* makeTestRelay({ catchUpThreads: [shell()] });
+      yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user-123"));
+      let failSave = false;
+      const dependencies = Layer.mergeAll(
+        ServerSettings.ServerSettingsService.layerTest(),
+        Layer.succeed(ServerSecretStore.ServerSecretStore, {
+          ...secrets,
+          set: (name, value) =>
+            failSave && name === PUBLISH_AGENT_ACTIVITY_SECRET
+              ? Effect.fail(
+                  new ServerSecretStore.SecretStorePersistError({
+                    resource: name,
+                    cause: new Error("read-only"),
+                  }),
+                )
+              : secrets.set(name, value),
+        }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("relay-environment")),
+        }),
+        Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, relay),
+        Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+          withLinkStateLock: (effect) => effect,
+          applyConfig: () => Effect.succeed({ status: "disabled" }),
+        }),
+        ManagedPolicy.layerTest(),
+        Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
+        Layer.mock(HttpServer.HttpServer)({
+          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+        }),
+        Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
+        Layer.succeed(HttpClient.HttpClient, HttpClient.make(unused)),
+        NodeServices.layer,
+        NodeCrypto.layer,
+      );
+      yield* Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const relink = (relayUrl: string) =>
+          link.applyRelayConfig({
+            relayUrl,
+            cloudUserId: "user-123",
+            environmentCredential: "credential-2",
+            cloudMintPublicKey:
+              "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+            endpointRuntime: null,
+          });
+        yield* relink("https://relay.example.test/");
+        yield* relay.start();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+        if (mode === "after unlink") {
+          yield* link.unlink();
+          yield* link.updatePreferences({ publishAgentActivity: true });
+        }
+        yield* relink("https://other.example.test");
+        yield* relay.requestCatchUp();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+        failSave = true;
+        yield* Effect.flip(link.updatePreferences({ publishAgentActivity: false }));
+        yield* relay.requestCatchUp();
+        yield* TestClock.adjust("1 second");
+        yield* relay.publishThread(THREAD_ID);
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+        failSave = false;
+        yield* link.updatePreferences({ publishAgentActivity: false });
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+      }).pipe(
+        Effect.provide(
+          CloudLink.layer.pipe(Layer.provide(EnvironmentKeys.layer), Layer.provide(dependencies)),
+        ),
+      );
+    }),
 );
