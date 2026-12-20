@@ -15,6 +15,7 @@ export const DesktopBackendBootstrap = Schema.Struct({
   t3Home: Schema.optional(Schema.String),
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
+  officialConnectEnabled: Schema.optionalKey(Schema.Boolean),
   // Derives rotating tokens instead of trusting desktopBootstrapToken indefinitely; see @t3tools/shared/desktopBootstrapToken.
   desktopBootstrapSecret: Schema.optionalKey(Schema.String),
   // Absent means the backend must hydrate PATH, as WSL and older desktops require.
@@ -30,6 +31,11 @@ export const DesktopBackendBootstrap = Schema.Struct({
   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),
   desktopBrowserFd: Schema.optionalKey(PositiveInt),
   desktopBrowserControlFd: Schema.optionalKey(PositiveInt),
+  // Computer Use requests go to the desktop app, which runs the bundled Cua Driver.
+  desktopComputerFd: Schema.optionalKey(PositiveInt),
+  desktopComputerControlFd: Schema.optionalKey(PositiveInt),
+  desktopWindowCaptureFd: Schema.optionalKey(PositiveInt),
+  desktopWindowCaptureControlFd: Schema.optionalKey(PositiveInt),
   resourceMonitorPath: Schema.optionalKey(TrimmedNonEmptyString),
 });
 

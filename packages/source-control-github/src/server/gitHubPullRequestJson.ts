@@ -686,7 +686,11 @@ interface RemarkFields {
 function toComments(raw: {
   readonly comments: ReadonlyArray<RemarkFields & { readonly createdAt: string }>;
   readonly reviews: ReadonlyArray<
-    RemarkFields & { readonly state: string; readonly submittedAt: string | null }
+    RemarkFields & {
+      readonly state: string;
+      readonly submittedAt: string | null;
+      readonly commit?: { readonly oid: string } | null;
+    }
   >;
 }): ReadonlyArray<PullRequestComment> {
   const issueComments = raw.comments
@@ -724,6 +728,7 @@ function toComments(raw: {
         url: trimmed(review.url),
         path: null,
         reviewState,
+        ...(review.commit?.oid ? { commitSha: review.commit.oid } : {}),
       },
     ];
   });

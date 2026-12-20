@@ -4,12 +4,14 @@ import {
   CommandId,
   EnvironmentId,
   IsoDateTime,
+  NodeId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { OrchestrationV2Subagent } from "./orchestrationV2.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
@@ -102,6 +104,23 @@ export const PmBoardSnapshot = Schema.Struct({
 });
 export type PmBoardSnapshot = typeof PmBoardSnapshot.Type;
 
+/**
+ * An app-owned task the PM thread itself delegated (`delegate_task`), read from orchestration.
+ * `threadId` is null when its target is gone; `stoppable` says whether Stop all reaches it.
+ */
+export const PmBoardDelegatedTask = Schema.Struct({
+  taskId: NodeId,
+  environmentId: EnvironmentId,
+  threadId: Schema.NullOr(ThreadId),
+  label: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  status: OrchestrationV2Subagent.fields.status,
+  stoppable: Schema.Boolean,
+  startedAt: Schema.NullOr(IsoDateTime),
+  updatedAt: IsoDateTime,
+});
+export type PmBoardDelegatedTask = typeof PmBoardDelegatedTask.Type;
+
 export const PmDispatchBatchItem = Schema.Struct({
   clientKey: TrimmedNonEmptyString.annotate({
     description: "Caller key; unique per batch; echoed back.",
@@ -112,6 +131,7 @@ export const PmDispatchBatchItem = Schema.Struct({
   target: Schema.optional(PmTarget),
   brief: WorkerContextBrief,
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
   runtimeMode: Schema.optional(RuntimeMode),
   useWorktree: Schema.optional(Schema.Boolean),
 });
@@ -211,11 +231,15 @@ export class PmDispatchRejectedError extends Schema.TaggedError<PmDispatchReject
 
 export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDispatchError", {
   clientKey: Schema.optional(TrimmedNonEmptyString),
+  /** What the caller can fix, written by the PM dispatch from its own values, never copied from `cause`. */
+  detail: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return this.clientKey === undefined
-      ? "PM dispatch failed."
-      : `PM dispatch failed for '${this.clientKey}'.`;
+    const failed =
+      this.clientKey === undefined
+        ? "PM dispatch failed"
+        : `PM dispatch failed for '${this.clientKey}'`;
+    return this.detail === undefined ? `${failed}.` : `${failed}: ${this.detail}`;
   }
 }

@@ -27,6 +27,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
+  // Settling an SSH host's earlier devices can stop them, so it takes the device settings grant.
+  [WS_METHODS.deviceResolveRegistrations]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
@@ -78,6 +80,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
 
   // Starts an agent session on this environment that can read its logs and database.
+  [WS_METHODS.serverTriageReport]: AuthSourceControlWriteScope,
   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
@@ -104,6 +107,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pmSetKillSwitch]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmDispatchBatch]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmStopAllWorkers]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionMonitorSet]: AuthOrchestrationOperateScope,
   // Launches a thread that starts a turn, as launchThread does.
   [WS_METHODS.threadHandoff]: AuthOrchestrationOperateScope,
   [WS_METHODS.artifactsCreate]: AuthOrchestrationOperateScope,

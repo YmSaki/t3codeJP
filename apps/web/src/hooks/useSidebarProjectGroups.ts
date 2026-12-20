@@ -1,10 +1,17 @@
+import type { EnvironmentId, SidebarProjectSortOrder } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
+
 import { sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  selectProjectGroupingSettings,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { MessageResolver } from "../i18n/messages";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import type { Project } from "../types";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../state/entities";
-import { useUiStateStore } from "../uiStateStore";
+import { type ProjectOrderEntry, useUiStateStore } from "../uiStateStore";
 import { useClientSettings } from "./useSettings";
 
 export function useSidebarProjectGroups() {
@@ -22,11 +29,11 @@ export function useSidebarProjectGroups() {
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const unsortedGroups = buildSidebarProjectSnapshots(
+  const unsortedGroups = buildSidebarProjectGroups(
     {
       projects,
-      ...(sortOrder === "manual" ? { projectOrder } : {}),
-      groupScratchProjects: true,
+      projectOrder,
+      sortOrder,
       settings: groupingSettings,
       primaryEnvironmentId,
       resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,
@@ -34,4 +41,29 @@ export function useSidebarProjectGroups() {
     resolve,
   );
   return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
+}
+
+/** Manual order decides a group's default member, so `chat.new` builds groups here too. */
+export function buildSidebarProjectGroups(
+  input: {
+    readonly projects: ReadonlyArray<Project>;
+    readonly projectOrder: ReadonlyArray<ProjectOrderEntry>;
+    readonly sortOrder: SidebarProjectSortOrder;
+    readonly settings: ProjectGroupingSettings;
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
+  },
+  resolve?: MessageResolver,
+) {
+  return buildSidebarProjectSnapshots(
+    {
+      projects: input.projects,
+      ...(input.sortOrder === "manual" ? { projectOrder: input.projectOrder } : {}),
+      groupScratchProjects: true,
+      settings: input.settings,
+      primaryEnvironmentId: input.primaryEnvironmentId,
+      resolveEnvironmentLabel: input.resolveEnvironmentLabel,
+    },
+    resolve,
+  );
 }

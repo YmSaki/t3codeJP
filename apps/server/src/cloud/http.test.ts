@@ -228,8 +228,26 @@ describe("link proof over a non-loopback transport", () => {
       expect(yield* linkableHere(desktop)).toBe(true);
       const remote = yield* pair(["relay:read", "relay:write", "relay:configure"]);
       expect(yield* linkableHere(remote)).toBe(true);
+      const discover = (token: string) =>
+        post(
+          "/api/connect/desktop-device",
+          { action: "discover" },
+          { authorization: `Bearer ${token}` },
+        );
+      expect((yield* discover(remote)).status).toBe(403);
+      const controller = yield* pair(["relay:configure", "orchestration:operate"]);
+      expect(
+        (yield* post(
+          "/api/connect/desktop-device-control",
+          { threadId: "windows", grantId: "b8def209-b090-40e5-af26-155853cf711b" },
+          { authorization: `Bearer ${controller}` },
+        )).status,
+      ).toBe(403);
+      expect(yield* responseJson(yield* discover(desktop))).toEqual({ status: "unavailable" });
       expect(yield* linkableHere(yield* pair(["relay:read", "relay:write"]))).toBe(false);
       expect(yield* linkableHere(yield* pair(["relay:read", "relay:configure"]))).toBe(false);
+      const noRead = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:configure relay:write");
+      expect((yield* discover(noRead)).status).toBe(403);
     }),
   );
 

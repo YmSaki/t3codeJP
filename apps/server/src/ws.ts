@@ -308,6 +308,7 @@ import * as WebPushService from "./push/WebPushService.ts";
 import * as MetaProjectService from "./metaProject/MetaProjectService.ts";
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmService from "./pm/PmService.ts";
+import * as SessionMonitorService from "./sessionMonitor/SessionMonitorService.ts";
 import * as ArtifactService from "./artifact/ArtifactService.ts";
 import * as RepoMonitorService from "./repoMonitor/RepoMonitorService.ts";
 import * as WorklogService from "./worklog/WorklogService.ts";
@@ -938,6 +939,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
               project: {
                 ...project,
                 repositoryIdentity: enrichment.repositoryIdentity,
+                localRepository: enrichment.localRepository ?? null,
               },
               repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
             })),
@@ -1346,17 +1348,21 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       Stream.mapEffect((changes) =>
         Effect.gen(function* () {
           const identities = new Map(
-            Array.from(changes, (change) => [
-              change.workspaceRoot,
-              change.enrichment.repositoryIdentity,
-            ]),
+            Array.from(changes, (change) => [change.workspaceRoot, change.enrichment]),
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
-          const changedProjects = (yield* projects.listShells()).flatMap((project) =>
-            identities.has(project.workspaceRoot)
-              ? [{ ...project, repositoryIdentity: identities.get(project.workspaceRoot) ?? null }]
-              : [],
-          );
+          const changedProjects = (yield* projects.listShells()).flatMap((project) => {
+            const enrichment = identities.get(project.workspaceRoot);
+            return enrichment === undefined
+              ? []
+              : [
+                  {
+                    ...project,
+                    repositoryIdentity: enrichment.repositoryIdentity,
+                    localRepository: enrichment.localRepository ?? null,
+                  },
+                ];
+          });
           return shellStreamItemFromEnrichmentRefresh({
             snapshot: {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -1625,6 +1631,7 @@ export const layerWsRpc = (
       const webPushService = yield* WebPushService.WebPushService;
       const metaProjectService = yield* MetaProjectService.MetaProjectService;
       const pmService = yield* PmService.PmService;
+      const sessionMonitor = yield* SessionMonitorService.SessionMonitorService;
       const threadHandoff = yield* ThreadHandoffService.ThreadHandoffService;
       const kanbanService = yield* GithiveKanbanService.GithiveKanbanService;
       const artifactService = yield* ArtifactService.ArtifactService;
@@ -2932,6 +2939,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
+        [WS_METHODS.serverTriageReport]: (input) => triage.report(currentSessionId, input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
@@ -3028,13 +3036,13 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsUpdate]: (input) =>
           withPullRequestViewer(input, pullRequests.update(input)),
         [WS_METHODS.pullRequestsComment]: (input) =>
-          withPullRequestViewer(input, pullRequests.comment(input)),
+          withPullRequestViewer(input, pullRequests.comment(input).pipe(Effect.asVoid)),
         [WS_METHODS.pullRequestsUpdateComment]: (input) =>
           withPullRequestViewer(input, pullRequests.updateComment(input)),
         [WS_METHODS.pullRequestsSubmitReview]: (input) =>
-          withPullRequestViewer(input, pullRequests.submitReview(input)),
+          withPullRequestViewer(input, pullRequests.submitReview(input).pipe(Effect.asVoid)),
         [WS_METHODS.pullRequestsReplyToThread]: (input) =>
-          withPullRequestViewer(input, pullRequests.replyToThread(input)),
+          withPullRequestViewer(input, pullRequests.replyToThread(input).pipe(Effect.asVoid)),
         [WS_METHODS.pullRequestsSetThreadResolution]: (input) =>
           withPullRequestViewer(input, pullRequests.setThreadResolution(input)),
         [WS_METHODS.pullRequestsSetReaction]: (input) =>
@@ -3551,6 +3559,8 @@ export const layerWsRpc = (
         [WS_METHODS.deviceShutdown]: (input) => deviceService.shutdown(input),
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
+        [WS_METHODS.deviceResolveRegistrations]: (input) =>
+          deviceService.resolveRegistrations(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
@@ -3855,7 +3865,9 @@ export const layerWsRpc = (
         [WS_METHODS.kanbanListBoard]: (input) => kanbanService.listBoard(input),
         [WS_METHODS.kanbanMoveCard]: (input) => kanbanService.moveCard(input),
         [WS_METHODS.pmGetBoard]: (input) =>
-          pmService.getBoardSnapshot(input.pmThreadId).pipe(Effect.mapError(toPmRpcError)),
+          pmService
+            .getBoardSnapshot(input.pmThreadId, { includeDelegatedTasks: true })
+            .pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmSetRole]: (input) =>
           pmService.setThreadRole(input).pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmSetKillSwitch]: (input) =>
@@ -3864,6 +3876,8 @@ export const layerWsRpc = (
           pmService.dispatchBatch(input).pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmStopAllWorkers]: (input) =>
           pmService.stopAllWorkers(input).pipe(Effect.mapError(toPmRpcError)),
+        [WS_METHODS.sessionMonitorSet]: (input) => sessionMonitor.set(input),
+        [WS_METHODS.sessionMonitorSubscribe]: (input) => sessionMonitor.subscribe(input.threadId),
         [WS_METHODS.threadHandoff]: (input) =>
           startup
             .enqueueCommand(
@@ -3979,6 +3993,7 @@ export const layer = Layer.unwrap(
     const webPushService = yield* WebPushService.WebPushService;
     const metaProjectService = yield* MetaProjectService.MetaProjectService;
     const pmService = yield* PmService.PmService;
+    const sessionMonitor = yield* SessionMonitorService.SessionMonitorService;
     const threadHandoff = yield* ThreadHandoffService.ThreadHandoffService;
     const kanbanService = yield* GithiveKanbanService.GithiveKanbanService;
     const artifactService = yield* ArtifactService.ArtifactService;
@@ -4023,7 +4038,10 @@ export const layer = Layer.unwrap(
           ];
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
-        yield* analytics.recordOwners(readClientOwners(request), "client");
+        yield* analytics.recordOwners(
+          Effect.sync(() => readClientOwners(request)),
+          "client",
+        );
         const reportProfiles = yield* serverBrowser.profileReporter;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
@@ -4100,6 +4118,9 @@ export const layer = Layer.unwrap(
                   Layer.succeed(MetaProjectService.MetaProjectService, metaProjectService),
                 ),
                 Layer.provide(Layer.succeed(PmService.PmService, pmService)),
+                Layer.provide(
+                  Layer.succeed(SessionMonitorService.SessionMonitorService, sessionMonitor),
+                ),
                 Layer.provide(
                   Layer.succeed(ThreadHandoffService.ThreadHandoffService, threadHandoff),
                 ),

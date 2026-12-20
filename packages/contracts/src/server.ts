@@ -156,6 +156,8 @@ export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   slashCommandsPending: Schema.optional(Schema.Boolean),
   skills: Schema.Array(ServerProviderSkill),
   plugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
+  /** How the `plugins` read went. Absent on servers that predate it, whose empty list is ambiguous. */
+  pluginsStatus: Schema.optionalKey(Schema.Literals(["ready", "unsupported", "failed"])),
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
   // Absent means the provider's machine `models`, which keeps most snapshots small.
   models: Schema.optional(Schema.Array(ServerProviderModel)),
@@ -435,6 +437,42 @@ export type ServerPrepareTriageResult = typeof ServerPrepareTriageResult.Type;
  * draft by it.
  */
 export const TRIAGE_PROMPT_FILE_NAME = "triage-playbook.md";
+
+const ReportText = Schema.String.check(Schema.isMaxLength(65536), Schema.isPattern(/\S/u));
+export const TriageDraft = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("issue"),
+    title: Schema.String.check(Schema.isMaxLength(256), Schema.isPattern(/^[^\r\n]*\S[^\r\n]*$/u)),
+    body: ReportText,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("comment"),
+    number: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 })),
+    body: ReportText,
+  }),
+]);
+export type TriageDraft = typeof TriageDraft.Type;
+export const TriageReportInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("review"), draft: TriageDraft }),
+  Schema.Struct({ action: Schema.Literals(["approve", "cancel"]), id: Schema.String }),
+]);
+export type TriageReportInput = typeof TriageReportInput.Type;
+export const TriageReportResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("review"),
+    id: Schema.String,
+    destination: Schema.String,
+    draft: TriageDraft,
+  }),
+  Schema.Struct({ status: Schema.Literals(["posted", "cancelled"]) }),
+]);
+export type TriageReportResult = typeof TriageReportResult.Type;
+export class TriageReportError extends Schema.TaggedError<TriageReportError>()(
+  "TriageReportError",
+  {
+    reason: Schema.Literals(["expired", "unavailable", "unknown"]),
+  },
+) {}
 
 export class ServerPrepareTriageError extends Schema.TaggedError<ServerPrepareTriageError>()(
   "ServerPrepareTriageError",
@@ -721,10 +759,25 @@ export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
  * `telemetryEnabled`; `pending` waits for the desktop app to read the login shell's environment.
  */
 export const ServerTelemetryStatus = Schema.Union([
-  Schema.Struct({ source: Schema.Literal("environment"), enabled: Schema.Boolean }),
-  Schema.Struct({ source: Schema.Literals(["settings", "policy", "unconfigured", "pending"]) }),
+  Schema.Struct({
+    source: Schema.Literal("environment"),
+    enabled: Schema.Boolean,
+    recipientHost: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+  Schema.Struct({
+    source: Schema.Literals(["settings", "policy", "unconfigured", "pending"]),
+    /** The host of `T3CODE_POSTHOG_HOST`, or null when unset. Older servers omit it. */
+    recipientHost: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
 ]);
 export type ServerTelemetryStatus = typeof ServerTelemetryStatus.Type;
+
+/** Where events would go, or undefined when the server has no host or is too old to say. */
+export function telemetryRecipientHost(
+  status: ServerTelemetryStatus | undefined,
+): string | undefined {
+  return status?.recipientHost ?? undefined;
+}
 
 export function isTelemetrySending(status: ServerTelemetryStatus, savedEnabled: boolean): boolean {
   switch (status.source) {

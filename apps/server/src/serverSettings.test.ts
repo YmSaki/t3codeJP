@@ -2572,6 +2572,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const settings = yield* serverSettings.getSettings;
       assert.isFalse(settings.projectSettingsFolded);
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
+      assert.isFalse(settings.enableProviderUpdateChecks);
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
@@ -2729,6 +2730,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.isFalse(settings.projectSettingsOverrides[projectId]?.enableAgentDeviceAccess);
         assert.deepEqual(service.managedPolicy, {
           organization: "Example Corp",
+          origin: "product",
           lockedSettings: ["enableAgentDeviceAccess"],
         });
 

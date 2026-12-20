@@ -5,11 +5,16 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { ReactNode } from "react";
+import {
+  BearerConnectionProfile,
+  BearerConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { RightPanelSurface } from "~/rightPanelStore";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 
 import { DevicePanel } from "./DevicePanel";
 import "~/index.css";
@@ -18,6 +23,8 @@ type CommandResult =
   | { _tag: "Success"; value: { hostId: string; deviceId: string } }
   | { _tag: "Failure"; cause: unknown };
 const mocks = vi.hoisted(() => ({
+  connected: vi.fn(() => true),
+  granted: vi.fn(() => true),
   open: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   close: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   list: vi.fn<(request: unknown) => Promise<CommandResult>>(),
@@ -63,6 +70,49 @@ const deviceState: DeviceServiceState = {
 };
 let currentState = deviceState;
 // One probe per environment, however many views mount it; each probe sends one list.
+const mac = EnvironmentId.make("mac");
+const machine = { environmentId: mac, label: "MacBook", host: "https://mac.example" };
+const route = (connectionId: string, httpBaseUrl: string) => {
+  const target = { connectionId, environmentId: mac, label: machine.label };
+  return {
+    target: new BearerConnectionTarget(target),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        ...target,
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+      }),
+    ),
+  };
+};
+vi.mock("~/state/environments", () => ({
+  usePrimaryEnvironment: () => ({
+    environmentId: threadA.environmentId,
+    connection: { phase: "connected" },
+  }),
+  useEnvironments: () => ({
+    environments: [
+      {
+        environmentId: mac,
+        connection: { phase: mocks.connected() ? "connected" : "disconnected" },
+        serverConfig: { settings: { enableDeviceSupport: true } },
+        entry: {
+          ...route("lan", "http://192.168.1.2/"),
+          enabled: true,
+          alternateRoutes: [route("relay", machine.host + "/")],
+        },
+      },
+    ],
+  }),
+}));
+vi.mock("~/state/session", () => ({
+  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
+  useEnvironmentsWithScope: () => new Set(mocks.granted() ? [mac] : []),
+}));
+vi.mock("../settings/useDesktopConnectDiscovery", () => ({
+  useDesktopConnectDiscovery: () => ({ machines: [machine] }),
+}));
 vi.mock("~/state/device", async () => {
   const Effect = await import("effect/Effect");
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -161,6 +211,66 @@ function setup() {
 }
 
 describe("DevicePanel thread switches", () => {
+  it("opens the paired Mac simulator from a LAN-preferred environment and stops control on disconnect or scope loss", async () => {
+    setup();
+    using _bridge = stubGlobal("desktopBridge", {
+      getOfficialConnectEnabled: () => true,
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    currentState = {
+      ...deviceState,
+      devices: [
+        phone,
+        { ...phone, id: "usb", physical: true },
+        { ...phone, id: "third", hostId: "ssh" },
+      ],
+    };
+    mocks.open.mockResolvedValue(opened);
+    await using screen = await render(devicePanel(threadA), { container });
+    expect(container.querySelectorAll('[aria-label="Start MacBook · Phone"]')).toHaveLength(1);
+    await click(container.querySelector('[aria-label="Start MacBook · Phone"]'));
+    await vi.waitFor(() => expect(mocks.openDevice).toHaveBeenCalledTimes(1));
+    const target = mocks.openDevice.mock.calls[0]![1];
+    expect(target.remote.environmentId).toBe(mac);
+    expect(target.remote.sessionId).not.toBe(threadA.threadId);
+    expect(mocks.open).toHaveBeenCalledWith({
+      environmentId: mac,
+      input: {
+        threadId: target.remote.sessionId,
+        deviceId: "phone",
+        hostId: "local",
+        platform: "ios",
+      },
+    });
+    const tab = { id: "device:mac", kind: "device", target } as const;
+    currentState = {
+      ...currentState,
+      sessions: [{ ...deviceState.sessions[0]!, threadId: target.remote.sessionId }],
+    };
+    await screen.rerender(devicePanel(threadA, tab));
+    await expect.element(screen.getByRole("button", { name: "Power off" })).toBeVisible();
+    mocks.connected.mockReturnValue(false);
+    await screen.rerender(devicePanel(threadA, tab));
+    await expect.element(screen.getByRole("button", { name: "Power off" })).not.toBeInTheDocument();
+    mocks.connected.mockReturnValue(true);
+    mocks.granted.mockReturnValue(false);
+    await screen.rerender(devicePanel(threadA, tab));
+    await expect.element(screen.getByRole("button", { name: "Power off" })).not.toBeInTheDocument();
+    mocks.granted.mockReturnValue(true);
+    mocks.close.mockResolvedValue(opened);
+    await screen.rerender(devicePanel(threadA, tab));
+    await click(container.querySelector("button"));
+    expect(mocks.close).toHaveBeenCalledWith({
+      environmentId: mac,
+      input: {
+        threadId: target.remote.sessionId,
+        deviceId: "phone",
+        hostId: "local",
+        shutdown: true,
+      },
+    });
+  });
   it("keeps the latest pick pending across switches away and back", async () => {
     setup();
     const first = deferred();

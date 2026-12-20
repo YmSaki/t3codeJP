@@ -1,8 +1,11 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type DesktopSshEnvironmentTarget,
+  type ServerConfig,
 } from "@t3tools/contracts";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,6 +14,7 @@ import * as Ref from "effect/Ref";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as Persistence from "../platform/persistence.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   BearerConnectionCredential,
@@ -218,6 +222,54 @@ describe("ConnectionResolver", () => {
           capabilities: { repositoryIdentity: true },
         },
       });
+    }),
+  );
+
+  it.effect("reports this device to the primary environment only while its analytics is on", () =>
+    Effect.gen(function* () {
+      const layerBroker = yield* makeDependencies();
+      const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
+      const target = new PrimaryConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Primary",
+        httpBaseUrl: "http://127.0.0.1:3777",
+        wsBaseUrl: "ws://127.0.0.1:3777",
+      });
+      const reportedDevice = (telemetryEnabled: boolean) =>
+        broker.prepare(catalogEntry(target)).pipe(
+          Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+            id: Effect.succeedSome("device-1"),
+          }),
+          Effect.provideService(
+            Persistence.EnvironmentCacheStore,
+            Persistence.EnvironmentCacheStore.of({
+              loadShell: () => Effect.succeedNone,
+              saveShell: () => Effect.void,
+              loadThread: () => Effect.succeedNone,
+              saveThread: () => Effect.void,
+              removeThread: () => Effect.void,
+              loadServerConfig: (environmentId) =>
+                Effect.succeed(
+                  environmentId === ENVIRONMENT_ID
+                    ? Option.some({
+                        settings: { ...DEFAULT_SERVER_SETTINGS, telemetryEnabled },
+                        telemetry: { source: "settings" },
+                      } as ServerConfig)
+                    : Option.none(),
+                ),
+              saveServerConfig: () => Effect.void,
+              loadVcsRefs: () => Effect.succeedNone,
+              saveVcsRefs: () => Effect.void,
+              removeVcsRefs: () => Effect.void,
+              clearVcsRefs: () => Effect.void,
+              clear: () => Effect.void,
+            }),
+          ),
+          Effect.map((prepared) => new URL(prepared.socketUrl).searchParams.get("clientDevice")),
+        );
+
+      expect(yield* reportedDevice(true)).toBe(hashTelemetryId("device-1"));
+      expect(yield* reportedDevice(false)).toBeNull();
     }),
   );
 

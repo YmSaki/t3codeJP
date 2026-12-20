@@ -14,7 +14,11 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthAccessWriteScope,
+  type DesktopConnectMachine,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react";
@@ -51,7 +55,7 @@ import {
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
-import { useNowMinute } from "~/hooks/useNowMinute";
+import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -199,7 +203,12 @@ const ROUTE_STYLES: Record<
     dash: "4 4",
     pill: "border-dashed border-destructive/60 text-destructive",
   },
-  offered: { wire: "text-muted-foreground/50", width: 1, dash: "1 4", pill: "border-dotted" },
+  offered: {
+    wire: "text-primary/70",
+    width: 1.25,
+    dash: "2 4",
+    pill: "border-dashed border-primary/55 text-primary",
+  },
 };
 
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
@@ -266,12 +275,12 @@ function useConnectMachines() {
   };
 }
 
-function useFleetGraph() {
+function useFleetGraph(desktopMachines: readonly DesktopConnectMachine[]) {
   const gt = useGT();
   const m = useMessages();
   const { environments } = useEnvironments();
   const hosts = usePeerLinkHosts();
-  const nowMinute = useNowMinute();
+  const nowMs = useNowMinuteMs();
   const hostsKey = environmentIdsKey(hosts.map((host) => host.environmentId));
   const lists = useAtomValue(peerLinkListsAtom(hostsKey));
   const registry = useContext(RegistryContext);
@@ -316,6 +325,7 @@ function useFleetGraph() {
       routes: connectionRoutes(environment.entry).map((route) => ({
         id: connectionRouteId(route.target),
         kind: connectionRouteKind(route),
+        httpBaseUrl: routeHttpBaseUrl(route),
         ...(connectionRouteKind(route) === "tailnet" &&
         routeHttpBaseUrl(route)?.startsWith("https:") === true
           ? { label: connectionRouteLabelText(route, m) }
@@ -339,15 +349,22 @@ function useFleetGraph() {
   const graph = buildFleetGraph({
     clientLabel: isElectron ? gt("This device") : gt("This browser"),
     environments: inputs,
-    connectMachines: machines
-      .filter((machine) => machine.connectOnly)
-      .map((machine) => ({
-        environmentId: machine.environmentId,
-        label: machine.label,
-        machine: machine.machine,
-        availability: connect.get(machine.environmentId)?.availability ?? "checking",
+    connectMachines: [
+      ...desktopMachines.map((machine) => ({
+        ...machine,
+        machine: null,
+        availability: "listed" as const,
       })),
-    now: DateTime.makeUnsafe(nowMinute),
+      ...machines
+        .filter((machine) => machine.connectOnly)
+        .map((machine) => ({
+          environmentId: machine.environmentId,
+          label: machine.label,
+          machine: machine.machine,
+          availability: connect.get(machine.environmentId)?.availability ?? "checking",
+        })),
+    ],
+    now: DateTime.makeUnsafe(nowMs),
   });
   return { graph, environments, connectProblem };
 }
@@ -398,9 +415,13 @@ export function EnvironmentsMap(
   props: Pick<
     FleetDetailsProps,
     "renderSavedEnvironment" | "renderConnectMachine" | "onAddEnvironment"
-  > & { readonly footerId?: string },
+  > &
+    Pick<FleetSceneProps, "onConnectMachine"> & {
+      readonly footerId?: string;
+      readonly desktopMachines?: readonly DesktopConnectMachine[];
+    },
 ) {
-  const { graph, environments, connectProblem } = useFleetGraph();
+  const { graph, environments, connectProblem } = useFleetGraph(props.desktopMachines ?? []);
   const [expanded, setExpanded] = useState(NO_STACKS);
   const stacks = fleetStacks(graph, expanded);
   const key = fleetShapeKey(graph, stacks);
@@ -515,6 +536,7 @@ export function EnvironmentsMap(
     <>
       <FleetCanvas
         graph={graph}
+        onConnectMachine={props.onConnectMachine}
         stacks={stacks}
         shapeKey={key}
         environments={environments}
@@ -577,6 +599,7 @@ export function EnvironmentsMap(
 }
 
 interface FleetSceneProps {
+  readonly onConnectMachine?: ((environmentId: EnvironmentId) => void) | undefined;
   readonly graph: FleetGraph;
   readonly stacks: ReadonlyArray<FleetStack>;
   readonly layout: FleetLayout;
@@ -602,7 +625,7 @@ interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
   readonly onFind: (stackId: string, memberId: string) => void;
 }
 
-function FleetCanvas({
+export function FleetCanvas({
   shapeKey: graphKey,
   onClearTicked,
   onLinkSeveral,
@@ -895,6 +918,7 @@ function FleetCanvas({
               autoComplete="off"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   goToFirstMatch();
@@ -1045,7 +1069,10 @@ function FleetCanvas({
       </div>
       {/* Below the canvas, not over it: nothing on the map can end up under the controls. */}
       <div className="flex items-end justify-between gap-3 bg-background/50 px-3 pb-2">
-        <FleetLegend twoWay={fleetTwoWayLinks(graph).size > 0} />
+        <FleetLegend
+          twoWay={fleetTwoWayLinks(graph).size > 0}
+          offered={graph.edges.some((edge) => edge.kind === "route" && edge.state === "offered")}
+        />
         <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border/60 bg-popover/90 p-0.5 shadow-xs/5">
           <Button
             size="icon-xs"
@@ -1079,7 +1106,7 @@ function FleetCanvas({
 }
 
 /** How the two families of line are read: routes by state, links by weight. */
-function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
+function FleetLegend({ twoWay, offered }: { readonly twoWay: boolean; readonly offered: boolean }) {
   const gt = useGT();
   const sample = (state: FleetRouteState) => (
     <svg aria-hidden viewBox="0 0 18 4" className={cn("h-1 w-4.5", ROUTE_STYLES[state].wire)}>
@@ -1094,7 +1121,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
   return (
     <ul
       aria-label={gt("How to read the lines")}
-      className="flex min-w-0 items-center gap-x-3 overflow-clip pb-1 text-2xs whitespace-nowrap text-muted-foreground"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pb-1 text-2xs whitespace-nowrap text-muted-foreground"
     >
       <li className="flex items-center gap-1.5">
         {sample("in-use")}
@@ -1108,6 +1135,12 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
         {sample("down")}
         {gt("Offline")}
       </li>
+      {offered && (
+        <li className="flex items-center gap-1.5">
+          {sample("offered")}
+          {routeStateLabel("offered", gt)}
+        </li>
+      )}
       <li className="flex items-center gap-1.5">
         <svg aria-hidden viewBox="0 0 22 6" className="h-1.5 w-5.5 text-foreground/70">
           <path d="M0 3L22 0.5V5.5Z" fill="currentColor" />
@@ -1187,6 +1220,8 @@ function connectAvailabilityText(
   gt: GT,
 ): string {
   switch (availability) {
+    case "listed":
+      return "T3 Connect";
     case "online":
       return gt("Relay online");
     case "offline":
@@ -1353,6 +1388,7 @@ const FleetScene = memo(function FleetScene({
   onTick,
   onLink,
   onToggleStack,
+  onConnectMachine,
   onReveal,
 }: FleetSceneProps & {
   /** Machines a search names; the rest step back. Null when nothing is searched for. */
@@ -1733,11 +1769,51 @@ const FleetScene = memo(function FleetScene({
         const geometry = layout.routes.get(edge.id);
         if (geometry === undefined) return null;
         const { pill } = geometry;
+        const style = { left: pill.x, top: pill.y, width: pill.width, height: pill.height };
+        const node = nodeById.get(edge.to);
+        if (
+          edge.offerHost &&
+          onConnectMachine &&
+          (node?.kind === "environment" || node?.kind === "connect")
+        ) {
+          const connect = gt("Connect to {environment}", { environment: node.label });
+          return (
+            <Tooltip key={edge.id}>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-fleet-item=""
+                    aria-label={connect}
+                    aria-description={edge.offerHost}
+                    style={style}
+                    className={cn(
+                      "absolute flex cursor-pointer items-center justify-center gap-1 rounded-full border bg-background px-1 text-2xs leading-none font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                      ROUTE_STYLES.offered.pill,
+                      routeLit(edge) && "z-1",
+                      fadeName(!routeLit(edge)),
+                    )}
+                    onFocus={(event) => {
+                      if (event.currentTarget.matches(":focus-visible")) onReveal(pill);
+                    }}
+                    onClick={() => onConnectMachine(node.environmentId)}
+                  >
+                    <PlusIcon aria-hidden className="size-3 shrink-0" />
+                    <span className="truncate">T3 Connect</span>
+                  </button>
+                }
+              />
+              <TooltipPopup>
+                {connect} · {edge.offerHost}
+              </TooltipPopup>
+            </Tooltip>
+          );
+        }
         return (
           <span
             key={edge.id}
             aria-hidden
-            style={{ left: pill.x, top: pill.y, width: pill.width, height: pill.height }}
+            style={style}
             className={cn(
               "absolute flex items-center justify-center rounded-full border bg-background px-1.5 text-2xs leading-none text-muted-foreground",
               routeLit(edge) && ROUTE_STYLES[edge.state].pill,
@@ -2108,7 +2184,9 @@ const FleetScene = memo(function FleetScene({
           );
         }
         if (node.kind === "connect") {
-          const status = `${gt("Not added")} · ${connectAvailabilityText(node.availability, gt)}`;
+          const status =
+            node.host?.replace(/^https:\/\//u, "") ??
+            `${gt("Not added")} · ${connectAvailabilityText(node.availability, gt)}`;
           return (
             <button
               key={node.id}
@@ -2117,7 +2195,7 @@ const FleetScene = memo(function FleetScene({
                 rect,
                 gt("{label}, on your T3 Connect account, not added to this app. {status}", {
                   label: node.label,
-                  status: connectAvailabilityText(node.availability, gt),
+                  status: node.host ?? connectAvailabilityText(node.availability, gt),
                 }),
               )}
               className={cn(
@@ -2138,7 +2216,7 @@ const FleetScene = memo(function FleetScene({
           );
         }
         const environment = environmentById.get(node.id);
-        const routes = routeEdges.filter((edge) => edge.to === node.id);
+        const routes = routeEdges.filter((edge) => edge.to === node.id && edge.state !== "offered");
         const status = environmentStatusText(
           node,
           environment,

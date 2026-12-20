@@ -64,6 +64,7 @@ const row = (
   input: {
     readonly settledDay?: number;
     readonly createdDay?: number;
+    readonly updatedDay?: number;
     readonly subagent?: boolean;
   },
 ) =>
@@ -78,6 +79,7 @@ const row = (
     settledOverride: input.settledDay === undefined ? null : "settled",
     settledAt: input.settledDay === undefined ? null : DateTime.makeUnsafe(input.settledDay * DAY),
     createdAt: DateTime.makeUnsafe((input.createdDay ?? 1) * DAY),
+    updatedAt: DateTime.makeUnsafe((input.updatedDay ?? input.createdDay ?? 1) * DAY),
   }) as unknown as OrchestrationV2ThreadShell;
 
 describe("olderSettledCountKey", () => {

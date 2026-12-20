@@ -10,6 +10,7 @@ import type {
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  ACTIVE_RUN_STATUSES,
   type ChatAttachment,
   CommandId,
   isDelegatedAppThread,
@@ -40,10 +41,15 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
+  NodeId,
+  type OrchestrationV2UserInputQuestion,
   RunId,
+  RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
-  type TurnItemId,
+  TurnItemId,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -92,6 +98,7 @@ export function withCreationProvenance(
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
+        agentProfile: _agentProfile,
         initialMessage: _initialMessage,
         ...rest
       } = command;
@@ -308,6 +315,15 @@ export class ThreadManagementThreadNotInterruptibleError extends Schema.TaggedEr
   }
 }
 
+export class ThreadManagementAcceptedSendError extends Schema.TaggedError<ThreadManagementAcceptedSendError>()(
+  "ThreadManagementAcceptedSendError",
+  { commandId: CommandId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not recover the accepted send.";
+  }
+}
+
 export class ThreadManagementProjectionLoadError extends Schema.TaggedError<ThreadManagementProjectionLoadError>()(
   "ThreadManagementProjectionLoadError",
   {
@@ -394,7 +410,46 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
   }
 }
 
+export class ThreadManagementDelegatedTaskStopError extends Schema.TaggedError<ThreadManagementDelegatedTaskStopError>()(
+  "ThreadManagementDelegatedTaskStopError",
+  {
+    parentThreadId: ThreadId,
+    taskId: Schema.String,
+    reason: Schema.Literals(["not_found", "no_target", "no_run"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not_found":
+        return `Thread ${this.parentThreadId} has no delegated task ${this.taskId}.`;
+      case "no_target":
+        return `Delegated task ${this.taskId} has no thread to stop.`;
+      case "no_run":
+        return `Delegated task ${this.taskId} has no run to stop.`;
+    }
+  }
+}
+
+function remoteTaskStopCommand(
+  parentThreadId: ThreadId,
+  task: OrchestrationV2Subagent,
+  commandId: CommandId,
+  stoppedResult: string,
+): OrchestrationV2ServerCommand {
+  return task.result === null
+    ? {
+        type: "delegated_task.remote.complete",
+        commandId,
+        parentThreadId,
+        taskId: task.id,
+        status: "interrupted",
+        result: stoppedResult,
+      }
+    : { type: "delegated_task.remote.stop", commandId, parentThreadId, taskId: task.id };
+}
+
 export const ThreadManagementError = Schema.Union([
+  ThreadManagementAcceptedSendError,
   ThreadManagementThreadNotFoundError,
   ThreadManagementRunNotFoundError,
   ThreadManagementThreadArchivedError,
@@ -423,6 +478,7 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
+    options?: Orchestrator.ThreadCreateDispatchOptions,
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -479,6 +535,7 @@ export interface ThreadManagementServiceShape {
   >;
   readonly getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"];
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
+  readonly listDirectAppOwnedTasks: Orchestrator.OrchestratorV2["Service"]["listDirectAppOwnedTasks"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
@@ -486,6 +543,15 @@ export interface ThreadManagementServiceShape {
     readonly projectId?: ProjectId | undefined;
     readonly includeSubagents: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
+  readonly getAcceptedSend: (input: {
+    readonly commandId: CommandId;
+    readonly messageId: MessageId;
+    readonly projectId?: ProjectId;
+    readonly threadId?: ThreadId;
+  }) => Effect.Effect<
+    { readonly threadId: ThreadId; readonly projectId: ProjectId } | null,
+    ThreadManagementAcceptedSendError
+  >;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
@@ -495,6 +561,20 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
+  /** A delegated child's running turn asks its delegator a question the task waits on. */
+  readonly askDelegator: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly questions: readonly [
+      OrchestrationV2UserInputQuestion,
+      ...Array<OrchestrationV2UserInputQuestion>,
+    ];
+  }) => Effect.Effect<
+    { readonly requestId: RuntimeRequestId },
+    | ThreadManagementNoSteerableRunError
+    | ThreadManagementProviderInstanceDisabledError
+    | Orchestrator.OrchestratorV2Error
+  >;
   readonly assertProviderInstanceEnabled: (input: {
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
@@ -554,6 +634,20 @@ export interface ThreadManagementServiceShape {
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /**
+   * Cancels these app-owned tasks of the thread with the user's authority. Only each task's own
+   * turn is stopped, and its completion delivery is disposed with that cancellation.
+   * Every task is attempted; `cancelled` holds those whose commands all committed.
+   */
+  readonly cancelDelegatedTasks: (input: {
+    readonly parentThreadId: ThreadId;
+    readonly taskIds: ReadonlyArray<NodeId>;
+    readonly commandId: CommandId;
+    readonly reason: string;
+  }) => Effect.Effect<{
+    readonly cancelled: ReadonlyArray<NodeId>;
+    readonly failed: ReadonlyArray<{ readonly taskId: NodeId; readonly cause: unknown }>;
+  }>;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -835,10 +929,10 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (command, options) =>
     ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+      Effect.andThen(orchestrator.dispatch(command, options)),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
@@ -891,11 +985,38 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const getAcceptedSend: ThreadManagementServiceShape["getAcceptedSend"] = Effect.fn(
+    "ThreadManagementService.getAcceptedSend",
+  )(function* (input) {
+    const failure = (cause: unknown) =>
+      new ThreadManagementAcceptedSendError({ commandId: input.commandId, cause });
+    const receipt = yield* receipts.getByCommandId(input.commandId).pipe(Effect.mapError(failure));
+    if (Option.isNone(receipt)) return null;
+    if (
+      receipt.value.status !== "accepted" ||
+      receipt.value.commandType !== "message.dispatch" ||
+      (input.threadId !== undefined && receipt.value.threadId !== input.threadId)
+    ) {
+      return yield* failure("Command is not an accepted send to this thread.");
+    }
+    const records = yield* orchestrator
+      .getThreadRecords(receipt.value.threadId, ["messages"], { messageIds: [input.messageId] })
+      .pipe(Effect.mapError(failure));
+    if (
+      (input.projectId !== undefined && records.thread.projectId !== input.projectId) ||
+      !records.messages.some((message) => message.id === input.messageId)
+    ) {
+      return yield* failure("Accepted send identity changed.");
+    }
+    return { threadId: receipt.value.threadId, projectId: records.thread.projectId };
+  });
+
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
-    if (target.thread.archivedAt !== null) {
+    const accepted = yield* getAcceptedSend(input);
+    if (accepted === null && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });
@@ -942,7 +1063,7 @@ const make = Effect.gen(function* () {
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer and a receipt replay without a target turn need no workspace.
-    if (!missingSteeringTarget && dispatchMode.type !== "steer_active") {
+    if (accepted === null && !missingSteeringTarget && dispatchMode.type !== "steer_active") {
       yield* worktreeRestore
         .restore(target.thread)
         .pipe(
@@ -1067,6 +1188,34 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const askDelegator: ThreadManagementServiceShape["askDelegator"] = Effect.fn(
+    "ThreadManagementService.askDelegator",
+  )(function* (input) {
+    const active = latestActiveRun(
+      yield* orchestrator.getThreadRecords(input.threadId, ["runs"], {
+        runStatuses: ACTIVE_RUN_STATUSES,
+      }),
+    );
+    if (active === undefined) {
+      return yield* new ThreadManagementNoSteerableRunError({
+        threadId: input.threadId,
+        mode: "steer",
+      });
+    }
+    const requestId = RuntimeRequestId.make(`delegator-question:${input.commandId}`);
+    yield* dispatch({
+      type: "runtime-request.ask",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      runId: active.id,
+      requestId,
+      nodeId: NodeId.make(`node:${requestId}`),
+      turnItemId: TurnItemId.make(`turn-item:${requestId}`),
+      questions: input.questions,
+    });
+    return { requestId };
+  });
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1120,8 +1269,12 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.gen(function* () {
       const records = yield* getProjectThreadRecords(
         input,
-        ["runs", "messages", "subagents", "providerThreads"],
-        { messageRoles: ["user"], monitorNotificationsOnly: true },
+        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+        {
+          messageRoles: ["user"],
+          monitorNotificationsOnly: true,
+          runtimeRequestStatuses: ["pending"],
+        },
       );
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
@@ -1712,26 +1865,15 @@ const make = Effect.gen(function* () {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
-        const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
         yield* (input.remoteDispatch ?? dispatch)(
-          task.result === null
-            ? {
-                type: "delegated_task.remote.complete",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-                status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
-              }
-            : {
-                type: "delegated_task.remote.stop",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-              },
+          remoteTaskStopCommand(
+            input.threadId,
+            task,
+            CommandId.make(`${input.commandId}:stop:${task.id}`),
+            input.reason === undefined
+              ? "Stopped with its parent."
+              : `Stopped with its parent: ${input.reason}`,
+          ),
         ).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {
@@ -1747,16 +1889,20 @@ const make = Effect.gen(function* () {
       // Follow-up tasks reuse a child thread; walk its subtree only once.
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
-      yield* dispatch({
-        type: "thread.stop",
-        commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
-        threadId,
-        stopDelegatedTasks: false,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      yield* Effect.gen(function* () {
+        yield* dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
+          threadId,
+          stopDelegatedTasks: false,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+        });
+        yield* stopDelegatedTasks({
+          threadId,
+          commandId: input.commandId,
+          reason: input.reason,
+        });
       }).pipe(
-        Effect.andThen(
-          stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason }),
-        ),
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop a delegated task", {
             parentThreadId: input.threadId,
@@ -1767,6 +1913,91 @@ const make = Effect.gen(function* () {
       );
     }
     if (failures[0] !== undefined) return yield* failures[0];
+  });
+
+  // Returns whether it committed a stop; a task that has meanwhile finished needs none.
+  const cancelOneDelegatedTask = Effect.fn("ThreadManagementService.cancelOneDelegatedTask")(
+    function* (
+      input: Parameters<ThreadManagementServiceShape["cancelDelegatedTasks"]>[0],
+      taskId: NodeId,
+    ) {
+      const taskCommandId = (operation: string) =>
+        CommandId.make(`${input.commandId}:${operation}:${taskId}`);
+      const { subagents } = yield* orchestrator.getThreadRecords(
+        input.parentThreadId,
+        ["subagents"],
+        { subagentIds: [taskId] },
+      );
+      const task = subagents.find(
+        (candidate) => candidate.id === taskId && candidate.origin === "app_owned",
+      );
+      if (task === undefined) {
+        return yield* new ThreadManagementDelegatedTaskStopError({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          reason: "not_found",
+        });
+      }
+      if (!isOrchestrationV2WorkActive(task.status)) return false;
+      if (task.childThreadId === null && task.remoteChild === undefined) {
+        return yield* new ThreadManagementDelegatedTaskStopError({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          reason: "no_target",
+        });
+      }
+      if (task.childThreadId === null) {
+        // Its follower stops the thread there under the parent's own link.
+        const stopped = yield* orchestrator.cancelRemoteDelegatedTask({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          commandId: taskCommandId("stop"),
+          result: input.reason,
+        });
+        if (!stopped) {
+          return yield* new ThreadManagementDelegatedTaskStopError({
+            parentThreadId: input.parentThreadId,
+            taskId,
+            reason: "no_run",
+          });
+        }
+        return true;
+      }
+      const childThreadId = task.childThreadId;
+      const stopCommandId = taskCommandId("stop");
+      const cancelled = yield* orchestrator.cancelOwnedDelegatedTaskRuns({
+        parentThreadId: input.parentThreadId,
+        taskId,
+        command: {
+          type: "thread.stop",
+          commandId: stopCommandId,
+          threadId: childThreadId,
+          stopDelegatedTasks: false,
+          reason: input.reason,
+        },
+      });
+      if (!cancelled) {
+        return yield* new ThreadManagementDelegatedTaskStopError({
+          parentThreadId: input.parentThreadId,
+          taskId,
+          reason: "no_run",
+        });
+      }
+      return true;
+    },
+  );
+
+  const cancelDelegatedTasks: ThreadManagementServiceShape["cancelDelegatedTasks"] = Effect.fn(
+    "ThreadManagementService.cancelDelegatedTasks",
+  )(function* (input) {
+    const cancelled: Array<NodeId> = [];
+    const failed: Array<{ readonly taskId: NodeId; readonly cause: unknown }> = [];
+    for (const taskId of input.taskIds) {
+      const result = yield* Effect.result(cancelOneDelegatedTask(input, taskId));
+      if (Result.isFailure(result)) failed.push({ taskId, cause: result.failure });
+      else if (result.success) cancelled.push(taskId);
+    }
+    return { cancelled, failed };
   });
 
   return ThreadManagementService.of({
@@ -1858,11 +2089,14 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    listDirectAppOwnedTasks: orchestrator.listDirectAppOwnedTasks,
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
+    getAcceptedSend,
     sendToThread,
     submitRunOutput,
+    askDelegator,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
@@ -1871,6 +2105,7 @@ const make = Effect.gen(function* () {
     settleThread,
     interruptThread,
     stopDelegatedTasks,
+    cancelDelegatedTasks,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,

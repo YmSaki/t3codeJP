@@ -1230,6 +1230,8 @@ it.layer(
         checkedAt: "2026-03-25T00:01:00.000Z",
         slashCommands: [{ name: "project" }],
         skills: [{ name: "project", path: "/project/SKILL.md", enabled: true }],
+        plugins: [],
+        pluginsStatus: "failed",
         workspaceModels: projectModels,
         optionDescriptors: [
           {
@@ -1257,6 +1259,8 @@ it.layer(
           checkedAt: scopedSnapshot.checkedAt,
           slashCommands: scopedSnapshot.slashCommands,
           skills: scopedSnapshot.skills,
+          plugins: [],
+          pluginsStatus: "failed",
           optionDescriptors: scopedSnapshot.optionDescriptors,
           models: projectModels,
         },

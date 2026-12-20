@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IssueTrackerKind,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -29,6 +30,7 @@ import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullReque
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
+import { buildTriageAppPrompt } from "../../../triage/triagePrompt.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -148,12 +150,56 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  prompts: readonly string[] = ["Investigate the backup failure."],
+  parentId: ThreadId | null = null,
 ) {
+  const shell = makeThread(issues);
+  const parent =
+    parentId === null
+      ? null
+      : {
+          ...shell,
+          id: parentId,
+          lineage: { ...shell.lineage, rootThreadId: parentId },
+        };
+  const caller =
+    parentId === null
+      ? shell
+      : {
+          ...shell,
+          lineage: {
+            parentThreadId: parentId,
+            rootThreadId: parentId,
+            relationshipToParent: "subagent" as const,
+          },
+        };
+  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
     projectLayer,
     Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
+      getThreadShell: (id) =>
+        Effect.succeed(id === THREAD_ID ? caller : id === parentId ? parent : null),
+      getThreadRecords: (id) =>
+        Effect.succeed({
+          ...projection,
+          messages: (parentId !== null && id === THREAD_ID ? ["Send the report"] : prompts).map(
+            (text, index) => ({
+              id: MessageId.make(`message-${index}`),
+              threadId: id,
+              role: "user" as const,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              runId: null,
+              nodeId: null,
+              attachments: [],
+              streaming: false,
+              createdAt: shell.createdAt,
+              updatedAt: shell.createdAt,
+              text,
+            }),
+          ),
+        }),
     }),
     issueLayer ??
       Layer.mock(IssueService.IssueService)({
@@ -210,6 +256,63 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
 });
 
 describe("issue toolkit handlers", () => {
+  it.effect("refuses direct triage writes even after a yes in chat or an explicit target", () =>
+    Effect.gen(function* () {
+      const writes: string[] = [];
+      const target = {
+        projectId: PROJECT_ID,
+        tracker: GITHUB,
+        host: detail.host,
+        scope: detail.scope,
+      };
+      const mock = Layer.mock(IssueService.IssueService)({
+        projectScope: () => Effect.succeed(target),
+        resolveUrl: () => Effect.succeed({ ...target, key: detail.key, writable: true }),
+        create: ({ body }) =>
+          Effect.sync(() => {
+            writes.push(body);
+            return { key: detail.key, displayKey: detail.displayKey, url: detail.url };
+          }),
+        comment: ({ body }) =>
+          Effect.sync(() => {
+            writes.push(body);
+          }),
+      });
+      const prompts = [
+        buildTriageAppPrompt("/state/triage/session/triage-playbook.md") + "Crash on launch",
+        "Yes, post it.",
+      ];
+      const harness = yield* makeHarness([], mock, prompts);
+      const create = yield* Effect.result(
+        harness.call("create_issue", {
+          projectId: PROJECT_ID,
+          title: "Crash",
+          body: "unapproved",
+        }),
+      );
+      const comment = yield* Effect.result(
+        harness.call("comment_on_issue", {
+          url: detail.url,
+          body: "changed",
+        }),
+      );
+      const child = yield* makeHarness([], mock, prompts, ThreadId.make("triage-parent"));
+      const delegated = yield* Effect.result(
+        child.call("comment_on_issue", { url: detail.url, body: "delegated" }),
+      );
+      const state = yield* Effect.result(
+        harness.call("set_issue_state", { url: detail.url, state: "closed" }),
+      );
+      expect(writes).toEqual([]);
+      for (const result of [create, comment, delegated, state]) {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "TriageWriteDeniedError" },
+        });
+      }
+    }),
+  );
+
   it.effect("returns a Linear issue by URL with one issue read left before the rate limit", () =>
     Effect.gen(function* () {
       const tracker = IssueTrackerKind.make("linear");

@@ -138,6 +138,11 @@ describe("DesktopSettings", () => {
           yield* settings.setWslDistro("Ubuntu");
           yield* settings.setServerExposureMode("network-accessible");
           const before = yield* settings.get;
+          assert.isFalse(before.officialConnectEnabled);
+          yield* settings.setOfficialConnectEnabled(true);
+          assert.isTrue((yield* settings.load).officialConnectEnabled);
+          yield* settings.setOfficialConnectEnabled(false);
+          assert.deepEqual(yield* settings.load, before);
           assert.isTrue((yield* settings.setLocalEnvironmentEnabled(false)).changed);
           assert.deepEqual(yield* settings.load, { ...before, localEnvironmentEnabled: false });
           assert.isFalse((yield* settings.setLocalEnvironmentEnabled(false)).changed);
@@ -215,6 +220,7 @@ describe("DesktopSettings", () => {
           environment.desktopSettingsPath,
           `{
             // JSONC-style comments and trailing commas match server settings parsing.
+            "officialConnectEnabled": "true",
             "serverExposureMode": "network-accessible",
             "tailscaleServeEnabled": true,
             "tailscaleServePort": 8443,
@@ -224,6 +230,7 @@ describe("DesktopSettings", () => {
 
         assert.deepEqual(yield* settings.load, {
           linuxPasswordStore: "auto",
+          officialConnectEnabled: false,
           localEnvironmentEnabled: true,
           mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
           mainWindowMaximized: false,
@@ -377,6 +384,7 @@ describe("DesktopSettings", () => {
 
         assert.deepEqual(yield* settings.load, {
           linuxPasswordStore: "auto",
+          officialConnectEnabled: false,
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
@@ -406,6 +414,7 @@ describe("DesktopSettings", () => {
 
         assert.deepEqual(yield* settings.load, {
           linuxPasswordStore: "auto",
+          officialConnectEnabled: false,
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,

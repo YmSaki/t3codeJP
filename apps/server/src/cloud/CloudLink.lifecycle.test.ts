@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -44,6 +46,7 @@ import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
   decodeRuntimeConfig,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
@@ -292,6 +295,50 @@ describe("releaseManagedTunnelOnShutdown", () => {
         ]),
         Effect.scoped,
       );
+
+  it.effect("unlink clears activity consent after a concurrent preference rollback", () =>
+    Effect.gen(function* () {
+      const { store, values } = makeMemorySecretStore([[PUBLISH_AGENT_ACTIVITY_SECRET, "true"]]);
+      const saved = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const writes: string[] = [];
+      yield* Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const update = yield* Effect.forkChild(
+          Effect.flip(
+            link.updatePreferences({ publishAgentActivity: false, holdWebhooksWhileOffline: true }),
+          ),
+        );
+        yield* Deferred.await(saved);
+        const unlink = yield* Effect.forkChild(link.unlink(), { startImmediately: true });
+        // Without a relay connection the webhook update fails and restores the old consent.
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(update);
+        yield* Fiber.join(unlink);
+        expect(writes).toEqual(["false", "true"]);
+        expect(values.has(PUBLISH_AGENT_ACTIVITY_SECRET)).toBe(false);
+      }).pipe(
+        provideReleaseHarness({
+          store: {
+            ...store,
+            set: (name, value) =>
+              store.set(name, value).pipe(
+                Effect.andThen(
+                  Effect.gen(function* () {
+                    if (name !== PUBLISH_AGENT_ACTIVITY_SECRET) return;
+                    writes.push(new TextDecoder().decode(value));
+                    yield* Deferred.succeed(saved, undefined);
+                    yield* Deferred.await(resume);
+                  }),
+                ),
+              ),
+          },
+          applyConfigCalls: [],
+          requests: [],
+        }),
+      );
+    }),
+  );
 
   it.effect.each([
     { direction: "ahead", skewSeconds: 600 },
@@ -1459,6 +1506,54 @@ describe("releaseManagedTunnelOnShutdown", () => {
       });
       expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
     }).pipe(provideReleaseHarness({ store: failingStore, applyConfigCalls, requests }));
+  });
+
+  it.effect("requires fresh activity consent when a different relay replaces a link", () => {
+    const { store } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://old-relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+      [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+    ]);
+    const cloudMintPublicKey =
+      "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAMY09Vo5CzEA6aEkhB/0h27t4Qs71SHS1fTSI4K0KvZQ=\n-----END PUBLIC KEY-----\n";
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect((yield* link.linkState()).publishAgentActivity).toBe(true);
+
+      const relayUrl = "https://relay.example.test";
+      const cloudUserId = "user-123";
+      yield* link.applyRelayConfig({
+        relayUrl,
+        cloudUserId,
+        environmentCredential: "new-credential",
+        cloudMintPublicKey,
+        endpointRuntime: null,
+      });
+      expect((yield* link.linkState()).publishAgentActivity).toBe(false);
+
+      const state = yield* link.updatePreferences({
+        publishAgentActivity: true,
+        expectedActivityDestination: { relayUrl, cloudUserId },
+      });
+      expect(state.publishAgentActivity).toBe(true);
+    }).pipe(provideReleaseHarness({ store, requests: [], applyConfigCalls: [] }));
+  });
+
+  it.effect("reports an incomplete host configuration as unlinked so setup can be retried", () => {
+    const { store } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+    ]);
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.linkState()).toMatchObject({
+        linked: false,
+        publishAgentActivity: false,
+      });
+    }).pipe(provideReleaseHarness({ store, requests: [], applyConfigCalls: [] }));
   });
 
   it.effect("does not report a not-linked check once the managed tunnel config is stored", () => {

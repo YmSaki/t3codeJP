@@ -1,15 +1,21 @@
 import {
   CommandId,
+  pullRequestWatchMode,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type PullRequestUnavailableError,
+  type PullRequestWatchHandoff,
   type PullRequestWatchUntil,
+  type ThreadPullRequestKey,
+  type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import type { PostedRemarkIds } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -57,17 +63,24 @@ export class PullRequestWatchThreadNotFoundError extends Schema.TaggedError<Pull
 export class PullRequestWatchService extends Context.Service<
   PullRequestWatchService,
   {
+    /**
+     * `watching` is whether the watch holds the thread. Stopping with `handOff` keeps a watch on
+     * and delivering news, holding nothing; without it the watch ends.
+     */
     readonly setWatching: (input: {
       readonly threadId: ThreadId;
       readonly target: PullRequestTarget;
       readonly watching: boolean;
       readonly until?: PullRequestWatchUntil | undefined;
+      readonly handOff?: boolean | undefined;
     }) => Effect.Effect<
       ResolvedTarget & {
         readonly watching: boolean;
         readonly wasWatching: boolean;
         /** Set when the PR already ended, so no watch was registered. */
         readonly state?: "merged" | "closed";
+        /** Set while the thread still receives news it no longer works on. */
+        readonly handoff?: PullRequestWatchHandoff;
       },
       | PullRequestWatchFailedError
       | PullRequestWatchFromSubagentError
@@ -75,6 +88,15 @@ export class PullRequestWatchService extends Context.Service<
       | PullRequestTargetError
       | PullRequestUnavailableError
     >;
+    /**
+     * Posts for the thread, so its watches on that pull request hold remarks back while it runs
+     * and then skip the remarks it made. Noting fails only into the log, never the post.
+     */
+    readonly postAsThread: <E, R>(
+      threadId: ThreadId,
+      pullRequest: ThreadPullRequestKey,
+      post: Effect.Effect<PostedRemarkIds, E, R>,
+    ) => Effect.Effect<void, E, R>;
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
 
@@ -102,6 +124,7 @@ const make = Effect.gen(function* () {
     readonly target: PullRequestTarget;
     readonly watching: boolean;
     readonly until?: PullRequestWatchUntil | undefined;
+    readonly handOff?: boolean | undefined;
   }) {
     const { watching } = input;
     const thread = yield* requireThread(input.threadId);
@@ -118,7 +141,14 @@ const make = Effect.gen(function* () {
       return yield* new PullRequestWatchFromSubagentError();
     }
     const before = watchedLink(thread);
-    const wasWatching = before?.watch !== undefined;
+    const holds = (watch: ThreadPullRequestWatch | undefined) =>
+      pullRequestWatchMode(watch) === "holding";
+    const wasWatching = holds(before?.watch);
+    // A hand-off keeps the subscription and the delivery the user chose; it never starts one.
+    const handoff =
+      !watching && input.handOff === true && before?.watch !== undefined
+        ? (before.watch.handoff ?? "notify")
+        : undefined;
     // A watch on an ended PR could only report that it ended, so report it now instead.
     const alreadyEnded = (state: "merged" | "closed") => ({
       ...target,
@@ -161,7 +191,8 @@ const make = Effect.gen(function* () {
         host: target.host,
         repository: target.repository,
         number: target.number,
-        watching,
+        watching: watching || handoff !== undefined,
+        ...(handoff === undefined ? {} : { handoff }),
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),
         ...(watching && checksPendingAtStart !== undefined
@@ -175,15 +206,64 @@ const make = Effect.gen(function* () {
             : Effect.fail(new PullRequestWatchFailedError({ cause })),
         ),
       );
-    const after = yield* requireThread(thread.id);
+    const afterWatch = watchedLink(yield* requireThread(thread.id))?.watch;
     return {
       ...target,
-      watching: watchedLink(after)?.watch !== undefined,
+      watching: holds(afterWatch),
       wasWatching,
+      ...(afterWatch?.handoff === undefined ? {} : { handoff: afterWatch.handoff }),
     };
   });
 
-  return PullRequestWatchService.of({ setWatching });
+  const postAsThread = Effect.fn("PullRequestWatchService.postAsThread")(function* <E, R>(
+    threadId: ThreadId,
+    pullRequest: ThreadPullRequestKey,
+    post: Effect.Effect<PostedRemarkIds, E, R>,
+  ) {
+    const postId = yield* random.uuidV4().pipe(Effect.orDie);
+    const { host, repository, number } = pullRequest;
+    const note = (
+      step: string,
+      command:
+        | { readonly type: "thread.pull-request-watch.posting" }
+        | {
+            readonly type: "thread.pull-request-watch.own-remarks";
+            remarkIds: ReadonlyArray<string>;
+          },
+    ) =>
+      engine
+        .dispatch({
+          ...command,
+          commandId: CommandId.make(`server:pr-${step}:${threadId}:${postId}`),
+          threadId,
+          host,
+          repository,
+          number,
+          postId,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause as Cause.Cause<never>)
+              : Effect.logWarning(
+                  "noting a pull request post for the thread's watches failed",
+                  cause,
+                ),
+          ),
+        );
+    yield* note("posting", { type: "thread.pull-request-watch.posting" });
+    yield* post.pipe(
+      // A failed or interrupted post still ends, so remarks are not held back for it.
+      Effect.onExit((exit) =>
+        note("posted", {
+          type: "thread.pull-request-watch.own-remarks",
+          remarkIds: Exit.isSuccess(exit) ? (exit.value ?? []) : [],
+        }),
+      ),
+    );
+  });
+
+  return PullRequestWatchService.of({ setWatching, postAsThread });
 });
 
 export const layer = Layer.effect(PullRequestWatchService, make);

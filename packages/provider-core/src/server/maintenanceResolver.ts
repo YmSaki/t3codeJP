@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { compareSemverVersions, satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withoutReservedProviderEnvironment } from "./instanceEnvironment.ts";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cache from "effect/Cache";
@@ -413,17 +414,21 @@ export function parseHomebrewLatestVersion(
 const runProbe = Effect.fn("runProbe")(function* (
   command: string,
   args: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv,
+  environment: NodeJS.ProcessEnv,
   okExitCodes: ReadonlyArray<number> = [0],
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const collect = Effect.gen(function* () {
     // Windows package managers are `.cmd` shims that need the shell.
-    const resolved = yield* resolveSpawnCommand(command, args, { env, extendEnv: true });
+    const env = withoutReservedProviderEnvironment({
+      ...(yield* HostProcess.Environment),
+      ...environment,
+    });
+    const resolved = yield* resolveSpawnCommand(command, args, { env, extendEnv: false });
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
         env,
-        extendEnv: true,
+        extendEnv: false,
         shell: resolved.shell,
       }),
     );
@@ -475,7 +480,7 @@ const resolvePnpmGlobalLatestVersion = Effect.fn("resolvePnpmGlobalLatestVersion
 ) {
   // Match the updater's pnpm and environment.
   const pnpmPath = yield* resolveCommandPath("pnpm", {
-    env: { ...(yield* HostProcess.Environment), ...env },
+    env: withoutReservedProviderEnvironment({ ...(yield* HostProcess.Environment), ...env }),
   });
   if (!pnpmPath) return null;
   // Silent reporting keeps project package-manager warnings out of the JSON.
@@ -568,7 +573,7 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
 ): Effect.fn.Return<string | null, never, ProviderMaintenanceResolverServices> {
   // Match the updater's npm and environment.
   const npmPath = yield* resolveCommandPath("npm", {
-    env: { ...(yield* HostProcess.Environment), ...env },
+    env: withoutReservedProviderEnvironment({ ...(yield* HostProcess.Environment), ...env }),
   });
   if (!npmPath) return null;
   // Claude's driver sets its own variables and drops ELECTRON_RUN_AS_NODE; npm reads neither.
@@ -668,7 +673,7 @@ const resolveBunGlobalLatestVersion = Effect.fn("resolveBunGlobalLatestVersion")
 ) {
   // Match the updater's bun and environment.
   const bunPath = yield* resolveCommandPath("bun", {
-    env: { ...(yield* HostProcess.Environment), ...env },
+    env: withoutReservedProviderEnvironment({ ...(yield* HostProcess.Environment), ...env }),
   });
   if (!bunPath) return null;
   // FORCE_COLOR=1 draws the table with box characters and splits versions with ANSI codes.
@@ -1294,7 +1299,10 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   if (!packageName || capabilities.latestVersion !== undefined) {
     return capabilities;
   }
-  const env = { ...(yield* HostProcess.Environment), ...capabilities.update?.env };
+  const env = withoutReservedProviderEnvironment({
+    ...(yield* HostProcess.Environment),
+    ...capabilities.update?.env,
+  });
   const npmPath = yield* resolveCommandPath("npm", { env });
   if (!npmPath) return capabilities;
   const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
@@ -1350,7 +1358,7 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     return yield* resolver.resolve(null);
   }
 
-  const env = options?.env ?? (yield* readCommandLookupEnv);
+  const env = withoutReservedProviderEnvironment(options?.env ?? (yield* readCommandLookupEnv));
   const resolvedCommandPath = yield* resolveCommandPath(binaryPath, { env });
   if (!resolvedCommandPath) {
     return yield* resolver.resolve(null);

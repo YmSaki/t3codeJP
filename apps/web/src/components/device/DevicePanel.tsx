@@ -40,19 +40,39 @@ import {
   isAndroidDiscoveryUncertain,
 } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
+import { officialConnectPreference } from "~/cloud/publicConfig";
+import { ConnectDeviceBoundary, ConnectDevices } from "./ConnectDevices";
+import { connectSimulators } from "./connectDevices.logic";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
 
-export function DevicePanel(props: {
+interface DevicePanelProps {
   readonly mode: PreviewPanelMode;
   readonly threadRef: ScopedThreadRef;
   readonly surface: Extract<RightPanelSurface, { kind: "device" }>;
   readonly visible: boolean;
   readonly onDismissSetup: () => void;
-}) {
-  const { environmentId, threadId } = props.threadRef;
+}
+
+export function DevicePanel(props: DevicePanelProps) {
+  const remote = props.surface.target?.remote;
+  if (!remote) return <DevicePanelContent {...props} />;
+  if (!props.visible || officialConnectPreference() !== true) return null;
+  return (
+    <ConnectDeviceBoundary remote={remote} threadRef={props.threadRef}>
+      <DevicePanelContent key={remote.sessionId} {...props} />
+    </ConnectDeviceBoundary>
+  );
+}
+
+function DevicePanelContent(props: DevicePanelProps) {
+  const remote = props.surface.target?.remote;
+  const environmentId = remote?.environmentId ?? props.threadRef.environmentId;
+  const threadId = remote?.sessionId ?? props.threadRef.threadId;
+  const canDiscover = !props.surface.target && officialConnectPreference() === true;
+  const [setupLocal, setSetupLocal] = useState(false);
   const gt = useGT();
   const { state, loaded, error: stateError, refresh: refreshState } = useDeviceState(environmentId);
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
@@ -73,7 +93,7 @@ export function DevicePanel(props: {
   const hostDisabled = state.hostStatus === "disabled";
 
   useAtomMount(
-    props.visible && loaded && !hostDisabled
+    props.visible && loaded && !hostDisabled && !remote
       ? deviceHostProbeAtom(environmentId)
       : NO_DEVICE_PROBE_ATOM,
   );
@@ -87,7 +107,7 @@ export function DevicePanel(props: {
       )
     : undefined;
   const activeDevice = activeSession
-    ? state.devices.find(
+    ? (remote ? connectSimulators(state) : state.devices).find(
         (device) => device.hostId === activeSession.hostId && device.id === activeSession.deviceId,
       )
     : undefined;
@@ -137,6 +157,7 @@ export function DevicePanel(props: {
     if (!activeDevice) return;
     usePreviewMiniPlayerStore.getState().open(props.threadRef, {
       kind: "device",
+      ...(remote && { remote }),
       hostId: activeDevice.hostId,
       deviceId: activeDevice.id,
       platform: activeDevice.platform,
@@ -199,12 +220,25 @@ export function DevicePanel(props: {
       .map((platform) => ({ ...platform, hostId: host.id, hostLabel: host.label })),
   );
 
-  if (loaded && (!state.onboardingCompleted || hostDisabled)) {
+  const needsSetup = loaded && (!state.onboardingCompleted || hostDisabled);
+  if (remote && loaded && !activeDevice) {
+    return (
+      <div className="flex flex-col items-center gap-2 p-4 text-sm">
+        {remote.label} · {gt("Not connected")}
+        <Button variant="outline" size="sm" onClick={refreshState}>
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
+  if (!remote && needsSetup && (!canDiscover || setupLocal)) {
     return (
       <Dialog
         open={props.visible}
         onOpenChange={(isOpen) => {
-          if (!isOpen) props.onDismissSetup();
+          if (isOpen) return;
+          if (canDiscover) setSetupLocal(false);
+          else props.onDismissSetup();
         }}
       >
         <WizardPopup>
@@ -234,7 +268,7 @@ export function DevicePanel(props: {
               />
             ))}
           </div>
-          <DeviceHostUpdates state={state} environmentId={environmentId} />
+          {!remote && <DeviceHostUpdates state={state} environmentId={environmentId} />}
           {bootingDevices.length > 0 ? (
             <div role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
               <T>
@@ -250,10 +284,11 @@ export function DevicePanel(props: {
         <div className="@container relative flex min-h-0 flex-1">
           {activeDevice && activeSession ? (
             <DeviceWorkspace
+              agentThread={remote ? props.threadRef : undefined}
               key={`${environmentId}\u0000${deviceKey(activeDevice)}`}
               environmentId={environmentId}
               device={activeDevice}
-              hostLabel={activeHost?.label ?? gt("Device host")}
+              hostLabel={remote?.label ?? activeHost?.label ?? gt("Device host")}
               hostKind={activeHost?.kind}
               hostDiagnostics={
                 diagnostics.find(({ hostId }) => hostId === activeDevice.hostId)?.detail
@@ -298,7 +333,14 @@ export function DevicePanel(props: {
                   grouped.length === 0 && "my-auto items-center text-center",
                 )}
               >
-                {grouped.length === 0 ? (
+                {canDiscover && props.visible && (
+                  <ConnectDevices key={scope} threadRef={props.threadRef} />
+                )}
+                {needsSetup ? (
+                  <Button variant="outline" size="sm" onClick={() => setSetupLocal(true)}>
+                    {gt("Set up devices")}
+                  </Button>
+                ) : grouped.length === 0 ? (
                   <>
                     <Smartphone className="size-6 opacity-60" />
                     <p

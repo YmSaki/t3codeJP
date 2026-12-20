@@ -221,8 +221,9 @@ the error in a bug report.
 
 T3CodeJP checks its own GitHub Releases for server versions and downloads.
 A missing fork archive is unavailable; an official build is not substituted.
-`T3CODE_RELEASE_BASE_URL` can select an archive mirror on the server, but does
-not change the repository used to discover versions.
+`T3CODE_RELEASE_BASE_URL` can select an archive mirror on the server, and for
+the desktop app's WSL runtime download, but does not change the repository used
+to discover versions.
 
 Provider updates still use the package manager that installed each provider.
 For npm-installed providers, configure npm's registry, authentication, and proxy
@@ -263,7 +264,8 @@ Provider update checks and restart continuation preferences are in
 **Settings → Maintenance**. If provider update checks are disabled, enable them
 there before refreshing to find newer versions. The same setting controls whether
 T3 Code downloads model catalog updates, so with it off new models may not appear
-until you enable it and refresh provider status.
+until you enable it and refresh provider status. If the server's `settings.json`
+is invalid, both preferences stay off until the file is fixed.
 
 Fork mobile distribution is in preparation. If a mobile or hosted client can no
 longer connect after an update, use the server's bundled web client in your

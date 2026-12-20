@@ -23,6 +23,7 @@ import {
 import { resolveWebIconOverrides } from "../../scripts/lib/brand-assets";
 import { desktopUpdateBuildConfig } from "../../scripts/lib/desktop-update-build";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
+import { WeightedBrowserShardSequencer } from "./src/testUtils/weightedBrowserShardSequencer";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { forkMobileLinks } from "./vite/forkMobileLinks";
@@ -446,6 +447,9 @@ export default defineConfig(({ command }) => {
     },
     worker: { format: "es" },
     test: {
+      sequence: {
+        sequencer: WeightedBrowserShardSequencer,
+      },
       projects: [
         defineProject(unitTestProject),
         defineProject(browserTestProject),

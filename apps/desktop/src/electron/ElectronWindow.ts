@@ -2,6 +2,7 @@
 
 import * as NodePath from "node:path";
 
+import type { WindowPixelBounds } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -21,6 +22,15 @@ import {
 } from "./WindowsForeground.ts";
 import { startWindowsForegroundFocusThread } from "./WindowsForegroundFocusThread.ts";
 
+function windowsContentScreenRect(window: Electron.BrowserWindow): Electron.Rectangle {
+  return Electron.screen.dipToScreenRect(window, window.getContentBounds());
+}
+
+export function windowsPhysicalContentBounds(window: Electron.BrowserWindow): WindowPixelBounds {
+  const { x, y, width, height } = windowsContentScreenRect(window);
+  return { left: x, top: y, right: x + width, bottom: y + height };
+}
+
 function windowsForegroundFocusTarget(window: Electron.BrowserWindow) {
   return {
     windowId: window.id,
@@ -28,7 +38,7 @@ function windowsForegroundFocusTarget(window: Electron.BrowserWindow) {
     title: window.getTitle(),
     // xa11y reports physical desktop pixels on Windows; Electron bounds are DIPs.
     bounds: Electron.screen.dipToScreenRect(window, window.getBounds()),
-    contentBounds: Electron.screen.dipToScreenRect(window, window.getContentBounds()),
+    contentBounds: windowsContentScreenRect(window),
   };
 }
 

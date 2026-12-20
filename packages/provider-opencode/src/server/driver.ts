@@ -175,6 +175,10 @@ function selectOpenCodeRuntimeAdapter(input: {
   return {
     instanceId: input.v1.instanceId,
     driver: DRIVER_KIND,
+    // Only OpenCode 2 runs a `$name` turn as that skill; 1.x, or a runtime not yet probed, cannot.
+    skillInvocationPrefix: Effect.map(input.probe.lastSuccess, (probed) =>
+      Option.getOrUndefined(probed)?.generation === "v2" ? "$" : undefined,
+    ),
     getCapabilities: Effect.fn("OpenCodeDriver.getCapabilities")(function* () {
       const probed = Option.getOrUndefined(yield* input.probe.lastSuccess);
       const adapter = yield* pick(Effect.succeed(probed));
@@ -226,6 +230,11 @@ function selectOpenCodeRuntimeTextGeneration(
       byOpenCodeRuntime(resolve, {
         v1: v1.generateReviewGuide(input),
         v2: v2.generateReviewGuide(input),
+      }),
+    classifySessionMonitorRecords: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.classifySessionMonitorRecords(input),
+        v2: v2.classifySessionMonitorRecords(input),
       }),
     generateTranscriptionPostProcessing: (input) =>
       byOpenCodeRuntime(resolve, {
@@ -644,6 +653,7 @@ export const OpenCodeDriver: ProviderDriver<
             ),
             Effect.provideService(AgentScope, agentScope),
             Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, pathService),
           )

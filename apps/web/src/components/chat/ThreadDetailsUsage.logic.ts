@@ -3,6 +3,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
@@ -17,6 +18,7 @@ import {
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
 export type ThreadDetailsLimits =
+  | { readonly kind: "reference"; readonly windows: readonly ServerProviderUsageWindow[] }
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
   | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
 
@@ -40,9 +42,16 @@ export function resolveThreadDetailsLimits(
     provider.usageLimits;
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
-  if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
+  if (limitsNotice(own) === null) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+  if (hubs.length > 0) {
+    const pool = hubPool(provider.driver, model, providers, hubs, now);
+    if (pool) return pool;
+  }
+  const reference = provider.accountUsageReference;
+  return reference?.status === "available" && reference.windows.length > 0
+    ? { kind: "reference", windows: reference.windows }
+    : { kind: "instance", limits: own };
 }
 
 export function resolveThreadHttpQuotas(

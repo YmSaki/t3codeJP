@@ -187,6 +187,9 @@ export function upsertProviderWorkspaceSnapshot(
     ...(scopedSnapshot.slashCommandsPending ? { slashCommandsPending: true } : {}),
     skills: scopedSnapshot.skills,
     ...(scopedSnapshot.plugins === undefined ? {} : { plugins: scopedSnapshot.plugins }),
+    ...(scopedSnapshot.pluginsStatus === undefined
+      ? {}
+      : { pluginsStatus: scopedSnapshot.pluginsStatus }),
     ...(optionDescriptors === undefined ? {} : { optionDescriptors }),
     ...(models === undefined ? {} : { models }),
     ...(scopedSnapshot.workspaceModelsPending ? { modelsPending: true } : {}),
@@ -1273,6 +1276,7 @@ export const layer = Layer.effect(
                     !(
                       Equal.equals(rescanned?.skills, held?.skills) &&
                       Equal.equals(rescanned?.plugins, held?.plugins) &&
+                      rescanned?.pluginsStatus === held?.pluginsStatus &&
                       Equal.equals(rescanned?.slashCommands, held?.slashCommands)
                     )
                     ? { ...scanned, workspaceRescannedAt: scannedAt }

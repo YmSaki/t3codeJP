@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import { ConnectDeviceExchange, ConnectDeviceRequest } from "./device.ts";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -49,6 +50,7 @@ import {
 import {
   DpopFailureReason,
   AuthSessionId,
+  EnvironmentId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -549,6 +551,53 @@ export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachability
   return t3ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
 
+export const EnvironmentCloudActivityDestination = Schema.Struct({
+  relayUrl: Schema.String,
+  cloudUserId: Schema.String,
+});
+export type EnvironmentCloudActivityDestination = typeof EnvironmentCloudActivityDestination.Type;
+
+export const DesktopConnectAction = Schema.Literals([
+  "start",
+  "status",
+  "cancel",
+  "disconnect",
+  "discover",
+]);
+export type DesktopConnectAction = typeof DesktopConnectAction.Type;
+
+export const DesktopConnectMachine = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  host: TrimmedNonEmptyString,
+});
+export type DesktopConnectMachine = typeof DesktopConnectMachine.Type;
+
+export const DesktopConnectState = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("discovered"),
+    environments: Schema.Array(DesktopConnectMachine),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("pending"),
+    verificationUrl: Schema.String,
+    userCode: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literals([
+      "idle",
+      "starting",
+      "linking",
+      "linked",
+      "failed",
+      "unavailable",
+      "unlink-failed",
+      "tunnel-failed",
+    ]),
+  }),
+]);
+export type DesktopConnectState = typeof DesktopConnectState.Type;
+
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linked: Schema.Boolean,
   cloudUserId: Schema.NullOr(Schema.String),
@@ -556,6 +605,7 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   relayIssuer: Schema.NullOr(Schema.String),
   managedTunnelActive: Schema.optional(Schema.Boolean),
   publishAgentActivity: Schema.Boolean,
+  scopedActivityPublishing: Schema.optionalKey(Schema.Literal(true)),
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
   linkRevoked: Schema.optional(Schema.Boolean),
   /** The latest check the server ran on its own, absent until one finishes. */
@@ -569,6 +619,7 @@ export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateRe
 
 export const EnvironmentCloudPreferencesRequest = Schema.Struct({
   publishAgentActivity: Schema.Boolean,
+  expectedActivityDestination: Schema.optionalKey(EnvironmentCloudActivityDestination),
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentCloudPreferencesRequest = typeof EnvironmentCloudPreferencesRequest.Type;
@@ -1006,6 +1057,22 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
       payload: RelayEnvironmentConfigRequest,
       success: EnvironmentCloudRelayConfigResult,
       error: [...EnvironmentHttpCloudErrors, EnvironmentCloudEndpointUnavailableError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("desktopDeviceControl", "/api/connect/desktop-device-control", {
+      headers: OptionalBearerHeaders,
+      payload: ConnectDeviceExchange,
+      success: Schema.Struct({ request: Schema.NullOr(ConnectDeviceRequest) }),
+      error: EnvironmentHttpCloudErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("desktopDevice", "/api/connect/desktop-device", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ action: DesktopConnectAction }),
+      success: DesktopConnectState,
+      error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

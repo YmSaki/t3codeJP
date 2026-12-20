@@ -116,6 +116,23 @@ function shown(
 }
 
 describe("resolveThreadDetailsLimits", () => {
+  it("shows the signed-in account as a reference only when the endpoint has no limits", () => {
+    const windows = limitsAt(11).windows;
+    const provider: ServerProvider = {
+      ...claudeInstance(unsupported),
+      driver: codex,
+      accountUsageReference: { status: "available", windows },
+    };
+    expect(resolveThreadDetailsLimits(instanceId, null, [provider], [], now)).toEqual({
+      kind: "reference",
+      windows,
+    });
+    const source = hub("Hub", [{ id: "account", driver: codex, limits: limitsAt(50) }]);
+    expect(resolveThreadDetailsLimits(instanceId, null, [provider], [source], now)?.kind).toBe(
+      "pool",
+    );
+  });
+
   it("keeps an instance's failed reading instead of a hub it is not sent to", () => {
     const failed: ServerProviderUsageLimits = {
       checkedAt,
