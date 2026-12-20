@@ -355,26 +355,48 @@ export const make = Effect.gen(function* () {
 
     if (Option.isSome(existing)) {
       const row = existing.value;
-      if (row.privateKeyPkcs8Pem.startsWith(VAPID_SECRET_REFERENCE_PREFIX)) {
-        const pem = yield* requireSecret;
-        if ((yield* derive(pem)) !== row.publicKey) {
-          return yield* vapidError("The stored VAPID public key does not match its private key.")();
-        }
-        return { ...row, privateKeyPkcs8Pem: pem };
+      // Keep cleanup retryable if a reader pins the WAL or the process exits during VACUUM.
+      const pending = `${reference}:cleanup-pending`;
+      const legacy = !row.privateKeyPkcs8Pem.startsWith(VAPID_SECRET_REFERENCE_PREFIX);
+      if (legacy) {
+        yield* storeSecret(row.privateKeyPkcs8Pem);
       }
-      // A plaintext row from an older build moves into the secret store.
-      yield* storeSecret(row.privateKeyPkcs8Pem);
       const pem = yield* requireSecret;
       if ((yield* derive(pem)) !== row.publicKey) {
         return yield* vapidError("The stored VAPID public key does not match its private key.")();
       }
-      yield* sql`
-        UPDATE web_push_vapid_keys
-        SET private_key_pkcs8_pem = ${reference}
-        WHERE id = ${id}
-          AND public_key = ${row.publicKey}
-          AND private_key_pkcs8_pem = ${row.privateKeyPkcs8Pem}
-      `.pipe(Effect.mapError(toStorageError("Could not migrate the VAPID private key.")));
+      if (legacy || row.privateKeyPkcs8Pem === pending) {
+        yield* Effect.gen(function* () {
+          if (legacy) {
+            const [previous] = yield* sql<{ secure_delete: number }>`PRAGMA secure_delete`;
+            yield* Effect.acquireUseRelease(
+              sql`PRAGMA secure_delete = ON`,
+              () => sql`
+                UPDATE web_push_vapid_keys
+                SET private_key_pkcs8_pem = ${pending}
+                WHERE id = ${id} AND public_key = ${row.publicKey}
+                  AND private_key_pkcs8_pem = ${row.privateKeyPkcs8Pem}
+              `,
+              () =>
+                (previous?.secure_delete === 0
+                  ? sql`PRAGMA secure_delete = OFF`
+                  : previous?.secure_delete === 2
+                    ? sql`PRAGMA secure_delete = FAST`
+                    : Effect.void
+                ).pipe(Effect.orDie),
+            );
+          }
+          yield* sql`VACUUM`;
+          const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+          if (checkpoint?.busy !== 0) {
+            return yield* vapidError("VAPID cleanup checkpoint was blocked.")();
+          }
+          yield* sql`
+            UPDATE web_push_vapid_keys SET private_key_pkcs8_pem = ${reference}
+            WHERE id = ${id} AND private_key_pkcs8_pem = ${pending}
+          `;
+        }).pipe(Effect.mapError(toStorageError("Could not migrate the VAPID private key.")));
+      }
       return { ...row, privateKeyPkcs8Pem: pem };
     }
 

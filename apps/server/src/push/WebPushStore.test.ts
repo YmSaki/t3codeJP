@@ -1,7 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- registration tests control DNS and the server's interfaces.
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeCrypto from "node:crypto";
-import type * as NodeOS from "node:os";
+import * as NodeFS from "node:fs";
+import * as NodeSqlite from "node:sqlite";
+import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
 
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -44,9 +47,9 @@ vi.mock("node:os", async (importOriginal) => ({
 
 const platformLayer = Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer);
 
-const testLayer = () =>
+const testLayer = (filename = ":memory:") =>
   Layer.mergeAll(
-    NodeSqliteClient.layer({ filename: ":memory:" }),
+    NodeSqliteClient.layer({ filename }),
     ServerSecretStore.layer.pipe(
       Layer.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-web-push-test-" }).pipe(
@@ -200,6 +203,46 @@ it.effect("keeps a generated VAPID private key out of SQLite and serves one key 
     const secret = yield* secrets.get(secretName);
     expect(Buffer.from(Option.getOrThrow(secret)).toString()).toBe(results[0]!.privateKeyPkcs8Pem);
   }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("scrubs the legacy PEM from both the database and WAL before returning", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "vapid-"))),
+      (path) => Effect.sync(() => NodeFS.rmSync(path, { recursive: true })),
+    );
+    const filename = NodePath.join(dir, "push.sqlite");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* sql`PRAGMA secure_delete = OFF`;
+      const store = yield* makeStore;
+      const pem = generatePem();
+      yield* insertRow(publicKeyOf(pem), pem);
+      yield* sql`PRAGMA wal_checkpoint(FULL)`;
+      const residues = () =>
+        [filename, filename + "-wal"].map(
+          (path) => NodeFS.existsSync(path) && NodeFS.readFileSync(path).includes(pem),
+        );
+      expect(residues()).toEqual([true, true]);
+      const reader = new NodeSqlite.DatabaseSync(filename, { readOnly: true });
+      try {
+        reader.exec("BEGIN; SELECT * FROM web_push_vapid_keys");
+        yield* sql`PRAGMA busy_timeout = 0`;
+        yield* Effect.flip(store.ensureVapidKeys());
+        expect(yield* readRowPrivateKey).toBe(`secret-store:${secretName}:cleanup-pending`);
+      } finally {
+        reader.close();
+      }
+      yield* store.ensureVapidKeys();
+      expect(residues()).toEqual([false, false]);
+      const reference = yield* readRowPrivateKey;
+      expect(reference).toBe(`secret-store:${secretName}`);
+      // Older builds passed the column directly to the signer.
+      expect(() => NodeCrypto.sign("sha256", Buffer.from("payload"), reference!)).toThrow();
+      expect((yield* store.ensureVapidKeys()).privateKeyPkcs8Pem).toBe(pem);
+    }).pipe(Effect.provide(testLayer(filename)));
+  }).pipe(Effect.scoped),
 );
 
 it.effect("moves a plaintext PEM into the secret store and keeps the published public key", () =>
