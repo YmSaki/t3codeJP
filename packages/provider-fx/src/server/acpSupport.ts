@@ -363,7 +363,7 @@ export const makeFxAcpRuntime = Effect.fn("makeFxAcpRuntime")(function* (
         command: fxSettings.binaryPath || "fx",
         args: ["acp"],
         cwd: input.cwd,
-        env: { ...environment },
+        ...(environment === undefined ? {} : { env: environment, extendEnv: false }),
       },
       cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
     }),

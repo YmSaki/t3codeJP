@@ -2595,6 +2595,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           const settings = yield* serverSettings.getSettings;
           assert.isFalse(settings.projectSettingsFolded);
           assert.isFalse(settings.continueThreadsAfterServerUpdate);
+          assert.isFalse(settings.enableProviderUpdateChecks);
           assert.equal(settings.usageHistoryRetentionDays, "unlimited");
           assert.deepEqual(settings.projectSettingsOverrides, {});
 
