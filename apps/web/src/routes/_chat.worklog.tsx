@@ -1,6 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { minuteTick, minuteTickToEpochMs } from "@t3tools/client-runtime/clock";
 import {
   buildWorklogWindowRange,
+  deriveWorklogProviderOptions,
+  isWorklogHistoryEmpty,
+  resolveWorklogBackfillEnvironmentIds,
+  runWorklogBackfill,
   shiftWorklogAnchorMs,
   type WorklogDayHeaderDescriptor,
   type WorklogViewMode,
@@ -29,12 +34,14 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Separator } from "~/components/ui/separator";
+import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { WorklogCalendarGrid } from "~/components/worklog/WorklogCalendarGrid";
 import {
@@ -48,19 +55,10 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { environmentServerConfigsAtom } from "~/state/server";
 import { useMultiEnvironmentWorklog, useWorklogIcalFeeds } from "~/state/worklog";
 
 type GapOption = "raw" | "0" | "5" | "15";
-
-const PROVIDER_FILTER_OPTIONS = [
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "opencode",
-  "antigravity",
-  "pi",
-  "kiro",
-] as const;
 
 const SOURCE_OPTIONS: ReadonlyArray<WorklogSource> = ["t3_run", "imported_cli"];
 const ROLE_OPTIONS: ReadonlyArray<WorklogThreadRole> = ["pm", "worker", "standard"];
@@ -119,6 +117,7 @@ function WorklogCalendarPage() {
   const nowMs = minuteTickToEpochMs(useNowMinute());
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { backfill } = useWorklogIcalFeeds(primaryEnvironmentId);
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
 
   const timeZone = resolveClientTimeZone();
 
@@ -248,16 +247,58 @@ function WorklogCalendarPage() {
     selectedProviders.length +
     selectedSources.length +
     selectedRoles.length +
-    selectedEnvIds.length +
+    worklog.selectedEnvironmentIds.length +
     (searchQuery.trim().length > 0 ? 1 : 0);
 
+  const providerOptions = deriveWorklogProviderOptions({
+    configuredProviders: worklog.environmentStatuses.flatMap((env) =>
+      env.isConnected
+        ? (serverConfigs.get(env.environmentId)?.providers ?? []).map((provider) => provider.driver)
+        : [],
+    ),
+    entries: worklog.environmentStatuses.flatMap((env) => env.entries),
+    selectedProviders,
+  });
+
+  const backfillTargetIds = resolveWorklogBackfillEnvironmentIds(
+    worklog.environmentStatuses,
+    worklog.selectedEnvironmentIds,
+  );
+  const backfillDisabled = backfillTargetIds.length === 0 || backfilling;
+  const showBackfillPrompt =
+    backfillTargetIds.length > 0 && isWorklogHistoryEmpty(worklog.activeStatuses, backfilling);
+
   const handleBackfill = async () => {
-    if (!primaryEnvironmentId || backfilling) return;
-    setBackfilling(true);
-    await backfill(primaryEnvironmentId);
-    worklog.refresh();
-    setBackfilling(false);
+    if (backfillDisabled) return;
+    await runWorklogBackfill({
+      targets: backfillTargetIds.map((environmentId) => ({
+        environmentId,
+        label: environmentLabels.get(environmentId) ?? environmentId,
+      })),
+      backfill,
+      refresh: worklog.refresh,
+      setBackfilling,
+      onFailure: (failedLabels) => {
+        toastManager.add({
+          type: "error",
+          title: gt("Worklog backfill failed"),
+          description: failedLabels.join(", "),
+        });
+      },
+    });
   };
+
+  const backfillButton = (
+    <Button
+      disabled={backfillDisabled}
+      size="xs"
+      variant="outline"
+      onClick={() => void handleBackfill()}
+    >
+      <RefreshCwIcon className="size-3.5" />
+      {backfilling ? gt("Backfilling...") : gt("Backfill History")}
+    </Button>
+  );
 
   return (
     <div
@@ -369,7 +410,7 @@ function WorklogCalendarPage() {
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-muted-foreground">{gt("Agents")}</div>
                   <div className="flex flex-wrap gap-1.5">
-                    {PROVIDER_FILTER_OPTIONS.map((provider) => {
+                    {providerOptions.map((provider) => {
                       const active = selectedProviders.includes(provider);
                       return (
                         <Button
@@ -434,9 +475,11 @@ function WorklogCalendarPage() {
                           className="flex cursor-pointer items-center gap-2 text-xs"
                         >
                           <Checkbox
-                            checked={selectedEnvIds.includes(env.environmentId)}
+                            checked={worklog.selectedEnvironmentIds.includes(env.environmentId)}
                             onCheckedChange={() =>
-                              setSelectedEnvIds(toggleStringItem(selectedEnvIds, env.environmentId))
+                              setSelectedEnvIds(
+                                toggleStringItem(worklog.selectedEnvironmentIds, env.environmentId),
+                              )
                             }
                           />
                           <span className="truncate">{env.label}</span>
@@ -462,15 +505,7 @@ function WorklogCalendarPage() {
                   >
                     {gt("Reset")}
                   </Button>
-                  <Button
-                    disabled={!primaryEnvironmentId || backfilling}
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void handleBackfill()}
-                  >
-                    <RefreshCwIcon className="size-3.5" />
-                    {backfilling ? gt("Backfilling...") : gt("Backfill History")}
-                  </Button>
+                  {backfillButton}
                 </div>
               </div>
             </PopoverPopup>
@@ -487,6 +522,17 @@ function WorklogCalendarPage() {
           </Button>
         </div>
       </header>
+
+      {showBackfillPrompt ? (
+        <Alert role="status">
+          <AlertDescription>
+            {gt(
+              "No work history in this range. Backfill to import past runs from connected environments.",
+            )}
+          </AlertDescription>
+          <AlertAction>{backfillButton}</AlertAction>
+        </Alert>
+      ) : null}
 
       {viewMode === "month" ? (
         <WorklogMonthGrid

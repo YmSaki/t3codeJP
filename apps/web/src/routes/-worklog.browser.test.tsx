@@ -75,7 +75,14 @@ function setup(
       },
     ],
   });
-  const worklog = { merged, environmentStatuses: [], isPending: false, isPartial: false };
+  const worklog = {
+    merged,
+    environmentStatuses: [],
+    activeStatuses: [],
+    selectedEnvironmentIds: [],
+    isPending: false,
+    isPartial: false,
+  };
   state.worklog = worklog;
   return worklog;
 }
