@@ -1,7 +1,12 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import * as Schema from "effect/Schema";
-import type { DeviceHostSummary, DeviceSummary, EnvironmentId } from "@t3tools/contracts";
+import type {
+  DeviceHostSummary,
+  DeviceSummary,
+  EnvironmentId,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
 import {
@@ -19,6 +24,7 @@ const isDeviceScreenshotError = Schema.is(DeviceScreenshotError);
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 
 export function DeviceWorkspace(props: {
+  agentThread?: ScopedThreadRef | undefined;
   environmentId: EnvironmentId;
   device: DeviceSummary;
   hostLabel: string;
@@ -87,6 +93,7 @@ export function DeviceWorkspace(props: {
         ) : null}
         <div className="min-h-0 flex-1">
           <DeviceStreamView
+            agentThread={props.agentThread}
             environmentId={props.environmentId}
             platform={props.device.platform}
             deviceName={props.device.name}

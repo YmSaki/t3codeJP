@@ -660,7 +660,13 @@ function surfaceTitle(
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "device":
-      return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
+      return (
+        surface.title ??
+        (surface.target?.remote
+          ? `${surface.target.remote.label} · ${surface.target.name}`
+          : surface.target?.name) ??
+        resolve(msg("Device"))
+      );
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -1790,7 +1796,9 @@ function DeviceTabTooltip(props: {
 }) {
   const gt = useGT();
   const target = props.surface.target;
-  const { state } = useDeviceState(target ? props.environmentId : null);
+  const { state } = useDeviceState(
+    target ? (target.remote?.environmentId ?? props.environmentId) : null,
+  );
   const device = target
     ? state.devices.find((entry) => entry.hostId === target.hostId && entry.id === target.deviceId)
     : undefined;
@@ -1800,7 +1808,7 @@ function DeviceTabTooltip(props: {
       <span>{props.title}</span>
       {target ? (
         <span className="text-muted-foreground">
-          {host?.label ?? gt("Device host")} ·{" "}
+          {target.remote?.label ?? host?.label ?? gt("Device host")} ·{" "}
           {device?.version ?? (target.platform === "ios" ? "iOS" : "Android")}
         </span>
       ) : null}
