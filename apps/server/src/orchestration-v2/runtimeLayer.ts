@@ -284,6 +284,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
+      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
       layerRunExecutionServiceProvided,
       layerRuntimePolicyProvided,
       layerThreadManagementProvided,
