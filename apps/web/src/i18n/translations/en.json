@@ -13295,5 +13295,14 @@
   "9a63bece922c3440": "Some apps only take input in front. With Front when needed, T3CodeJP outlines the window and waits until you stop typing for 5 seconds before bringing it forward for one action. You can stop it at any time.",
   "ca70f861c1ee8bbd": "When an action needs the front",
   "b1543aab133fdf55": "desktop automation operate apps windows click type cua driver agents",
-  "121f0b04dd73a7de": "foreground background focus front window stop"
+  "121f0b04dd73a7de": "foreground background focus front window stop",
+  "3514e9abb7178ade": "Window sharing",
+  "c8fb8a671a3736a0": "Window shared for viewing",
+  "b898527a2ad39e17": "Window viewing request",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Connection code {code}",
+  "e87f090d73dd3d7c": "Share this window",
+  "2b2947d34178313c": "Stop sharing",
+  "63505f517af0f8f2": "Decline",
+  "421ef35d9b2f2e1e": "Could not update window sharing."
 }

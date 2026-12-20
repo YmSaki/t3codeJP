@@ -13286,5 +13286,14 @@
   "9a63bece922c3440": "Manche Apps nehmen Eingaben nur im Vordergrund an. Mit „Bei Bedarf im Vordergrund“ umrandet T3CodeJP das Fenster und wartet, bis Sie 5 Sekunden lang nichts eingeben, bevor es für eine Aktion nach vorne geholt wird. Sie können jederzeit stoppen.",
   "ca70f861c1ee8bbd": "Wenn eine Aktion den Vordergrund braucht",
   "b1543aab133fdf55": "Desktop Automatisierung bedienen Apps Fenster klicken tippen cua driver Agenten",
-  "121f0b04dd73a7de": "Vordergrund Hintergrund Fokus vorne Fenster stoppen"
+  "121f0b04dd73a7de": "Vordergrund Hintergrund Fokus vorne Fenster stoppen",
+  "3514e9abb7178ade": "Fensterfreigabe",
+  "c8fb8a671a3736a0": "Fenster zur Ansicht freigegeben",
+  "b898527a2ad39e17": "Anfrage zur Fensteransicht",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Verbindungscode {code}",
+  "e87f090d73dd3d7c": "Dieses Fenster freigeben",
+  "2b2947d34178313c": "Freigabe beenden",
+  "63505f517af0f8f2": "Ablehnen",
+  "421ef35d9b2f2e1e": "Die Fensterfreigabe konnte nicht aktualisiert werden."
 }

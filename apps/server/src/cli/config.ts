@@ -399,6 +399,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const desktopBrowserControlFd = bootstrap?.desktopBrowserControlFd;
   const desktopComputerFd = bootstrap?.desktopComputerFd;
   const desktopComputerControlFd = bootstrap?.desktopComputerControlFd;
+  const desktopWindowCaptureFd = bootstrap?.desktopWindowCaptureFd;
+  const desktopWindowCaptureControlFd = bootstrap?.desktopWindowCaptureControlFd;
   const resourceMonitorPath = bootstrap?.resourceMonitorPath;
   const autoBootstrapProjectFromCwd = Option.getOrElse(
     resolveOptionPrecedence(
@@ -535,6 +537,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     desktopBrowserControlFd,
     desktopComputerFd,
     desktopComputerControlFd,
+    desktopWindowCaptureFd,
+    desktopWindowCaptureControlFd,
     resourceMonitorPath,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,

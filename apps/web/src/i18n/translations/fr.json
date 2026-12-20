@@ -13286,5 +13286,14 @@
   "9a63bece922c3440": "Certaines applications n'acceptent les saisies qu'au premier plan. Avec « Au premier plan si nécessaire », T3CodeJP encadre la fenêtre et attend que vous ayez cessé de taper pendant 5 secondes avant de l'amener au premier plan pour une action. Vous pouvez arrêter à tout moment.",
   "ca70f861c1ee8bbd": "Quand une action nécessite le premier plan",
   "b1543aab133fdf55": "bureau automatisation piloter applications fenêtres clic saisir cua driver agents",
-  "121f0b04dd73a7de": "premier plan arrière-plan focus fenêtre arrêter"
+  "121f0b04dd73a7de": "premier plan arrière-plan focus fenêtre arrêter",
+  "3514e9abb7178ade": "Partage de fenêtre",
+  "c8fb8a671a3736a0": "Fenêtre partagée pour consultation",
+  "b898527a2ad39e17": "Demande de consultation de la fenêtre",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Code de connexion {code}",
+  "e87f090d73dd3d7c": "Partager cette fenêtre",
+  "2b2947d34178313c": "Arrêter le partage",
+  "63505f517af0f8f2": "Refuser",
+  "421ef35d9b2f2e1e": "Impossible de mettre à jour le partage de la fenêtre."
 }

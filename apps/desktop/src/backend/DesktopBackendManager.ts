@@ -33,6 +33,7 @@ import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopComputerUse from "../computerUse/DesktopComputerUse.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
+import * as DesktopWindowCapture from "../windowCapture/DesktopWindowCapture.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 
 const INITIAL_RESTART_DELAY = Duration.millis(500);
@@ -203,6 +204,7 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly onDesktopBrowserCommand?: (line: string) => Effect.Effect<void>;
   readonly desktopComputerStream?: Stream.Stream<Uint8Array>;
   readonly onDesktopComputerCommand?: (line: string) => Effect.Effect<void>;
+  readonly desktopWindowCapture?: DesktopWindowCapture.DesktopWindowCapture["Service"];
   readonly onDesktopTelemetryControl?: (
     message: DesktopTelemetryControlMessageValue,
   ) => Effect.Effect<void>;
@@ -492,6 +494,18 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     if (options.bootstrap.desktopComputerControlFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopComputerControlFd}`] = { type: "output" };
     }
+    if (options.bootstrap.desktopWindowCaptureFd !== undefined && options.desktopWindowCapture) {
+      additionalFds[`fd${options.bootstrap.desktopWindowCaptureFd}`] = {
+        type: "input",
+        stream: options.desktopWindowCapture.responses,
+      };
+    }
+    if (
+      options.bootstrap.desktopWindowCaptureControlFd !== undefined &&
+      options.desktopWindowCapture
+    ) {
+      additionalFds[`fd${options.bootstrap.desktopWindowCaptureControlFd}`] = { type: "output" };
+    }
   }
   const command = ChildProcess.make(options.executablePath, options.args, {
     cwd: options.cwd,
@@ -597,6 +611,20 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
           cause: Cause.pretty(cause),
         }),
       ),
+      Effect.forkScoped,
+    );
+  }
+  if (
+    options.bootstrap.desktopWindowCaptureControlFd !== undefined &&
+    options.desktopWindowCapture
+  ) {
+    const capture = options.desktopWindowCapture;
+    yield* handle.getOutputFd(options.bootstrap.desktopWindowCaptureControlFd).pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line.length > 0),
+      Stream.runForEach(capture.command),
+      Effect.ensuring(capture.reset),
       Effect.forkScoped,
     );
   }
@@ -717,6 +745,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const desktopBrowserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   // Optional so hosts and tests without Computer Use still run backends.
   const desktopComputerUse = yield* Effect.serviceOption(DesktopComputerUse.DesktopComputerUse);
+  const desktopWindowCapture = yield* Effect.serviceOption(
+    DesktopWindowCapture.DesktopWindowCapture,
+  );
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -1006,6 +1037,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ...config.value,
           desktopTelemetryStream: desktopTelemetryPublisher.encoded,
           desktopBrowserStream: desktopBrowserHost.events,
+          ...(Option.isSome(desktopWindowCapture)
+            ? { desktopWindowCapture: desktopWindowCapture.value }
+            : {}),
           onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
           ...Option.match(desktopComputerUse, {
             onNone: () => ({}),

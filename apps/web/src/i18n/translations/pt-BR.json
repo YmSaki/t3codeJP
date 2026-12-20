@@ -13286,5 +13286,14 @@
   "9a63bece922c3440": "Alguns aplicativos só aceitam entrada em primeiro plano. Com \"Em primeiro plano quando necessário\", o T3CodeJP destaca a janela e espera você parar de digitar por 5 segundos antes de trazê-la para a frente para uma ação. Você pode interromper a qualquer momento.",
   "ca70f861c1ee8bbd": "Quando uma ação precisa do primeiro plano",
   "b1543aab133fdf55": "desktop automação operar aplicativos janelas clicar digitar cua driver agentes",
-  "121f0b04dd73a7de": "primeiro plano segundo plano foco frente janela parar"
+  "121f0b04dd73a7de": "primeiro plano segundo plano foco frente janela parar",
+  "3514e9abb7178ade": "Compartilhamento de janela",
+  "c8fb8a671a3736a0": "Janela compartilhada para visualização",
+  "b898527a2ad39e17": "Solicitação para visualizar a janela",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Código de conexão {code}",
+  "e87f090d73dd3d7c": "Compartilhar esta janela",
+  "2b2947d34178313c": "Parar de compartilhar",
+  "63505f517af0f8f2": "Recusar",
+  "421ef35d9b2f2e1e": "Não foi possível atualizar o compartilhamento da janela."
 }

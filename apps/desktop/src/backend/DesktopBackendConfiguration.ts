@@ -22,6 +22,7 @@ import { SERVER_NODE_ENGINE_RANGE } from "../serverNodeEngineRange.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopWindowCapture from "../windowCapture/DesktopWindowCapture.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
@@ -564,6 +565,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
+    const capture = yield* Effect.serviceOption(DesktopWindowCapture.DesktopWindowCapture);
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -583,6 +585,9 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       desktopBrowserControlFd: 7,
       desktopComputerFd: 8,
       desktopComputerControlFd: 9,
+      ...(Option.isSome(capture) && capture.value.available
+        ? { desktopWindowCaptureFd: 10, desktopWindowCaptureControlFd: 11 }
+        : {}),
       ...Option.match(input.resourceMonitorPath, {
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),

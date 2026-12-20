@@ -108,6 +108,8 @@ export class ServerConfig extends Context.Service<
     readonly desktopBrowserControlFd?: number | undefined;
     readonly desktopComputerFd?: number | undefined;
     readonly desktopComputerControlFd?: number | undefined;
+    readonly desktopWindowCaptureFd?: number | undefined;
+    readonly desktopWindowCaptureControlFd?: number | undefined;
     readonly resourceMonitorPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;

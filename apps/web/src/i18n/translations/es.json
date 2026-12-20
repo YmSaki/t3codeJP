@@ -13281,5 +13281,14 @@
   "9a63bece922c3440": "Algunas aplicaciones solo aceptan entradas en primer plano. Con «En primer plano si hace falta», T3CodeJP marca la ventana y espera a que dejes de escribir durante 5 segundos antes de traerla al frente para una acción. Puedes detenerlo en cualquier momento.",
   "ca70f861c1ee8bbd": "Cuando una acción necesita el primer plano",
   "b1543aab133fdf55": "escritorio automatización manejar aplicaciones ventanas clic escribir cua driver agentes",
-  "121f0b04dd73a7de": "primer plano segundo plano foco frente ventana detener"
+  "121f0b04dd73a7de": "primer plano segundo plano foco frente ventana detener",
+  "3514e9abb7178ade": "Compartir ventana",
+  "c8fb8a671a3736a0": "Ventana compartida para ver",
+  "b898527a2ad39e17": "Solicitud para ver la ventana",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Código de conexión {code}",
+  "e87f090d73dd3d7c": "Compartir esta ventana",
+  "2b2947d34178313c": "Dejar de compartir",
+  "63505f517af0f8f2": "Rechazar",
+  "421ef35d9b2f2e1e": "No se pudo actualizar el uso compartido de la ventana."
 }

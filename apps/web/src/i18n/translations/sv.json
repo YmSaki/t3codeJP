@@ -13293,5 +13293,14 @@
   "9a63bece922c3440": "Vissa appar tar bara emot inmatning i förgrunden. Med ”I förgrunden vid behov” markerar T3CodeJP fönstret och väntar tills du har slutat skriva i 5 sekunder innan det tas fram för en åtgärd. Du kan stoppa när som helst.",
   "ca70f861c1ee8bbd": "När en åtgärd behöver förgrunden",
   "b1543aab133fdf55": "skrivbord automatisering styra appar fönster klicka skriva cua driver agenter",
-  "121f0b04dd73a7de": "förgrund bakgrund fokus fönster stoppa"
+  "121f0b04dd73a7de": "förgrund bakgrund fokus fönster stoppa",
+  "3514e9abb7178ade": "Fönsterdelning",
+  "c8fb8a671a3736a0": "Fönstret delas för visning",
+  "b898527a2ad39e17": "Begäran om att visa fönstret",
+  "25d77b0b1743ce9c": "{client} · {target}",
+  "5f350b6748bd5bf0": "Anslutningskod {code}",
+  "e87f090d73dd3d7c": "Dela det här fönstret",
+  "2b2947d34178313c": "Sluta dela",
+  "63505f517af0f8f2": "Avböj",
+  "421ef35d9b2f2e1e": "Det gick inte att uppdatera fönsterdelningen."
 }

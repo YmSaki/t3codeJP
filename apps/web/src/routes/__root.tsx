@@ -29,6 +29,7 @@ import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstall
 import { SelfHostCloudBannerGuard } from "../components/selfHost/SelfHostCloudBannerGuard";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
+import { WindowSharingStatusHost } from "../components/desktop/WindowSharingStatus";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
@@ -158,7 +159,9 @@ function RootRouteView() {
     <ToastProvider>
       <AnchoredToastProvider>
         <WebPushServiceWorkerRegistration />
-        <RootRouteBranch />
+        <WindowSharingStatusHost>
+          <RootRouteBranch />
+        </WindowSharingStatusHost>
       </AnchoredToastProvider>
     </ToastProvider>
   );
