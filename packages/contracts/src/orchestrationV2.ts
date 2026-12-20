@@ -1431,6 +1431,17 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+export const OrchestrationV2RuntimeRequestResponder = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("user") }),
+  Schema.Struct({
+    type: Schema.Literal("agent"),
+    threadId: ThreadId,
+    rationale: Schema.optional(TrimmedNonEmptyString),
+  }),
+]);
+export type OrchestrationV2RuntimeRequestResponder =
+  typeof OrchestrationV2RuntimeRequestResponder.Type;
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
@@ -1455,8 +1466,19 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  /** Delegated work waits on this answer even after its provider run ends; separate from delivery. */
+  blocking: Schema.optional(Schema.Literal(true)),
+  /** Set by the server from the authenticated responder; absent on answers recorded before it. */
+  answeredBy: Schema.optional(OrchestrationV2RuntimeRequestResponder),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
+
+/** A live question holds its provider turn; a blocking one holds delegated work after the turn. */
+export function questionBlocksWork(
+  request: Pick<OrchestrationV2RuntimeRequest, "responseCapability" | "blocking">,
+): boolean {
+  return request.responseCapability.type === "live" || request.blocking === true;
+}
 
 const SubagentNotificationSource = Schema.Struct({
   kind: Schema.Literal("subagent"),
@@ -4068,6 +4090,30 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     requestId: CommandId,
     message: TrimmedNonEmptyString,
+  }),
+  /**
+   * A delegated task asks the thread that delegated it a question its work waits on. Internal so
+   * only the authenticated child can ask; the answer arrives as a message.
+   */
+  Schema.Struct({
+    type: Schema.Literal("runtime-request.ask"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    requestId: RuntimeRequestId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    questions: Schema.NonEmptyArray(OrchestrationV2UserInputQuestion),
+  }),
+  /** An agent answers a question. Internal so the responder is the authenticated caller. */
+  Schema.Struct({
+    type: Schema.Literal("runtime-request.agent-respond"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    answers: ProviderUserInputAnswers,
+    responderThreadId: ThreadId,
+    rationale: Schema.optional(TrimmedNonEmptyString),
   }),
   /** Delivering the answer to request `requestId` failed on its last attempt. */
   Schema.Struct({
