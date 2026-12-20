@@ -1003,7 +1003,10 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(layerRepoMonitor),
     Layer.provide(layerRepoMonitorSnapshotSource),
   ),
-  WorklogRuntimeWiring.layerEventSubscription().pipe(Layer.provide(layerWorklog)),
+  WorklogRuntimeWiring.layerEventSubscription().pipe(
+    Layer.provide(layerWorklog),
+    Layer.provide(RuntimeLayer.layerEventSink),
+  ),
 )
   .pipe(
     Layer.provide(

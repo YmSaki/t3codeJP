@@ -218,6 +218,38 @@ describe("client-runtime worklog state", () => {
     expect(merged.dayLayouts["2026-11-22"]?.[0]?.columnCount).toBe(2);
   });
 
+  it.each(["raw", "merged"] as const)("extends running runs to now in %s mode", (mode) => {
+    const running = makeWorklogEntry({
+      id: WorklogEntryId.make("wl-running"),
+      status: "running",
+      // Recorded at creation, so the stored end is the start and predates the window.
+      startedAt: "2026-11-21T23:30:00.000Z",
+      endedAt: "2026-11-21T23:30:00.000Z",
+      durationMs: NonNegativeInt.make(0),
+    });
+    const finished = makeWorklogEntry({ id: WorklogEntryId.make("wl-finished") });
+    const merged = mergeEnvironmentWorklogs({
+      entriesByEnvironment: [
+        {
+          environmentId: EnvironmentId.make("env-1"),
+          entries: [running, finished],
+          nowMs: Date.parse("2026-11-22T00:15:00.000Z"),
+        },
+      ],
+      mode,
+      gapToleranceMinutes: 0,
+      timeZone: "UTC",
+      filter: { since: "2026-11-22T00:00:00.000Z", until: "2026-11-23T00:00:00.000Z" },
+    });
+    expect(
+      merged.entries.map((entry) => [entry.id, entry.endedAt, entry.durationMs]),
+    ).toStrictEqual([
+      ["wl-running", "2026-11-22T00:15:00.000Z", 45 * 60_000],
+      ["wl-finished", "2026-11-22T02:00:00.000Z", 3_600_000],
+    ]);
+    expect(merged.blocks.find((block) => block.status === "running")?.durationMs).toBe(45 * 60_000);
+  });
+
   it("builds deterministic week/day windows and shifts anchor timestamps", () => {
     // 2026-11-22 is a Sunday. With weekStartsOn=1 (Monday), the week is 2026-11-16..2026-11-22
     const anchorMs = Date.parse("2026-11-22T12:00:00.000Z");
