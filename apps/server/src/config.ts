@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -105,9 +106,15 @@ export class ServerConfig extends Context.Service<
     readonly desktopAppUpdate?: boolean | undefined;
     readonly desktopBrowserFd?: number | undefined;
     readonly desktopBrowserControlFd?: number | undefined;
+    readonly desktopComputerFd?: number | undefined;
+    readonly desktopComputerControlFd?: number | undefined;
+    readonly desktopWindowCaptureFd?: number | undefined;
+    readonly desktopWindowCaptureControlFd?: number | undefined;
     readonly resourceMonitorPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;
+    /** How long a read secret is held; without one it is held until refreshed. */
+    readonly secretCacheTtl?: Duration.Duration | undefined;
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
   }
@@ -265,6 +272,8 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     desktopTelemetryControlFd: undefined,
     desktopBrowserFd: undefined,
     desktopBrowserControlFd: undefined,
+    desktopComputerFd: undefined,
+    desktopComputerControlFd: undefined,
     resourceMonitorPath: undefined,
     staticDir: undefined,
     devUrl,

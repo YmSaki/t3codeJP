@@ -87,6 +87,72 @@ describe("workspace repository menu", () => {
     });
   });
 
+  it("starts a thread from a workspace without opening its dashboard", async () => {
+    setup();
+    const member = (environmentId: EnvironmentId, label: string) => ({
+      ...repository(environmentId, label, 0),
+      role: "other",
+      missing: false,
+    });
+    const workspace = (metaProjectId: string, title: string, members: unknown[]) => ({
+      metaProjectId,
+      title,
+      description: null,
+      pinned: false,
+      archived: false,
+      pmThreads: [],
+      crossCuttingThreads: [],
+      repositories: members as never,
+    });
+    vi.mocked(useMetaProjectTree).mockReturnValue({
+      data: {
+        metaProjects: [
+          workspace("mp-pair", "Pair", [member(local, "Local"), member(remote, "Build box")]),
+        ],
+        uncategorizedRepositories: [],
+      },
+      dataUpdatedAt: 0,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    });
+    const newThread = {
+      readAvailability: vi.fn((ref: MetaProjectRepositoryRef) =>
+        ref.environmentId === local ? ("ready" as const) : ("offline" as const),
+      ),
+      start: vi.fn(),
+    };
+    const onOpenMetaProject = vi.fn();
+    const onManageMetaProject = vi.fn();
+    await using screen = await render(
+      <DndContext>
+        <MetaProjectSidebarSection
+          environmentId={local}
+          // A search that matches one member must not make a two-member workspace start on it.
+          searchQuery="build box"
+          newThread={newThread}
+          onOpenMetaProject={onOpenMetaProject}
+          onManageMetaProject={onManageMetaProject}
+        />
+      </DndContext>,
+    );
+
+    await userEvent.click(screen.getByText("Pair", { exact: true }));
+    expect(onOpenMetaProject).toHaveBeenCalledExactlyOnceWith("mp-pair");
+    expect(onManageMetaProject).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "New thread in Pair" }));
+    expect(newThread.start).not.toHaveBeenCalled();
+    const offline = screen.getByRole("menuitem", { name: /^Atlas\s*Build box \(offline\)$/ });
+    await expect.element(offline).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(screen.getByRole("menuitem", { name: /^Atlas\s*Local$/ }));
+    expect(newThread.start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ environmentId: local, projectId: ProjectId.make("atlas") }),
+    );
+  });
+
   it("hides removal when the connection cannot change the project", async () => {
     const { actions } = setup();
     actions.canRemove.mockReturnValue(false);

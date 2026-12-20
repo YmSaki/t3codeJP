@@ -1336,7 +1336,6 @@
   "ae2263d9d6e71fd8": "Vista previa",
   "525f2b92a20a9707": "Beta",
   "72204cfcf2944f48": "Superficie de control móvil para tus entornos de código en vivo",
-  "30958cbc5d9ac66a": "T3 Code, Hilos",
   "b8d326a59c6b0fa5": "Reintentar la subida de {name}",
   "3db94ecff966e631": "Subiendo {name}, {percent}%",
   "1c79d42e902ff431": "Reintentar",
@@ -4158,6 +4157,10 @@
   "e65437623956945f": "tiene conflictos",
   "456c34b313b115b5": "{size, plural, one {pila de {size}} other {pila de {size}}}",
   "ccd3b1db51a74008": "en seguimiento",
+  "18d9690222b6a606": "devuelto, notificando",
+  "fe1cbbeae8d8c62a": "devuelto, iniciando el agente",
+  "e344a0e973801f25": "Solo notificar los nuevos comentarios",
+  "afd38d36b3073cbf": "Iniciar el agente con los nuevos comentarios",
   "e506ca0c0bf7ef34": "Mantén pulsado para ver las acciones.",
   "e808278a5130dd89": "{term, select, mr {No se puede abrir la MR} cr {No se puede abrir la solicitud de cambios} other {No se puede abrir la PR}}",
   "74cadda2c53aaff6": "{term, select, mr {No se pudo abrir la merge request.} cr {No se pudo abrir la solicitud de cambios.} other {No se pudo abrir la pull request.}}",
@@ -5506,6 +5509,7 @@
   "0977e47956799f3d": "Detener",
   "b151df26a16d5bd4": "Detener el monitor de sesión",
   "fee5a54e73b1e7ca": "{count, plural, one {No se pudo leer {count} registro, así que el trabajo que contiene no está verificado.} other {No se pudieron leer {count} registros, así que el trabajo que contienen no está verificado.}}",
+  "0633b53faa378ff5": "Esta política se hereda de la ubicación compartida con T3 Code upstream.",
   "0363a16da353ce23": "No se pudo asociar el repositorio de esta issue con su proyecto, así que aquí es de solo lectura. Actualiza para volver a intentarlo.",
   "16f18b581f4579fb": "Esta issue está bloqueada, así que solo los colaboradores pueden comentarla.",
   "d5c610566fda774c": "El repositorio de esta issue está archivado, así que nadie puede comentarla.",
@@ -5534,5 +5538,8 @@
   "ebf33274ee2bbd52": "Complementos",
   "7a709deb4103b08b": "Esfuerzo de razonamiento",
   "7e7e33152d5176f9": "Configuración avanzada",
-  "02dafe1ec9a9f053": "Configuración avanzada"
+  "02dafe1ec9a9f053": "Configuración avanzada",
+  "ae23b684ff5aa6bd": "Lista de tareas",
+  "cd9e0573b4527cba": "Sin empezar",
+  "9756b09ffd8a55c6": "En curso"
 }

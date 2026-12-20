@@ -28,7 +28,12 @@ import {
   type PmContextDelivery,
   type PmContextMetaProject,
 } from "@t3tools/shared/pmContextBuilder.core";
-import { evaluateDispatchBatch, type PmGuardRepoMember } from "@t3tools/shared/pmGuard.core";
+import {
+  evaluateDispatchBatch,
+  type PmGuardRepoMember,
+  type PmGuardResult,
+  resolvePmWorkerIsolation,
+} from "@t3tools/shared/pmGuard.core";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import {
   buildWorkerBriefPrompt,
@@ -43,6 +48,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import * as PmStore from "./PmStore.ts";
 
@@ -68,6 +75,7 @@ export interface PmWorkerLaunchRequest {
   readonly projectId: ProjectId;
   readonly targetRepoRole: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
   readonly runtimeMode: RuntimeMode | undefined;
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
@@ -122,6 +130,10 @@ export interface PmStopAllWorkersResult {
 export class PmService extends Context.Service<
   PmService,
   {
+    readonly workerRegistrations: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly environmentId: EnvironmentId;
+    }>;
     readonly setThreadRole: (input: {
       readonly threadId: ThreadId;
       readonly role: ThreadRole;
@@ -132,6 +144,11 @@ export class PmService extends Context.Service<
     readonly getConfig: (
       threadId: ThreadId,
     ) => Effect.Effect<PmStore.PmThreadConfigRecord, PmServiceError>;
+    /** Applies the thread's PM isolation policy to a delegation it starts outside `pm_dispatch_batch`. */
+    readonly resolveDelegationIsolation: (input: {
+      readonly threadId: ThreadId;
+      readonly isolation: "shared" | "worktree" | undefined;
+    }) => Effect.Effect<PmGuardResult<"shared" | "worktree" | undefined>, PmServiceError>;
     readonly setKillSwitch: (input: {
       readonly scope: "global" | "thread";
       readonly threadId?: ThreadId | undefined;
@@ -181,6 +198,22 @@ export class PmService extends Context.Service<
   }
 >()("t3/pm/PmService") {}
 
+/** `delegate_task`'s isolation for a thread with this config, by the rule `pm_dispatch_batch` uses. */
+export const delegationIsolation = (
+  config: Pick<PmStore.PmThreadConfigRecord, "role" | "policy">,
+  isolation: "shared" | "worktree" | undefined,
+): PmGuardResult<"shared" | "worktree" | undefined> => {
+  const decision = resolvePmWorkerIsolation(
+    { role: config.role, requireWorktreeIsolation: config.policy.requireWorktreeIsolation },
+    isolation === undefined ? undefined : isolation === "worktree",
+  );
+  if (!decision.ok) return decision;
+  return {
+    ok: true,
+    value: decision.value === undefined ? undefined : decision.value ? "worktree" : "shared",
+  };
+};
+
 const formatWorkerPreview = (record: PmStore.PmWorkerDispatchRecord): string | null => {
   const questionSuffix =
     record.pendingQuestions.length === 0 ? "" : `Questions: ${record.pendingQuestions.join("; ")}`;
@@ -214,6 +247,10 @@ const notConfigured = (what: "launcher" | "stopper") =>
 /** @public */
 export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmServiceOptions) {
   const store = yield* PmStore.PmStore;
+  const registrations = yield* Queue.unbounded<{
+    readonly threadId: ThreadId;
+    readonly environmentId: EnvironmentId;
+  }>();
   const dispatchLocks = new Map<ThreadId, { semaphore: Semaphore.Semaphore; users: number }>();
   const withDispatchLock = Effect.fn("PmService.withDispatchLock")(function* <A, E, R>(
     threadId: ThreadId,
@@ -250,6 +287,12 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       };
     },
   );
+
+  const resolveDelegationIsolation: PmService["Service"]["resolveDelegationIsolation"] = Effect.fn(
+    "PmService.resolveDelegationIsolation",
+  )(function* (input) {
+    return delegationIsolation(yield* getConfig(input.threadId), input.isolation);
+  });
 
   const setThreadRole: PmService["Service"]["setThreadRole"] = Effect.fn("PmService.setThreadRole")(
     function* (input) {
@@ -453,6 +496,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           projectId: accepted.projectId,
           targetRepoRole: item.targetRepoRole ?? null,
           providerInstanceId: item.providerInstanceId ?? null,
+          model: item.model ?? null,
           runtimeMode: item.runtimeMode,
           useWorktree: accepted.useWorktree,
           brief: item.brief,
@@ -486,6 +530,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           environmentId: accepted.environmentId,
           projectId: accepted.projectId,
           useWorktree: accepted.useWorktree,
+        });
+        yield* Queue.offer(registrations, {
+          threadId: launched.workerThreadId,
+          environmentId: accepted.environmentId,
         });
       }
 
@@ -562,8 +610,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   });
 
   return PmService.of({
+    workerRegistrations: Stream.fromQueue(registrations),
     setThreadRole,
     getConfig,
+    resolveDelegationIsolation,
     setKillSwitch,
     getBoardSnapshot,
     buildTurnContextPrefix,

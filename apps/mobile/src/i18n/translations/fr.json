@@ -1336,7 +1336,6 @@
   "ae2263d9d6e71fd8": "Preview",
   "525f2b92a20a9707": "Bêta",
   "72204cfcf2944f48": "Surface de contrôle mobile pour vos environnements de développement actifs",
-  "30958cbc5d9ac66a": "T3 Code, Conversations",
   "b8d326a59c6b0fa5": "Relancer l’envoi de {name}",
   "3db94ecff966e631": "Envoi de {name}, {percent} %",
   "1c79d42e902ff431": "Réessayer",
@@ -4158,6 +4157,10 @@
   "e65437623956945f": "a des conflits",
   "456c34b313b115b5": "{size, plural, one {pile de {size}} other {pile de {size}}}",
   "ccd3b1db51a74008": "suivi",
+  "18d9690222b6a606": "rendu, notification seule",
+  "fe1cbbeae8d8c62a": "rendu, lancement de l’agent",
+  "e344a0e973801f25": "Seulement notifier les nouveaux commentaires",
+  "afd38d36b3073cbf": "Lancer l’agent sur les nouveaux commentaires",
   "e506ca0c0bf7ef34": "Appuyez longuement pour les actions.",
   "e808278a5130dd89": "{term, select, mr {Impossible d’ouvrir la MR} cr {Impossible d’ouvrir la demande de modification} other {Impossible d’ouvrir la PR}}",
   "74cadda2c53aaff6": "{term, select, mr {La merge request n’a pas pu être ouverte.} cr {La demande de modification n’a pas pu être ouverte.} other {La pull request n’a pas pu être ouverte.}}",
@@ -5506,6 +5509,7 @@
   "0977e47956799f3d": "Arrêter",
   "b151df26a16d5bd4": "Arrêter le moniteur de session",
   "fee5a54e73b1e7ca": "{count, plural, one {{count} enregistrement n’a pas pu être lu ; le travail qu’il contient n’est donc pas vérifié.} other {{count} enregistrements n’ont pas pu être lus ; le travail qu’ils contiennent n’est donc pas vérifié.}}",
+  "0633b53faa378ff5": "Cette stratégie est héritée de l’emplacement partagé avec T3 Code en amont.",
   "0363a16da353ce23": "Le dépôt de ce ticket n’a pas pu être associé à son projet ; il est donc en lecture seule ici. Actualisez pour réessayer.",
   "16f18b581f4579fb": "Ce ticket est verrouillé ; seuls les collaborateurs peuvent le commenter.",
   "d5c610566fda774c": "Le dépôt de ce ticket est archivé ; personne ne peut le commenter.",
@@ -5534,5 +5538,8 @@
   "ebf33274ee2bbd52": "Extensions",
   "7a709deb4103b08b": "Effort de raisonnement",
   "7e7e33152d5176f9": "Paramètres avancés",
-  "02dafe1ec9a9f053": "Paramètres avancés"
+  "02dafe1ec9a9f053": "Paramètres avancés",
+  "ae23b684ff5aa6bd": "Liste des tâches",
+  "cd9e0573b4527cba": "Non commencé",
+  "9756b09ffd8a55c6": "En cours"
 }

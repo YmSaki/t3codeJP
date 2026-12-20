@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 
 import { assert, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -353,6 +354,26 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(serialized).not.toContain(secret);
       expect(desktop.devAuthToken).toBeUndefined();
       expect(staticWeb.devAuthToken).toBeUndefined();
+    }),
+  );
+
+  it.effect("holds secrets for T3CODE_SECRET_CACHE_TTL and rejects an unreadable one", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-secret-ttl-" })),
+      );
+      const resolveWith = (env: Record<string, string>) =>
+        resolveServerConfig(minimalDesktopFlags(baseDir), Option.none()).pipe(
+          Effect.provide(
+            Layer.mergeAll(ConfigProvider.layer(ConfigProvider.fromEnv({ env })), NetService.layer),
+          ),
+        );
+
+      expect((yield* resolveWith({})).secretCacheTtl).toBeUndefined();
+      const configured = yield* resolveWith({ T3CODE_SECRET_CACHE_TTL: "15 minutes" });
+      expect(configured.secretCacheTtl).toEqual(Duration.minutes(15));
+      const rejected = yield* resolveWith({ T3CODE_SECRET_CACHE_TTL: "soon" }).pipe(Effect.flip);
+      expect(String(rejected)).toContain("T3CODE_SECRET_CACHE_TTL");
     }),
   );
 
