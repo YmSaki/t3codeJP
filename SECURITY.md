@@ -1,7 +1,7 @@
 # Security
 
 Report vulnerabilities as the [security policy](.github/SECURITY.md) describes.
-It owns the T3CodeJP reporting channel, scope, and upstream coordination.
+It owns the T3CodeJP reporting channel and scope.
 
 The rest of this file is for agents and maintainers auditing T3 Code or triaging
 a report. It says who is trusted with what, which boundaries a real finding
