@@ -1643,9 +1643,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
   it.effect("requires fresh activity consent when a different relay replaces a link", () => {
     const { store } = makeMemorySecretStore([
-      [RELAY_URL_SECRET, "https://old-relay.example.test"],
-      [CLOUD_LINKED_USER_ID, "user-123"],
-      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+      ...managedLink("https://old-relay.example.test"),
       [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
     ]);
     const cloudMintPublicKey =
@@ -1654,6 +1652,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       expect(yield* link.linkState()).toMatchObject({
+        managedTunnelActive: true,
         linkSuspended: "relay_changed",
         publishAgentActivity: false,
       });
@@ -1665,7 +1664,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
         cloudUserId,
         environmentCredential: "new-credential",
         cloudMintPublicKey,
-        endpointRuntime: null,
+        endpointRuntime: {
+          providerKind: "cloudflare_tunnel",
+          connectorToken: "new-token",
+          tunnelId: "new-tunnel",
+        },
       });
       expect((yield* link.linkState()).publishAgentActivity).toBe(false);
 
@@ -1673,8 +1676,19 @@ describe("releaseManagedTunnelOnShutdown", () => {
         publishAgentActivity: true,
         expectedActivityDestination: { relayUrl, cloudUserId },
       });
-      expect(state.publishAgentActivity).toBe(true);
-    }).pipe(provideReleaseHarness({ store, requests: [], applyConfigCalls: [] }));
+      expect(state).toMatchObject({
+        managedTunnelActive: true,
+        publishAgentActivity: true,
+        relayUrl,
+      });
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        requests: [],
+        applyConfigCalls: [],
+        respond: () => Response.json({ status: "ready" }),
+      }),
+    );
   });
 
   it.effect("reports an incomplete host configuration as unlinked so setup can be retried", () => {

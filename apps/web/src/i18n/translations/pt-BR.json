@@ -10329,7 +10329,7 @@
   "6c576ef0c1ad7c76": "Entre para disponibilizar este ambiente aos seus outros dispositivos pelo T3 Connect.",
   "2faecab811917795": "Este ambiente foi removido do T3 Connect. Ative-o para vinculá-lo novamente.",
   "9184bddd977530be": "O T3 Connect está pausado: o host deste ambiente não tem um relay válido definido.",
-  "1e6476491ba05439": "O T3 Connect está pausado: o host deste ambiente agora usa outro relay. Desative e ative novamente para vinculá-lo outra vez, ou restaure o relay anterior do host.",
+  "d6636b8630ef9fbb": "O T3 Connect está pausado porque o host usa outro relay. Para vincular novamente, confira o destino abaixo e ative a publicação da atividade do agente ou restaure o relay anterior.",
   "ae3971c4379c262f": "O T3 Connect está ativado, mas outros dispositivos não conseguem acessar este ambiente.",
   "8fddf21c28c34154": "O T3 Connect está ativado. A acessibilidade ainda não foi verificada.",
   "b2cf3dccd52f02ec": "O T3 Connect está dessincronizado. Este ambiente está vinculado só para publicar a atividade dos agentes, então outros dispositivos não podem se conectar. Ative o T3 Connect para corrigir.",

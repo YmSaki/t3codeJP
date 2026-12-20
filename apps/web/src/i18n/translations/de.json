@@ -10331,7 +10331,7 @@
   "6c576ef0c1ad7c76": "Melde dich an, um diese Umgebung über T3 Connect für deine anderen Geräte verfügbar zu machen.",
   "2faecab811917795": "Diese Umgebung wurde aus T3 Connect entfernt. Schalte es ein, um sie erneut zu verknüpfen.",
   "9184bddd977530be": "T3 Connect ist pausiert: Für den Host dieser Umgebung ist kein gültiges Relay festgelegt.",
-  "1e6476491ba05439": "T3 Connect ist pausiert: Der Host dieser Umgebung verwendet jetzt ein anderes Relay. Schalte es aus und wieder ein, um sie erneut zu verknüpfen, oder stelle das vorherige Relay des Hosts wieder her.",
+  "d6636b8630ef9fbb": "T3 Connect pausiert, weil der Host ein anderes Relay verwendet. Prüfe unten das Ziel und aktiviere die Veröffentlichung der Agentenaktivität, um die Verbindung wiederherzustellen, oder stelle das vorherige Relay wieder her.",
   "ae3971c4379c262f": "T3 Connect ist aktiv, aber andere Geräte erreichen diese Umgebung nicht.",
   "8fddf21c28c34154": "T3 Connect ist aktiv. Die Erreichbarkeit wurde noch nicht geprüft.",
   "b2cf3dccd52f02ec": "T3 Connect ist nicht synchron. Diese Umgebung ist nur zum Veröffentlichen der Agentenaktivität verknüpft, daher können sich andere Geräte nicht verbinden. Schalte T3 Connect ein, um das zu reparieren.",

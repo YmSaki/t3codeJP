@@ -230,6 +230,39 @@ describe("useCloudLinkController", () => {
     expect(testState.apply).not.toHaveBeenCalled();
   });
 
+  it("relinks a suspended tunnel when activity publishing is enabled for the reviewed relay", async () => {
+    using _setup = setup();
+    const suspended = {
+      ...linkedState,
+      relayUrl: "https://old-relay.example.com",
+      relayIssuer: "https://old-relay.example.com",
+      linkSuspended: "relay_changed" as const,
+    };
+    testState.snapshot = testState.renderedSnapshot = suspended;
+    await using screen = await mountController();
+    const controller = screen.controller()!;
+    expect(controller.publishAgentActivity).toBe(false);
+    const desired = { managedTunnel: controller.managedTunnelActive, publish: true };
+    const destination = controller.resolvePublishPlan(desired);
+    expect(destination?.relayUrl).toBe("https://relay.example.com");
+    expect(await screen.reconcile(desired, destination?.relayUrl)).toBe(true);
+    expect(testState.unlink).not.toHaveBeenCalled();
+    expect(testState.apply).toHaveBeenCalledExactlyOnceWith({
+      target,
+      plan: {
+        previous: suspended,
+        link: {
+          clerkToken: "clerk-token",
+          cloudUserId: "account-1",
+          relayUrl: "https://relay.example.com",
+          mode: "managed",
+          liveActivitiesEnabled: true,
+        },
+      },
+      publishAgentActivity: true,
+    });
+  });
+
   it("stops when the activity destination changes after the user reviewed it", async () => {
     using _setup = setup();
     await using screen = await mountController();

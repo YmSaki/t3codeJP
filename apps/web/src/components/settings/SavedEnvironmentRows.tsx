@@ -751,7 +751,7 @@ function ConfiguredCloudLinkRow({
                     ? gt("T3 Connect is paused: this environment's host has no valid relay set.")
                     : linkSuspended === "relay_changed"
                       ? gt(
-                          "T3 Connect is paused: this environment's host now uses a different relay. Turn it off and on to link it again, or restore the host's previous relay.",
+                          "T3 Connect is paused: this environment's host now uses a different relay. To relink, review the destination below and turn on agent activity publishing, or restore the host's previous relay.",
                         )
                       : managedTunnelActive
                         ? reachability?.status === "unreachable"
