@@ -36,12 +36,14 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
+import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
@@ -146,6 +148,13 @@ function UsageScreen(props: {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
+    environment.accessRequests.map((request) => ({
+      ...request,
+      environmentId: environment.environmentId,
+      environmentLabel: environment.label,
+    })),
+  );
 
   const days = enumerateDays(window.sinceDay, window.untilDay);
   const chartDays =
@@ -211,14 +220,6 @@ function UsageScreen(props: {
   const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
-  const selectEnvironment = (value: string) => {
-    if (value === "all") {
-      setSelectedEnvironmentIds(null);
-      return;
-    }
-    const id = EnvironmentId.make(value);
-    setSelectedEnvironmentIds((selected) => toggleUsageEnvironment(selected, environments, id));
-  };
   const environmentMenu = {
     title: gt("Filter usage environments"),
     icon:
@@ -230,15 +231,18 @@ function UsageScreen(props: {
         id: "all",
         title: gt("All environments"),
         selected: selectedEnvironmentIds === null,
-        onPress: () => selectEnvironment("all"),
+        onPress: () => setSelectedEnvironmentIds(null),
       },
       ...environments.map((environment) => ({
-        id: environment.environmentId,
+        id: `environment:${environment.environmentId}`,
         title: environment.label,
         subtitle: usageEnvironmentStatus(environment, refreshingUsage, m),
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
-        onPress: () => selectEnvironment(environment.environmentId),
+        onPress: () =>
+          setSelectedEnvironmentIds((selected) =>
+            toggleUsageEnvironment(selected, environments, environment.environmentId),
+          ),
       })),
     ],
   };
@@ -302,7 +306,9 @@ function UsageScreen(props: {
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-6"
             >
-              {showingLimits ? (
+              {accessPrompts.length > 0 ? (
+                <UsageAccessCard prompts={accessPrompts} />
+              ) : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}
                   failedLabels={limits.failedLabels}
@@ -537,21 +543,27 @@ function ChartCard(props: {
 function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
   const { merged, metric } = props;
   const gt = useGT();
+  const locale = useFormattingLocale();
   return (
     <View className="gap-0.5">
       <Text className="text-sm text-foreground-muted">
         {metric === "cost" ? gt("Raw token cost") : gt("Processed tokens")}
       </Text>
       <Text className="text-4xl font-t3-bold tabular-nums text-foreground">
-        {metric === "cost" ? `${formatUsd(merged.costUsd)}*` : formatTokens(merged.totalTokens)}
+        {metric === "cost"
+          ? `${formatUsd(merged.costUsd, locale)}*`
+          : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text className="text-sm text-foreground-muted">
         {metric === "cost"
           ? gt("* if billed at full API rate")
-          : gt("{count, plural, other {Across {sessions} sessions}}", {
-              count: merged.sessions,
-              sessions: formatCount(merged.sessions),
-            })}
+          : gt(
+              "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
+              {
+                count: merged.sessions,
+                sessions: formatCount(merged.sessions, locale),
+              },
+            )}
       </Text>
     </View>
   );
@@ -566,6 +578,7 @@ function ProviderSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+  const locale = useFormattingLocale();
   if (merged.providers.length === 0) return null;
 
   // Hermes lacks toSorted.
@@ -607,8 +620,8 @@ function ProviderSection(props: {
                 }
               >
                 {metric === "cost"
-                  ? formatUsd(provider.costUsd)
-                  : formatTokens(provider.totalTokens)}
+                  ? formatUsd(provider.costUsd, locale)
+                  : formatTokens(provider.totalTokens, locale)}
               </Text>
             </View>
             {props.compact ? null : (
@@ -622,13 +635,14 @@ function ProviderSection(props: {
             )}
             <Text className="text-sm text-foreground-muted">
               {metric === "cost"
-                ? gt("{share} of cost · {tokens} tokens", {
-                    share: formatPercent(share),
-                    tokens: formatTokens(provider.totalTokens),
+                ? gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
+                    n: Math.round(provider.totalTokens),
+                    share: formatPercent(share, undefined, locale),
+                    tokens: formatTokens(provider.totalTokens, locale),
                   })
                 : gt("{share} of tokens · {cost}", {
-                    share: formatPercent(share),
-                    cost: formatUsd(provider.costUsd),
+                    share: formatPercent(share, undefined, locale),
+                    cost: formatUsd(provider.costUsd, locale),
                   })}
             </Text>
           </View>
@@ -645,6 +659,7 @@ function TotalsSection(props: {
 }) {
   const { merged } = props;
   const gt = useGT();
+  const locale = useFormattingLocale();
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
   ).length;
@@ -658,21 +673,24 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Processed tokens")}
-          value={formatTokens(merged.totalTokens)}
+          value={formatTokens(merged.totalTokens, locale)}
           detail={
             props.isPast24Hours
-              ? gt("{tokens} per active hour", { tokens: formatTokens(periodAverage) })
-              : gt("{tokens} per active day", { tokens: formatTokens(periodAverage) })
+              ? gt("{tokens} per active hour", { tokens: formatTokens(periodAverage, locale) })
+              : gt("{tokens} per active day", { tokens: formatTokens(periodAverage, locale) })
           }
         />
         <MetricCell
           columns={props.columns}
           label={gt("Cache savings")}
-          value={formatUsd(merged.costQuality.cacheSavingsUsd)}
+          value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
           detail={
             merged.costUsd > 0
               ? gt("{ratio}x the raw cost", {
-                  ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1),
+                  ratio: new Intl.NumberFormat(locale, {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  }).format(merged.costQuality.cacheSavingsUsd / merged.costUsd),
                 })
               : gt("vs full input rates", {
                   $context:
@@ -683,25 +701,35 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Cached input")}
-          value={formatTokens(merged.cachedInputTokens)}
-          detail={gt("{share} of observed input", { share: formatPercent(cachedShare) })}
+          value={formatTokens(merged.cachedInputTokens, locale)}
+          detail={gt("{share} of observed input", {
+            share: formatPercent(cachedShare, undefined, locale),
+          })}
         />
         <MetricCell
           columns={props.columns}
           label={gt("Uncached input")}
-          value={formatTokens(merged.uncachedInputTokens)}
-          detail={gt("{tokens} cache writes", { tokens: formatTokens(merged.cacheCreationTokens) })}
+          value={formatTokens(merged.uncachedInputTokens, locale)}
+          detail={gt(
+            "{n, plural, one {{tokens} token written to cache} other {{tokens} tokens written to cache}}",
+            {
+              n: merged.cacheCreationTokens,
+              tokens: formatTokens(merged.cacheCreationTokens, locale),
+            },
+          )}
         />
         <MetricCell
           columns={props.columns}
           label={gt("Output", { $context: "output tokens" })}
-          value={formatTokens(merged.outputTokens)}
-          detail={gt("incl. {tokens} reasoning", { tokens: formatTokens(merged.reasoningTokens) })}
+          value={formatTokens(merged.outputTokens, locale)}
+          detail={gt("incl. {tokens} reasoning", {
+            tokens: formatTokens(merged.reasoningTokens, locale),
+          })}
         />
         <MetricCell
           columns={props.columns}
           label={gt("Unpriced", { $context: "share of usage records with no known price" })}
-          value={formatPercent(merged.costQuality.unpricedShare)}
+          value={formatPercent(merged.costQuality.unpricedShare, undefined, locale)}
           detail={gt("of records, excluded from cost", {
             $context: "detail under a percentage of usage records that have no known price",
           })}
@@ -715,6 +743,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();
+  const locale = useFormattingLocale();
   const byType = [
     {
       label: gt("Input", { $context: "input tokens" }),
@@ -772,7 +801,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
             <ShareBar
               label={gt("By speed")}
               segments={bySpeed}
-              aside={gt("{cost} premium", { cost: formatUsd(speedCost.premium) })}
+              aside={gt("{cost} premium", { cost: formatUsd(speedCost.premium, locale) })}
             />
           </View>
         ) : null}
@@ -786,6 +815,7 @@ function ShareBar(props: {
   readonly segments: readonly { label: string; value: number; color: string }[];
   readonly aside?: string;
 }) {
+  const locale = useFormattingLocale();
   const visible = props.segments.filter((segment) => segment.value > 0);
   if (visible.length === 0) return null;
 
@@ -811,7 +841,9 @@ function ShareBar(props: {
           <View key={segment.label} className="flex-row items-center gap-1.5">
             <View className="size-2 rounded-sm" style={{ backgroundColor: segment.color }} />
             <Text className="text-sm text-foreground-muted">{segment.label}</Text>
-            <Text className="text-sm tabular-nums text-foreground">{formatUsd(segment.value)}</Text>
+            <Text className="text-sm tabular-nums text-foreground">
+              {formatUsd(segment.value, locale)}
+            </Text>
           </View>
         ))}
       </View>
@@ -842,6 +874,7 @@ function ModelsSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+  const locale = useFormattingLocale();
   if (merged.models.length === 0) return null;
 
   // Hermes lacks toSorted.
@@ -876,28 +909,30 @@ function ModelsSection(props: {
                 {metric === "tokens"
                   ? isModelCostUnknown(model)
                     ? gt("{share} of tokens · no known rates", {
-                        share: formatPercent(model.tokenShare),
+                        share: formatPercent(model.tokenShare, undefined, locale),
                       })
                     : gt("{share} of tokens · {cost}", {
-                        share: formatPercent(model.tokenShare),
-                        cost: formatUsd(model.costUsd),
+                        share: formatPercent(model.tokenShare, undefined, locale),
+                        cost: formatUsd(model.costUsd, locale),
                       })
                   : isModelCostUnknown(model)
-                    ? gt("no known rates · {tokens} tokens", {
-                        tokens: formatTokens(model.totalTokens),
+                    ? gt("no known rates · {tokens} {n, plural, one {token} other {tokens}}", {
+                        n: Math.round(model.totalTokens),
+                        tokens: formatTokens(model.totalTokens, locale),
                       })
-                    : gt("{share} of cost · {tokens} tokens", {
-                        share: formatPercent(model.costShare),
-                        tokens: formatTokens(model.totalTokens),
+                    : gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
+                        n: Math.round(model.totalTokens),
+                        share: formatPercent(model.costShare, undefined, locale),
+                        tokens: formatTokens(model.totalTokens, locale),
                       })}
               </Text>
             </View>
             <Text className="text-base tabular-nums text-foreground">
               {metric === "tokens"
-                ? formatTokens(model.totalTokens)
+                ? formatTokens(model.totalTokens, locale)
                 : isModelCostUnknown(model)
                   ? gt("Unpriced", { $context: "model with no known price" })
-                  : formatUsd(model.costUsd)}
+                  : formatUsd(model.costUsd, locale)}
             </Text>
           </View>
         ))}

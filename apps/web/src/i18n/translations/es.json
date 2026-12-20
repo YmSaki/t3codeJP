@@ -1253,7 +1253,6 @@
   "c13753167634f7aa": "Archivo leído",
   "5ce648cd03020fd9": "Leyó {path} y {count} más",
   "5d6c2898401c94e6": "Leyó {path}",
-  "612170d804b03320": "{count, plural, one {Se omitió {count} registro de uso mal formado o incoherente; el uso puede estar incompleto.} other {Se omitieron {count} registros de uso mal formados o incoherentes; el uso puede estar incompleto.}}",
   "ee448ceb6820ce2f": "{environment} ejecuta una versión anterior del servidor y se excluye de los totales.",
   "732708950237004e": "Este cliente es más antiguo que el servidor de {environment}; su uso se excluye de los totales.",
   "9758c2ede06aa19b": "Hoy a las {hour}",
@@ -8049,16 +8048,6 @@
   "84eb2878dc17d3eb": "Clave de gestión",
   "7ac196c1e8175928": "Por defecto, el nombre de host del hub",
   "e3548407052e9e12": "Añadir un hub de CLIProxyAPI",
-  "432e85a50e2e7964": [
-    "Muestra la cuota de cada cuenta que agrupa el hub, junto a los proveedores en",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ". La clave se queda en ese servidor."
-  ],
   "556a695b117565ac": "URL del hub",
   "e62cedcbcdbafc75": "Clave de gestión",
   "f1b3d0634ec035cb": "Etiqueta (opcional)",
@@ -9340,7 +9329,6 @@
   "a9cdd8c7073be920": "Paleta de comandos: alternar",
   "4e0943e8c7a465d1": "Selector de archivos: alternar",
   "df5fdcdf26a6b52a": "Búsqueda en el proyecto: alternar",
-  "a8ff6d33b060736f": "Uso: abrir",
   "a513d51b71b95674": "Tema: seleccionar",
   "1ffd8427452372e1": "Apariencia: alternar",
   "3a3bb4a7551a87cc": "Editor de temas: alternar",
@@ -12402,10 +12390,7 @@
       "v": "v"
     }
   ],
-  "f54364b854a07918": "No hay hubs configurados.",
   "4cf6a373a7535324": "{name} · Deshabilitado",
-  "1d1e9cda847bd398": "La clave de gestión del hub se elimina de este servidor. Sus cuentas salen de la vista Límites; el hub en sí no se toca. Vuelve a añadirlo con la URL y la clave para recuperarlas.",
-  "c9bee4f93481b77a": "Quitar hub",
   "b3659c3917b3c6b0": "Esta conexión no puede probar los hosts de dispositivos.",
   "89ef4eae0e856d40": "No se pudieron guardar las acciones del proyecto",
   "0e4cd25642a2df00": "No hay ninguna máquina disponible o se está guardando otro cambio de acciones.",
@@ -12842,7 +12827,6 @@
   "273c1532c1786aa0": "Coste por tipo",
   "30381966430dcfa2": "Tokens por tipo",
   "0391cf3cac1a9fdb": "Coste por velocidad",
-  "5ab44a24beb33aa7": "{tokens} tokens no tienen precio conocido",
   "bdd13272e8285146": "Definir precio",
   "8b7b761c81db9e5c": [
     "Premium",
@@ -12869,11 +12853,9 @@
   "d2d071e45a2d6b89": "Selecciona un entorno para ver los límites.",
   "c9180daea905a0a6": "Selecciona un entorno para ver el uso.",
   "f0297ec79e896a13": "{environment}: {error}",
-  "6dcbf651d51d4023": "{count, plural, one {{formatted} sesión} other {{formatted} sesiones}}",
   "b01bf98dd90ee819": "Estimación de API",
   "bab34b28e9ee8e88": "Detalles del uso sin precio",
   "61571f4542da9903": "{count, plural, one {{formatted} sesión} other {{formatted} sesiones}}",
-  "2a57181a9d128463": "{share} del coste · {tokens} tokens",
   "d8a6a99fbdda0d3e": "{share} de los tokens · {cost}",
   "ae86762909d453d2": "Tokens procesados por hora",
   "ef5c1428abcda046": "Coste por hora",
@@ -12896,16 +12878,6 @@
   "31fd849033990734": "No hay proveedores",
   "0d4d01729dabc81e": "{count, plural, one {{count} proveedor} other {{count} proveedores}}",
   "19ace67a44293eba": "Uso",
-  "26f2732fd6317056": [
-    "La estimación de API excluye",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " registros sin precio."
-  ],
   "6753deea17e91bf5": "Uso compartido de ChatGPT",
   "b3481abb98960bd9": "Totales",
   "8a86175b5560c0b4": "Desglose",
@@ -13407,5 +13379,100 @@
   "b22a51b9203d1a16": "Actualiza T3 Code en el equipo anfitrión antes de cambiar su configuración de T3 Connect.",
   "b27e256eea29c823": "La URL del relay no está configurada.",
   "d6d8a32eb0edf16e": "El equipo anfitrión confirmó el vínculo, pero no la configuración de actividad. Vuelve a intentarlo.",
-  "a4779daabe15b908": "T3 Connect registró este entorno, pero el equipo anfitrión no confirmó el vínculo."
+  "a4779daabe15b908": "T3 Connect registró este entorno, pero el equipo anfitrión no confirmó el vínculo.",
+  "53d6f3510e1d2505": "Trae tus proyectos",
+  "69150fe436b3a0c2": "{count, plural, one {Se omitió {count} registro de uso mal formado o incoherente; el uso puede estar incompleto.} other {Se omitieron {count} registros de uso mal formados o incoherentes; el uso puede estar incompleto.}}",
+  "8380d6f1828fe191": "Historial de conversaciones",
+  "a7990527035b13c7": "Consulta a Cursor el uso de tu cuenta con la clave de API que diste a T3 Code.",
+  "dd05e52097323d6a": "Lee su historial de sesiones.",
+  "ffbe05f2f405850a": "Acceso al uso",
+  "1f2036cf25caaf16": "Uso de la cuenta desde Cursor",
+  "16d657e5243b12c1": [
+    "T3 Code puede leer tu historial de sesiones de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " para encontrar las carpetas en las que trabajaste y sus remotos de git."
+  ],
+  "0c026221dcd2820b": "Añadir una fuente de cuotas HTTP",
+  "bdce0ad68690fdc1": "Lee su historial de sesiones y su inicio de sesión para asociar los límites a tu cuenta y consultar a Anthropic tus créditos de reinicio.",
+  "e69560805f86c879": "Configurar",
+  "d0eb90f0a42166b7": "No permitir",
+  "845c5d64893a2cd1": "Lee su historial de sesiones y su inicio de sesión para consultar a xAI tus créditos.",
+  "c23c1f8ee3808edb": "Permitir",
+  "7722abfa18e471c0": "T3 Code lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
+  "e4e5b75bba51396c": "Token de portador (opcional)",
+  "65300794c1edb929": "Token de portador (opcional)",
+  "bb9866823586b67a": "Base de datos de uso y clave de Go",
+  "53e3445f40979e50": "Lee su historial de conversaciones.",
+  "1f72a25fddc7ab59": "{share} del coste · {tokens} {n, plural, one {token} other {tokens}}",
+  "0ef08693f1224444": "Historial de sesiones e inicio de sesión",
+  "51aa7700c1f967d2": "Historial de sesiones",
+  "4032a03ee5301037": "La conexión guardada y sus credenciales se eliminan de este entorno.",
+  "40b7d767de71d529": "Acceso al uso de {provider}",
+  "dc3338a346b7a2c4": [
+    "API estimate excludes ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " unpriced records."
+  ],
+  "8d802467f2a7f93b": "¿Mostrar el uso de los agentes?",
+  "161135f0aea4d1ca": "{source}: no hay cuentas de Codex, Claude ni Grok. Se omitieron: {providers}.",
+  "0e34c3076c08feb2": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "k": "_gt_value_2",
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "en ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
+  ],
+  "175fd48b1f788f46": "Permite el acceso al uso para mostrar los límites de este agente.",
+  "2324770ba91371ac": "URL del punto de conexión",
+  "d185c750156b2121": [
+    "Consulta las cuotas desde un punto de conexión en ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "39f64d971ba424b5": "No hay fuentes de uso configuradas.",
+  "cffe50b67bd844b7": "{n, plural, one {{tokens} token no tiene precio conocido} other {{tokens} tokens no tienen precio conocido}}",
+  "b1407315384f1c1b": "No se pudo guardar el acceso al uso",
+  "c792e744936dbe1b": "Añadir fuente HTTP",
+  "1c90379ba4454864": "Mostrar también mis estadísticas de uso de estos agentes, lo que puede leer su inicio de sesión para consultar límites",
+  "dbd877abdc2c7c81": "Fuente de cuotas HTTP",
+  "28988b067c83383c": [
+    "Muestra la cuota de cada cuenta de Codex, Claude y Grok que agrupa el hub, junto a los proveedores en",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". La clave se queda en ese servidor."
+  ],
+  "f38cfff76578bff1": "Buscar mis proyectos",
+  "0ca6fd2b8fcab2c3": "Uso: Mostrar u ocultar",
+  "693a46777fff9c2c": "Lee su base de datos de uso y su clave de Go para consultar a OpenCode tus límites de Go."
 }
