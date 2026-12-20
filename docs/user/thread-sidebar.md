@@ -164,6 +164,10 @@ cannot drag or move threads within it. Your saved order returns when you turn it
 
 ### Group threads by project
 
+Open imported conversations from the import results or their project folders.
+With repository grouping enabled, folders and linked worktrees from the same local Git
+repository share a group even when the repository has no remote.
+
 On web and desktop, open a project's sidebar folder to find active and recently settled
 conversations. Choose **Show more** to reveal five older conversations at a time in that folder.
 After reaching the end, choose **Show less** to return to the initial view.
