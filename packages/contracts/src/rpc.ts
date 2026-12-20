@@ -515,6 +515,12 @@ import {
   ThreadRole,
 } from "./pm.ts";
 import {
+  SessionMonitorError,
+  SessionMonitorSetInput,
+  SessionMonitorThreadInput,
+  SessionMonitorThreadState,
+} from "./sessionMonitor.ts";
+import {
   ThreadHandoffError,
   ThreadHandoffInput,
   ThreadHandoffResult,
@@ -847,6 +853,8 @@ export const WS_METHODS = {
   pmSetKillSwitch: "pm.setKillSwitch",
   pmDispatchBatch: "pm.dispatchBatch",
   pmStopAllWorkers: "pm.stopAllWorkers",
+  sessionMonitorSet: "sessionMonitor.set",
+  sessionMonitorSubscribe: "sessionMonitor.subscribe",
 
   threadHandoff: "thread.handoff",
 
@@ -2899,6 +2907,19 @@ const WsPmSetKillSwitchRpc = Rpc.make(WS_METHODS.pmSetKillSwitch, {
   error: PmRpcError,
 });
 
+const WsSessionMonitorSetRpc = Rpc.make(WS_METHODS.sessionMonitorSet, {
+  payload: SessionMonitorSetInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionMonitorSubscribeRpc = Rpc.make(WS_METHODS.sessionMonitorSubscribe, {
+  payload: SessionMonitorThreadInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsPmDispatchBatchRpc = Rpc.make(WS_METHODS.pmDispatchBatch, {
   payload: PmDispatchBatchInput,
   success: PmDispatchBatchResult,
@@ -3475,6 +3496,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPmSetKillSwitchRpc,
   WsPmDispatchBatchRpc,
   WsPmStopAllWorkersRpc,
+  WsSessionMonitorSetRpc,
+  WsSessionMonitorSubscribeRpc,
   WsThreadHandoffRpc,
   WsArtifactsListRpc,
   WsArtifactsGetRpc,

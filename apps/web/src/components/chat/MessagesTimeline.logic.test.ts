@@ -27,6 +27,7 @@ import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
+  sessionMonitorRowIndex,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   timelineTurnFoldRunIdsByEntryId,
@@ -5197,4 +5198,48 @@ describe("workEntryReadOutput", () => {
       ),
     ).toBe("/workspace/t3code/src/app.ts\n~/.claude/CLAUDE.md\n~/.gitconfig");
   });
+});
+
+it("locates monitor evidence inside a grouped tool row and ignores unrelated IDs", () => {
+  const rows: MessagesTimelineRow[] = [
+    {
+      kind: "work",
+      id: "group",
+      createdAt: "",
+      isExpandedToolGroup: false,
+      groupedEntries: ["first", "check"].map((id) => ({
+        id,
+        createdAt: "",
+        label: id,
+        tone: "tool",
+      })),
+    },
+  ];
+  expect(
+    sessionMonitorRowIndex(rows, { type: "turn_item", turnItemId: TurnItemId.make("check") }),
+  ).toBe(0);
+  expect(
+    sessionMonitorRowIndex(rows, { type: "message", messageId: MessageId.make("check") }),
+  ).toBe(-1);
+  const messageId = MessageId.make("report");
+  const runId = RunId.make("run");
+  const message = {
+    id: messageId,
+    role: "assistant" as const,
+    text: "report",
+    runId,
+    streaming: false,
+    createdAt: "",
+    updatedAt: "",
+  };
+  expect(
+    sessionMonitorRowIndex(
+      [
+        ...rows,
+        { kind: "turn-fold", id: "fold", runId, createdAt: "", label: "", expanded: false },
+      ],
+      { type: "message", messageId },
+      [{ kind: "message", id: "item", createdAt: "", message }],
+    ),
+  ).toBe(1);
 });

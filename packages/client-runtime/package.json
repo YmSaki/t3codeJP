@@ -327,6 +327,10 @@
       "types": "./src/state/repoMonitors.ts",
       "default": "./src/state/repoMonitors.ts"
     },
+    "./state/sessionMonitors": {
+      "types": "./src/state/sessionMonitors.ts",
+      "default": "./src/state/sessionMonitors.ts"
+    },
     "./state/agentSessionImport": {
       "types": "./src/state/agentSessionImport.ts",
       "default": "./src/state/agentSessionImport.ts"
