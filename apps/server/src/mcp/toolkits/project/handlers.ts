@@ -35,6 +35,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { withWorkspaceModels } from "../../../provider/providerModels.core.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
@@ -105,7 +106,7 @@ const resolveAgentProfile = Effect.fn("ProjectHandlers.resolveAgentProfile")(fun
     ),
   );
   const select = (providers: ReadonlyArray<ServerProvider>) => {
-    const scoped = OrchestrationMcp.withWorkspaceModels(providers, project?.workspaceRoot);
+    const scoped = withWorkspaceModels(providers, project?.workspaceRoot);
     const selection = agentProfileModelSelection(definition.target, scoped, (provider) =>
       OrchestrationMcp.providerConstraints(
         resolveProjectProviderInstanceEnabled(settings, project?.id ?? null, provider.instanceId)

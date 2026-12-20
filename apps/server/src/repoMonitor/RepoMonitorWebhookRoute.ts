@@ -1,13 +1,15 @@
 import { ProjectId } from "@t3tools/contracts";
+import {
+  REPO_MONITOR_WEBHOOK_PATH_PREFIX,
+  REPO_MONITOR_WEBHOOK_SECRET_ENV,
+} from "@t3tools/shared/repoMonitorWebhook.core";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { handleRepoMonitorWebhook } from "./RepoMonitorRuntimeWiring.ts";
 
-const REPO_MONITOR_WEBHOOK_PREFIX = "/api/repo-monitor/webhook";
-const REPO_MONITOR_WEBHOOK_ROUTE = "/api/repo-monitor/webhook/:projectId";
-const WEBHOOK_SECRET_ENV = "T3CODE_REPO_MONITOR_WEBHOOK_SECRET";
+const REPO_MONITOR_WEBHOOK_ROUTE = `${REPO_MONITOR_WEBHOOK_PATH_PREFIX}/:projectId` as const;
 
 function extractProjectId(url: string): ProjectId | null {
   const pathPart = url.split("?", 2)[0] ?? "";
@@ -19,7 +21,7 @@ function extractProjectId(url: string): ProjectId | null {
       return null;
     }
   }
-  const prefix = `${REPO_MONITOR_WEBHOOK_PREFIX}/`;
+  const prefix = `${REPO_MONITOR_WEBHOOK_PATH_PREFIX}/`;
   if (!pathname.startsWith(prefix)) return null;
   const rawSegment = pathname.slice(prefix.length);
   if (rawSegment.length === 0 || rawSegment.includes("/")) return null;
@@ -54,7 +56,8 @@ export const makeRepoMonitorWebhookHandler = Effect.fn("RepoMonitorWebhookRoute.
     return yield* HttpServerResponse.json({ error: "Invalid projectId" }, { status: 400 });
   }
   const secret = (
-    resolveSecret?.() ?? (yield* Config.String(WEBHOOK_SECRET_ENV).pipe(Config.withDefault("")))
+    resolveSecret?.() ??
+    (yield* Config.String(REPO_MONITOR_WEBHOOK_SECRET_ENV).pipe(Config.withDefault("")))
   ).trim();
   if (!secret) {
     return yield* HttpServerResponse.json(
@@ -73,6 +76,11 @@ export const makeRepoMonitorWebhookHandler = Effect.fn("RepoMonitorWebhookRoute.
   switch (outcome.status) {
     case "unauthorized":
       return yield* HttpServerResponse.json({ error: "Unauthorized" }, { status: 401 });
+    case "forbidden":
+      return yield* HttpServerResponse.json(
+        { error: "Repository does not match project" },
+        { status: 403 },
+      );
     case "ignored":
       return yield* HttpServerResponse.json({ accepted: false, ignored: true }, { status: 202 });
     case "accepted":
