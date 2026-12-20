@@ -20,7 +20,7 @@ vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 import { AppSidebarLayout } from "./AppSidebarLayout";
 
 describe("navigation rail", () => {
-  it("sits left of the thread sidebar, hides it when collapsed, and leaves narrow screens", async () => {
+  it("shows Home and Plugins inside the collapsible sidebar on wide screens", async () => {
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using screen = await render(
@@ -28,23 +28,22 @@ describe("navigation rail", () => {
         <div />
       </AppSidebarLayout>,
     );
-    const rail = screen.getByRole("navigation", { name: "Main navigation" });
+    const rail = screen.getByRole("navigation", { name: "App navigation" });
     await expect.element(rail).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Home" }))
       .toHaveAttribute("aria-current", "page");
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
     const container = screen.container.querySelector('[data-slot="sidebar-container"]')!;
+    await expect.element(screen.getByRole("button", { name: "Plugins" })).toBeVisible();
     const railBox = rail.element().getBoundingClientRect();
     expect(railBox.left).toBe(0);
-    expect(container.getBoundingClientRect().left).toBe(railBox.right);
+    expect(container.getBoundingClientRect().left).toBe(railBox.left);
 
     const toggle = screen.getByRole("button", { name: "Toggle main sidebar" });
     await userEvent.click(toggle);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    await vi.waitFor(() =>
-      expect(container.getBoundingClientRect().right).toBeLessThanOrEqual(railBox.right),
-    );
+    await vi.waitFor(() => expect(container.getBoundingClientRect().right).toBeLessThanOrEqual(0));
     // The open state persists, so leave it expanded for the next test.
     await userEvent.click(toggle);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
