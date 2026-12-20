@@ -121,7 +121,12 @@ import Migration0110 from "./Migrations/110_Worklog.ts";
 import Migration0111 from "./Migrations/111_WebPushSubscriptions.ts";
 import Migration0112 from "./Migrations/112_PmDispatchIdempotency.ts";
 import Migration0113 from "./Migrations/113_AuthPairingCredentialDigests.ts";
-import Migration0114 from "./Migrations/114_SecretStoreEnvelopeFormat.ts";
+import Migration0114 from "./Migrations/114_MetaProjectAppearance.ts";
+import Migration0115 from "./Migrations/115_ProjectionThreadLastExecution.ts";
+import Migration0116 from "./Migrations/116_SessionMonitors.ts";
+import Migration0117 from "./Migrations/117_RepoMonitorRuleModelSelection.ts";
+import Migration0118 from "./Migrations/118_RepoMonitorPendingActions.ts";
+import Migration0119 from "./Migrations/119_SecretStoreEnvelopeFormat.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -238,13 +243,18 @@ const migrationEntries = [
   [111, "WebPushSubscriptions", Migration0111],
   [112, "PmDispatchIdempotency", Migration0112],
   [113, "AuthPairingCredentialDigests", Migration0113],
-  [114, "SecretStoreEnvelopeFormat", Migration0114],
+  [114, "MetaProjectAppearance", Migration0114],
+  [115, "ProjectionThreadLastExecution", Migration0115],
+  [116, "SessionMonitors", Migration0116],
+  [117, "RepoMonitorRuleModelSelection", Migration0117],
+  [118, "RepoMonitorPendingActions", Migration0118],
+  [119, "SecretStoreEnvelopeFormat", Migration0119],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 /** Recorded before the secret store changes format, so the service preflight refuses older builds. */
-export const SECRET_STORE_FORMAT_MIGRATION_ID = 114;
+export const SECRET_STORE_FORMAT_MIGRATION_ID = 119;
 
 export const isMigrationRecorded = Effect.fn("isMigrationRecorded")(function* (id: number) {
   const sql = yield* SqlClient.SqlClient;

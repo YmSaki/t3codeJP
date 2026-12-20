@@ -10,6 +10,7 @@ import type {
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  ACTIVE_RUN_STATUSES,
   type ChatAttachment,
   CommandId,
   isDelegatedAppThread,
@@ -40,10 +41,13 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
+  NodeId,
+  type OrchestrationV2UserInputQuestion,
   RunId,
+  RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
-  type TurnItemId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -92,6 +96,7 @@ export function withCreationProvenance(
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
+        agentProfile: _agentProfile,
         initialMessage: _initialMessage,
         ...rest
       } = command;
@@ -308,6 +313,15 @@ export class ThreadManagementThreadNotInterruptibleError extends Schema.TaggedEr
   }
 }
 
+export class ThreadManagementAcceptedSendError extends Schema.TaggedError<ThreadManagementAcceptedSendError>()(
+  "ThreadManagementAcceptedSendError",
+  { commandId: CommandId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not recover the accepted send.";
+  }
+}
+
 export class ThreadManagementProjectionLoadError extends Schema.TaggedError<ThreadManagementProjectionLoadError>()(
   "ThreadManagementProjectionLoadError",
   {
@@ -395,6 +409,7 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
 }
 
 export const ThreadManagementError = Schema.Union([
+  ThreadManagementAcceptedSendError,
   ThreadManagementThreadNotFoundError,
   ThreadManagementRunNotFoundError,
   ThreadManagementThreadArchivedError,
@@ -423,6 +438,7 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
+    options?: Orchestrator.ThreadCreateDispatchOptions,
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -486,6 +502,15 @@ export interface ThreadManagementServiceShape {
     readonly projectId?: ProjectId | undefined;
     readonly includeSubagents: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
+  readonly getAcceptedSend: (input: {
+    readonly commandId: CommandId;
+    readonly messageId: MessageId;
+    readonly projectId?: ProjectId;
+    readonly threadId?: ThreadId;
+  }) => Effect.Effect<
+    { readonly threadId: ThreadId; readonly projectId: ProjectId } | null,
+    ThreadManagementAcceptedSendError
+  >;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
@@ -495,6 +520,20 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
+  /** A delegated child's running turn asks its delegator a question the task waits on. */
+  readonly askDelegator: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly questions: readonly [
+      OrchestrationV2UserInputQuestion,
+      ...Array<OrchestrationV2UserInputQuestion>,
+    ];
+  }) => Effect.Effect<
+    { readonly requestId: RuntimeRequestId },
+    | ThreadManagementNoSteerableRunError
+    | ThreadManagementProviderInstanceDisabledError
+    | Orchestrator.OrchestratorV2Error
+  >;
   readonly assertProviderInstanceEnabled: (input: {
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
@@ -835,10 +874,10 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (command, options) =>
     ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+      Effect.andThen(orchestrator.dispatch(command, options)),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
@@ -891,11 +930,38 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const getAcceptedSend: ThreadManagementServiceShape["getAcceptedSend"] = Effect.fn(
+    "ThreadManagementService.getAcceptedSend",
+  )(function* (input) {
+    const failure = (cause: unknown) =>
+      new ThreadManagementAcceptedSendError({ commandId: input.commandId, cause });
+    const receipt = yield* receipts.getByCommandId(input.commandId).pipe(Effect.mapError(failure));
+    if (Option.isNone(receipt)) return null;
+    if (
+      receipt.value.status !== "accepted" ||
+      receipt.value.commandType !== "message.dispatch" ||
+      (input.threadId !== undefined && receipt.value.threadId !== input.threadId)
+    ) {
+      return yield* failure("Command is not an accepted send to this thread.");
+    }
+    const records = yield* orchestrator
+      .getThreadRecords(receipt.value.threadId, ["messages"], { messageIds: [input.messageId] })
+      .pipe(Effect.mapError(failure));
+    if (
+      (input.projectId !== undefined && records.thread.projectId !== input.projectId) ||
+      !records.messages.some((message) => message.id === input.messageId)
+    ) {
+      return yield* failure("Accepted send identity changed.");
+    }
+    return { threadId: receipt.value.threadId, projectId: records.thread.projectId };
+  });
+
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
-    if (target.thread.archivedAt !== null) {
+    const accepted = yield* getAcceptedSend(input);
+    if (accepted === null && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });
@@ -942,7 +1008,7 @@ const make = Effect.gen(function* () {
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer and a receipt replay without a target turn need no workspace.
-    if (!missingSteeringTarget && dispatchMode.type !== "steer_active") {
+    if (accepted === null && !missingSteeringTarget && dispatchMode.type !== "steer_active") {
       yield* worktreeRestore
         .restore(target.thread)
         .pipe(
@@ -1067,6 +1133,34 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const askDelegator: ThreadManagementServiceShape["askDelegator"] = Effect.fn(
+    "ThreadManagementService.askDelegator",
+  )(function* (input) {
+    const active = latestActiveRun(
+      yield* orchestrator.getThreadRecords(input.threadId, ["runs"], {
+        runStatuses: ACTIVE_RUN_STATUSES,
+      }),
+    );
+    if (active === undefined) {
+      return yield* new ThreadManagementNoSteerableRunError({
+        threadId: input.threadId,
+        mode: "steer",
+      });
+    }
+    const requestId = RuntimeRequestId.make(`delegator-question:${input.commandId}`);
+    yield* dispatch({
+      type: "runtime-request.ask",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      runId: active.id,
+      requestId,
+      nodeId: NodeId.make(`node:${requestId}`),
+      turnItemId: TurnItemId.make(`turn-item:${requestId}`),
+      questions: input.questions,
+    });
+    return { requestId };
+  });
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1120,8 +1214,12 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.gen(function* () {
       const records = yield* getProjectThreadRecords(
         input,
-        ["runs", "messages", "subagents", "providerThreads"],
-        { messageRoles: ["user"], monitorNotificationsOnly: true },
+        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+        {
+          messageRoles: ["user"],
+          monitorNotificationsOnly: true,
+          runtimeRequestStatuses: ["pending"],
+        },
       );
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
@@ -1861,8 +1959,10 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
+    getAcceptedSend,
     sendToThread,
     submitRunOutput,
+    askDelegator,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,

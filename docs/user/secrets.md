@@ -35,6 +35,10 @@ start using the new value.
 T3 Code reads the secret when it needs it, for example when a provider starts. Change the
 credential in 1Password and refresh to use the new value.
 
+T3 Code keeps a secret it has read until you refresh, so 1Password is not asked again each time.
+To read secrets again after a set time instead, start the server with `T3CODE_SECRET_CACHE_TTL`
+set to a duration such as `30 minutes`. The server does not start with a value it cannot read.
+
 ## When a secret cannot be read
 
 If 1Password is locked or signed out, the provider or feature that needs the secret shows an error

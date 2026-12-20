@@ -101,6 +101,39 @@ T3 Code.
 - To list threads across projects, call `t3_thread_list` with
   `allProjects: true`, or use `t3_thread_search`.
 
+## Share a Windows desktop window
+
+Connect the external MCP client to the Windows desktop app's native Windows
+environment. Window sharing requires Windows Graphics Capture with controls for
+excluding the cursor and secondary windows. A WSL-only environment does not
+offer these tools.
+
+Use `t3_window_screenshot` for one image at a time or `t3_window_elements` for
+the names, roles, and states of visible controls, including in-window menus and
+dialogs. Element references apply to the observation that returned them.
+Restore a minimized window to view it.
+
+Compare the connection code returned to the client with the code on the
+request card. Check the connection name and window, then select **Share this
+window** and retry. The same approval covers both tools.
+
+**Stop sharing** revokes the approval. Closing the window or ending the MCP
+session also revokes it. Otherwise the approval expires five minutes after you
+grant it. Approval is for viewing that window on that connection.
+
+For input, call `t3_window_draft` or `t3_window_control` and choose
+**Allow window input** on the same connection's card. Bring another window
+to the front and get a fresh observation. Use `openDraft`, then observe
+again and use `fillDraft` to add text to the empty draft. Send the message
+in T3 Code when it is ready.
+
+With `t3_window_control`, use `Ctrl+K` or `Escape` to open or close the
+command palette, or scroll the thread sidebar. You can also close the
+palette with its Close button's element reference or a point in the latest
+screenshot. Screenshot coordinates start at the image's top-left corner.
+Get a fresh observation or screenshot when the tool reports a stale
+reference. Input is available until the window share ends.
+
 ## Claude Code
 
 ```sh

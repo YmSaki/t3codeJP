@@ -6,22 +6,28 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  CLOUD_LINKED_USER_ID,
+  CLOUD_LINK_REVOKED,
+  encodeActivityDestination,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 const layerSecretStore = ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
@@ -131,6 +137,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
       }),
     );
     it.effect.each([
+      { desktopAppUpdate: undefined, advertised: undefined },
       { desktopAppUpdate: false, advertised: undefined },
       { desktopAppUpdate: true, advertised: true },
     ])(
@@ -158,6 +165,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
                 ),
               ),
             ),
+            Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(HostProcess.Environment, {}),
           );
           const capabilities = descriptor.capabilities;
@@ -168,7 +176,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
             serverSelfUpdateProgress: capabilities.serverSelfUpdateProgress,
           }).toEqual({
             serverSelfUpdate: "desktop-managed",
-            desktopAppUpdate: advertised,
+            desktopAppUpdate,
             desktopAppChannelSwitch: advertised,
             serverSelfUpdateProgress: advertised,
           });
@@ -362,12 +370,67 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           expect(emptyUrl.capabilities.agentActivityPublishing).toBe(false);
 
           yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
+          yield* secrets.set(CLOUD_LINKED_USER_ID, encode("account"));
           const linked = yield* serverEnvironment.getDescriptor;
           expect(linked.capabilities.agentActivityPublishing).toBe(true);
+
+          yield* secrets.set(
+            PUBLISH_AGENT_ACTIVITY_SECRET,
+            encode(
+              encodeActivityDestination({
+                relayUrl: "https://relay.example",
+                cloudUserId: "account",
+              }),
+            ),
+          );
+          yield* secrets.set(RELAY_URL_SECRET, encode("https://different-relay.example"));
+          const differentDestination = yield* serverEnvironment.getDescriptor;
+          expect(differentDestination.capabilities.agentActivityPublishing).toBe(false);
 
           yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
           const disabled = yield* serverEnvironment.getDescriptor;
           expect(disabled.capabilities.agentActivityPublishing).toBe(false);
+        }).pipe(Effect.provide(layerTest));
+      }),
+    );
+
+    it.effect("returns the descriptor when agent activity settings are slow to read", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped();
+        const publishingPreference = yield* Deferred.make<Uint8Array>();
+        const encode = (value: string) => new TextEncoder().encode(value);
+        const layerTest = ServerEnvironment.layer.pipe(
+          Layer.provide(
+            Layer.mock(ServerSecretStore.ServerSecretStore)({
+              get: (name) =>
+                name === PUBLISH_AGENT_ACTIVITY_SECRET
+                  ? Deferred.await(publishingPreference).pipe(Effect.asSome)
+                  : name === CLOUD_LINK_REVOKED
+                    ? Effect.succeedNone
+                    : Effect.succeedSome(encode("configured")),
+            }),
+          ),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+        );
+
+        yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          const environmentId = yield* serverEnvironment.getEnvironmentId;
+          const request = yield* Effect.forkChild(
+            serverEnvironment.getDescriptor.pipe(Effect.timeoutOption("1 second")),
+          );
+          yield* TestClock.adjust("1 second");
+
+          const response = yield* Fiber.join(request);
+          expect(response).toMatchObject({ _tag: "Some", value: { environmentId } });
+          expect(Option.getOrThrow(response).capabilities).not.toHaveProperty(
+            "agentActivityPublishing",
+          );
+
+          yield* Deferred.succeed(publishingPreference, encode("true"));
+          const recovered = yield* serverEnvironment.getDescriptor;
+          expect(recovered.capabilities.agentActivityPublishing).toBe(true);
         }).pipe(Effect.provide(layerTest));
       }),
     );

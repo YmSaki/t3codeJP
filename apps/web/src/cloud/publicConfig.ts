@@ -40,6 +40,19 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
+export function officialConnectPreference(): boolean | null {
+  if (
+    typeof window === "undefined" ||
+    !window.desktopBridge?.getOfficialConnectEnabled ||
+    trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY) ||
+    trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE) ||
+    trimNonEmpty(import.meta.env.VITE_T3CODE_RELAY_URL)
+  ) {
+    return null;
+  }
+  return window.desktopBridge.getOfficialConnectEnabled();
+}
+
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   return {
     clerkPublishableKey: trimNonEmpty(

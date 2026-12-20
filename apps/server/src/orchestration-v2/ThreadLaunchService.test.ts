@@ -1,3 +1,12 @@
+import * as EventSink from "./EventSink.ts";
+import type * as ProjectionStore from "./ProjectionStore.ts";
+import * as PmService from "../pm/PmService.ts";
+import * as PmStore from "../pm/PmStore.ts";
+import * as PmRuntimeWiring from "../pm/PmRuntimeWiring.ts";
+import * as PmTurnContext from "../pm/PmTurnContext.ts";
+import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
+import * as MetaProjectStore from "../metaProject/MetaProjectStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -21,8 +30,12 @@ import {
   EnvironmentId,
   GitCommandError,
   MessageId,
+  MetaProjectId,
   RunId,
   ProjectId,
+  RepoMonitorError,
+  NonNegativeInt,
+  TrimmedNonEmptyString,
   ProviderDriverKind,
   ProviderInstanceId,
   OrchestrationV2ThreadProjectionJson,
@@ -55,6 +68,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
@@ -80,6 +94,9 @@ import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as RepoMonitorService from "../repoMonitor/RepoMonitorService.ts";
+import * as RepoMonitorStore from "../repoMonitor/RepoMonitorStore.ts";
+import * as RepoMonitorRuntimeWiring from "../repoMonitor/RepoMonitorRuntimeWiring.ts";
 
 const projectId = ProjectId.make("project:launch-test");
 const otherProjectId = ProjectId.make("project:launch-other");
@@ -136,6 +153,9 @@ const claudeAdapter = {
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 
 interface HarnessOptions {
+  readonly wrapProjectionStore?: (
+    store: ProjectionStore.ProjectionStoreV2Shape,
+  ) => ProjectionStore.ProjectionStoreV2Shape;
   readonly closeTerminal?: TerminalManager.TerminalManager["Service"]["close"];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
   readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
@@ -157,6 +177,10 @@ interface HarnessOptions {
     command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
+  readonly getThreadRecords?: (
+    input: Parameters<ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]>,
+    read: ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
+  ) => ReturnType<ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
 }
 
@@ -166,7 +190,13 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-launch" },
     layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      ...(options.wrapProjectionStore === undefined
+        ? {}
+        : { wrapProjectionStore: options.wrapProjectionStore }),
+    },
   );
   const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
@@ -270,7 +300,7 @@ function makeHarness(options: HarnessOptions = {}) {
   );
   const interceptDispatch = options.dispatch;
   const layerLaunchThreads =
-    interceptDispatch === undefined
+    interceptDispatch === undefined && options.getThreadRecords === undefined
       ? layerThreadManagement
       : Layer.effect(
           ThreadManagement.ThreadManagementService,
@@ -278,7 +308,16 @@ function makeHarness(options: HarnessOptions = {}) {
             const threads = yield* ThreadManagement.ThreadManagementService;
             return ThreadManagement.ThreadManagementService.of({
               ...threads,
-              dispatch: (command) => interceptDispatch(command, threads.dispatch),
+              dispatch: (command, options) =>
+                interceptDispatch
+                  ? interceptDispatch(command, (forwarded, explicitOptions) =>
+                      threads.dispatch(forwarded, explicitOptions ?? options),
+                    )
+                  : threads.dispatch(command, options),
+              getThreadRecords: (...args) =>
+                options.getThreadRecords
+                  ? options.getThreadRecords(args, threads.getThreadRecords)
+                  : threads.getThreadRecords(...args),
             });
           }),
         ).pipe(Layer.provide(layerThreadManagement));
@@ -335,11 +374,14 @@ function makeHarness(options: HarnessOptions = {}) {
   );
   return {
     layer: Layer.mergeAll(
+      layerReceipts,
+      layerOrchestrator,
       layerLaunch,
       layerRegistry,
       layerThreadManagement,
       layerTitleRegeneration,
       layerOutbox,
+      layerReceipts,
       layerDatabase,
       layerExternalServices,
     ),
@@ -454,6 +496,342 @@ it.effect.each(
   },
 );
 
+it.effect.each([
+  { driver: "opencode", failure: "none" },
+  { driver: "codex", failure: "none" },
+  { driver: "opencode", failure: "role" },
+  { driver: "codex", failure: "role" },
+  { driver: "opencode", failure: "thread" },
+  { driver: "codex", failure: "thread" },
+] as const)("persists PM worker role before its initial release (%j)", ({ driver, failure }) =>
+  Effect.gen(function* () {
+    const failFirst = failure !== "none";
+    const here = EnvironmentId.make("pm-launch-local");
+    const pmThreadId = ThreadId.make("pm-launch-parent");
+    const metaProjectId = MetaProjectId.make("pm-launch-handbook");
+    const instanceId = ProviderInstanceId.make(driver);
+    const released = yield* Deferred.make<void>();
+    const initializeEntered = yield* Deferred.make<ThreadId>();
+    const allowInitialize = yield* Deferred.make<void>();
+    const ordinaryReadEntered = yield* Deferred.make<void>();
+    const parentPublished = yield* Deferred.make<void>();
+    const childPublished = yield* Deferred.make<void>();
+    const rollbackPublished = yield* Deferred.make<void>();
+    let initializationHeld = false;
+    let pendingThreadId: ThreadId | undefined;
+    let initializeCount = 0;
+    let workerLaunchInput: ThreadLaunch.ThreadLaunchInput | undefined;
+    const createdWorkers: Array<ThreadId> = [];
+    let observeRelease = (_threadId: ThreadId): Effect.Effect<void> => Effect.void;
+    let releases = 0;
+    const harness = makeHarness({
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          (initializationHeld && threadId === pendingThreadId
+            ? Deferred.succeed(ordinaryReadEntered, undefined)
+            : Effect.void
+          ).pipe(Effect.andThen(store.getThreadRecords(threadId, fields, filter))),
+      }),
+      adapters: [
+        adapter,
+        {
+          ...adapter,
+          instanceId: ProviderInstanceId.make("opencode"),
+          driver: ProviderDriverKind.make("opencode"),
+        },
+      ],
+      serverSettings: {
+        providerInstances: {
+          [ProviderInstanceId.make("opencode")]: { driver: "opencode", enabled: true },
+        },
+        projectSettingsOverrides: {
+          [projectId]: { defaultModelSelection: { instanceId, model: "fixture" } },
+        },
+      },
+      dispatch: (command, dispatch) =>
+        Effect.gen(function* () {
+          if (command.type === "thread.create" && command.threadId !== pmThreadId)
+            createdWorkers.push(command.threadId);
+          if (command.type !== "prepared-run.release") return yield* dispatch(command);
+          yield* observeRelease(command.threadId);
+          releases += 1;
+          const result = yield* dispatch(command);
+          yield* Deferred.succeed(released, undefined);
+          return result;
+        }),
+    });
+    const domains = Layer.mergeAll(
+      PmStore.layer,
+      Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getEnvironmentId: Effect.succeed(here),
+        getDescriptor: Effect.die("unused"),
+      }),
+      MetaProjectService.layerWithDataSource({
+        getLocalSnapshot: () =>
+          Effect.succeed({
+            environment: { environmentId: here, label: "Local", isLocal: true, online: true },
+            physicalProjects: [
+              { environmentId: here, projectId, title: "Member", workspaceRoot: "/repo" },
+            ],
+            threads: [],
+          }),
+      }).pipe(Layer.provide(MetaProjectStore.layer)),
+    ).pipe(Layer.provideMerge(harness.layer));
+    const contextLayer = PmTurnContext.layer.pipe(Layer.provideMerge(domains));
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const metaProjects = yield* MetaProjectService.MetaProjectService;
+      const context = yield* PmTurnContext.PmTurnContext;
+      const sql = yield* SqlClient.SqlClient;
+      const options = PmRuntimeWiring.makePmRuntimeOptions({
+        hereEnvironmentId: here,
+        threads,
+        metaProjects,
+        projects: yield* ProjectService.ProjectService,
+        serverSettings: yield* ServerSettings.ServerSettingsService,
+        providerRegistry: yield* ProviderRegistry.ProviderRegistry,
+        forwarding: { call: () => Effect.die("unused"), readThread: () => Effect.die("unused") },
+        remote: {
+          acceptedDelegation: () => Effect.die("unused"),
+          delegate: () => Effect.die("unused"),
+          cancel: () => Effect.die("unused"),
+        },
+        threadLaunch: {
+          acceptedLaunch: launches.acceptedLaunch,
+          launch: (input, options) => {
+            workerLaunchInput = input;
+            const initialize = options?.beforeInitialMessage;
+            return launches
+              .launch(
+                input,
+                initialize === undefined
+                  ? options
+                  : {
+                      beforeInitialMessage: (threadId) =>
+                        Effect.gen(function* () {
+                          initializeCount += 1;
+                          pendingThreadId = threadId;
+                          if (!failFirst) {
+                            initializationHeld = true;
+                            yield* Deferred.succeed(initializeEntered, threadId);
+                            yield* Deferred.await(allowInitialize);
+                            initializationHeld = false;
+                          }
+                          yield* initialize(threadId);
+                        }),
+                    },
+              )
+              .pipe(Effect.tap(() => Deferred.await(released)));
+          },
+        },
+      });
+      const pm = yield* PmService.make(options);
+      const store = yield* PmStore.PmStore;
+      const sink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const publishedRoles: Array<string> = [];
+      yield* Stream.runForEach(sink.stream({ afterSequence: 0 }), ({ event }) =>
+        Effect.gen(function* () {
+          if (event.type === "thread.created") {
+            if (event.threadId === pmThreadId) yield* Deferred.succeed(parentPublished, undefined);
+            else {
+              publishedRoles.push((yield* pm.getConfig(event.threadId)).role);
+              yield* Deferred.succeed(childPublished, undefined);
+            }
+          }
+          if (
+            event.threadId === pmThreadId &&
+            event.type === "thread.metadata-updated" &&
+            event.payload.title === "Rollback barrier"
+          ) {
+            yield* Deferred.succeed(rollbackPublished, undefined);
+          }
+        }).pipe(Effect.orDie),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      const observed: Array<{
+        role: string;
+        context: Exit.Exit<ReadonlyArray<PmTurnContext.PmTurnContextEntry>, unknown>;
+      }> = [];
+      observeRelease = (threadId) =>
+        Effect.gen(function* () {
+          const role = (yield* pm.getConfig(threadId)).role;
+          const entries = yield* context
+            .forTurn({ threadId, projectId, providerDriver: ProviderDriverKind.make(driver) })
+            .pipe(Effect.exit);
+          observed.push({ role, context: entries });
+        }).pipe(Effect.orDie);
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("pm-launch-parent-create"),
+        threadId: pmThreadId,
+        projectId,
+        title: "PM",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* Deferred.await(parentPublished);
+      yield* metaProjects.create({
+        id: metaProjectId,
+        title: "Handbook",
+        instructionsMd: "Keep the handbook exactly once.",
+        members: [{ environmentId: here, projectId, role: "frontend" }],
+        threadLinks: [],
+      });
+      const policy = {
+        maxConcurrentWorkers: 2,
+        requireWorktreeIsolation: false,
+        allowNestedDelegation: false,
+        allowedTargets: [],
+        maxDelegatedTurns: 10,
+        directEditSuppressedProviders: [],
+      };
+      yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm", metaProjectId, policy });
+      const input = {
+        commandId: CommandId.make("pm-launch-batch"),
+        pmThreadId,
+        items: [
+          {
+            clientKey: "worker",
+            title: "Context worker",
+            targetRepoRole: "frontend",
+            providerInstanceId: instanceId,
+            brief: {
+              objective: "Test initial context",
+              background: "Fixture",
+              constraints: [],
+              relatedFiles: [],
+              completionCriteria: ["Starts as a worker"],
+              verificationCommands: [],
+            },
+          },
+        ],
+      };
+      if (failFirst) {
+        if (failure === "role") {
+          yield* sql`CREATE TRIGGER reject_worker_role BEFORE INSERT ON pm_thread_configs WHEN NEW.role = 'worker'
+            BEGIN SELECT RAISE(ABORT, 'role persistence failed'); END`;
+        } else {
+          yield* sql`CREATE TRIGGER reject_worker_thread BEFORE INSERT ON orchestration_v2_projection_threads
+            WHEN NEW.thread_id != 'pm-launch-parent' BEGIN SELECT RAISE(ABORT, 'thread persistence failed'); END`;
+        }
+        assert.isTrue(Exit.isFailure(yield* pm.dispatchBatch(input).pipe(Effect.exit)));
+        assert.isNull(yield* threads.getThreadShell(createdWorkers[0]!));
+        assert.isNull(yield* store.getConfig(createdWorkers[0]!));
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(workerLaunchInput!.commandId)));
+        assert.equal(
+          (yield* Stream.runCollect(
+            sink.readByCommandId({ commandId: workerLaunchInput!.commandId }),
+          )).length,
+          0,
+        );
+        assert.equal((yield* outbox.listByCommandId(workerLaunchInput!.commandId)).length, 0);
+        for (const table of [
+          "orchestration_v2_projection_runs",
+          "orchestration_v2_projection_messages",
+        ] as const) {
+          const counts =
+            yield* sql`SELECT count(*) AS count FROM ${sql(table)} WHERE thread_id = ${createdWorkers[0]!}`;
+          assert.equal(counts[0]!.count, 0);
+        }
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("rollback-publication-barrier"),
+          threadId: pmThreadId,
+          title: "Rollback barrier",
+        });
+        yield* Deferred.await(rollbackPublished);
+        assert.deepEqual(publishedRoles, []);
+        const ordinarySend = yield* threads
+          .sendToThread({
+            projectId,
+            threadId: createdWorkers[0]!,
+            commandId: CommandId.make("uninitialized-normal-send"),
+            messageId: MessageId.make("uninitialized-normal-message"),
+            text: "Ordinary sidebar send",
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(ordinarySend));
+        assert.equal(releases, 0);
+        assert.equal((yield* pm.getBoardSnapshot(pmThreadId)).delegatedTurnCount, 0);
+        yield* sql`DROP TRIGGER IF EXISTS reject_worker_role`;
+        yield* sql`DROP TRIGGER IF EXISTS reject_worker_thread`;
+      }
+      const dispatching = yield* pm.dispatchBatch(input).pipe(Effect.forkChild);
+      if (!failFirst) {
+        const initializingThread = yield* Deferred.await(initializeEntered);
+        const ordinary = yield* threads
+          .sendToThread({
+            projectId,
+            threadId: initializingThread,
+            commandId: CommandId.make("initializing-normal-send"),
+            messageId: MessageId.make("initializing-normal-message"),
+            text: "Concurrent ordinary send",
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(ordinaryReadEntered);
+        yield* Deferred.succeed(allowInitialize, undefined);
+        const delivered = yield* Fiber.join(ordinary);
+        assert.equal(delivered.run?.status, "queued");
+        assert.isFalse(
+          (yield* outbox.listByCommandId(CommandId.make("initializing-normal-send"))).some(
+            (effect) => effect.request.type === "provider-turn.start",
+          ),
+        );
+      }
+      const result = yield* Fiber.join(dispatching);
+      yield* Deferred.await(childPublished);
+      assert.deepEqual(publishedRoles, ["worker"]);
+      assert.isDefined(workerLaunchInput);
+      yield* launches.launch(workerLaunchInput!, {
+        beforeInitialMessage: () => Effect.die("initializer must not replay"),
+      });
+      assert.equal(initializeCount, failFirst ? 2 : 1);
+      const worker = result.dispatched[0]!.threadId;
+      assert.deepEqual(
+        observed.map(({ role, context }) => ({
+          role,
+          context: Exit.isSuccess(context) ? context.value : "unsupported",
+        })),
+        [{ role: "worker", context: [] }],
+      );
+      const projection = yield* threads.getThreadProjection(worker);
+      assert.equal(projection.runs.length, failFirst ? 1 : 2);
+      assert.equal(projection.messages.length, failFirst ? 1 : 2);
+      assert.equal(
+        projection.messages[0]!.text.split("Keep the handbook exactly once.").length - 1,
+        1,
+      );
+      assert.equal(projection.thread.modelSelection.instanceId, instanceId);
+      const config = yield* pm.getConfig(worker);
+      assert.equal(config.metaProjectId, metaProjectId);
+      assert.equal(config.delegationDepth, 1);
+      assert.deepEqual(config.policy, policy);
+      assert.deepEqual(yield* pm.dispatchBatch(input), result);
+      const board = yield* pm.getBoardSnapshot(pmThreadId);
+      assert.equal(board.workers.length, 1);
+      assert.equal(board.delegatedTurnCount, 1);
+      assert.equal(releases, 1);
+      assert.equal(new Set(createdWorkers).size, failFirst ? 2 : 1);
+    }).pipe(Effect.provide(contextLayer));
+  }).pipe(Effect.scoped),
+);
+
 it.effect(
   "returns no dispatched thread when sending an automation to a missing thread fails",
   () => {
@@ -532,6 +910,38 @@ it.effect("leaves a task delegated from a linked environment out of the top-leve
       all.map((thread) => thread.id),
       delegated.threadId,
     );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("keeps a profile's snapshot on the thread through later thread changes", () => {
+  const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const agentProfile = {
+      name: "reviewer",
+      scope: "project" as const,
+      version: 1 as const,
+      instructions: "Review the diff for correctness.",
+      modelSelection,
+    };
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "command:profiled", thread: "thread:profiled" }),
+      agentProfile,
+    });
+    const plain = yield* launches.launch(
+      launchInput({ command: "command:plain", thread: "thread:plain" }),
+    );
+    yield* threads.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("command:profiled:switch"),
+      threadId: launched.threadId,
+      modelSelection: claudeModelSelection,
+    });
+    const stored = (yield* threads.getThreadProjection(launched.threadId)).thread;
+    assert.deepEqual(stored.agentProfile, agentProfile);
+    assert.deepEqual(stored.modelSelection, claudeModelSelection);
+    assert.isUndefined((yield* threads.getThreadProjection(plain.threadId)).thread.agentProfile);
   }).pipe(Effect.provide(harness.layer));
 });
 
@@ -1424,7 +1834,7 @@ it.effect.each(["stable", "upstream/release"])(
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-remote-base-" });
       const cwd = `${directory}/repo`;
       const remote = `${directory}/remote.git`;
-      const worktreePath = `${directory}/worktree`;
+      const worktreePath = (yield* Path.Path).join(directory, "worktree");
       yield* fs.makeDirectory(cwd);
       const command = (at: string, args: string[]) =>
         git.execute({ operation: "launch-test", cwd: at, args });
@@ -1597,6 +2007,149 @@ it.effect("re-bases a stored base that no longer exists on the remote default br
       assert.equal((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(), remoteHead);
     }),
   ),
+);
+
+it.effect("fixes a default-branch base on the remote's default branch commit at launch", () =>
+  withRealGitRepo(({ directory, cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      const remote = `${directory}/remote.git`;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+      yield* command(cwd, ["init", "--bare", remote]);
+      yield* command(cwd, ["remote", "add", "origin", remote]);
+      yield* command(cwd, ["push", "-u", "origin", "beta"]);
+      yield* command(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"]);
+      const defaultHead = (yield* command(cwd, ["rev-parse", "beta"])).stdout.trim();
+      // The shared checkout works on its own branch, which a delegated worktree must not follow.
+      yield* command(cwd, ["checkout", "-b", "work"]);
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "local only"]);
+
+      const launchHarness = harness();
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const pinned = yield* launches.pinDefaultWorktreeBase({ projectId });
+        assert.equal(pinned.commitSha, defaultHead);
+
+        // The default branch moves on after the launch was accepted.
+        yield* command(cwd, ["commit", "--allow-empty", "-m", "later on the default branch"]);
+        yield* command(cwd, ["push", "origin", "HEAD:refs/heads/beta"]);
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:pinned-default",
+            thread: "thread:launch:pinned-default",
+            message: "Build the feature",
+            workspace: {
+              type: "worktree",
+              baseRef: pinned.commitSha,
+              branch: "feature",
+              startFromOrigin: false,
+            },
+          }),
+        );
+        assert.equal((yield* preparationSettled(launched.threadId)).runs[0]?.status, "starting");
+      }).pipe(Effect.provide(launchHarness.layer));
+      assert.equal(
+        (yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(),
+        defaultHead,
+      );
+    }),
+  ),
+);
+
+it.effect.each([
+  {
+    name: "has no remote",
+    setup: (_remote: string) => [] as ReadonlyArray<ReadonlyArray<string>>,
+    reason: "no remote",
+  },
+  {
+    name: "cannot fetch its default branch",
+    setup: (remote: string) => [
+      ["remote", "add", "origin", remote],
+      ["push", "-u", "origin", "beta"],
+      ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"],
+      ["remote", "set-url", "origin", `${remote}-missing`],
+    ],
+    reason: "could not fetch origin/beta",
+  },
+  {
+    name: "records no default branch for its remote",
+    setup: (remote: string) => [
+      ["remote", "add", "origin", remote],
+      ["push", "-u", "origin", "beta"],
+    ],
+    reason: "no default branch",
+  },
+])("refuses a default-branch worktree when the project $name", ({ setup, reason }) =>
+  withRealGitRepo(({ directory, cwd, command, harness }) =>
+    Effect.gen(function* () {
+      const remote = `${directory}/remote.git`;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+      yield* command(cwd, ["init", "--bare", remote]);
+      for (const args of setup(remote)) yield* command(cwd, [...args]);
+
+      const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
+        Effect.flatMap((launches) => launches.pinDefaultWorktreeBase({ projectId })),
+        Effect.flip,
+        Effect.provide(harness().layer),
+      );
+      assert.instanceOf(result, ThreadLaunch.ThreadLaunchDefaultBaseError);
+      assert.include(result.message, reason);
+    }),
+  ),
+);
+
+it.effect("fails the run instead of re-basing when a base fixed at launch is gone", () => {
+  // hasCommit stays false: the fixed commit no longer resolves when preparation starts.
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:pinned-gone",
+        thread: "thread:launch:pinned-gone",
+        message: "Build the feature",
+        workspace: {
+          type: "worktree",
+          baseRef: "3333333333333333333333333333333333333333",
+          startFromOrigin: false,
+          pinned: true,
+        },
+      }),
+    );
+    yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+      Stream.filter(
+        (stored) => stored.event.type === "run.updated" && stored.event.payload.status === "failed",
+      ),
+      Stream.runHead,
+    );
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    assert.equal(projection.runs[0]?.status, "failed");
+    assert.equal(projection.thread.worktreePath, null);
+    assert.include(
+      projection.turnItems.find((item) => item.type === "error")?.failure.message ?? "",
+      "3333333333333333333333333333333333333333",
+    );
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+    assert.equal(harness.runSetup.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("refuses a default-branch worktree for a folder of several repositories", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness({
+      taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+        plan: () => Effect.succeed({ projectIsRepository: false } as never),
+      }),
+    });
+    const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
+      Effect.flatMap((launches) => launches.pinDefaultWorktreeBase({ projectId })),
+      Effect.flip,
+      Effect.provide(harness.layer),
+    );
+    assert.instanceOf(result, ThreadLaunch.ThreadLaunchDefaultBaseError);
+    assert.include(result.message, "several repositories");
+  }),
 );
 
 it.effect("keeps a `:/` commit-search base instead of re-basing", () =>
@@ -2189,7 +2742,9 @@ it.effect("replays a server-allocated launch", () =>
         message: "Only once",
         workspace: { type: "worktree", baseRef: "main" },
       });
+      assert.isNull(yield* launches.acceptedLaunch(rest));
       const first = yield* launches.launch(rest);
+      assert.equal(yield* launches.acceptedLaunch(rest), first.threadId);
       // One commit holds the thread and its first run, so no client sees the thread idle between.
       const launchCommits = yield* threads
         .streamStoredEventsFrom({ threadId: first.threadId })
@@ -2226,6 +2781,13 @@ it.effect("replays a server-allocated launch", () =>
             stored.event.type === "run.updated",
         ),
         Stream.runHead,
+      );
+      // An accepted receipt of another command type names no launch to replay.
+      assert.isNull(
+        yield* launches.acceptedLaunch({
+          ...rest,
+          commandId: CommandId.make(`${rest.commandId}:release`),
+        }),
       );
       const settled = yield* launches.launch(rest);
       assert.equal(settled.threadId, first.threadId);
@@ -2273,6 +2835,180 @@ it.effect("replays an accepted launch after the project disables the instance", 
     }
   }).pipe(Effect.provide(harness.layer));
 });
+
+it.effect(
+  "finishes a retained monitor launch from its receipt after provider or default removal",
+  () => {
+    let failBeforePreparation = false;
+    let preparationReads = 0;
+    const harness = makeHarness({
+      getThreadRecords: (args, read) => {
+        if (args[1].includes("runs")) preparationReads++;
+        if (failBeforePreparation && args[1].includes("runs")) {
+          failBeforePreparation = false;
+          return Effect.fail(
+            new Orchestrator.OrchestratorProjectionError({
+              threadId: args[0],
+              cause: "fixture read before preparation",
+            }),
+          );
+        }
+        return read(...args);
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* RepoMonitorStore.RepoMonitorStore;
+      let enabled = true;
+      const dispatches: Array<ThreadId> = [];
+      const failures: Array<string> = [];
+      const providers = Effect.sync(
+        () =>
+          [
+            {
+              instanceId: modelSelection.instanceId,
+              enabled,
+              models: [{ slug: modelSelection.model }],
+            },
+          ] as unknown as ReadonlyArray<ServerProvider>,
+      );
+      const launchThread = RepoMonitorRuntimeWiring.makeLaunchThread({
+        projects: {
+          get: () =>
+            Effect.succeedSome({
+              ...project,
+              projectId,
+              defaultModelSelection: null,
+              defaultThreadEnvMode: null,
+            } as unknown as ProjectStore.ProjectRow),
+        },
+        settings,
+        providers: { getProviders: providers, refreshWorkspaceSnapshot: () => providers },
+        threadLaunch: launches,
+      });
+      const service = yield* RepoMonitorService.make({
+        onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+          threadPullRequests: () => Effect.die("unexpected pull request lookup"),
+          launchThread: (input) =>
+            launchThread(input).pipe(
+              Effect.tap((id) => Effect.sync(() => dispatches.push(id))),
+              Effect.tapError((error) => Effect.sync(() => failures.push(String(error.cause)))),
+            ),
+          notifyPm: () => Effect.die("unexpected notify"),
+          sendToThread: () => Effect.die("unexpected send"),
+        }),
+      });
+      for (const failurePoint of [
+        "completion-explicit",
+        "completion-default",
+        "preparation",
+      ] as const) {
+        const explicit = failurePoint !== "completion-default";
+        enabled = true;
+        yield* settings.updateSettings({
+          defaultModelSelection: modelSelection,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: true } } },
+          },
+        });
+        const rule = yield* service.upsertRule({
+          projectId,
+          name: TrimmedNonEmptyString.make(`Receipt ${failurePoint}`),
+          enabled: true,
+          eventKinds: ["branch_push"],
+          filter: {},
+          actionKind: "launch_thread",
+          cooldownSec: NonNegativeInt.make(0),
+          promptTemplate: TrimmedNonEmptyString.make("Only once"),
+          ...(explicit ? { modelSelection } : {}),
+        });
+        const snapshot = {
+          projectId,
+          observedAt: "2026-11-22T00:00:00.000Z",
+          branches: [{ name: "main", headSha: `base-${failurePoint}` }],
+          pullRequests: [],
+          issues: [],
+        };
+        yield* service.pollProject({
+          projectId,
+          snapshot,
+          emitOnInitialCursor: false,
+          globalKillSwitch: true,
+        });
+        yield* sql`CREATE TEMP TRIGGER fail_monitor_completion BEFORE DELETE ON repo_monitor_pending_actions BEGIN SELECT RAISE(ABORT, 'fixture crash after launch'); END`;
+        failBeforePreparation = failurePoint === "preparation";
+        yield* service.pollProject({
+          projectId,
+          snapshot: { ...snapshot, branches: [{ name: "main", headSha: `head-${failurePoint}` }] },
+        });
+        const [pending] = (yield* store.listPendingActions(projectId)).filter(
+          (action) => action.rule.id === rule.id,
+        );
+        assert.isDefined(pending);
+        const commandId = CommandId.make(`repo-monitor:${pending!.record.dedupeKey}`);
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const receipt = yield* receipts.getByCommandId(commandId);
+        assert.isTrue(Option.isSome(receipt));
+        const acceptedThreadId = Option.getOrThrow(receipt).threadId;
+        assert.isNotNull(acceptedThreadId, JSON.stringify({ dispatches, failures }));
+        const before = yield* threads.getThreadProjection(acceptedThreadId!);
+        assert.lengthOf(before.messages, 1);
+        assert.lengthOf(before.runs, 1);
+        if (failurePoint === "preparation") assert.strictEqual(before.runs[0]!.status, "preparing");
+        assert.strictEqual(
+          (yield* launches
+            .getAcceptedLaunch({ commandId, projectId: otherProjectId })
+            .pipe(Effect.flip))._tag,
+          "ThreadLaunchError",
+        );
+        const threadCount =
+          yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads`;
+        enabled = false;
+        yield* settings.updateSettings({
+          defaultModelSelection: null,
+          projectSettingsOverrides: {
+            [projectId]: {
+              providerInstances: {
+                [modelSelection.instanceId]: { enabled: failurePoint === "preparation" },
+              },
+            },
+          },
+        });
+        yield* sql`DROP TRIGGER fail_monitor_completion`;
+        const readsBeforeRecovery = preparationReads;
+        const recovered = yield* service.retryPendingActions(projectId);
+        assert.deepStrictEqual(
+          recovered.map((event) => event.dispatchedThreadId),
+          [acceptedThreadId],
+        );
+        assert.lengthOf(yield* store.listPendingActions(projectId), 0);
+        const after = yield* threads.getThreadProjection(acceptedThreadId!);
+        assert.lengthOf(after.messages, before.messages.length);
+        assert.lengthOf(after.runs, before.runs.length);
+        if (failurePoint === "preparation") {
+          assert.isAbove(preparationReads, readsBeforeRecovery);
+          const settled = yield* preparationSettled(acceptedThreadId!);
+          assert.strictEqual(settled.runs[0]!.id, before.runs[0]!.id);
+          assert.strictEqual(settled.runs[0]!.status, "starting");
+        }
+        assert.deepStrictEqual(
+          yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads`,
+          threadCount,
+        );
+        yield* service.deleteRule(rule.id);
+      }
+    }).pipe(
+      Effect.provide(
+        RepoMonitorStore.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(harness.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect("an agent's launch never starts work above the modes it asks for", () => {
   const harness = makeHarness();
@@ -2763,6 +3499,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     };
     const failed = yield* ThreadMessageIntake.launchThread(input).pipe(
       Effect.provideService(ThreadLaunch.ThreadLaunchService, {
+        getAcceptedLaunch: launches.getAcceptedLaunch,
         launch: (request) =>
           launches.launch(request).pipe(
             Effect.andThen(
@@ -2774,7 +3511,9 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
               }),
             ),
           ),
+        acceptedLaunch: launches.acceptedLaunch,
         checkWorktreeBase: launches.checkWorktreeBase,
+        pinDefaultWorktreeBase: launches.pinDefaultWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,
@@ -3751,3 +4490,161 @@ it.effect("replays an accepted send after the project disables the instance", ()
     }
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
 });
+
+it.effect.each([{ actionKind: "send_to_thread" as const }, { actionKind: "notify_pm" as const }])(
+  "completes retained $actionKind after archive and PM replacement using the original receipt",
+  ({ actionKind }) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const store = yield* RepoMonitorStore.RepoMonitorStore;
+      const sql = yield* SqlClient.SqlClient;
+      const target = yield* launches.launch(
+        launchInput({ command: `create:${actionKind}`, thread: `target:${actionKind}` }),
+      );
+      const replacement = yield* launches.launch(
+        launchInput({
+          command: `replacement:${actionKind}`,
+          thread: `replacement:${actionKind}`,
+        }),
+      );
+      let pmId = target.threadId;
+      const here = EnvironmentId.make("here");
+      const notifyPm = RepoMonitorRuntimeWiring.makeNotifyPm({
+        hereEnvironmentId: here,
+        threads,
+        metaProjects: {
+          findByMemberProject: () =>
+            Effect.succeed([
+              {
+                id: MetaProjectId.make("monitor-pm"),
+                threadLinks: [],
+                members: [{ environmentId: here, projectId }],
+              },
+            ]) as unknown as ReturnType<
+              RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["metaProjects"]["findByMemberProject"]
+            >,
+        },
+        pmStore: {
+          listPmThreadsByMetaProject: () =>
+            Effect.succeed([{ threadId: pmId, role: "pm" }]) as unknown as ReturnType<
+              RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["pmStore"]["listPmThreadsByMetaProject"]
+            >,
+        },
+        push: {
+          notifyEvent: () =>
+            Effect.succeed({ deliveredCount: 0 }) as unknown as ReturnType<
+              RepoMonitorRuntimeWiring.RepoMonitorPmNotifyDeps["push"]["notifyEvent"]
+            >,
+        },
+      });
+      const service = yield* RepoMonitorService.make({
+        onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+          threadPullRequests: () => Effect.die("unexpected pull request lookup"),
+          notifyPm,
+          launchThread: () => Effect.die("unexpected launch"),
+          sendToThread: (input) =>
+            threads
+              .sendToThread({
+                projectId,
+                threadId: input.threadId,
+                commandId: CommandId.make(`repo-monitor:${input.dedupeKey}`),
+                messageId: MessageId.make(`repo-monitor-message:${input.dedupeKey}`),
+                text: input.renderedPrompt,
+                attachments: [],
+                mode: "queue",
+                createdBy: "system",
+                creationSource: "server",
+              })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) => new RepoMonitorError({ message: "Could not send fixture.", cause }),
+                ),
+              ),
+        }),
+      });
+      const rule = yield* service.upsertRule({
+        projectId,
+        name: TrimmedNonEmptyString.make(actionKind),
+        enabled: true,
+        eventKinds: ["branch_push"],
+        filter: {},
+        actionKind,
+        runtimeMode: "full-access",
+        ...(actionKind === "send_to_thread" ? { targetThreadId: target.threadId } : {}),
+        cooldownSec: NonNegativeInt.make(0),
+        promptTemplate: TrimmedNonEmptyString.make("Finding"),
+      });
+      const snapshot = {
+        projectId,
+        observedAt: "2026-11-22T00:00:00Z",
+        branches: [{ name: "main", headSha: "base" }],
+        pullRequests: [],
+        issues: [],
+      };
+      yield* service.pollProject({
+        projectId,
+        snapshot,
+        emitOnInitialCursor: false,
+        globalKillSwitch: true,
+      });
+      yield* sql`CREATE TEMP TRIGGER fail_send_completion BEFORE DELETE ON repo_monitor_pending_actions BEGIN SELECT RAISE(ABORT, 'fixture crash after send'); END`;
+      yield* service.pollProject({
+        projectId,
+        snapshot: { ...snapshot, branches: [{ name: "main", headSha: `head:${actionKind}` }] },
+      });
+      assert.lengthOf(yield* store.listPendingActions(projectId), 1);
+      const before = yield* threads.getThreadProjection(target.threadId);
+      assert.lengthOf(before.messages, 1);
+      assert.lengthOf(before.runs, 1);
+      yield* threads.dispatch({
+        type: "thread.archive",
+        threadId: target.threadId,
+        commandId: CommandId.make(`archive:${actionKind}`),
+      });
+      pmId = replacement.threadId;
+      yield* sql`DROP TRIGGER fail_send_completion`;
+      const recovered = yield* service.retryPendingActions(projectId);
+      assert.deepStrictEqual(
+        recovered.map((event) => event.dispatchedThreadId),
+        [target.threadId],
+      );
+      assert.lengthOf(yield* store.listPendingActions(projectId), 0);
+      const after = yield* threads.getThreadProjection(target.threadId);
+      assert.deepStrictEqual(
+        after.messages.map((message) => message.id),
+        before.messages.map((message) => message.id),
+      );
+      assert.deepStrictEqual(
+        after.runs.map((run) => run.id),
+        before.runs.map((run) => run.id),
+      );
+      assert.lengthOf((yield* threads.getThreadProjection(replacement.threadId)).messages, 0);
+      if (actionKind === "send_to_thread") {
+        const fresh = yield* threads
+          .sendToThread({
+            projectId,
+            threadId: target.threadId,
+            commandId: CommandId.make("fresh:archived"),
+            messageId: MessageId.make("fresh:archived"),
+            text: "new",
+            attachments: [],
+            mode: "queue",
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(fresh._tag, "ThreadManagementThreadArchivedError");
+      }
+      yield* service.deleteRule(rule.id);
+    }).pipe(
+      Effect.provide(
+        RepoMonitorStore.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(harness.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+  },
+);

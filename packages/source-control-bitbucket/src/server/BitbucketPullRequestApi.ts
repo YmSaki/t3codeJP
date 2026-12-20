@@ -39,11 +39,15 @@ import {
   decodeStatusesJson,
   decodeViewerJson,
   decodeWorkspaceMembersJson,
+  postedCommentId,
   type BitbucketDiffStat,
   type BitbucketPullRequest,
   type BitbucketRawComment,
 } from "./bitbucketPullRequestJson.ts";
-import type { ProviderListCursor } from "@t3tools/source-control-core/server/PullRequestProvider";
+import type {
+  PostedRemarkIds,
+  ProviderListCursor,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class BitbucketPullRequestReadError extends Schema.TaggedError<BitbucketPullRequestReadError>()(
   "BitbucketPullRequestReadError",
@@ -241,7 +245,7 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly number: number;
       readonly body: string;
-    }) => Effect.Effect<void, BitbucketPullRequestApiError>;
+    }) => Effect.Effect<PostedRemarkIds, BitbucketPullRequestApiError>;
 
     readonly updateComment: (input: {
       readonly repository: string;
@@ -256,14 +260,14 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
-    }) => Effect.Effect<void, BitbucketPullRequestApiError>;
+    }) => Effect.Effect<PostedRemarkIds, BitbucketPullRequestApiError>;
 
     readonly replyToComment: (input: {
       readonly repository: string;
       readonly number: number;
       readonly commentId: string;
       readonly body: string;
-    }) => Effect.Effect<void, BitbucketPullRequestApiError>;
+    }) => Effect.Effect<PostedRemarkIds, BitbucketPullRequestApiError>;
 
     readonly setCommentResolution: (input: {
       readonly repository: string;
@@ -360,6 +364,11 @@ function bitbucketReviewPosition(
       return position.side === "left" ? { from: position.oldLine } : { to: position.newLine };
   }
 }
+
+const postedIds = (body: string): PostedRemarkIds => {
+  const id = postedCommentId(body);
+  return id === undefined ? undefined : [id];
+};
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -787,7 +796,7 @@ export const make = Effect.gen(function* () {
             url: `${path}/pullrequests/${input.number}/comments`,
             body: JSON.stringify({ content: { raw: input.body } }),
           })
-          .pipe(Effect.asVoid),
+          .pipe(Effect.map((response) => postedIds(response.body))),
       );
     }),
 
@@ -809,30 +818,35 @@ export const make = Effect.gen(function* () {
       return withRepository(input.repository, (path) =>
         Effect.gen(function* () {
           const pullRequest = `${path}/pullrequests/${input.number}`;
+          // The vote leaves no readable remark, so only the comments contribute ids.
+          const ids: string[] = [];
           // A partially failed review must not leave an approval.
           yield* Effect.forEach(
             input.comments,
             (comment) =>
-              bitbucket.request({
-                method: "POST",
-                url: `${pullRequest}/comments`,
-                body: JSON.stringify({
-                  content: { raw: comment.body },
-                  inline: {
-                    path: comment.path,
-                    ...bitbucketReviewPosition(comment.position),
-                  },
-                }),
-              }),
+              bitbucket
+                .request({
+                  method: "POST",
+                  url: `${pullRequest}/comments`,
+                  body: JSON.stringify({
+                    content: { raw: comment.body },
+                    inline: {
+                      path: comment.path,
+                      ...bitbucketReviewPosition(comment.position),
+                    },
+                  }),
+                })
+                .pipe(Effect.map((response) => ids.push(...(postedIds(response.body) ?? [])))),
             { discard: true },
           );
           if (input.body.trim().length > 0) {
-            yield* bitbucket.request({
+            const response = yield* bitbucket.request({
               method: "POST",
               url: `${pullRequest}/comments`,
               // @effect-diagnostics-next-line globalJsonInEffect:off
               body: JSON.stringify({ content: { raw: input.body } }),
             });
+            ids.push(...(postedIds(response.body) ?? []));
           }
           if (input.verdict === "approve") {
             yield* bitbucket.request({ method: "POST", url: `${pullRequest}/approve` });
@@ -840,6 +854,7 @@ export const make = Effect.gen(function* () {
           if (input.verdict === "request-changes") {
             yield* bitbucket.request({ method: "POST", url: `${pullRequest}/request-changes` });
           }
+          return ids;
         }),
       );
     }),
@@ -855,7 +870,7 @@ export const make = Effect.gen(function* () {
               parent: { id: Number(input.commentId) },
             }),
           })
-          .pipe(Effect.asVoid),
+          .pipe(Effect.map((response) => postedIds(response.body))),
       );
     }),
 

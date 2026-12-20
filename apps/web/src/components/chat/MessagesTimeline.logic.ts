@@ -576,6 +576,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "work-toggle";
+      groupedEntries?: ReadonlyArray<WorkLogEntry>;
       id: string;
       createdAt: string;
       runId?: RunId | null;
@@ -1216,6 +1217,7 @@ function deriveTurnFolds(input: {
         continue;
       }
       if (entry.kind === "work" && entry.entry.itemType === "notification") continue;
+      if (entry.kind === "work" && entry.entry.itemType === "todo_list") continue;
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
       hiddenEntryIds.add(entry.id);
     }
@@ -1468,6 +1470,7 @@ function workShownAsFinalAnswerOnly(
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
+    work.itemType === "todo_list" ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
     work.tone === "error" ||
@@ -2169,6 +2172,7 @@ export function deriveMessagesTimelineRows(
             visibleGroupedEntries.length === 1 ? (visibleGroupedEntries[0] ?? null) : null;
           nextRows.push({
             kind: "work-toggle",
+            groupedEntries: visibleGroupedEntries,
             id: `work-toggle:${timelineEntry.id}`,
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
@@ -2888,6 +2892,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.runId === bw.runId &&
         a.groupId === bw.groupId &&
         a.hiddenCount === bw.hiddenCount &&
+        a.groupedEntries?.every((entry, index) => entry.id === bw.groupedEntries?.[index]?.id) !==
+          false &&
         a.expanded === bw.expanded &&
         a.summary === bw.summary &&
         a.summaryKind === bw.summaryKind &&
@@ -2939,4 +2945,56 @@ export function sameRowsInput(
     return false;
   }
   return Object.keys(left).length === Object.keys(right).length;
+}
+
+export function sessionMonitorRowIndex(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  ref: import("@t3tools/contracts").SessionMonitorRef,
+  entries: ReadonlyArray<TimelineEntry> = [],
+): number {
+  const index = rows.findIndex((row) => {
+    switch (ref.type) {
+      case "message":
+        return row.kind === "message" && row.message.id === ref.messageId;
+      case "turn_item":
+        return (
+          (row.kind === "work" || row.kind === "work-live" || row.kind === "work-toggle") &&
+          row.groupedEntries?.some(
+            (entry) => (entry.projectedItem?.sourceItemId ?? entry.id) === ref.turnItemId,
+          )
+        );
+      case "subagent":
+        return (
+          row.kind === "event" &&
+          [row.projectedItem, ...(row.subagents ?? [])].some(
+            ({ item }) => item.type === "subagent" && item.subagentId === ref.subagentId,
+          )
+        );
+    }
+  });
+  if (index >= 0) return index;
+  const target = entries.find((entry) => {
+    switch (ref.type) {
+      case "message":
+        return entry.kind === "message" && entry.message.id === ref.messageId;
+      case "turn_item":
+        return (
+          entry.kind === "work" &&
+          (entry.entry.projectedItem?.sourceItemId ?? entry.entry.id) === ref.turnItemId
+        );
+      case "subagent":
+        return (
+          entry.kind === "event" &&
+          entry.projectedItem.item.type === "subagent" &&
+          entry.projectedItem.item.subagentId === ref.subagentId
+        );
+    }
+  });
+  if (!target) return -1;
+  const runId = timelineEntryFoldRunId(target, null);
+  return rows.findIndex(
+    (row) =>
+      (row.kind === "turn-fold" && !row.expanded && row.runId === runId) ||
+      (row.kind === "attempt-fold" && !row.expanded && row.attemptId === target.attempt?.id),
+  );
 }

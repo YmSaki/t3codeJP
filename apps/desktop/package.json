@@ -8,7 +8,8 @@
     "ensure:electron": "node scripts/ensure-electron-runtime.mjs",
     "start": "node scripts/start-electron.mjs",
     "test": "vp test run --passWithNoTests",
-    "i18n:generate": "node scripts/i18n-generate.mjs"
+    "i18n:generate": "node scripts/i18n-generate.mjs",
+    "cua-driver:fetch": "node scripts/fetch-cua-driver.mjs --output .cua-driver"
   },
   "dependencies": {
     "@clerk/electron": "catalog:",

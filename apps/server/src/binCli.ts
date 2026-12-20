@@ -19,7 +19,7 @@ import { appCommand } from "./cli/app.ts";
 import { browserCommand } from "./cli/browser.ts";
 import { mcpCommand } from "./cli/mcp.ts";
 import { pairCommand } from "./cli/pair.ts";
-import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
+import { cloudPublicConfigStatus, hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
@@ -51,8 +51,11 @@ const layerCliRuntime = Layer.mergeAll(
   SecretStorePlatform.layer,
 );
 
-const connectPublicConfigMissingMessage =
-  "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration.";
+const connectPublicConfigMissingMessage = `T3 Connect commands are unavailable: ${
+  cloudPublicConfigStatus._tag === "invalid"
+    ? cloudPublicConfigStatus.message
+    : "this build is missing T3 Connect public configuration."
+}`;
 
 class ConnectPublicConfigMissingError extends CliError.UserError {
   override get message() {

@@ -17,6 +17,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
+  type WindowShareConnection,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -36,6 +37,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as AgentProfileService from "../agentProfile/AgentProfileService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -54,8 +56,10 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCaptureChannel.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import { controlInputSchema, draftInputSchema } from "./WindowCaptureMcp.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -72,6 +76,7 @@ const environmentId = EnvironmentId.make("environment-mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
 const alternateTabId = PreviewTabId.make("tab-mcp-alternate");
 const decodeJsonText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeToolList = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const invocation = {
   environmentId,
   requestNamespace: "provider-session-mcp-test",
@@ -348,6 +353,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
         Layer.mock(GitVcsDriver.GitVcsDriver)({}),
         Layer.mock(ServerSettings.ServerSettingsService)({}),
         Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(AgentProfileService.AgentProfileService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-http-server-test-" }),
         NodeCrypto.layer,
@@ -712,8 +718,13 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
     const wait = yield* Effect.flip(
       callTool("t3_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
     );
+    // Profile instructions do not reach turns yet, so a launch cannot claim one.
+    const profileLaunch = yield* Effect.flip(
+      callTool("t3_thread_launch", { title: "Repro", agentProfile: { name: "reviewer" } }),
+    );
 
     expect(calls).toEqual([]);
+    expect(profileLaunch.message).toContain('Unknown argument "agentProfile"');
     expect(launch.message).toContain('Unknown argument "prompt"');
     expect(wait.message).toContain('Unknown argument "timeout"');
   }).pipe(Effect.provide(layerRecordingTools(calls)));
@@ -1065,6 +1076,149 @@ it.effect("terminates HTTP MCP sessions with DELETE", () =>
         ),
       });
       expect(reusedSessionResponse.status).toBe(404);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("binds window observation and revocation to an authenticated external MCP session", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const captured = yield* Deferred.make<WindowShareConnection>();
+      const ended = yield* Deferred.make<WindowShareConnection>();
+      const layerServer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.layerExternalWindowCapture,
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({ resolve: () => Effect.undefined }),
+        ),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: () =>
+              Effect.succeed({
+                ...invocation,
+                thread: undefined,
+                client: { sessionId: "oauth-window", label: "Window QA", access: "read-only" },
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(DesktopWindowCaptureChannel.DesktopWindowCaptureChannel, {
+            available: true,
+            input: () => Effect.die("Read-only client reached the desktop input service"),
+            capture: (connection, _, operation) => {
+              if (operation === "observe") {
+                return Effect.succeed({
+                  _tag: "elements",
+                  observationId: "latest",
+                  truncated: false,
+                  elements: [
+                    {
+                      ref: "latest:0",
+                      name: "Search commands",
+                      role: "combobox",
+                      enabled: true,
+                      focused: true,
+                    },
+                  ],
+                });
+              }
+              return Deferred.succeed(captured, connection).pipe(
+                Effect.map((first) =>
+                  first
+                    ? ({ _tag: "approval_required", approvalCode: "004189" } as const)
+                    : ({ _tag: "image", imageId: "fixture", png: "iVBORw0KGgo=" } as const),
+                ),
+              );
+            },
+            endShare: (connection) => Deferred.succeed(ended, connection).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const http = (yield* HttpClient.HttpClient).pipe(
+        HttpClient.mapRequest(HttpClientRequest.bearerToken("external-window-client")),
+      );
+      const rpc = (id: number, method: string, params: unknown, session?: string) =>
+        http.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            ...(session === undefined ? {} : { "mcp-session-id": session }),
+          },
+          body: HttpBody.text(
+            JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+            "application/json",
+          ),
+        });
+      const initialized = yield* rpc(1, "initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "external-window-client", version: "1" },
+      });
+      const session = initialized.headers["mcp-session-id"]!;
+      expect(initialized.status).toBe(200);
+      expect(session).toBeTruthy();
+      const listed = yield* rpc(20, "tools/list", {}, session);
+      const discovered = yield* decodeToolList(yield* listed.text);
+      expect(discovered).toMatchObject({
+        result: {
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: "t3_window_draft", inputSchema: draftInputSchema }),
+            expect.objectContaining({ name: "t3_window_control", inputSchema: controlInputSchema }),
+          ]),
+        },
+      });
+      const screenshot = (id: number) =>
+        rpc(id, "tools/call", { name: "t3_window_screenshot", arguments: {} }, session);
+      const pending = yield* screenshot(2);
+      expect(pending.status).toBe(200);
+      const pendingBody = yield* pending.text;
+      expect(pendingBody).toContain('"status":"approval_required","approvalCode":"004189"');
+      expect(pendingBody).toContain("code 004189");
+      const call = yield* screenshot(3);
+      expect(call.status).toBe(200);
+      const screenshotBody = yield* call.text;
+      expect(screenshotBody).toContain('"type":"image"');
+      expect(screenshotBody).toContain('"structuredContent":{"imageId":"fixture"}');
+      const observe = (id: number, args: Record<string, unknown>) =>
+        rpc(id, "tools/call", { name: "t3_window_elements", arguments: args }, session);
+      const forbiddenTarget = yield* observe(4, { windowId: "other" });
+      expect(yield* forbiddenTarget.text).toContain('"status":"invalid_arguments"');
+      const elements = yield* observe(5, {});
+      expect(elements.status).toBe(200);
+      const observedBody = yield* elements.text;
+      expect(observedBody).toContain('"observationId":"latest"');
+      expect(observedBody).toContain('"ref":"latest:0"');
+      expect(observedBody).toContain('"name":"Search commands"');
+      expect(observedBody).toContain('"role":"combobox","enabled":true,"focused":true');
+      const input = yield* rpc(
+        6,
+        "tools/call",
+        {
+          name: "t3_window_draft",
+          arguments: { _tag: "openDraft", observationId: "latest" },
+        },
+        session,
+      );
+      expect(yield* input.text).toContain('"status":"input_denied"');
+      const control = yield* rpc(
+        7,
+        "tools/call",
+        {
+          name: "t3_window_control",
+          arguments: { _tag: "clickPixel", imageId: "fixture", x: 10, y: 10 },
+        },
+        session,
+      );
+      expect(yield* control.text).toContain('"status":"input_denied"');
+      const expected = { authSessionId: "oauth-window", mcpSessionId: session };
+      expect(yield* Deferred.await(captured)).toEqual(expected);
+      const termination = yield* http.del("/mcp", { headers: { "mcp-session-id": session } });
+      expect(termination.status).toBe(204);
+      expect(yield* Deferred.await(ended)).toEqual(expected);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2044,10 +2198,33 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             }),
           ),
           McpHttpServer.layerToolSearch,
+          McpHttpServer.layerExternalWindowCapture,
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: (request) =>
+              Effect.succeed(
+                request.headers.authorization === "Bearer externalToken"
+                  ? {
+                      ...scopeFor("externalToken"),
+                      thread: undefined,
+                      client: { sessionId: "oauth-window", label: "External", access: "read-only" },
+                    }
+                  : undefined,
+              ),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(DesktopWindowCaptureChannel.DesktopWindowCaptureChannel, {
+            available: true,
+            capture: () => Effect.succeed({ _tag: "capture_unsupported" }),
+            input: () => Effect.die("Tool discovery must not invoke window input"),
+            endShare: () => Effect.void,
+          }),
+        ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -2113,6 +2290,22 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
 
       const deferring = yield* session("deferringToken", true);
       const other = yield* session("otherToken", false);
+      const external = yield* session("externalToken", false);
+      const externalWindowTools = [
+        "t3_window_screenshot",
+        "t3_window_elements",
+        "t3_window_draft",
+        "t3_window_control",
+      ];
+      expect(yield* external.listed).toEqual(expect.arrayContaining(externalWindowTools));
+      expect((yield* external.call("t3_window_screenshot", {})).structuredContent).toEqual({
+        status: "capture_unsupported",
+      });
+      for (const query of externalWindowTools) {
+        expect((yield* deferring.call("tool_search", { query })).structuredContent).toEqual({
+          tools: [],
+        });
+      }
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
       // Unlisted tools stay callable.

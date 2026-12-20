@@ -156,6 +156,8 @@ export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   slashCommandsPending: Schema.optional(Schema.Boolean),
   skills: Schema.Array(ServerProviderSkill),
   plugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
+  /** How the `plugins` read went. Absent on servers that predate it, whose empty list is ambiguous. */
+  pluginsStatus: Schema.optionalKey(Schema.Literals(["ready", "unsupported", "failed"])),
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
   // Absent means the provider's machine `models`, which keeps most snapshots small.
   models: Schema.optional(Schema.Array(ServerProviderModel)),
@@ -721,10 +723,25 @@ export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
  * `telemetryEnabled`; `pending` waits for the desktop app to read the login shell's environment.
  */
 export const ServerTelemetryStatus = Schema.Union([
-  Schema.Struct({ source: Schema.Literal("environment"), enabled: Schema.Boolean }),
-  Schema.Struct({ source: Schema.Literals(["settings", "policy", "unconfigured", "pending"]) }),
+  Schema.Struct({
+    source: Schema.Literal("environment"),
+    enabled: Schema.Boolean,
+    recipientHost: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+  Schema.Struct({
+    source: Schema.Literals(["settings", "policy", "unconfigured", "pending"]),
+    /** The host of `T3CODE_POSTHOG_HOST`, or null when unset. Older servers omit it. */
+    recipientHost: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
 ]);
 export type ServerTelemetryStatus = typeof ServerTelemetryStatus.Type;
+
+/** Where events would go, or undefined when the server has no host or is too old to say. */
+export function telemetryRecipientHost(
+  status: ServerTelemetryStatus | undefined,
+): string | undefined {
+  return status?.recipientHost ?? undefined;
+}
 
 export function isTelemetrySending(status: ServerTelemetryStatus, savedEnabled: boolean): boolean {
   switch (status.source) {

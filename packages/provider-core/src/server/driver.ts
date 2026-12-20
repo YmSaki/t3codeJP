@@ -44,7 +44,7 @@ export type NativeMcpServer =
 export type ProviderWorkspaceSnapshot = ServerProvider &
   Pick<
     ServerProviderWorkspaceSnapshot,
-    "slashCommandsPending" | "optionDescriptors" | "plugins"
+    "slashCommandsPending" | "optionDescriptors" | "plugins" | "pluginsStatus"
   > & {
     /** Set only when the directory's catalog differs from the machine snapshot's. */
     readonly workspaceModels?: ServerProviderWorkspaceSnapshot["models"];

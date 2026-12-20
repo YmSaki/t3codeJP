@@ -1,3 +1,4 @@
+import { PRIVACY_POLICY_URL } from "@t3tools/shared/productIdentity";
 import { defineConfig } from "astro/config";
 
 import { LOCALES } from "./src/i18n/locales.ts";
@@ -12,6 +13,9 @@ export default defineConfig({
   site: "https://t3.codes",
   // Vercel 308s `/path/` to `/path` (see vercel.ts), so every internal link and canonical uses one form.
   trailingSlash: "never",
+  redirects: {
+    "/privacy-policy": PRIVACY_POLICY_URL,
+  },
   // English stays unprefixed at `/`; see src/i18n/locales.ts for each locale's URL segment.
   i18n: {
     defaultLocale: "en",

@@ -503,6 +503,10 @@
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
     },
+    "./wslRuntimeManifest": {
+      "types": "./src/wslRuntimeManifest.ts",
+      "import": "./src/wslRuntimeManifest.ts"
+    },
     "./diffCutLines": {
       "types": "./src/diffCutLines.ts",
       "import": "./src/diffCutLines.ts"
@@ -719,6 +723,10 @@
       "types": "./src/metaProjectContext.core.ts",
       "import": "./src/metaProjectContext.core.ts"
     },
+    "./repositoryThreadPriority.core": {
+      "types": "./src/repositoryThreadPriority.core.ts",
+      "import": "./src/repositoryThreadPriority.core.ts"
+    },
     "./metaProjectRollup.core": {
       "types": "./src/metaProjectRollup.core.ts",
       "import": "./src/metaProjectRollup.core.ts"
@@ -763,9 +771,17 @@
       "types": "./src/repoMonitorPresets.core.ts",
       "import": "./src/repoMonitorPresets.core.ts"
     },
+    "./repoMonitorPresetsCopy": {
+      "types": "./src/repoMonitorPresetsCopy.ts",
+      "import": "./src/repoMonitorPresetsCopy.ts"
+    },
     "./repoMonitorPrompt.core": {
       "types": "./src/repoMonitorPrompt.core.ts",
       "import": "./src/repoMonitorPrompt.core.ts"
+    },
+    "./repoMonitorWebhook.core": {
+      "types": "./src/repoMonitorWebhook.core.ts",
+      "import": "./src/repoMonitorWebhook.core.ts"
     },
     "./selfHostUiPolicy.core": {
       "types": "./src/selfHostUiPolicy.core.ts",

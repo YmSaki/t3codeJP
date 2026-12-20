@@ -4,7 +4,7 @@ import type {
   ExtendedAgentSessionSource,
 } from "@t3tools/contracts";
 import { EXTENDED_IMPORT_SOURCES } from "@t3tools/client-runtime/state/agentSessionImport";
-import { T, useGT, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { AlertTriangleIcon, FileWarningIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -19,6 +19,46 @@ export interface ImportDiagnosticsDrawerProps {
   readonly summary: AgentSessionImportDiagnosticsSummary | null;
   readonly title?: string | undefined;
 }
+
+const reasonMessages: Partial<Record<string, string>> = {
+  duplicate_rule: msg("Duplicate rule"),
+  duplicate_section: msg("Duplicate section"),
+  duplicate_session: msg("Duplicate session"),
+  empty_content: msg("Empty content"),
+  empty_message: msg("Empty message"),
+  empty_session: msg("Empty session"),
+  empty_thread: msg("Empty thread"),
+  excluded_subagent: msg("Subagent excluded"),
+  hidden_record: msg("Hidden record"),
+  ignored_step: msg("Ignored step"),
+  invalid_container: msg("Invalid record container"),
+  invalid_json: msg("Invalid JSON"),
+  invalid_jsonl_line: msg("Invalid JSONL line"),
+  invalid_message: msg("Invalid message"),
+  invalid_metadata_json: msg("Invalid metadata JSON"),
+  invalid_metadata: msg("Invalid metadata"),
+  invalid_part: msg("Invalid message part"),
+  invalid_session: msg("Invalid session"),
+  invalid_sqlite: msg("Invalid SQLite database"),
+  invalid_thread: msg("Invalid thread"),
+  invalid_workspace: msg("Invalid workspace"),
+  malformed_frontmatter: msg("Malformed front matter"),
+  missing_bubble: msg("Missing Cursor message"),
+  non_object_record: msg("Record is not an object"),
+  orphan_part: msg("Message part has no parent"),
+  synthetic_only_session: msg("Session contains only synthetic messages"),
+  unknown_key: msg("Unknown key"),
+  unsupported_role: msg("Unsupported role"),
+};
+
+const scopeMessages: Partial<Record<string, string>> = {
+  message: msg("Message", { $context: "scope of an import diagnostic" }),
+  part: msg("Message part"),
+  rules: msg("Project rules", { $context: "scope of an import diagnostic" }),
+  session: msg("Session"),
+  sqlite: msg("SQLite database"),
+  transcript: msg("Transcript"),
+};
 
 function sourceBadgeLabel(
   source: ExtendedAgentSessionSource,
@@ -47,6 +87,7 @@ export function ImportDiagnosticsDrawer({
   title,
 }: ImportDiagnosticsDrawerProps) {
   const gt = useGT();
+  const m = useMessages();
   const [sourceFilter, setSourceFilter] = useState<"all" | ExtendedAgentSessionSource>("all");
   const [reasonFilter, setReasonFilter] = useState<string>("all");
 
@@ -69,6 +110,14 @@ export function ImportDiagnosticsDrawer({
   });
 
   const byReason = summary?.byReason ?? [];
+  const reasonLabel = (reason: string) => {
+    const message = Object.hasOwn(reasonMessages, reason) ? reasonMessages[reason] : undefined;
+    return message === undefined ? reason : m(message);
+  };
+  const scopeLabel = (scope: string) => {
+    const message = Object.hasOwn(scopeMessages, scope) ? scopeMessages[scope] : undefined;
+    return message === undefined ? scope : m(message);
+  };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -149,7 +198,7 @@ export function ImportDiagnosticsDrawer({
                       setReasonFilter(reasonFilter === entry.reason ? "all" : entry.reason)
                     }
                   >
-                    <span>{entry.reason}</span>
+                    <span>{reasonLabel(entry.reason)}</span>
                     <Badge variant="secondary" size="sm">
                       {entry.count}
                     </Badge>
@@ -204,10 +253,10 @@ export function ImportDiagnosticsDrawer({
                           {sourceBadgeLabel(item.source, gt)}
                         </Badge>
                         <Badge variant="warning" size="sm">
-                          {item.reason}
+                          {reasonLabel(item.reason)}
                         </Badge>
                         <Badge variant="secondary" size="sm">
-                          {item.scope}
+                          {scopeLabel(item.scope)}
                         </Badge>
                         {item.line !== undefined && item.line !== null ? (
                           <span className="text-muted-foreground">

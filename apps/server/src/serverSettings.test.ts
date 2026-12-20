@@ -2753,6 +2753,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
         assert.isFalse(settings.projectSettingsOverrides[projectId]?.enableAgentDeviceAccess);
         assert.deepEqual(service.managedPolicy, {
           organization: "Example Corp",
+          origin: "product",
           lockedSettings: ["enableAgentDeviceAccess"],
         });
 
