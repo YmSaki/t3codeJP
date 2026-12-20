@@ -273,7 +273,7 @@ import {
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-  resolveComposerPlugins,
+  resolveProviderPluginsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
@@ -3573,7 +3573,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   const composerPlugins = activePendingProgress
     ? []
-    : resolveComposerPlugins(selectedProviderStatus, gitCwd);
+    : resolveProviderPluginsForCwd(selectedProviderStatus, gitCwd);
   const folderSearchCwd = isLiteralPendingAnswer || isChoiceOnlyPendingQuestion ? null : gitCwd;
   const composerAddMenu =
     showComposerAttachAction || folderSearchCwd || composerPlugins.length ? (

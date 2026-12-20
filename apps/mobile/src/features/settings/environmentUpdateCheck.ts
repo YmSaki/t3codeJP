@@ -41,14 +41,20 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
   Atom.fn(
     (
       readEnvironment: () => Promise<
-        Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "platform">
+        Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "platform" | "capabilities">
       >,
     ) =>
       Effect.gen(function* () {
         const environment = yield* Effect.tryPromise({ try: readEnvironment, catch: asError });
         const fromVersion = environment.serverVersion;
         const targetVersion = yield* Effect.tryPromise({
-          try: (signal) => findEnvironmentUpdate(fromVersion, environment.platform, signal),
+          try: (signal) =>
+            findEnvironmentUpdate(
+              fromVersion,
+              environment.platform,
+              environment.capabilities,
+              signal,
+            ),
           catch: asError,
         }).pipe(
           Effect.timeoutOrElse({

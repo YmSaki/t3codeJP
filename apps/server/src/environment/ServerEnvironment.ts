@@ -267,6 +267,7 @@ export const make = Effect.gen(function* () {
       threadTitleRegeneration: true,
       commandOutputStreaming: true,
       threadVisitedTracking: true,
+      metaProjectAppearance: true,
       threadPullRequests: true,
       sessionMonitor: true,
       threadPullRequestWatch: true,
@@ -294,7 +295,13 @@ export const make = Effect.gen(function* () {
         ? { serverSelfUpdateProgress: true }
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
-      ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
+      ...(desktopAppUpdate
+        ? { desktopAppUpdate: true, desktopAppChannelSwitch: true }
+        : hostPlatform === "linux" &&
+            serverSelfUpdate === "desktop-managed" &&
+            serverConfig.desktopAppUpdate === false
+          ? { desktopAppUpdate: false }
+          : {}),
       serverBrowser: true,
       peerLinks: true,
       pullRequestWatchOwnPosts: true,
