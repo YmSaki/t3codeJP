@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { HttpClient, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -30,6 +31,7 @@ import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
+  encodeActivityDestination,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -39,6 +41,10 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const encode = (value: string) => new TextEncoder().encode(value);
+const storedActivityConsent = encodeActivityDestination({
+  relayUrl: "https://relay.test",
+  cloudUserId: "cloud-user-1",
+});
 
 const cloudMintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -99,6 +105,7 @@ const withService = <A, E>(
       },
       { preconnect: () => {} },
     );
+    const linkStateLock = yield* Semaphore.make(1);
     const layerDependencies = Layer.mergeAll(
       ServerSettings.ServerSettingsService.layerTest(),
       Layer.mock(ServerSecretStore.ServerSecretStore)({
@@ -130,7 +137,7 @@ const withService = <A, E>(
       }),
       Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
       Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-        withLinkStateLock: (effect) => effect,
+        withLinkStateLock: linkStateLock.withPermits(1),
         applyConfig: () => Effect.succeed({ status: "disabled" as const }),
       }),
       ManagedPolicy.layerTest(),
@@ -184,6 +191,35 @@ const withService = <A, E>(
       Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
   });
+
+it.effect("refuses to enable publication after the environment is unlinked", () =>
+  withService({}, ({ preferences, stored }) =>
+    Effect.gen(function* () {
+      stored.delete(CLOUD_LINKED_USER_ID);
+      const error = yield* preferences.update({ publishAgentActivity: true }).pipe(Effect.flip);
+      assert.equal(error._tag, "CloudLinkNotLinkedError");
+      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "false");
+    }),
+  ),
+);
+
+it.effect("rejects writes intended for a different activity destination", () =>
+  withService({}, ({ preferences, stored }) =>
+    Effect.gen(function* () {
+      const error = yield* preferences
+        .update({
+          publishAgentActivity: true,
+          expectedActivityDestination: {
+            relayUrl: "https://old-relay.test",
+            cloudUserId: "cloud-user-1",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "CloudLinkActivityDestinationChangedError");
+      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "false");
+    }),
+  ),
+);
 
 it.effect("tells the relay before saving the hold setting locally", () =>
   withService({}, ({ preferences, stored, relayCalls }) =>
@@ -270,7 +306,10 @@ it.effect("two overlapping updates are applied one after the other", () => {
         .update({ publishAgentActivity: false, holdWebhooksWhileOffline: false })
         .pipe(Effect.forkChild);
       yield* Effect.yieldNow;
-      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "true");
+      assert.equal(
+        new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)),
+        storedActivityConsent,
+      );
       release();
       yield* Fiber.join(first);
       yield* Fiber.join(second);
@@ -302,7 +341,10 @@ it.effect("an update the client walks away from still finishes", () => {
       yield* Effect.yieldNow;
       release();
       yield* Fiber.join(interrupted);
-      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "true");
+      assert.equal(
+        new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)),
+        storedActivityConsent,
+      );
       assert.equal(
         new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
         "true",

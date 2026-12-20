@@ -10,6 +10,7 @@ import type {
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  ACTIVE_RUN_STATUSES,
   type ChatAttachment,
   CommandId,
   isDelegatedAppThread,
@@ -40,12 +41,14 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
+  NodeId,
+  type OrchestrationV2UserInputQuestion,
   RunId,
+  RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
-  type TurnItemId,
+  TurnItemId,
   isOrchestrationV2WorkActive,
-  type NodeId,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
@@ -558,6 +561,20 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
+  /** A delegated child's running turn asks its delegator a question the task waits on. */
+  readonly askDelegator: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly questions: readonly [
+      OrchestrationV2UserInputQuestion,
+      ...Array<OrchestrationV2UserInputQuestion>,
+    ];
+  }) => Effect.Effect<
+    { readonly requestId: RuntimeRequestId },
+    | ThreadManagementNoSteerableRunError
+    | ThreadManagementProviderInstanceDisabledError
+    | Orchestrator.OrchestratorV2Error
+  >;
   readonly assertProviderInstanceEnabled: (input: {
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
@@ -1171,6 +1188,34 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const askDelegator: ThreadManagementServiceShape["askDelegator"] = Effect.fn(
+    "ThreadManagementService.askDelegator",
+  )(function* (input) {
+    const active = latestActiveRun(
+      yield* orchestrator.getThreadRecords(input.threadId, ["runs"], {
+        runStatuses: ACTIVE_RUN_STATUSES,
+      }),
+    );
+    if (active === undefined) {
+      return yield* new ThreadManagementNoSteerableRunError({
+        threadId: input.threadId,
+        mode: "steer",
+      });
+    }
+    const requestId = RuntimeRequestId.make(`delegator-question:${input.commandId}`);
+    yield* dispatch({
+      type: "runtime-request.ask",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      runId: active.id,
+      requestId,
+      nodeId: NodeId.make(`node:${requestId}`),
+      turnItemId: TurnItemId.make(`turn-item:${requestId}`),
+      questions: input.questions,
+    });
+    return { requestId };
+  });
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1224,8 +1269,12 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.gen(function* () {
       const records = yield* getProjectThreadRecords(
         input,
-        ["runs", "messages", "subagents", "providerThreads"],
-        { messageRoles: ["user"], monitorNotificationsOnly: true },
+        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+        {
+          messageRoles: ["user"],
+          monitorNotificationsOnly: true,
+          runtimeRequestStatuses: ["pending"],
+        },
       );
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
@@ -2047,6 +2096,7 @@ const make = Effect.gen(function* () {
     getAcceptedSend,
     sendToThread,
     submitRunOutput,
+    askDelegator,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
