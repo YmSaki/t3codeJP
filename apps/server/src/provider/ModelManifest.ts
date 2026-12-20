@@ -251,7 +251,7 @@ export const make = Effect.gen(function* () {
     if (!force && isWithin(fetchedAtMs, ttlMs)) return manifest;
     if (!force && isWithin(lastAttemptMs, MANIFEST_RETRY_MS)) return manifest;
 
-    const settings = yield* settingsService.getSettings.pipe(
+    const settings = yield* settingsService.getTrustedSettings.pipe(
       Effect.catchCause(() => Effect.succeed(null)),
     );
     if (settings === null || !settings.enableProviderUpdateChecks) return manifest;
