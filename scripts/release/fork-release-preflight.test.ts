@@ -232,6 +232,7 @@ describe("fork release preflight", () => {
       { name: "Test Server 3", status: "completed", conclusion: "success" },
       { name: "Test Server 4", status: "completed", conclusion: "success" },
       { name: "Rust", status: "completed", conclusion: "success" },
+      { name: "Windows Capture", status: "completed", conclusion: "success" },
       { name: "Release Smoke", status: "completed", conclusion: "success" },
       { name: "Mobile Native Static Analysis", status: "completed", conclusion: "skipped" },
       { name: "Check", status: "completed", conclusion: "success" },
