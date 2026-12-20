@@ -30,6 +30,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
+import { layerDelegationIsolation } from "../../pm/PmService.testkit.ts";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import { McpSchema, McpServer } from "effect/ai";
@@ -71,6 +72,7 @@ import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+  Layer.provide(layerDelegationIsolation()),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -803,6 +805,7 @@ it.effect("an outside MCP client can list changed files with thread read access"
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
             Layer.mock(ProjectService.ProjectService)({}),
             Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            layerDelegationIsolation(),
             Layer.mock(SecretRequests.SecretRequests)({}),
           ),
         ),

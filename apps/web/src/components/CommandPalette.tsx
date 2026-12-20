@@ -283,6 +283,7 @@ import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/set
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
+import { WindowSharingDialogSlot } from "./desktop/WindowSharingStatus";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
@@ -364,6 +365,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           {children}
         </div>
         <CommandPaletteDialog
+          open={state.open}
           mode={state.mode}
           session={state.session}
           openIntent={state.openIntent}
@@ -396,6 +398,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 }
 
 function CommandPaletteDialog(props: {
+  readonly open: boolean;
   readonly onHandoff: (threadRef: ReturnType<typeof scopeThreadRef>) => void;
   readonly mode: SearchOverlayMode;
   readonly session: number;
@@ -451,6 +454,7 @@ function CommandPaletteDialog(props: {
           onHandoff={props.onHandoff}
         />
       )}
+      {props.open ? <WindowSharingDialogSlot dialog="palette" /> : null}
     </CommandDialogPopup>
   );
 }
@@ -3198,6 +3202,7 @@ function OpenCommandPaletteDialog(props: {
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
+      onClose={() => props.setOpen(false)}
       inputAccessory={inputAccessory}
       inputProps={{
         className: hasHighlightedNewProjectItem

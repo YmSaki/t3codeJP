@@ -43,6 +43,7 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { NavigationRail } from "./navigationRail/NavigationRail";
 import ThreadSidebar from "./Sidebar";
+import { AppNavRail, AppNavRailBackdrop } from "./sidebar/AppNavRail";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -503,7 +504,13 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              <div className="relative flex h-full min-h-0 [--app-nav-rail-width:3rem]">
+                <AppNavRailBackdrop />
+                <AppNavRail isElectron={isElectron} />
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col md:[--workspace-titlebar-content-left:max(0px,calc(var(--workspace-controls-left)+var(--workspace-titlebar-control-size)+var(--workspace-titlebar-control-gap)-var(--app-nav-rail-width)))]">
+                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                </div>
+              </div>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

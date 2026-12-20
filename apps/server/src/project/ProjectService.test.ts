@@ -45,6 +45,7 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import { layerRepositoryIdentityResolverStub } from "./RepositoryIdentityResolver.test-support.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
@@ -54,7 +55,7 @@ const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
 });
 
 const layerMetadata = Layer.merge(
-  Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+  layerRepositoryIdentityResolverStub({
     resolve: (workspaceRoot) =>
       Effect.succeed({
         canonicalKey: `github.com/t3tools/${workspaceRoot.split("/").at(-1)}`,
@@ -126,7 +127,7 @@ it.effect("resolves only the requested active project page in creation order", (
     const note = (workspaceRoot: string) =>
       Ref.update(inspected, (roots) => new Set([...roots, workspaceRoot]));
     const metadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: (workspaceRoot) =>
           note(workspaceRoot).pipe(
             Effect.as({
@@ -779,7 +780,7 @@ it.layer(layerTest)("ProjectService", (it) => {
 it.effect("keeps project snapshots available when optional metadata enrichment fails", () =>
   Effect.gen(function* () {
     const layerFailingMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: () => Effect.succeed(null),
       }),
       Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
@@ -819,7 +820,7 @@ it.effect("invalidates workspace-derived metadata when a project moves", () =>
   Effect.gen(function* () {
     const metadataVersion = yield* Ref.make(1);
     const layerVersionedMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: (workspaceRoot) =>
           Ref.get(metadataVersion).pipe(
             Effect.map((version) => ({
@@ -892,7 +893,7 @@ it.effect("resolves a restored icon immediately after reselecting its saved path
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-icon-reselect-" });
     const iconPath = `${cwd}/icon.svg`;
     const metadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: () => Effect.succeed(null),
       }),
       ProjectFaviconResolver.layer.pipe(

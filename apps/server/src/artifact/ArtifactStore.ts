@@ -106,6 +106,8 @@ export class ArtifactStore extends Context.Service<
       readonly threadId: ThreadId;
       readonly action: ArtifactUserAction;
       readonly stateVersion: number;
+      /** The content version the action was made on; a different active version rejects it. */
+      readonly expectedVersion?: number | undefined;
     }) => Effect.Effect<ArtifactActionRecord, ArtifactError>;
     readonly listActions: (
       artifactId: ArtifactId,
@@ -670,7 +672,8 @@ const make = Effect.gen(function* () {
     );
     const promptText = input.action.promptText ?? null;
 
-    yield* sql`
+    // One statement, so a revision saved concurrently cannot slip between the check and the insert.
+    const inserted = yield* sql<{ readonly id: string }>`
       INSERT INTO artifact_actions (
         id,
         artifact_id,
@@ -680,7 +683,8 @@ const make = Effect.gen(function* () {
         prompt_text,
         state_version,
         created_at
-      ) VALUES (
+      )
+      SELECT
         ${input.id},
         ${input.artifactId},
         ${input.threadId},
@@ -689,8 +693,20 @@ const make = Effect.gen(function* () {
         ${promptText},
         ${input.stateVersion},
         ${now}
-      )
+      FROM artifacts
+      WHERE id = ${input.artifactId}
+        AND active_version = COALESCE(${input.expectedVersion ?? null}, active_version)
+      RETURNING id
     `.pipe(Effect.mapError(storageFailure(input.artifactId, "Could not record artifact action")));
+
+    if (inserted.length === 0) {
+      const current = yield* requireArtifact(input.artifactId);
+      return yield* new ArtifactStateConflictError({
+        artifactId: input.artifactId,
+        expectedVersion: input.expectedVersion ?? current.currentVersion,
+        actualVersion: current.currentVersion,
+      });
+    }
 
     return {
       id: input.id,

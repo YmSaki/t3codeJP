@@ -182,6 +182,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const posts = yield* Ref.make<ReadonlyArray<unknown>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -197,7 +198,14 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
-    Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.mock(PullRequestWatchService.PullRequestWatchService)({
+      postAsThread: (_threadId, pullRequest, post) =>
+        post.pipe(
+          Effect.flatMap((remarkIds) =>
+            Ref.update(posts, (recorded) => [...recorded, { pullRequest, remarkIds }]),
+          ),
+        ),
+    }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
@@ -251,7 +259,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, posts, call };
 });
 
 describe("pull request toolkit handlers", () => {
@@ -1531,7 +1539,11 @@ describe("source control tools", () => {
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
-          replyToThread: (input) => Effect.sync(() => calls.push(`reply ${input.threadId}`)),
+          replyToThread: (input) =>
+            Effect.sync(() => {
+              calls.push(`reply ${input.threadId}`);
+              return [`reply-to-${input.threadId}`];
+            }),
           setThreadResolution: (input) =>
             input.threadId === "locked-thread"
               ? Effect.fail(
@@ -1550,6 +1562,10 @@ describe("source control tools", () => {
       });
       expect(result).toMatchObject({ replied: true, resolved: true });
       expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
+      // Only the reply the host made is the thread's own, so anything else posted then arrives.
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        { pullRequest: { number: 42 }, remarkIds: ["reply-to-open-thread"] },
+      ]);
       const partial = yield* harness
         .call("pull_request_respond", {
           reviewThreadId: "locked-thread",
@@ -1586,7 +1602,11 @@ describe("source control tools", () => {
         thread: branchThread,
         pullRequests: {
           diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
-          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+          submitReview: (input) =>
+            Effect.sync(() => {
+              reviews.push(input);
+              return ["review-1", "review-1-comment-1", "review-1-comment-2"];
+            }),
         },
       });
       yield* harness.call("pull_request_review", {
@@ -1610,6 +1630,12 @@ describe("source control tools", () => {
             },
             { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
           ],
+        },
+      ]);
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        {
+          pullRequest: { number: 42 },
+          remarkIds: ["review-1", "review-1-comment-1", "review-1-comment-2"],
         },
       ]);
 
