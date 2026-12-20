@@ -43,7 +43,7 @@ import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
-import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+import { LocalEnvironmentSetting, OfficialConnectSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1434,6 +1434,10 @@ function ConnectionsSettingsContent({
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
                 {renderWslRow()}
+                <OfficialConnectSetting
+                  environmentId={accessEnvironmentId}
+                  denial={managedCapabilityDenial(accessPolicy, "connect", m)}
+                />
               </>
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
@@ -1900,6 +1904,7 @@ function ConnectionsSettingsContent({
       {desktopBridge ? (
         <SettingsSection id="this-app" title={gt("This app")}>
           <LocalEnvironmentSetting />
+          {isLocalEnvironmentDisabled() ? <OfficialConnectSetting /> : null}
           {primaryEnvironmentId !== null && canMaintain && !isLocalEnvironmentDisabled() ? (
             <SettingsRow
               title={gt("Share this PC")}

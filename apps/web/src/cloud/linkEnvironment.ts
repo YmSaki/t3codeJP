@@ -7,6 +7,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
 import {
   EnvironmentCloudEndpointUnavailableError,
+  type DesktopConnectAction,
   type EnvironmentCloudLinkStateResult,
   type EnvironmentConnectReachability,
   EnvironmentHttpBadRequestError,
@@ -264,6 +265,25 @@ const preparedEndpoint = (target: CloudLinkTarget) =>
   );
 
 type CloudLinkServices = EnvironmentRegistry.EnvironmentRegistry | HttpClient.HttpClient;
+
+export const desktopDeviceAccess = Effect.fn("linkEnvironment.desktopDeviceAccess")(
+  function* (input: { readonly target: CloudLinkTarget; readonly action: DesktopConnectAction }) {
+    if (input.action === "start") yield* ensureRelayClientAvailable(input.target.environmentId);
+    return yield* connectRequest(
+      input.target,
+      {
+        method: "POST",
+        url: (urls) => urls.desktopDevice(),
+        request: ({ client, headers }) =>
+          client.desktopDevice({ headers, payload: { action: input.action } }),
+      },
+      {
+        message: msg("Could not read environment cloud link state."),
+        withDetail: msg("Could not read environment cloud link state: {detail}"),
+      },
+    );
+  },
+);
 
 export const readCloudLinkState: (input: {
   readonly target: CloudLinkTarget;

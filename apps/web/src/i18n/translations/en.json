@@ -13367,5 +13367,22 @@
   "fb49961cfffa5467": "Close command palette",
   "db3b190eb57022ff": "Collapse changed files",
   "39ee0bea04a9d67b": "Expand changed files",
-  "410494e82603cd13": "Thread options"
+  "410494e82603cd13": "Thread options",
+  "a493f46669be7ef4": "Share this computer",
+  "b85259083ddd6c53": "Enter this code on the official website to share this computer.",
+  "c3f546dfe76c9e9e": "Open verification page",
+  "5b139d447c8e870c": "Linked. Sign in to the same account on your phone.",
+  "6eacffe1fcb3f9e8": "Sign-in failed, was denied or expired. Request a new code.",
+  "d1384882014386e1": "Could not start the tunnel. Disconnect and try again.",
+  "a379cf97ddae2927": "Could not remove the account link. Try disconnecting again.",
+  "15b03f5d64c2571b": "Only approve a code you requested on this computer.",
+  "6154471b11b1ace4": "Get device code",
+  "70635b5bfd3f5f3a": "After restarting, choose Share this computer and confirm the device code on the T3 Tools website.",
+  "b3d53f63994514c4": "Disable official T3 Connect?",
+  "830f909a6a77f919": "Allow official T3 Connect?",
+  "5807426427506820": "Restarting stops local agents and terminals and disconnects this computer from the official relay.",
+  "29f173ee3c50f97f": "Restarting stops local agents and terminals. T3CodeJP is an unofficial client. Using the service is subject to T3 Tools’ terms and privacy policy.",
+  "f3c979f1e51251d0": "Terms of Service",
+  "19ed295bdbbd37e9": "Privacy Policy",
+  "38cac8d4225aa2f1": "Official T3 Connect"
 }

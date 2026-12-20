@@ -13357,5 +13357,22 @@
   "fb49961cfffa5467": "Fechar a paleta de comandos",
   "db3b190eb57022ff": "Recolher arquivos alterados",
   "39ee0bea04a9d67b": "Expandir arquivos alterados",
-  "410494e82603cd13": "Opções da conversa"
+  "410494e82603cd13": "Opções da conversa",
+  "a493f46669be7ef4": "Compartilhar este computador",
+  "b85259083ddd6c53": "Digite este código no site oficial para compartilhar este computador.",
+  "c3f546dfe76c9e9e": "Abrir página de verificação",
+  "5b139d447c8e870c": "Vinculado. Entre com a mesma conta no celular.",
+  "6eacffe1fcb3f9e8": "O login falhou, foi negado ou expirou. Solicite outro código.",
+  "d1384882014386e1": "Não foi possível iniciar o túnel. Desconecte e tente novamente.",
+  "a379cf97ddae2927": "Não foi possível desvincular a conta. Tente desconectar novamente.",
+  "15b03f5d64c2571b": "Aprove apenas códigos que você solicitou neste computador.",
+  "6154471b11b1ace4": "Obter código do dispositivo",
+  "70635b5bfd3f5f3a": "Após reiniciar, escolha “Compartilhar este computador” e confirme o código do dispositivo no site da T3 Tools.",
+  "b3d53f63994514c4": "Desativar o T3 Connect oficial?",
+  "830f909a6a77f919": "Permitir o T3 Connect oficial?",
+  "5807426427506820": "Reiniciar encerra os agentes e terminais locais e desconecta este computador do retransmissor oficial.",
+  "29f173ee3c50f97f": "Reiniciar encerra os agentes e terminais locais. O T3CodeJP é um cliente não oficial. Os termos de uso e a política de privacidade da T3 Tools se aplicam ao serviço.",
+  "f3c979f1e51251d0": "Termos de uso",
+  "19ed295bdbbd37e9": "Política de privacidade",
+  "38cac8d4225aa2f1": "T3 Connect oficial"
 }

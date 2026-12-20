@@ -13357,5 +13357,22 @@
   "fb49961cfffa5467": "Befehlspalette schließen",
   "db3b190eb57022ff": "Geänderte Dateien einklappen",
   "39ee0bea04a9d67b": "Geänderte Dateien ausklappen",
-  "410494e82603cd13": "Thread-Optionen"
+  "410494e82603cd13": "Thread-Optionen",
+  "a493f46669be7ef4": "Diesen Computer freigeben",
+  "b85259083ddd6c53": "Gib diesen Code auf der offiziellen Website ein, um diesen Computer freizugeben.",
+  "c3f546dfe76c9e9e": "Bestätigungsseite öffnen",
+  "5b139d447c8e870c": "Verknüpft. Melde dich auf deinem Smartphone mit demselben Konto an.",
+  "6eacffe1fcb3f9e8": "Anmeldung fehlgeschlagen, abgelehnt oder abgelaufen. Fordere einen neuen Code an.",
+  "d1384882014386e1": "Tunnel konnte nicht gestartet werden. Trenne die Verbindung und versuche es erneut.",
+  "a379cf97ddae2927": "Kontoverknüpfung konnte nicht entfernt werden. Versuche erneut, die Verbindung zu trennen.",
+  "15b03f5d64c2571b": "Bestätige nur Codes, die du selbst auf diesem Computer angefordert hast.",
+  "6154471b11b1ace4": "Gerätecode anfordern",
+  "70635b5bfd3f5f3a": "Wähle nach dem Neustart „Diesen Computer freigeben“ und bestätige den Gerätecode auf der Website von T3 Tools.",
+  "b3d53f63994514c4": "Offizielles T3 Connect deaktivieren?",
+  "830f909a6a77f919": "Offizielles T3 Connect erlauben?",
+  "5807426427506820": "Der Neustart beendet lokale Agenten und Terminals und trennt diesen Computer vom offiziellen Relay.",
+  "29f173ee3c50f97f": "Der Neustart beendet lokale Agenten und Terminals. T3CodeJP ist ein inoffizieller Client. Für den Dienst gelten die Nutzungsbedingungen und die Datenschutzerklärung von T3 Tools.",
+  "f3c979f1e51251d0": "Nutzungsbedingungen",
+  "19ed295bdbbd37e9": "Datenschutzerklärung",
+  "38cac8d4225aa2f1": "Offizielles T3 Connect"
 }
