@@ -364,6 +364,7 @@ import {
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceResolveRegistrationsInput,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -676,6 +677,7 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  deviceResolveRegistrations: "device.resolveRegistrations",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -2233,6 +2235,12 @@ const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
+const WsDeviceResolveRegistrationsRpc = Rpc.make(WS_METHODS.deviceResolveRegistrations, {
+  payload: DeviceResolveRegistrationsInput,
+  success: DeviceServiceState,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDeviceStateRpc = Rpc.make(WS_METHODS.subscribeDeviceState, {
   payload: Schema.Struct({}),
   success: DeviceServiceState,
@@ -3415,6 +3423,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDeviceResolveRegistrationsRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,

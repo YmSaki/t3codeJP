@@ -14,7 +14,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useEffect, useEffectEvent } from "react";
 
-import { useNowMinute } from "../hooks/useNowMinute";
+import { useNowMinuteMs } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
@@ -112,7 +112,7 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
 export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) {
   const { environments } = useEnvironments();
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
-  const nowMinute = useNowMinute();
+  const nowMs = useNowMinuteMs();
   const hosts = environments
     .filter(
       (environment) =>
@@ -130,7 +130,7 @@ export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) 
       const list = lists[index];
       return { environmentId, links: list?._tag === "Success" ? list.value.links : [] };
     }),
-    now: DateTime.makeUnsafe(nowMinute),
+    now: DateTime.makeUnsafe(nowMs),
   });
 }
 

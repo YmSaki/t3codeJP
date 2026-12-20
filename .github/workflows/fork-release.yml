@@ -7,7 +7,8 @@ on:
       - "!v*-nightly.*"
       - "!v*-preview.*"
   schedule:
-    - cron: "8,38 * * * *"
+    # 00:00, 06:00, 12:00 and 18:00 in Japan.
+    - cron: "0 3,9,15,21 * * *"
   workflow_dispatch:
     inputs:
       channel:
@@ -44,6 +45,10 @@ permissions:
 jobs:
   preflight:
     name: Plan fork release
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     if: >-
       github.repository == 'YmSaki/t3codeJP' &&
       (github.event_name != 'schedule' || vars.T3CODEJP_RELEASE_PUBLISH == 'true')
@@ -112,6 +117,7 @@ jobs:
             await run({ github, context, core, env: process.env });
 
       - name: Require fork release signing configuration
+        id: signing
         if: steps.plan.outputs.signing_platforms != '' || steps.plan.outputs.mac_update_feed == 'true'
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -478,10 +484,12 @@ jobs:
           if [[ "$RELEASE_PRERELEASE" == "true" ]]; then
             args+=(--prerelease)
           fi
+          attribution="T3CodeJP is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), maintained independently and not affiliated with or endorsed by T3 Tools, Inc."
           if [[ "$RELEASE_DRAFT" == "true" ]]; then
-            args+=(--notes "Maintainer preview. This draft has no update feed.")
+            args+=(--notes "$attribution"$'\n\n'"Maintainer preview. This draft has no update feed.")
           else
-            args+=(--generate-notes)
+            # gh prepends --notes to the generated notes.
+            args+=(--notes "$attribution" --generate-notes)
           fi
           gh release create "$RELEASE_TAG" release-assets/* "${args[@]}"
           if [[ "$RELEASE_DRAFT" != "true" ]]; then

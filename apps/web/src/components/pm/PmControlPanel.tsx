@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { useNowMinute } from "~/hooks/useNowMinute";
+import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import {
   buildPmPendingInbox,
   classifyPmWorkerBucket,
@@ -91,8 +91,7 @@ function statusLabel(status: PmWorkerStatus, gt: ReturnType<typeof useGT>): stri
 export function PmControlPanel(props: PmControlPanelProps) {
   const gt = useGT();
   const resolveMessage = useMessages();
-  const nowIso = useNowMinute();
-  const nowMs = Date.parse(nowIso);
+  const nowMs = useNowMinuteMs();
   const environmentIdentities = useEnvironmentIdentities();
   const { board, error, isPending, refresh } = usePmBoard(props.environmentId, props.pmThreadId);
   const actions = usePmBoardActions();

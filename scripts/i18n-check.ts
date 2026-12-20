@@ -25,7 +25,6 @@ const missingFrom = (from: Catalog, catalog: Catalog) =>
   Object.keys(from).filter((key) => !Object.hasOwn(catalog, key));
 
 const root = NodePath.resolve(import.meta.dirname, "..");
-const problems: string[] = [];
 const exceptionLabel = (key: string, fragment?: string) =>
   fragment === undefined ? key : `${key} ${JSON.stringify(fragment)}`;
 const unusedExceptions = new Set(
@@ -36,7 +35,35 @@ const unusedExceptions = new Set(
   ),
 );
 
-for (const [app, args] of Object.entries(GENERATE)) {
+function runGenerate(
+  args: readonly string[],
+  cwd: string,
+): Promise<{ status: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(process.execPath, args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      output += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      output += chunk;
+    });
+    child.on("error", (error) => {
+      resolve({ status: 1, output: `${output}${error.message}` });
+    });
+    child.on("close", (status) => {
+      resolve({ status, output });
+    });
+  });
+}
+
+async function checkApp(app: string, args: readonly string[]): Promise<string[]> {
+  const problems: string[] = [];
   const appDir = NodePath.join(root, app);
   const config = readJson(NodePath.join(appDir, "gt.config.json"));
   const catalogDir = NodePath.join(appDir, NodePath.dirname(config.files.gt.output));
@@ -50,13 +77,10 @@ for (const [app, args] of Object.entries(GENERATE)) {
       tmpConfig,
       JSON.stringify({ ...config, locales: [], files: { gt: { output: `${tmp}/[locale].json` } } }),
     );
-    const gt = NodeChildProcess.spawnSync(process.execPath, [...args, "--config", tmpConfig], {
-      cwd: appDir,
-      encoding: "utf8",
-    });
+    const gt = await runGenerate([...args, "--config", tmpConfig], appDir);
     if (gt.status !== 0) {
-      problems.push(`${app}: gt generate failed\n${gt.error ?? ""}${gt.stdout}${gt.stderr}`);
-      continue;
+      problems.push(`${app}: gt generate failed\n${gt.output}`);
+      return problems;
     }
     const generated: Catalog = readJson(NodePath.join(tmp, `${config.defaultLocale}.json`));
     for (const [key, text] of Object.entries(generated)) {
@@ -83,7 +107,13 @@ for (const [app, args] of Object.entries(GENERATE)) {
       }).map((problem) => `${app}: ${problem}`),
     );
   }
+
+  return problems;
 }
+
+const problems = (
+  await Promise.all(Object.entries(GENERATE).map(([app, args]) => checkApp(app, args)))
+).flat();
 
 for (const key of unusedExceptions) {
   problems.push(`${key} is an unused exception in i18n-ja-unchanged.json`);
