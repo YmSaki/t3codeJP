@@ -91,6 +91,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as DesktopWindowCaptureChannel from "./windowCapture/DesktopWindowCaptureChannel.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -108,17 +109,19 @@ import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
+import * as DesktopComputerChannel from "./computerUse/DesktopComputerChannel.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as AgentProfileService from "./agentProfile/AgentProfileService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
-import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
+import { cloudPublicConfigStatus, hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -195,7 +198,10 @@ import * as MetaProjectService from "./metaProject/MetaProjectService.ts";
 import * as MetaProjectRuntimeWiring from "./metaProject/MetaProjectRuntimeWiring.ts";
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmStore from "./pm/PmStore.ts";
+import * as SessionMonitorService from "./sessionMonitor/SessionMonitorService.ts";
+import * as SessionMonitorStore from "./sessionMonitor/SessionMonitorStore.ts";
 import * as PmRuntimeWiring from "./pm/PmRuntimeWiring.ts";
+import * as PmTurnContext from "./pm/PmTurnContext.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ArtifactStore from "./artifact/ArtifactStore.ts";
@@ -661,7 +667,24 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+const layerPeerCore = PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer));
+const layerMetaProject = MetaProjectService.layer.pipe(
+  Layer.provide(MetaProjectStore.layer),
+  Layer.provide(MetaProjectRuntimeWiring.layer),
+  Layer.provide(layerPeerCore),
+  Layer.provide(layerPullRequestService),
+  Layer.provide(layerIssueService),
+  Layer.provide(ProjectionStoreV2.layer),
+);
+const layerPmStore = PmStore.layer;
+// Built from the stores, not from layerPm, which needs the runtime this layer is part of.
+const layerPmTurnContext = PmTurnContext.layer.pipe(
+  Layer.provide(layerPmStore),
+  Layer.provide(layerMetaProject),
+);
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(layerPmTurnContext.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
@@ -779,7 +802,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       const service = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
       yield* service.start();
     }),
-  ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  ).pipe(
+    Layer.provide(DelegatedTaskQuestionReactor.layer),
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -794,6 +820,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
+  Layer.provideMerge(AgentProfileService.layer),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
@@ -858,10 +885,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(
     Layer.mergeAll(
-      CloudCliTokenManager.layer.pipe(
-        Layer.provide(ServerSecretStore.layer),
-        Layer.provide(ExternalLauncher.layer),
-      ),
+      Layer.effect(
+        CloudCliTokenManager.CloudCliTokenManager,
+        Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+          CloudCliTokenManager.makeTokenManager(config.officialConnectEnabled === true),
+        ),
+      ).pipe(Layer.provide(ServerSecretStore.layer), Layer.provide(ExternalLauncher.layer)),
       layerCloudManagedEndpointRuntime,
     ),
   ),
@@ -908,7 +937,6 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
-const layerPeerCore = PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer));
 const layerPeerStack = Layer.mergeAll(
   PeerForwarding.layer,
   PeerThreadRelay.layer,
@@ -919,17 +947,19 @@ const layerRemoteDelegation = RemoteDelegation.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(layerPeerStack),
 );
-const layerWebPush = WebPushService.layer.pipe(Layer.provide(WebPushStore.layer));
-const layerMetaProject = MetaProjectService.layer.pipe(
-  Layer.provide(MetaProjectStore.layer),
-  Layer.provide(MetaProjectRuntimeWiring.layer),
-  Layer.provide(layerPeerCore),
+const layerWebPush = WebPushService.layer.pipe(
+  Layer.provide(WebPushStore.layer.pipe(Layer.provide(ServerSecretStore.layer))),
 );
-const layerPmStore = PmStore.layer;
 const layerPm = PmRuntimeWiring.layer.pipe(
   Layer.provide(layerPmStore),
   Layer.provide(layerMetaProject),
   Layer.provide(layerRemoteDelegation),
+  Layer.provide(layerPeerStack),
+);
+const layerSessionMonitor = SessionMonitorService.layer.pipe(
+  Layer.provide(SessionMonitorStore.layer),
+  Layer.provide(layerPullRequestService),
+  Layer.provide(ProjectionStoreV2.layer),
 );
 const layerArtifact = ArtifactRuntimeWiring.layer.pipe(Layer.provide(ArtifactStore.layer));
 const layerRepoMonitorSnapshotSource = RepoMonitorRuntimeWiring.snapshotSourceLayer.pipe(
@@ -942,6 +972,7 @@ const layerRepoMonitor = RepoMonitorRuntimeWiring.layer.pipe(
   Layer.provide(layerRepoMonitorSnapshotSource),
   Layer.provide(layerWebPush),
   Layer.provide(layerPmStore),
+  Layer.provide(layerMetaProject),
 );
 const layerUnifiedImport = UnifiedImportService.layer.pipe(
   Layer.provide(ExtendedAgentSessionScanner.layer()),
@@ -989,8 +1020,10 @@ const layerMakeRoutes = Layer.mergeAll(
     speechStreamRouteLayer,
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(DesktopWindowCaptureChannel.layer),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+    Layer.provide(DesktopComputerChannel.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
@@ -1001,12 +1034,18 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(layerWebPush),
   ),
   Layer.effectDiscard(PmRuntimeWiring.startPmWorkerStatusSync()).pipe(Layer.provide(layerPm)),
+  Layer.effectDiscard(
+    SessionMonitorService.SessionMonitorService.pipe(Effect.flatMap((monitor) => monitor.start())),
+  ).pipe(Layer.provide(layerSessionMonitor)),
   Layer.effectDiscard(RepoMonitorRuntimeWiring.startRepoMonitorLoop(Duration.minutes(1))).pipe(
     Layer.provide(RepoMonitorStore.layer),
     Layer.provide(layerRepoMonitor),
     Layer.provide(layerRepoMonitorSnapshotSource),
   ),
-  WorklogRuntimeWiring.layerEventSubscription().pipe(Layer.provide(layerWorklog)),
+  WorklogRuntimeWiring.layerEventSubscription().pipe(
+    Layer.provide(layerWorklog),
+    Layer.provide(RuntimeLayer.layerEventSink),
+  ),
 )
   .pipe(
     Layer.provide(
@@ -1034,6 +1073,7 @@ const layerMakeRoutes = Layer.mergeAll(
   .pipe(
     Layer.provide(layerMetaProject),
     Layer.provide(layerPm),
+    Layer.provide(layerSessionMonitor),
     Layer.provide(ThreadHandoffService.layer),
     Layer.provide(
       GithiveKanbanService.layer.pipe(
@@ -1351,6 +1391,11 @@ const layerMakeServer = Layer.unwrap(
                 ),
               ),
             }).pipe(Effect.forkScoped);
+            if (cloudPublicConfigStatus._tag === "invalid") {
+              yield* Effect.logWarning("T3 Connect is off: its configuration is invalid", {
+                reason: cloudPublicConfigStatus.message,
+              });
+            }
             const wantsCliLink = hasCloudPublicConfig
               ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
                   Effect.catch((cause) =>

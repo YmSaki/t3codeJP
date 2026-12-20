@@ -153,8 +153,19 @@ install or update coreutils and ensure its `env` is on your `PATH`.
 
 Choose a WSL distro in **Settings → Sharing & access** to run agents and projects
 there. Install the provider CLIs inside that distro. T3CodeJP installs its own
-server runtime there automatically; the first launch after an app update can
-take longer.
+server runtime there automatically: the first WSL launch after installing or
+updating the app downloads the matching Linux archive (about 180 MB) from
+T3CodeJP's GitHub Releases, so it can take longer. A
+[`T3CODE_RELEASE_BASE_URL` mirror](./updating.md#registries-and-proxies) is used
+when set.
+
+If the download fails (for example offline or behind a proxy), or on a Preview
+build that has no public release, get
+`t3-<version>-linux-<arch>.tar.gz` for your app's version and installer
+architecture (`x64` or `arm64`) from the same release or build, put it in the
+`wsl-runtime` folder of your T3 home (`%USERPROFILE%\.t3codejp\wsl-runtime` by
+default), and retry. The app checks it against the digest built into the
+installer before using it.
 
 ### Open a project from a terminal
 
@@ -235,8 +246,8 @@ release, their setup in **Settings → Providers** offers an update.
 
 Add another provider instance for a separate account or configuration. Each
 instance can have its own environment variables, such as API keys or a custom
-base URL. Mark secret values as sensitive; after saving, T3CodeJP does not display
-their original values.
+base URL. Mark secret values as sensitive to hide them after saving. Names
+starting with `T3CODE_` or `VITE_` are reserved for T3CodeJP.
 
 For provider-specific setup and accounts, see [Codex](./providers-codex.md),
 [Claude](./providers-claude.md), [OpenCode](./providers-opencode.md),
@@ -257,8 +268,7 @@ For a remote environment, set these on the machine running the T3 server.
 Keep them in your launcher or service configuration to retain them across
 updates, then restart the server. For systemd, add
 `Environment=T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` under `[Service]` in a service
-override, reload systemd, and restart the service. Provider instances can also
-set their own overrides in Settings → Providers.
+override, reload systemd, and restart the service.
 
 Each variable extends that provider's readiness-probe deadlines; a phase whose
 default is already longer keeps its default. Providers with several phases can

@@ -15,6 +15,7 @@ import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withoutReservedProviderEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   mergePathEntries,
   resolveSpawnCommand,
@@ -672,7 +673,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const { settings: hostSettings } = yield* ProviderHost.ProviderHost;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
-  const hostEnvironment = yield* HostProcess.Environment;
+  const hostEnvironment = withoutReservedProviderEnvironment(yield* HostProcess.Environment);
   const resolveExecutable = yield* SpawnExecutableResolution;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
@@ -1012,15 +1013,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     } = {},
   ) {
     const collect = Effect.gen(function* () {
-      const resolved = yield* resolveSpawnCommand(
-        command,
-        args,
-        options.env === undefined ? {} : { env: options.env },
-      );
+      const env = withoutReservedProviderEnvironment(options.env ?? hostEnvironment);
+      const resolved = yield* resolveSpawnCommand(command, args, { env, extendEnv: false });
       const child = yield* spawner.spawn(
         ChildProcess.make(resolved.command, resolved.args, {
           ...(options.cwd ? { cwd: options.cwd } : {}),
-          ...(options.env === undefined ? {} : { env: options.env }),
+          env,
+          extendEnv: false,
           shell: resolved.shell,
         }),
       );
@@ -1991,10 +1990,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       args = distribution.args;
     }
 
-    const baseSpawnEnvironment = {
+    const baseSpawnEnvironment = withoutReservedProviderEnvironment({
       ...effectiveEnvironment,
       ...distribution.env,
-    };
+    });
     const pathEnvironment =
       commandBinDirectory === undefined
         ? baseSpawnEnvironment
@@ -2012,6 +2011,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         args,
         cwd,
         env: spawnEnvironment,
+        extendEnv: false,
       },
     } satisfies ResolvedAcpRegistryAgent;
   });
@@ -2027,7 +2027,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             detail: "Local ACP provider requires an executable.",
           });
         }
-        const env = environment ?? hostEnvironment;
+        const env = withoutReservedProviderEnvironment(environment ?? hostEnvironment);
         const command = resolveExecutable(executable, platform, env);
         if (command === undefined) {
           return yield* new AcpRegistryError({
@@ -2038,7 +2038,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         yield* validateLocalExecutable(command);
         return {
           distribution: "local",
-          spawn: { command, args: settings.commandArgs, cwd, env, shell: false },
+          spawn: { command, args: settings.commandArgs, cwd, env, extendEnv: false, shell: false },
         } satisfies ResolvedAcpRegistryAgent;
       }
       const registry = yield* loadRegistry();

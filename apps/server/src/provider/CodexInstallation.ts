@@ -7,6 +7,7 @@ import {
 import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withoutReservedProviderEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
@@ -199,7 +200,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
-  const environment = yield* HostProcess.Environment;
+  const environment = withoutReservedProviderEnvironment(yield* HostProcess.Environment);
   const arch = yield* HostProcess.Architecture;
   const asset =
     options.releaseAsset === undefined
@@ -415,12 +416,17 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const runCommand = Effect.fn("CodexInstallation.runCommand")(function* (
     command: string,
     args: ReadonlyArray<string>,
+    env?: NodeJS.ProcessEnv,
   ) {
-    const resolved = yield* resolveSpawnCommand(command, args).pipe(
+    const spawnOptions = env === undefined ? {} : { env, extendEnv: false };
+    const resolved = yield* resolveSpawnCommand(command, args, spawnOptions).pipe(
       Effect.provideService(HostProcess.Platform, platform),
     );
     const child = yield* spawner.spawn(
-      ChildProcess.make(resolved.command, resolved.args, { shell: resolved.shell }),
+      ChildProcess.make(resolved.command, resolved.args, {
+        ...spawnOptions,
+        shell: resolved.shell,
+      }),
     );
     const [output, , exitCode] = yield* Effect.all(
       [
@@ -539,10 +545,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         Effect.orElseSucceed(() => null),
       );
       const probe = Effect.gen(function* () {
-        const output = yield* runCommand(executablePath, ["--version"]);
+        const output = yield* runCommand(executablePath, ["--version"], environment);
         const version = /^codex-cli (\d+\.\d+\.\d+)$/u.exec(output.trim())?.[1];
         if (!version) return null;
-        yield* runCommand(executablePath, ["app-server", "--help"]);
+        yield* runCommand(executablePath, ["app-server", "--help"], environment);
         if (persists)
           yield* fs.makeDirectory(path.dirname(localProbePath), { recursive: true }).pipe(
             Effect.andThen(encodeLocalProbe({ executablePath, fingerprint, version })),
@@ -603,7 +609,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     options.validate ??
     Effect.fn("CodexInstallation.validate")(
       function* (executable: CodexExecutable, version: string) {
-        const output = yield* runCommand(executable.executablePath, ["--version"]);
+        const output = yield* runCommand(executable.executablePath, ["--version"], environment);
         if (output.trim() !== `codex-cli ${version}`)
           return yield* installationError(
             "verify",

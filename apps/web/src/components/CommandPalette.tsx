@@ -72,7 +72,6 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  LayersIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -83,6 +82,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  PuzzleIcon,
   RadarIcon,
   SquarePenIcon,
   TextSearchIcon,
@@ -127,6 +127,8 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { useMetaProjects } from "../state/metaProjects";
+import { DEFAULT_META_PROJECT_APPEARANCE, MetaProjectIcon } from "./metaProject/MetaProjectIcon";
+import { Badge } from "./ui/badge";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -283,6 +285,7 @@ import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/set
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
+import { WindowSharingDialogSlot } from "./desktop/WindowSharingStatus";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
@@ -303,6 +306,7 @@ import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const ADD_PROJECT_SOURCES_GROUP_PREFIX = "sources:";
 const NEW_THREAD_IN_GROUP = "projects";
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -365,6 +369,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           {children}
         </div>
         <CommandPaletteDialog
+          open={state.open}
           mode={state.mode}
           session={state.session}
           openIntent={state.openIntent}
@@ -402,6 +407,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 
 function CommandPaletteDialog(props: {
   readonly onReport: (id: EnvironmentId) => void;
+  readonly open: boolean;
   readonly onHandoff: (threadRef: ReturnType<typeof scopeThreadRef>) => void;
   readonly mode: SearchOverlayMode;
   readonly session: number;
@@ -458,6 +464,7 @@ function CommandPaletteDialog(props: {
           onHandoff={props.onHandoff}
         />
       )}
+      {props.open ? <WindowSharingDialogSlot dialog="palette" /> : null}
     </CommandDialogPopup>
   );
 }
@@ -733,6 +740,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
     browseEnvironment?.serverConfig?.environment.platform.os,
+    navigator.platform,
   );
   const isRemoteProjectCloneFlow = addProjectCloneFlow !== null;
   const isRemoteProjectRepositoryStep = addProjectCloneFlow?.step === "repository";
@@ -1240,7 +1248,13 @@ function OpenCommandPaletteDialog(props: {
       });
     }
 
-    return [{ value: `sources:${environmentId}`, label: gt("Sources"), items: sourceItems }];
+    return [
+      {
+        value: `${ADD_PROJECT_SOURCES_GROUP_PREFIX}${environmentId}`,
+        label: gt("Sources"),
+        items: sourceItems,
+      },
+    ];
   };
 
   const startAddProjectSourceSelection = (environmentId: EnvironmentId): void => {
@@ -1855,6 +1869,17 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:plugins",
+    searchTerms: ["plugins", "plugin", "skills", "extensions", "marketplace", "catalog"],
+    title: gt("Open plugins"),
+    icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/plugins" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:repo-monitors",
     searchTerms: ["repo", "monitor", "monitors", "watch", "events", "automation", "rules"],
     title: gt("Open repo monitors"),
@@ -1876,13 +1901,18 @@ function OpenCommandPaletteDialog(props: {
   });
 
   for (const metaProject of metaProjectsQuery.data?.metaProjects ?? []) {
+    const appearance = metaProject.appearance ?? DEFAULT_META_PROJECT_APPEARANCE;
     actionItems.push({
       kind: "action",
       value: `action:workspace:${metaProject.id}`,
       searchTerms: ["workspace", "meta-project", "meta project", metaProject.title],
       title: metaProject.title,
       description: gt("Workspace"),
-      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      icon: (
+        <Badge variant={appearance.color} size="sm">
+          <MetaProjectIcon icon={appearance.icon} className="size-3" />
+        </Badge>
+      ),
       run: async () => {
         await navigate({
           to: "/workspace/$metaProjectId",
@@ -2005,7 +2035,9 @@ function OpenCommandPaletteDialog(props: {
     },
   }));
   const sourceSelectionViewValue =
-    addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
+    addProjectEnvironmentId === null
+      ? null
+      : `${ADD_PROJECT_SOURCES_GROUP_PREFIX}${addProjectEnvironmentId}`;
   const activeGroups =
     addProjectEnvironmentId !== null &&
     currentView !== null &&
@@ -2032,6 +2064,9 @@ function OpenCommandPaletteDialog(props: {
               : currentView?.groups[0]?.value === "appearance"
                 ? changeAppearanceItem.groups
                 : (currentView?.groups ?? rootGroups);
+  // A short fixed choice: a search field there reads as the way to add a project.
+  const isAddProjectSourceChoice =
+    !isBrowsing && (activeGroups[0]?.value.startsWith(ADD_PROJECT_SOURCES_GROUP_PREFIX) ?? false);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -2714,8 +2749,10 @@ function OpenCommandPaletteDialog(props: {
   const inputPlaceholder =
     newProjectFlow !== null
       ? gt("Project name")
-      : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
-        getCommandPaletteInputPlaceholder(paletteMode, messages));
+      : isAddProjectSourceChoice
+        ? gt("Add project")
+        : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
+          getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
   const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
   const canWriteSourceControl = useEnvironmentScope(
@@ -3210,19 +3247,23 @@ function OpenCommandPaletteDialog(props: {
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
+      onClose={() => props.setOpen(false)}
       inputAccessory={inputAccessory}
       inputProps={{
-        className: hasHighlightedNewProjectItem
-          ? "*:data-[slot=autocomplete-input]:pe-38!"
-          : addProjectCloneFlow?.step === "repository" || newProjectFlow !== null
-            ? "*:data-[slot=autocomplete-input]:pe-32!"
-            : isBrowsing
-              ? browseInputEndPaddingClass({
-                  willCreateProjectPath,
-                  hasHighlightedBrowseItem,
-                })
-              : undefined,
+        className: isAddProjectSourceChoice
+          ? "*:data-[slot=autocomplete-input]:caret-transparent"
+          : hasHighlightedNewProjectItem
+            ? "*:data-[slot=autocomplete-input]:pe-38!"
+            : addProjectCloneFlow?.step === "repository" || newProjectFlow !== null
+              ? "*:data-[slot=autocomplete-input]:pe-32!"
+              : isBrowsing
+                ? browseInputEndPaddingClass({
+                    willCreateProjectPath,
+                    hasHighlightedBrowseItem,
+                  })
+                : undefined,
         placeholder: inputPlaceholder,
+        readOnly: isAddProjectSourceChoice,
         "aria-describedby": inputAccessory ? submitButtonId : undefined,
         ...(isSubmenu
           ? {

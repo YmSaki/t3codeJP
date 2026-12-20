@@ -11,6 +11,7 @@ import {
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
+  buildSessionMonitorClassificationPrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
@@ -194,6 +195,16 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     });
   });
 
+  const classifySessionMonitorRecords: ProviderTextGeneration["classifySessionMonitorRecords"] =
+    Effect.fn(`${name}.classifySessionMonitorRecords`)(function* (input) {
+      return yield* run({
+        operation: "classifySessionMonitorRecords",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        ...buildSessionMonitorClassificationPrompt({ records: input.records }),
+      });
+    });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -201,5 +212,6 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    classifySessionMonitorRecords,
   } satisfies ProviderTextGeneration;
 }

@@ -74,9 +74,16 @@ export function resolveEnvironmentOptionLabel(
 export function shouldShowEnvironmentIndicator(input: {
   activeEnvironment: Pick<EnvironmentOption, "isPrimary"> | null;
   canPickEnvironment: boolean;
+  /** An unsent draft opened for the checkout the user picked. */
+  chosenDraft: boolean;
+  knownEnvironmentCount: number;
 }): boolean {
   if (input.canPickEnvironment) return true;
-  return input.activeEnvironment !== null && !input.activeEnvironment.isPrimary;
+  if (input.activeEnvironment === null) return false;
+  // A picked checkout names its machine before the first send once there is another machine.
+  return (
+    !input.activeEnvironment.isPrimary || (input.chosenDraft && input.knownEnvironmentCount > 1)
+  );
 }
 
 export function shouldShowComposerContextStrip(input: {

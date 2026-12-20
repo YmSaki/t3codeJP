@@ -2,7 +2,11 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryOwnsSnooze,
+  limitRecoveryCancelledReason,
+  limitRecoveryResumesAt,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -41,16 +45,14 @@ export function UsageLimitRecoveryCard({
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
-  const scheduled =
-    recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
-  const displayAt =
-    canSchedule &&
-    scheduled &&
-    resetAt &&
-    thread.snoozedUntil &&
-    Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
-      ? thread.snoozedUntil
-      : resetAt;
+  const resumesAt = limitRecoveryResumesAt({
+    runId,
+    resetAt,
+    recovery,
+    snoozedUntil: thread.snoozedUntil,
+  });
+  const scheduled = resumesAt !== null;
+  const displayAt = canSchedule ? (resumesAt ?? resetAt) : resetAt;
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
@@ -76,14 +78,19 @@ export function UsageLimitRecoveryCard({
         minute: "2-digit",
       })
     : null;
+  const cancelledReason = limitRecoveryCancelledReason({ runId, resetAt, recovery });
   const resetText =
-    resetDate === null
-      ? null
-      : resumesUpcoming
-        ? gt("Resumes {date}.", { date: resetDate })
-        : resetPassed
-          ? gt("Reset {date}.", { date: resetDate })
-          : gt("Resets {date}.", { date: resetDate });
+    cancelledReason === "provider_changed"
+      ? gt("Auto-resume cancelled because the provider changed")
+      : cancelledReason === "provider_disabled"
+        ? gt("Auto-resume cancelled because the provider is turned off for this project")
+        : resetDate === null
+          ? null
+          : resumesUpcoming
+            ? gt("Resumes {date}.", { date: resetDate })
+            : resetPassed
+              ? gt("Reset {date}.", { date: resetDate })
+              : gt("Resets {date}.", { date: resetDate });
   const snoozed =
     limitRecoveryOwnsSnooze({
       runId,

@@ -32,7 +32,8 @@ const shared = {
 
 const ArtifactCreateTool = Tool.make("artifact_create", {
   ...shared,
-  description: "Create an interactive HTML or Markdown artifact in this thread.",
+  description:
+    "Create a persistent, versioned HTML or Markdown artifact with shared JSON state. One-off visual: html_render.",
   parameters: Schema.Struct({
     threadId: Schema.optionalKey(ThreadId),
     kind: ArtifactKind,
@@ -48,7 +49,7 @@ const ArtifactCreateTool = Tool.make("artifact_create", {
 
 const ArtifactReviseTool = Tool.make("artifact_revise", {
   ...shared,
-  description: "Save a new version of an existing artifact.",
+  description: "Save a new artifact version.",
   parameters: Schema.Struct({
     artifactId: ArtifactId,
     content: ArtifactContent,
@@ -63,7 +64,7 @@ const ArtifactReviseTool = Tool.make("artifact_revise", {
 
 const ArtifactGetTool = Tool.make("artifact_get", {
   ...shared,
-  description: "Read an artifact and its active or requested version.",
+  description: "Read an artifact (active or given version).",
   parameters: Schema.Struct({
     artifactId: ArtifactId,
     version: Schema.optionalKey(ArtifactVersionNumber),
@@ -76,7 +77,7 @@ const ArtifactGetTool = Tool.make("artifact_get", {
 
 const ArtifactPatchStateTool = Tool.make("artifact_patch_state", {
   ...shared,
-  description: "Merge a JSON patch into an artifact's state (null deletes keys).",
+  description: "Merge a patch into artifact state; null deletes keys.",
   parameters: Schema.Struct({
     artifactId: ArtifactId,
     patch: Schema.Record(Schema.String, Schema.Unknown),
@@ -90,7 +91,7 @@ const ArtifactPatchStateTool = Tool.make("artifact_patch_state", {
 
 const ArtifactListTool = Tool.make("artifact_list", {
   ...shared,
-  description: "List artifacts belonging to a thread.",
+  description: "List a thread's artifacts.",
   parameters: Schema.Struct({
     threadId: Schema.optionalKey(ThreadId),
     includeArchived: Schema.optionalKey(Schema.Boolean),

@@ -57,7 +57,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NodeId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -364,6 +364,7 @@ import {
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceResolveRegistrationsInput,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -492,6 +493,7 @@ import {
 } from "./selfHost.ts";
 import {
   MetaProjectAddMemberResult,
+  MetaProjectAppearance,
   MetaProjectCreateResult,
   MetaProjectDeleteResult,
   MetaProjectError,
@@ -506,6 +508,7 @@ import {
   MetaProjectUpdateResult,
 } from "./metaProject.ts";
 import {
+  PmBoardDelegatedTask,
   PmBoardWorkerSummary,
   PmDispatchBatchInput,
   PmDispatchBatchResult,
@@ -515,6 +518,12 @@ import {
   PmWorkerStatus,
   ThreadRole,
 } from "./pm.ts";
+import {
+  SessionMonitorError,
+  SessionMonitorSetInput,
+  SessionMonitorThreadInput,
+  SessionMonitorThreadState,
+} from "./sessionMonitor.ts";
 import {
   ThreadHandoffError,
   ThreadHandoffInput,
@@ -679,6 +688,7 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  deviceResolveRegistrations: "device.resolveRegistrations",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -848,6 +858,8 @@ export const WS_METHODS = {
   pmSetKillSwitch: "pm.setKillSwitch",
   pmDispatchBatch: "pm.dispatchBatch",
   pmStopAllWorkers: "pm.stopAllWorkers",
+  sessionMonitorSet: "sessionMonitor.set",
+  sessionMonitorSubscribe: "sessionMonitor.subscribe",
 
   threadHandoff: "thread.handoff",
 
@@ -2242,6 +2254,12 @@ const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
+const WsDeviceResolveRegistrationsRpc = Rpc.make(WS_METHODS.deviceResolveRegistrations, {
+  payload: DeviceResolveRegistrationsInput,
+  success: DeviceServiceState,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDeviceStateRpc = Rpc.make(WS_METHODS.subscribeDeviceState, {
   payload: Schema.Struct({}),
   success: DeviceServiceState,
@@ -2643,6 +2661,7 @@ const MetaProjectTreeNodeRpcSchema = Schema.Struct({
   metaProjectId: Schema.String,
   title: Schema.String,
   description: Schema.NullOr(Schema.String),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   pinned: Schema.Boolean,
   archived: Schema.Boolean,
   pmThreads: Schema.Array(MetaProjectThreadNodeRpcSchema),
@@ -2858,6 +2877,10 @@ const WsPmGetBoardRpc = Rpc.make(WS_METHODS.pmGetBoard, {
         questions: Schema.Array(Schema.String),
       }),
     ),
+    /** Every active direct task and the newest finished ones; absent on older servers. */
+    delegatedTasks: Schema.optional(Schema.Array(PmBoardDelegatedTask)),
+    /** All direct app-owned tasks of the PM thread, including those `delegatedTasks` leaves out. */
+    delegatedTaskCount: Schema.optional(NonNegativeInt),
   }),
   error: PmRpcError,
 });
@@ -2898,6 +2921,19 @@ const WsPmSetKillSwitchRpc = Rpc.make(WS_METHODS.pmSetKillSwitch, {
   error: PmRpcError,
 });
 
+const WsSessionMonitorSetRpc = Rpc.make(WS_METHODS.sessionMonitorSet, {
+  payload: SessionMonitorSetInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionMonitorSubscribeRpc = Rpc.make(WS_METHODS.sessionMonitorSubscribe, {
+  payload: SessionMonitorThreadInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsPmDispatchBatchRpc = Rpc.make(WS_METHODS.pmDispatchBatch, {
   payload: PmDispatchBatchInput,
   success: PmDispatchBatchResult,
@@ -2909,11 +2945,15 @@ const WsPmStopAllWorkersRpc = Rpc.make(WS_METHODS.pmStopAllWorkers, {
     pmThreadId: ThreadId,
     activateKillSwitch: Schema.optional(Schema.Boolean),
     reason: Schema.optional(Schema.String),
+    /** Also stops the PM thread's active direct delegated tasks; older servers drop it. */
+    includeDelegatedTasks: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     pmThreadId: ThreadId,
     killSwitchActive: Schema.Boolean,
     stoppedWorkerThreadIds: Schema.Array(ThreadId),
+    /** Tasks whose stop committed; sent only when `includeDelegatedTasks` was. */
+    stoppedDelegatedTaskIds: Schema.optional(Schema.Array(NodeId)),
   }),
   error: PmRpcError,
 });
@@ -3425,6 +3465,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDeviceResolveRegistrationsRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
@@ -3474,6 +3515,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPmSetKillSwitchRpc,
   WsPmDispatchBatchRpc,
   WsPmStopAllWorkersRpc,
+  WsSessionMonitorSetRpc,
+  WsSessionMonitorSubscribeRpc,
   WsThreadHandoffRpc,
   WsArtifactsListRpc,
   WsArtifactsGetRpc,

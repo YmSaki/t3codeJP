@@ -1878,16 +1878,16 @@ export const layerAppServerClientFactory: Layer.Layer<
     return CodexAppServerClientFactory.of({
       open: Effect.fn("CodexAdapterV2.open")(function* (input) {
         const scope = yield* Scope.Scope;
+        const isManaged = input.settings.setupMode === "managed";
         const environment = {
-          ...codexAppServerEnvironment(input.environment),
+          ...(yield* codexAppServerEnvironment(input.environment, isManaged)),
           ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
         };
         const command = yield* makeCodexAppServerSpawnCommand({
           command: input.settings.binaryPath || "codex",
-          args: codexAppServerArgs(
-            resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
-          ),
+          args: codexAppServerArgs(input.settings.launchArgs),
           env: environment,
+          extendEnv: false,
           threadId: input.threadId,
         }).pipe(Effect.provideService(AgentScope, agentScope));
         const handle = yield* spawner.spawn(command).pipe(
@@ -1965,12 +1965,16 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     ),
   );
 
+  const launchArgs = codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs);
   const settings = {
     ...config,
     enabled,
     binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     homePath: homeLayout.effectiveHomePath ?? "",
-    launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
+    launchArgs:
+      config.setupMode === "managed"
+        ? launchArgs
+        : resolveCodexLaunchArgs(launchArgs, hostEnvironment),
   } satisfies CodexSettings;
 
   return yield* makeCodexAdapterV2({
@@ -2044,6 +2048,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
+    // Codex expands `$name` from its catalog; a leading `/name` is not a skill.
+    skillInvocationPrefix: Effect.succeed("$"),
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilitiesV2);
     }),
@@ -6050,6 +6056,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
+            if (
+              ProviderAdapter.canAutoApproveShell(context.input.runtimePolicy) &&
+              payload.kind !== "writeStdin" &&
+              payload.networkApprovalContext == null &&
+              !payload.proposedNetworkPolicyAmendments?.length
+            ) {
+              return {
+                decision: "accept",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             const allowance = sessionAllowance(payload.threadId, context);
             if (allowance.has("command")) {
               return {
@@ -6337,6 +6353,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 `No active Codex turn context for exec approval thread ${payload.conversationId}.`,
                 payload,
               );
+            }
+            if (ProviderAdapter.canAutoApproveShell(context.input.runtimePolicy)) {
+              return { decision: "approved" } satisfies CodexSchema.ExecCommandApprovalResponse;
             }
             const allowance = sessionAllowance(payload.conversationId, context);
             if (allowance.has("command")) {

@@ -6,13 +6,12 @@ import {
   toScanAllRpcInput,
 } from "@t3tools/client-runtime/state/agentSessionImport";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { useContext } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useNowMinute } from "../hooks/useNowMinute";
+import { useNowMinuteMs } from "../hooks/useNowMinute";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -27,8 +26,7 @@ export function useUnifiedAgentSessionScan(
   environmentId: EnvironmentId | null,
   options: AgentSessionScanFilterOptions = {},
 ) {
-  const nowMinute = useNowMinute();
-  const nowMs = DateTime.toEpochMillis(DateTime.makeUnsafe(nowMinute));
+  const nowMs = useNowMinuteMs();
   const rpcInput = toScanAllRpcInput({ sources: options.sources });
 
   const query = useEnvironmentQuery(

@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { RelayOkResponse } from "@t3tools/contracts/relay";
 import * as RelayClient from "@t3tools/shared/relayClient";
+import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -22,7 +23,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
-import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -33,18 +33,19 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import { withoutCredentialRedirects } from "../cloud/credentialHttp.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
-  isAgentActivityPublishingEnabledValue,
+  encodeActivityDestination,
+  readActivityPublication,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
-import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -63,8 +64,6 @@ const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
   Flag.withDefault(false),
 );
-
-const isCloudCliTokenManagerError = Schema.is(CliTokenManager.CloudCliTokenManagerError);
 
 export const headlessFlag = Flag.Boolean("headless").pipe(
   Flag.withDescription(
@@ -100,7 +99,7 @@ function formatDeviceAuthorizationPrompt(
   ].join("\n");
 }
 
-const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
+export const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
@@ -119,22 +118,17 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     Effect.catchTags({
       CloudCliCredentialRefreshError: () =>
         Console.log("T3 Connect sign-in expired. Sign in again.").pipe(Effect.as(Option.none())),
+      CloudCliCredentialBindingError: () =>
+        Console.log(
+          "The stored T3 Connect sign-in does not match this T3 Connect configuration. Sign in again.",
+        ).pipe(Effect.as(Option.none())),
     }),
   );
   if (Option.isSome(existing)) {
-    return existing.value.identity ?? null;
+    return existing.value.token.identity ?? null;
   }
-  const { token, identity } = yield* CliTokenManager.deviceAuthorizationLogin(
-    showDeviceAuthorizationPrompt,
-  ).pipe(
-    Effect.mapError((cause) =>
-      isCloudCliTokenManagerError(cause)
-        ? cause
-        : new CliTokenManager.CloudCliAuthorizationError({ cause }),
-    ),
-  );
-  yield* tokens.store(token);
-  return identity;
+  const token = yield* tokens.loginHeadless(showDeviceAuthorizationPrompt);
+  return token.identity ?? null;
 });
 
 function bytesToString(value: Uint8Array): string {
@@ -410,22 +404,24 @@ const logCloudDisconnectFailure = (
     }),
   );
 
-const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* () {
+export const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* () {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
-  const token = yield* tokens.getExisting;
-  if (Option.isNone(token)) {
+  const credential = yield* tokens.getExisting.pipe(
+    Effect.catchTags({ CloudCliCredentialBindingError: () => Effect.succeedNone }),
+  );
+  if (Option.isNone(credential)) {
     return { status: "not-authenticated" } satisfies RelayUnlinkResult;
   }
 
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environment.getEnvironmentId;
-  const relayUrl = yield* relayUrlConfig;
   const httpClient = yield* HttpClient.HttpClient;
   const response = yield* HttpClientRequest.delete(
-    `${relayUrl}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
+    `${credential.value.relayOrigin}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
   ).pipe(
-    HttpClientRequest.bearerToken(token.value.accessToken),
+    HttpClientRequest.bearerToken(credential.value.token.accessToken),
     httpClient.execute,
+    withoutCredentialRedirects,
     Effect.flatMap(filterRelayResponse),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
     withRelayClientTracing,
@@ -571,6 +567,30 @@ function formatRelayClientReady(version: string): string {
   return `✓ Relay client ready · cloudflared ${version}`;
 }
 
+const stageCliActivityPublication = Effect.fn("cloud.cli.stage_activity_publication")(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const tokens = yield* CliTokenManager.CloudCliTokenManager;
+  const token = yield* tokens.getExisting;
+  const claims = Option.isSome(token)
+    ? yield* decodeRelayJwt(token.value.token.accessToken).pipe(Effect.option)
+    : Option.none();
+  if (
+    Option.isNone(token) ||
+    Option.isNone(claims) ||
+    typeof claims.value.sub !== "string" ||
+    !claims.value.sub
+  ) {
+    return yield* new CliTokenManager.CloudCliAuthorizationError({
+      cause: "T3 Connect authorization has no account ID.",
+    });
+  }
+  const relayUrl = token.value.relayOrigin;
+  yield* secrets.set(
+    CliState.CLOUD_CLI_PENDING_ACTIVITY_DESTINATION,
+    stringToBytes(encodeActivityDestination({ relayUrl, cloudUserId: claims.value.sub })),
+  );
+});
+
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
@@ -600,13 +620,12 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   }
 
   const identity = yield* authorizeCli(options);
+  if (publishOnly) {
+    yield* stageCliActivityPublication();
+  }
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link T3 Connect revoked.");
-  }
-  if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;
 });
@@ -694,7 +713,7 @@ const connectStatusCommand = Command.make("status", {
             secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
             secrets.get(CLOUD_LINKED_USER_ID),
             secrets.get(RELAY_URL_SECRET),
-            secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
+            readActivityPublication(secrets),
             secrets.get(CLOUD_LINK_REVOKED),
             relayClient.resolve,
             CliState.readCliDesiredLinkMode,
@@ -715,9 +734,7 @@ const connectStatusCommand = Command.make("status", {
           revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
           cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
           relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
-          publishAgentActivity: isAgentActivityPublishingEnabledValue(
-            Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
-          ),
+          publishAgentActivity: publishAgentActivity?.enabled === true,
           relayClient: executable,
           linkMode,
           reachability,
@@ -753,11 +770,9 @@ const connectPublishCommand = Command.make("publish", {
         const tokens = yield* CliTokenManager.CloudCliTokenManager;
         const enabled = !flags.disable;
         if (enabled) yield* requireConnectAllowed;
-        yield* secrets.set(
-          PUBLISH_AGENT_ACTIVITY_SECRET,
-          stringToBytes(enabled ? "true" : "false"),
-        );
         if (!enabled) {
+          yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("false"));
+          yield* secrets.remove(CliState.CLOUD_CLI_PENDING_ACTIVITY_DESTINATION);
           // Cancel unprovisioned publish-only links too, or the next start will recreate them.
           // Managed links also serve the tunnel and must survive.
           const linkedNow = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
@@ -769,9 +784,13 @@ const connectPublishCommand = Command.make("publish", {
           return;
         }
 
-        yield* Console.log("Publishing agent activity enabled.");
-        const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
-        if (linked) {
+        const publication = yield* readActivityPublication(secrets);
+        if (publication !== null) {
+          yield* secrets.set(
+            PUBLISH_AGENT_ACTIVITY_SECRET,
+            stringToBytes(encodeActivityDestination(publication.destination)),
+          );
+          yield* Console.log("Publishing agent activity enabled.");
           return;
         }
 
@@ -782,6 +801,7 @@ const connectPublishCommand = Command.make("publish", {
           );
           return;
         }
+        yield* stageCliActivityPublication();
         // A desired managed link already covers publishing and must not be downgraded.
         if (yield* CliState.readCliDesiredCloudLink) {
           yield* Console.log(
