@@ -230,17 +230,53 @@ it.effect("scrubs the legacy PEM from both the database and WAL before returning
         reader.exec("BEGIN; SELECT * FROM web_push_vapid_keys");
         yield* sql`PRAGMA busy_timeout = 0`;
         yield* Effect.flip(store.ensureVapidKeys());
+        expect(yield* sql`PRAGMA secure_delete`).toEqual([{ secure_delete: 0 }]);
         expect(yield* readRowPrivateKey).toBe(`secret-store:${secretName}:cleanup-pending`);
       } finally {
         reader.close();
       }
       yield* store.ensureVapidKeys();
       expect(residues()).toEqual([false, false]);
-      const reference = yield* readRowPrivateKey;
-      expect(reference).toBe(`secret-store:${secretName}`);
-      // Older builds passed the column directly to the signer.
-      expect(() => NodeCrypto.sign("sha256", Buffer.from("payload"), reference!)).toThrow();
-      expect((yield* store.ensureVapidKeys()).privateKeyPkcs8Pem).toBe(pem);
+      expect(yield* sql`PRAGMA secure_delete`).toEqual([{ secure_delete: 0 }]);
+
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      // Older builds returned the existing row and passed its private key directly to the signer.
+      const readLegacyRow = sql<{ publicKey: string; privateKeyPkcs8Pem: string }>`
+        SELECT public_key AS "publicKey", private_key_pkcs8_pem AS "privateKeyPkcs8Pem"
+        FROM web_push_vapid_keys WHERE id = 'default' LIMIT 1
+      `;
+      const [before] = yield* readLegacyRow;
+      expect(before).toEqual({
+        publicKey: publicKeyOf(pem),
+        privateKeyPkcs8Pem: `secret-store:${secretName}`,
+      });
+      const readSecret = secrets
+        .get(secretName)
+        .pipe(Effect.map((value) => Buffer.from(Option.getOrThrow(value)).toString()));
+      expect(yield* readSecret).toBe(pem);
+      expect(() =>
+        NodeCrypto.sign("sha256", Buffer.from("payload"), before!.privateKeyPkcs8Pem),
+      ).toThrow();
+      expect(yield* readLegacyRow).toEqual([before]);
+      expect(yield* readSecret).toBe(pem);
+
+      yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+      const pinned = new NodeSqlite.DatabaseSync(filename, { readOnly: true });
+      try {
+        pinned.exec("BEGIN; SELECT * FROM web_push_vapid_keys");
+        yield* sql`PRAGMA user_version = 1`;
+        const walSize = () => NodeFS.statSync(filename + "-wal").size;
+        const size = walSize();
+        expect(size).toBeGreaterThan(0);
+        // VACUUM increments the schema version even when a reader prevents WAL truncation.
+        const version = yield* sql`PRAGMA schema_version`;
+        expect((yield* store.ensureVapidKeys()).privateKeyPkcs8Pem).toBe(pem);
+        expect(walSize()).toBe(size);
+        expect(yield* sql`PRAGMA schema_version`).toEqual(version);
+        expect(yield* sql`PRAGMA secure_delete`).toEqual([{ secure_delete: 0 }]);
+      } finally {
+        pinned.close();
+      }
     }).pipe(Effect.provide(testLayer(filename)));
   }).pipe(Effect.scoped),
 );
