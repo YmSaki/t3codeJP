@@ -500,6 +500,7 @@ export interface ProjectionTimelinePage {
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
+  readonly projectIds?: ReadonlyArray<ProjectId>;
   readonly unsettledOnly?: boolean;
   /**
    * Only the threads sharing this thread's `lineage.rootThreadId`: the root, its forks, and their
@@ -650,6 +651,10 @@ export interface ProjectionStoreV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
+  readonly listRepositoryThreadCandidateIds: (scope?: {
+    readonly projectIds: ReadonlyArray<ProjectId>;
+    readonly threadIds: ReadonlyArray<ThreadId>;
+  }) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly listRecentDelegatedParents: (
     query: OrchestrationV2RecentDelegatedParentsInput,
   ) => Effect.Effect<ReadonlyArray<ScopedThreadRef>, ProjectionStoreV2Error>;
@@ -8408,6 +8413,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       {
         location,
         projectId,
+        projectIds,
         unsettledOnly = false,
         familyOf,
         worktreePath,
@@ -8608,6 +8614,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : sql``
             }${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
               projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`
+            }${
+              projectIds === undefined
+                ? sql``
+                : sql` AND t.project_id IN (SELECT value FROM json_each(${encodeIdList(projectIds)}))`
             }${
               location === "active"
                 ? sql` AND t.archived_at IS NULL`
@@ -9701,6 +9711,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listRepositoryThreadCandidateIds = Effect.fn(
+      "ProjectionStore.listRepositoryThreadCandidateIds",
+    )(function* (
+      scope?: Parameters<ProjectionStoreV2Shape["listRepositoryThreadCandidateIds"]>[0],
+    ) {
+      const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT t.thread_id
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+          AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+          ${
+            scope === undefined
+              ? sql``
+              : sql`AND (
+            t.project_id IN (SELECT value FROM json_each(${encodeIdList(scope.projectIds)}))
+            OR t.thread_id IN (SELECT value FROM json_each(${encodeIdList(scope.threadIds)}))
+          )`
+          }
+        ORDER BY (json_extract(t.payload_json, '$.settledAt') IS NOT NULL) ASC,
+          t.updated_at DESC, t.thread_id COLLATE BINARY ASC
+        LIMIT 500
+      `;
+      return rows.map((row) => ThreadId.make(row.thread_id));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const getThreadLinkMetadata = Effect.fn("ProjectionStore.getThreadLinkMetadata")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -9964,6 +10000,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
+      listRepositoryThreadCandidateIds: readOnReader(listRepositoryThreadCandidateIds),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listRecentDelegatedParents: readOnReader(listRecentDelegatedParents),
       listRecentDelegatedThreadIds: readOnReader(listRecentDelegatedThreadIds),

@@ -1,8 +1,11 @@
 import {
+  NodeId,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  PlanId,
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -10,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeTurnChecklist,
   turnItemIsWorkspacePreparation,
   workspacePreparationRetryRunIds,
 } from "./turnItemPresentation.ts";
@@ -69,6 +73,29 @@ function run(
     ...(workspacePreparation === undefined ? {} : { workspacePreparation }),
   };
 }
+
+it("selects the newest checklist for the open provider turn without needing its work-log row", () => {
+  const active = { runId: RunId.make("run-1"), status: "running" as const };
+  const checklist: OrchestrationV2PlanArtifact = {
+    id: PlanId.make("plan-1"),
+    nodeId: NodeId.make("node-1"),
+    kind: "todo_list",
+    status: "active",
+    threadId: ThreadId.make("thread-1"),
+    runId: active.runId,
+    steps: [{ id: "step-1", text: "Read files", status: "completed" }],
+  };
+  const newer: OrchestrationV2PlanArtifact = {
+    ...checklist,
+    id: PlanId.make("plan-2"),
+  };
+  const plans = [checklist, newer, { ...checklist, status: "superseded" as const }];
+  expect(activeTurnChecklist(plans, active)).toBe(newer);
+  expect(activeTurnChecklist(plans, { ...active, status: "interrupted" })).toBeNull();
+  expect(activeTurnChecklist(plans, { ...active, status: "waiting", turnEnded: true })).toBeNull();
+  expect(activeTurnChecklist(plans, { ...active, runId: RunId.make("next-run") })).toBeNull();
+  expect(activeTurnChecklist([...plans, { ...newer, steps: [] }], active)).toBeNull();
+});
 
 describe("turnItemIsWorkspacePreparation", () => {
   it("hides a preparation failure only once a retry cancelled it", () => {

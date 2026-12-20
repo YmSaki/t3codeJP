@@ -682,6 +682,24 @@ export function decodeTriggerJobChecksJson(
   return Result.succeed({ checks, rawCount: decoded.success.length });
 }
 
+const decodePostedNote = decodeJsonResult(Schema.Struct({ id: Schema.Int }));
+const decodePostedDiscussion = decodeJsonResult(
+  Schema.Struct({ notes: Schema.Array(Schema.Struct({ id: Schema.Int })) }),
+);
+
+/** The reader's id (`PullRequestComment.id`) for the note a `POST .../notes` created. */
+export function postedNoteId(raw: string): string | undefined {
+  const decoded = decodePostedNote(raw);
+  return Result.isSuccess(decoded) ? String(decoded.success.id) : undefined;
+}
+
+/** The reader's id for the first note of the discussion a `POST .../discussions` created. */
+export function postedDiscussionNoteId(raw: string): string | undefined {
+  const decoded = decodePostedDiscussion(raw);
+  const first = Result.isSuccess(decoded) ? decoded.success.notes[0] : undefined;
+  return first === undefined ? undefined : String(first.id);
+}
+
 export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
   const decoded = decodeViewer(raw);
   return Result.isSuccess(decoded)

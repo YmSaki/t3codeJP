@@ -203,6 +203,31 @@ export const DeviceToolVersions = Schema.Struct({
 });
 export type DeviceToolVersions = typeof DeviceToolVersions.Type;
 
+/** Why an SSH host refused to start before it could stop its earlier registrations. */
+export const SshRegistrationBlockReason = Schema.Literals([
+  "state_dir_changed",
+  "unmatched",
+  "missing_executable",
+  "untrusted_executable",
+  "stop_failed",
+  "locked",
+]);
+export type SshRegistrationBlockReason = typeof SshRegistrationBlockReason.Type;
+
+/**
+ * `adopt` and `separate` answer a moved state directory: stop the registrations it recorded, or
+ * leave them running for the environment that still owns them. `discard` forgets registrations
+ * that could not be stopped, without stopping them.
+ */
+export const SshRegistrationResolution = Schema.Literals(["adopt", "separate", "discard"]);
+export type SshRegistrationResolution = typeof SshRegistrationResolution.Type;
+
+export const DeviceResolveRegistrationsInput = Schema.Struct({
+  hostId: DeviceHostId,
+  resolution: SshRegistrationResolution,
+});
+export type DeviceResolveRegistrationsInput = typeof DeviceResolveRegistrationsInput.Type;
+
 const deviceHostSummaryFields = {
   id: DeviceHostId,
   label: TrimmedNonEmptyString,
@@ -215,6 +240,7 @@ const deviceHostSummaryFields = {
 const MachineDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literals(["local", "ssh"]),
+  registrationBlock: Schema.optional(SshRegistrationBlockReason),
 });
 const EasDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
