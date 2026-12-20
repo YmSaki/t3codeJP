@@ -405,6 +405,7 @@ import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
+import { sessionMonitorRowIndex, type MessagesTimelineRow } from "./chat/MessagesTimeline.logic";
 import { SessionMonitorLine } from "./chat/SessionMonitorLine";
 import { useSessionMonitor } from "../state/sessionMonitors";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -3371,6 +3372,18 @@ export default function ChatView(props: ChatViewProps) {
         {threadStatusLine}
         {sessionMonitor ? (
           <SessionMonitorLine
+            onJump={(ref) => {
+              const list = legendListRef.current;
+              if (!list) return false;
+              const index = sessionMonitorRowIndex(
+                list.getState().data as ReadonlyArray<MessagesTimelineRow>,
+                ref,
+                timelineEntries,
+              );
+              if (index < 0) return false;
+              void list.scrollToIndex({ index, animated: false, viewOffset: 96 });
+              return true;
+            }}
             environmentId={environmentId}
             threadId={threadId}
             monitor={sessionMonitor}

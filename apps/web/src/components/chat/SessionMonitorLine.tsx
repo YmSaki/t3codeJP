@@ -7,6 +7,7 @@ import {
 import type {
   EnvironmentId,
   SessionMonitorFinding,
+  SessionMonitorRef,
   SessionMonitorStatus,
   ThreadId,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ interface PullRequestLink {
 export function SessionMonitorLine(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly onJump: (ref: SessionMonitorRef) => boolean;
   readonly monitor: SessionMonitorStatus;
   readonly pullRequests: ReadonlyArray<PullRequestLink>;
 }) {
@@ -47,6 +49,10 @@ export function SessionMonitorLine(props: {
   );
   const openCount = findings.filter((finding) => finding.status === "open").length;
   const classifier = props.monitor.classifier;
+
+  const jump = (ref: SessionMonitorRef) => {
+    if (!props.onJump(ref)) toastManager.add({ type: "info", title: gt("Unavailable") });
+  };
 
   const stop = async () => {
     setStopping(true);
@@ -142,6 +148,8 @@ export function SessionMonitorLine(props: {
                     </T>
                   </span>
                 )}
+                <InlineButton onClick={() => jump(finding.basis)}>{gt("Source")}</InlineButton>
+                <InlineButton onClick={() => jump(finding.action)}>{gt("Action")}</InlineButton>
                 {finding.verification === "unverified" ? (
                   <Badge variant="warning" size="sm">
                     {gt("Unverified")}

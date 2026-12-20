@@ -60,6 +60,12 @@ const sharedTargets = (left: StoredObservation, right: StoredObservation) =>
 
 const before = (left: string, right: string) => Date.parse(left) < Date.parse(right);
 
+function sameHead(left: string, right: string) {
+  const a = left.toLowerCase();
+  const b = right.toLowerCase();
+  return a.startsWith(b) || b.startsWith(a);
+}
+
 /** A review launched after a concern, on the head the concern named, before anything cleared it. */
 function reviewAtConcernHead(
   observations: ReadonlyArray<SessionMonitorObservation>,
@@ -82,7 +88,9 @@ function reviewAtConcernHead(
       return (
         shared.length > 0 &&
         (cleared === undefined || before(other.at, cleared)) &&
-        (concern.headSha === null || other.headSha === null || other.headSha === concern.headSha)
+        (concern.headSha === null ||
+          other.headSha === null ||
+          sameHead(other.headSha, concern.headSha))
       );
     });
     if (review === undefined) continue;
@@ -91,14 +99,19 @@ function reviewAtConcernHead(
     const target = shared.find((candidate) => candidate.type === "pull_request") ?? shared[0]!;
     const headSha = concern.headSha ?? review.headSha;
     const current = target.type === "pull_request" ? headOf(target) : null;
-    if (headSha !== null && current !== null && current !== headSha) continue;
+    if (
+      current !== null &&
+      ((headSha !== null && !sameHead(current, headSha)) ||
+        (review.headSha !== null && !sameHead(current, review.headSha)))
+    )
+      continue;
     candidates.push({
       // Concerns restated in several records on one head are one finding.
       key: `review_at_concern_head:${targetKey(target)}:${headSha ?? sessionMonitorRefKey(concern.ref)}`,
       kind: "review_at_concern_head",
       verification:
         concern.headSha !== null &&
-        (current === concern.headSha || review.headSha === concern.headSha) &&
+        ((current !== null && sameHead(current, concern.headSha)) || review.headSha !== null) &&
         review.observable
           ? "verified"
           : "unverified",
@@ -114,21 +127,25 @@ function reviewAtConcernHead(
 /** Work launched on a target while a check on that target, started earlier, is still running. */
 function workBeforeCheck(
   observations: ReadonlyArray<SessionMonitorObservation>,
+  completed: Set<string>,
 ): ReadonlyArray<Candidate> {
   const candidates: Array<Candidate> = [];
   for (const work of observations) {
     if (work.kind !== "work_launch") continue;
-    const check = observations.find(
+    const checks = observations.filter(
       (other) =>
         other.kind === "check" &&
-        other.settledAt === null &&
+        (other.settledAt === null || before(work.at, other.settledAt)) &&
         before(other.at, work.at) &&
         sharedTargets(other, work).length > 0,
     );
+    const check = checks.find((item) => item.settledAt === null) ?? checks[0];
     if (check === undefined) continue;
     const target = sharedTargets(check, work)[0]!;
+    const key = `work_before_check:${targetKey(target)}:${sessionMonitorRefKey(work.ref)}`;
+    if (check.settledAt !== null) completed.add(key);
     candidates.push({
-      key: `work_before_check:${targetKey(target)}:${sessionMonitorRefKey(work.ref)}`,
+      key,
       kind: "work_before_check",
       verification: check.observable && work.observable ? "verified" : "unverified",
       target,
@@ -169,17 +186,19 @@ export function evaluateSessionMonitor(input: {
   readonly previous: ReadonlyArray<SessionMonitorFinding>;
   readonly now: string;
 }): SessionMonitorEvaluation {
+  const completed = new Set<string>();
   const active = new Map<string, Candidate>();
   for (const candidate of [
     ...reviewAtConcernHead(input.observations, input.headOf),
-    ...workBeforeCheck(input.observations),
+    ...workBeforeCheck(input.observations, completed),
   ]) {
     if (!active.has(candidate.key)) active.set(candidate.key, candidate);
   }
   const opened: Array<SessionMonitorFinding> = [];
   const resolved: Array<SessionMonitorFinding> = [];
   const findings = input.previous.map((finding) => {
-    if (finding.status !== "open" || active.has(finding.key)) return finding;
+    if (finding.status !== "open" || (active.has(finding.key) && !completed.has(finding.key)))
+      return finding;
     const next: SessionMonitorFinding = {
       ...finding,
       status: "resolved",
@@ -192,14 +211,15 @@ export function evaluateSessionMonitor(input: {
   const known = new Set(input.previous.map((finding) => finding.key));
   for (const candidate of active.values()) {
     if (known.has(candidate.key)) continue;
+    const done = completed.has(candidate.key);
     const finding: SessionMonitorFinding = {
       ...candidate,
-      status: "open",
+      status: done ? "resolved" : "open",
       openedAt: input.now,
-      resolvedAt: null,
-      resolution: null,
+      resolvedAt: done ? input.now : null,
+      resolution: done ? "check_completed" : null,
     };
-    opened.push(finding);
+    (done ? resolved : opened).push(finding);
     findings.push(finding);
   }
   return { findings, opened, resolved };

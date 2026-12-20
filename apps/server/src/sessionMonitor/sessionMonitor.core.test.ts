@@ -62,7 +62,7 @@ describe("evaluateSessionMonitor", () => {
     ];
     const first = evaluateSessionMonitor({
       observations,
-      headOf: heads({ 182: "4a598fab18" }),
+      headOf: heads({ 182: "4a598fab18".padEnd(40, "a") }),
       previous: [],
       now: "2026-12-01T10:06:00.000Z",
     });
@@ -188,6 +188,17 @@ describe("evaluateSessionMonitor", () => {
         resolution: null,
       },
     ]);
+
+    const late = evaluateSessionMonitor({
+      observations: [{ ...check, settledAt: "2026-12-01T10:02:00.000Z" }, worker],
+      headOf: heads({}),
+      previous: [],
+      now: "2026-12-01T10:03:00.000Z",
+    });
+    expect(late.findings).toMatchObject([
+      { status: "resolved", resolution: "check_completed", basis: check.ref, action: worker.ref },
+    ]);
+    expect(late.opened).toEqual([]);
 
     const done = evaluateSessionMonitor({
       observations: [{ ...check, settledAt: "2026-12-01T10:02:00.000Z" }, worker],
