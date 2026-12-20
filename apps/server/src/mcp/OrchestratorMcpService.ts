@@ -1,5 +1,6 @@
 import {
   isUnfinishedRunStatus,
+  pullRequestWatchMode,
   CommandId,
   type CheckpointRunChangedFilesResult,
   type RunId,
@@ -1018,7 +1019,8 @@ function threadPullRequests(
         url: link.url,
         source: link.source,
         state: link.snapshot?.state ?? null,
-        watching: link.watch !== undefined,
+        // A PR handed back still delivers news, but this thread no longer works on it.
+        watching: pullRequestWatchMode(link.watch) === "holding",
         watchStartedAt: link.watch?.startedAt ?? null,
       })),
     pullRequestCount: visible.length,
