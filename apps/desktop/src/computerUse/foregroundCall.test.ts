@@ -19,7 +19,7 @@ const gate =
   async ({ signal, confirm, action }) => {
     whileShown();
     if (signal.aborted) return { kind: "declined", reason: "cancelled" };
-    if (!(await confirm())) return { kind: "declined", reason: "target-changed" };
+    if (!(await confirm(signal))) return { kind: "declined", reason: "target-changed" };
     return { kind: "done", value: await action(signal) };
   };
 

@@ -41,6 +41,8 @@ vi.mock("../i18n/messages.ts", () => ({ m: (text: string) => text }));
 
 import { IDLE_BEFORE_FOREGROUND_MS, runInForeground, waitForIdle } from "./ForegroundGate.ts";
 
+import { callInForeground, type ForegroundCallInput } from "./foregroundCall.ts";
+
 const setup = () => {
   fake.windows.length = 0;
   vi.useFakeTimers();
@@ -68,6 +70,61 @@ const start = (options: { confirm?: () => Promise<boolean>; signal?: AbortSignal
 };
 
 describe("runInForeground", () => {
+  it.each(["stopped", "timed-out", "cancelled"] as const)(
+    "ends a stalled confirmation when %s",
+    async (reason) => {
+      using _timers = setup();
+      const controller = new AbortController();
+      const call = vi.fn<ForegroundCallInput["call"]>();
+      const onInterrupted = vi.fn();
+      const listWindows = vi
+        .fn<ForegroundCallInput["listWindows"]>()
+        .mockResolvedValueOnce({
+          structuredContent: {
+            windows: [
+              { window_id: 2, is_on_screen: true, bounds: { x: 0, y: 0, width: 400, height: 300 } },
+            ],
+          },
+        })
+        .mockImplementation(() => new Promise<never>(() => undefined));
+      const outcome = callInForeground({
+        tool: "hotkey",
+        args: { pid: 7, window_id: 2 },
+        signal: controller.signal,
+        allowed: () => true,
+        listWindows,
+        call,
+        onInterrupted,
+        runInForeground: (gate) => runInForeground({ ...gate, platform: "darwin" }),
+      });
+      await vi.advanceTimersByTimeAsync(IDLE_BEFORE_FOREGROUND_MS);
+      expect(listWindows).toHaveBeenCalledTimes(2);
+      if (reason === "stopped") pressStop();
+      if (reason === "cancelled") controller.abort();
+      await vi.advanceTimersByTimeAsync(
+        reason === "timed-out" ? 60_000 - IDLE_BEFORE_FOREGROUND_MS : 0,
+      );
+      expect(fake.windows.map((window) => window.destroyed)).toEqual([true, true]);
+      await expect(outcome).resolves.toMatchObject({ isError: true });
+      expect(call).not.toHaveBeenCalled();
+      expect(onInterrupted).toHaveBeenCalledOnce();
+      expect(listWindows).toHaveBeenLastCalledWith(7, expect.objectContaining({ aborted: true }));
+    },
+  );
+
+  it("stops while the panel update is stalled", async () => {
+    using _timers = setup();
+    const { action, outcome } = start();
+    const update = vi.fn(() => new Promise<never>(() => undefined));
+    fake.windows[1]!.webContents.executeJavaScript = update;
+    await vi.advanceTimersByTimeAsync(IDLE_BEFORE_FOREGROUND_MS);
+    expect(update).toHaveBeenCalledOnce();
+    pressStop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.windows.map((window) => window.destroyed)).toEqual([true, true]);
+    await expect(outcome).resolves.toEqual({ kind: "declined", reason: "stopped" });
+    expect(action.calls).toBe(0);
+  });
   it("ends a running action on Stop and removes the notice", async () => {
     using _timers = setup();
     const { action, outcome } = start();

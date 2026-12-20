@@ -167,7 +167,7 @@ const make = Effect.gen(function* () {
         args,
         signal: run.signal,
         allowed: foregroundAllowed,
-        listWindows: (pid) => client.call("list_windows", { pid }),
+        listWindows: (pid, callSignal) => client.call("list_windows", { pid }, callSignal),
         call: (name, callArgs, callSignal) => client.call(name, callArgs, callSignal),
         runInForeground: (gate) => runInForeground({ ...gate, platform: environment.platform }),
         onInterrupted: killDriver,

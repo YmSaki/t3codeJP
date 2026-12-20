@@ -128,7 +128,7 @@ export const runInForeground = async <A>(input: {
   readonly platform: NodeJS.Platform;
   readonly signal: AbortSignal;
   /** Checked right before delivery: the target is still the window the notice frames. */
-  readonly confirm: () => Promise<boolean>;
+  readonly confirm: (signal: AbortSignal) => Promise<boolean>;
   readonly action: (signal: AbortSignal) => Promise<A>;
 }): Promise<ForegroundOutcome<A>> => {
   if (input.signal.aborted) return { kind: "declined", reason: "cancelled" };
@@ -179,20 +179,25 @@ export const runInForeground = async <A>(input: {
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       signal: stop.signal,
     });
-    if (!idle) return { kind: "declined", reason };
-    if (!(await input.confirm())) return { kind: "declined", reason: "target-changed" };
-    if (!panel.isDestroyed()) {
-      await panel.webContents
-        .executeJavaScript(
-          `document.getElementById("l").textContent=${JSON.stringify(m(msg("An agent is operating this window")))}`,
-        )
-        .catch(() => undefined);
-    }
-    if (stop.signal.aborted) return { kind: "declined", reason };
-    // Listening before the action starts lets an abort win the race over the action's own rejection.
+    if (!idle || stop.signal.aborted) return { kind: "declined", reason };
+    // Listening before confirmation starts lets an abort win the race over the driver's own rejection.
     const ended = new Promise<undefined>((resolve) =>
       stop.signal.addEventListener("abort", () => resolve(undefined), { once: true }),
     );
+    const confirmed = await Promise.race([input.confirm(stop.signal), ended]);
+    if (stop.signal.aborted) return { kind: "declined", reason };
+    if (!confirmed) return { kind: "declined", reason: "target-changed" };
+    if (!panel.isDestroyed()) {
+      await Promise.race([
+        ended,
+        panel.webContents
+          .executeJavaScript(
+            `document.getElementById("l").textContent=${JSON.stringify(m(msg("An agent is operating this window")))}`,
+          )
+          .catch(() => undefined),
+      ]);
+    }
+    if (stop.signal.aborted) return { kind: "declined", reason };
     const action = input.action(stop.signal);
     const settled = await Promise.race([action.then((value) => ({ value })), ended]);
     if (settled === undefined) {

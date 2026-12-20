@@ -46,7 +46,7 @@ export interface ForegroundCallInput {
   readonly signal: AbortSignal;
   /** Whether the user still lets actions come to the front. */
   readonly allowed: () => boolean;
-  readonly listWindows: (pid: number) => Promise<DriverCallResult>;
+  readonly listWindows: (pid: number, signal: AbortSignal) => Promise<DriverCallResult>;
   readonly call: (
     tool: string,
     args: Record<string, unknown>,
@@ -55,7 +55,7 @@ export interface ForegroundCallInput {
   readonly runInForeground: (gate: {
     readonly target: ScreenRect;
     readonly signal: AbortSignal;
-    readonly confirm: () => Promise<boolean>;
+    readonly confirm: (signal: AbortSignal) => Promise<boolean>;
     readonly action: (signal: AbortSignal) => Promise<DriverCallResult>;
   }) => Promise<ForegroundOutcome<DriverCallResult>>;
   /** The driver may still be delivering an interrupted action; this must stop its input. */
@@ -77,8 +77,9 @@ export const callInForeground = async (
       "This action needs its window in front. Pass the target's pid and window_id so the user can see which window it is.",
     );
   }
-  const locate = async () => findTarget((await input.listWindows(pid)).structuredContent, windowId);
-  const target = await locate();
+  const locate = async (signal: AbortSignal) =>
+    findTarget((await input.listWindows(pid, signal)).structuredContent, windowId);
+  const target = await locate(input.signal);
   if (target === undefined) {
     return textResult(
       "The target window is not on screen, so this action was not run. Read the windows again and retry.",
@@ -87,7 +88,16 @@ export const callInForeground = async (
   const outcome = await input.runInForeground({
     target: target.bounds,
     signal: input.signal,
-    confirm: async () => input.allowed() && sameTarget(target, await locate()),
+    confirm: async (signal) => {
+      if (!input.allowed()) return false;
+      const pending = locate(signal);
+      signal.addEventListener("abort", input.onInterrupted, { once: true });
+      try {
+        return sameTarget(target, await pending);
+      } finally {
+        signal.removeEventListener("abort", input.onInterrupted);
+      }
+    },
     action: (signal) => input.call(input.tool, withDelivery(input.args, "foreground"), signal),
   });
   switch (outcome.kind) {
