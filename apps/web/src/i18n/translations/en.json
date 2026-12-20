@@ -1253,7 +1253,6 @@
   "c13753167634f7aa": "Read file",
   "5ce648cd03020fd9": "Read {path} +{count} more",
   "5d6c2898401c94e6": "Read {path}",
-  "612170d804b03320": "{count, plural, one {{count} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.} other {{count} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.}}",
   "ee448ceb6820ce2f": "{environment} runs an older server version and is excluded from totals.",
   "732708950237004e": "This client is older than the server on {environment}; its usage is excluded from totals.",
   "9758c2ede06aa19b": "{hour} today",
@@ -8056,16 +8055,6 @@
   "84eb2878dc17d3eb": "Management key",
   "7ac196c1e8175928": "Defaults to the hub's host name",
   "e3548407052e9e12": "Add a CLIProxyAPI hub",
-  "432e85a50e2e7964": [
-    "Show the quota of every account the hub pools, next to the providers on",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ". The key stays on that server."
-  ],
   "556a695b117565ac": "Hub URL",
   "e62cedcbcdbafc75": "Management key",
   "f1b3d0634ec035cb": "Label (optional)",
@@ -9350,7 +9339,6 @@
   "a9cdd8c7073be920": "Command Palette: Toggle",
   "4e0943e8c7a465d1": "File Picker: Toggle",
   "df5fdcdf26a6b52a": "Project Search: Toggle",
-  "a8ff6d33b060736f": "Usage: Open",
   "a513d51b71b95674": "Theme: Select",
   "1ffd8427452372e1": "Appearance: Cycle",
   "3a3bb4a7551a87cc": "Theme Editor: Toggle",
@@ -12417,10 +12405,7 @@
       "v": "v"
     }
   ],
-  "f54364b854a07918": "No hubs configured.",
   "4cf6a373a7535324": "{name} · Disabled",
-  "1d1e9cda847bd398": "The hub's management key is deleted from this server. Its accounts leave the Limits view; the hub itself is untouched. Add it again with the URL and key to bring them back.",
-  "c9bee4f93481b77a": "Remove hub",
   "b3659c3917b3c6b0": "This connection cannot test device hosts.",
   "89ef4eae0e856d40": "Failed to save project actions",
   "0e4cd25642a2df00": "No available machine, or another action change is saving.",
@@ -12857,7 +12842,6 @@
   "273c1532c1786aa0": "Cost by type",
   "30381966430dcfa2": "Tokens by type",
   "0391cf3cac1a9fdb": "Cost by speed",
-  "5ab44a24beb33aa7": "{tokens} tokens have no known price",
   "bdd13272e8285146": "Set price",
   "8b7b761c81db9e5c": [
     "Premium",
@@ -12884,11 +12868,9 @@
   "d2d071e45a2d6b89": "Select an environment to see limits.",
   "c9180daea905a0a6": "Select an environment to see usage.",
   "f0297ec79e896a13": "{environment}: {error}",
-  "6dcbf651d51d4023": "{count, plural, one {{formatted} sessions} other {{formatted} sessions}}",
   "b01bf98dd90ee819": "API estimate",
   "bab34b28e9ee8e88": "Unpriced usage details",
   "61571f4542da9903": "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
-  "2a57181a9d128463": "{share} of cost · {tokens} tokens",
   "d8a6a99fbdda0d3e": "{share} of tokens · {cost}",
   "ae86762909d453d2": "Hourly processed tokens",
   "ef5c1428abcda046": "Hourly cost",
@@ -12911,16 +12893,6 @@
   "31fd849033990734": "No providers",
   "0d4d01729dabc81e": "{count, plural, one {{count} providers} other {{count} providers}}",
   "19ace67a44293eba": "Usage",
-  "26f2732fd6317056": [
-    "API estimate excludes",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " unpriced records."
-  ],
   "6753deea17e91bf5": "ChatGPT shared usage",
   "b3481abb98960bd9": "Totals",
   "8a86175b5560c0b4": "Breakdown",
@@ -13422,5 +13394,99 @@
   "b22a51b9203d1a16": "Update T3 Code on the host before changing its T3 Connect settings.",
   "b27e256eea29c823": "Relay URL is not configured.",
   "d6d8a32eb0edf16e": "The host confirmed the link but did not confirm the activity settings. Try again.",
-  "a4779daabe15b908": "T3 Connect registered this environment, but the host did not confirm the link."
+  "a4779daabe15b908": "T3 Connect registered this environment, but the host did not confirm the link.",
+  "53d6f3510e1d2505": "Bring in your projects",
+  "69150fe436b3a0c2": "{count, plural, one {{count} malformed or inconsistent usage record was skipped; usage may be incomplete.} other {{count} malformed or inconsistent usage records were skipped; usage may be incomplete.}}",
+  "8380d6f1828fe191": "Conversation history",
+  "a7990527035b13c7": "Asks Cursor for your account's usage, using the API key you gave T3 Code.",
+  "dd05e52097323d6a": "Reads its session history.",
+  "ffbe05f2f405850a": "Usage access",
+  "1f2036cf25caaf16": "Account usage from Cursor",
+  "16d657e5243b12c1": [
+    "T3 Code can read your ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " session history to find the folders you worked in, and their git remotes."
+  ],
+  "0c026221dcd2820b": "Add an HTTP quota source",
+  "bdce0ad68690fdc1": "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits.",
+  "e69560805f86c879": "Set up",
+  "d0eb90f0a42166b7": "Don't allow",
+  "845c5d64893a2cd1": "Reads its session history, and its sign-in to ask xAI for your credits.",
+  "c23c1f8ee3808edb": "Allow",
+  "7722abfa18e471c0": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
+  "e4e5b75bba51396c": "Bearer token (optional)",
+  "65300794c1edb929": "Bearer token (optional)",
+  "bb9866823586b67a": "Usage database and Go key",
+  "53e3445f40979e50": "Reads its conversation history.",
+  "1f72a25fddc7ab59": "{share} of cost · {tokens} {n, plural, one {token} other {tokens}}",
+  "0ef08693f1224444": "Session history and sign-in",
+  "51aa7700c1f967d2": "Session history",
+  "4032a03ee5301037": "The saved connection and its credentials are removed from this environment.",
+  "40b7d767de71d529": "Usage access for {provider}",
+  "dc3338a346b7a2c4": [
+    "API estimate excludes ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " unpriced records."
+  ],
+  "8d802467f2a7f93b": "Show agent usage?",
+  "161135f0aea4d1ca": "{source}: No Codex, Claude, or Grok accounts. Skipped {providers}.",
+  "0e34c3076c08feb2": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "k": "_gt_value_2",
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "in ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
+  ],
+  "175fd48b1f788f46": "Allow usage access to show this agent's limits.",
+  "2324770ba91371ac": "Endpoint URL",
+  "d185c750156b2121": [
+    "Read quotas from an endpoint on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "39f64d971ba424b5": "No usage sources configured.",
+  "cffe50b67bd844b7": "{n, plural, one {{tokens} token has no known price} other {{tokens} tokens have no known price}}",
+  "b1407315384f1c1b": "Could not save usage access",
+  "c792e744936dbe1b": "Add HTTP source",
+  "1c90379ba4454864": "Also show my usage stats from these agents, which can read their sign-in to check limits",
+  "dbd877abdc2c7c81": "HTTP quota source",
+  "28988b067c83383c": [
+    "Show the quota of every Codex, Claude, and Grok account the hub pools, next to the providers on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". The key stays on that server."
+  ],
+  "f38cfff76578bff1": "Find my projects",
+  "0ca6fd2b8fcab2c3": "Usage: Toggle",
+  "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits."
 }
