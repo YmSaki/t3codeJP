@@ -67,6 +67,8 @@ present. The server never replaces an invalid override with the embedded value. 
 or Clerk value turns T3 Connect off, and the server log and `t3 connect` name the setting. An
 invalid hosted Web value makes approval through the Connect tunnel show an error page.
 Keep the relay and Clerk values on the same deployment as the clients.
+Changing the relay pauses existing environment links: they send nothing until linked again
+through the new relay or the previous relay is restored. Their tunnels stay up.
 Use a bare HTTPS origin on a DNS name for the relay and hosted Web overrides; IP addresses and
 single-label hosts are rejected, while private DNS names work. For local Web development,
 `T3CODE_HOSTED_APP_URL` also accepts a bare HTTP origin on `localhost`, `127.0.0.1`, or
