@@ -199,6 +199,7 @@ import * as MetaProjectRuntimeWiring from "./metaProject/MetaProjectRuntimeWirin
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmStore from "./pm/PmStore.ts";
 import * as PmRuntimeWiring from "./pm/PmRuntimeWiring.ts";
+import * as PmTurnContext from "./pm/PmTurnContext.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ArtifactStore from "./artifact/ArtifactStore.ts";
@@ -664,7 +665,24 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+const layerPeerCore = PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer));
+const layerMetaProject = MetaProjectService.layer.pipe(
+  Layer.provide(MetaProjectStore.layer),
+  Layer.provide(MetaProjectRuntimeWiring.layer),
+  Layer.provide(layerPeerCore),
+  Layer.provide(layerPullRequestService),
+  Layer.provide(layerIssueService),
+  Layer.provide(ProjectionStoreV2.layer),
+);
+const layerPmStore = PmStore.layer;
+// Built from the stores, not from layerPm, which needs the runtime this layer is part of.
+const layerPmTurnContext = PmTurnContext.layer.pipe(
+  Layer.provide(layerPmStore),
+  Layer.provide(layerMetaProject),
+);
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(layerPmTurnContext.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
@@ -904,7 +922,6 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
-const layerPeerCore = PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer));
 const layerPeerStack = Layer.mergeAll(
   PeerForwarding.layer,
   PeerThreadRelay.layer,
@@ -916,16 +933,6 @@ const layerRemoteDelegation = RemoteDelegation.layer.pipe(
   Layer.provide(layerPeerStack),
 );
 const layerWebPush = WebPushService.layer.pipe(Layer.provide(WebPushStore.layer));
-const layerMetaProject = MetaProjectService.layer.pipe(
-  Layer.provide(MetaProjectStore.layer),
-  Layer.provide(ProjectionStoreV2.layer),
-  Layer.provide(MetaProjectRuntimeWiring.layer),
-  Layer.provide(layerPeerCore),
-  Layer.provide(layerPullRequestService),
-  Layer.provide(layerIssueService),
-  Layer.provide(ProjectionStoreV2.layer),
-);
-const layerPmStore = PmStore.layer;
 const layerPm = PmRuntimeWiring.layer.pipe(
   Layer.provide(layerPmStore),
   Layer.provide(layerMetaProject),

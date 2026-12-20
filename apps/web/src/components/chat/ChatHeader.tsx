@@ -479,21 +479,23 @@ function PmHeaderControls(props: {
           }
         }}
       />
-      <Button
-        size="xs"
-        variant="outline"
-        onClick={() => useRightPanelStore.getState().toggle(props.threadRef, "pm")}
-      >
-        <Bot className="size-3.5" aria-hidden />
-        <span>
-          <T>PM Board</T>
-        </span>
-        {pendingCount > 0 ? (
-          <Badge variant="warning" size="sm">
-            {pendingCount}
-          </Badge>
-        ) : null}
-      </Button>
+      {currentRole === "pm" ? (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => useRightPanelStore.getState().toggle(props.threadRef, "pm")}
+        >
+          <Bot className="size-3.5" aria-hidden />
+          <span>
+            <T>PM Board</T>
+          </span>
+          {pendingCount > 0 ? (
+            <Badge variant="warning" size="sm">
+              {pendingCount}
+            </Badge>
+          ) : null}
+        </Button>
+      ) : null}
     </div>
   );
 }
