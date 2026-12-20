@@ -61,7 +61,7 @@ const repositoryLayer = Layer.mergeAll(
   Layer.mock(ProjectStore.ProjectStoreV2)({
     get: () => Effect.succeedSome({ workspaceRoot: "/work/repo" } as ProjectStore.ProjectRow),
   }),
-  Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
     resolve: () =>
       Effect.succeed({
         canonicalKey: TrimmedNonEmptyString.make("github.com/o/r"),
@@ -401,6 +401,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         state.deliveredCount = 1;
         const service = yield* RepoMonitorService.make({
           onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+            threadPullRequests: () => Effect.die("unexpected pull request lookup"),
             notifyPm,
             launchThread: () => Effect.die("unexpected launch"),
             sendToThread: () => Effect.die("unexpected send"),
@@ -983,10 +984,12 @@ describe("RepoMonitorRuntimeWiring", () => {
       };
 
       assert.deepStrictEqual(yield* comment(7, 1), [["skipped_dedupe", null]]);
-      assert.deepStrictEqual(yield* comment(8, 2), [["triggered", "thread-watching"]]);
+      assert.deepStrictEqual(yield* comment(8, 2), [
+        ["triggered", ThreadId.make("thread-watching")],
+      ]);
       // Posted before the watch started, its webhook arriving after: only the monitor sends it.
       assert.deepStrictEqual(yield* comment(7, 3, "2026-11-22T11:00:00Z"), [
-        ["triggered", "thread-watching"],
+        ["triggered", ThreadId.make("thread-watching")],
       ]);
       assert.deepStrictEqual(
         harness.dispatched.map(({ input }) => input.event.commentId),

@@ -31,7 +31,7 @@ const repositoryLayer = Layer.mergeAll(
   Layer.mock(ProjectStore.ProjectStoreV2)({
     get: () => Effect.succeedSome({ workspaceRoot: "/work/repo" } as ProjectStore.ProjectRow),
   }),
-  Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
     resolve: () =>
       Effect.succeed({
         canonicalKey: TrimmedNonEmptyString.make("github.com/o/r"),

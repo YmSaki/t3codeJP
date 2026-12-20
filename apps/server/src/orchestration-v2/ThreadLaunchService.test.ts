@@ -2891,6 +2891,7 @@ it.effect(
       });
       const service = yield* RepoMonitorService.make({
         onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+          threadPullRequests: () => Effect.die("unexpected pull request lookup"),
           launchThread: (input) =>
             launchThread(input).pipe(
               Effect.tap((id) => Effect.sync(() => dispatches.push(id))),
@@ -4540,6 +4541,7 @@ it.effect.each([{ actionKind: "send_to_thread" as const }, { actionKind: "notify
       });
       const service = yield* RepoMonitorService.make({
         onActionTriggered: RepoMonitorRuntimeWiring.makeActionDispatcher({
+          threadPullRequests: () => Effect.die("unexpected pull request lookup"),
           notifyPm,
           launchThread: () => Effect.die("unexpected launch"),
           sendToThread: (input) =>
