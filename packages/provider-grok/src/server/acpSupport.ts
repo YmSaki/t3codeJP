@@ -67,6 +67,7 @@ function buildGrokAcpSpawnInput(
     command: grokSettings?.binaryPath || "grok",
     args: [...grokAcpSpawnArgs(runtimeMode)],
     cwd,
+    extendEnv: environment === undefined,
     env: {
       ...environment,
       [GROK_OAUTH2_REFERRER_ENV]: T3_CODE_OAUTH_REFERRER,

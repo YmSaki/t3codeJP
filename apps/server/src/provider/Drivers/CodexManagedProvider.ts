@@ -328,6 +328,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   cwd,
                   workspaceCwd,
                   environment: effective.environment,
+                  managed: true,
                 }).pipe(
                   Effect.flatMap((inventory) =>
                     snapshot.getSnapshot.pipe(Effect.map((draft) => ({ ...draft, ...inventory }))),
