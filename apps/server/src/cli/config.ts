@@ -164,6 +164,10 @@ const EnvServerConfig = Config.all({
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
+  secretCacheTtl: Config.Duration("T3CODE_SECRET_CACHE_TTL").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   tailscaleServeEnabled: Config.Boolean("T3CODE_TAILSCALE_SERVE").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -393,6 +397,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const desktopAppUpdate = bootstrap?.desktopAppUpdate;
   const desktopBrowserFd = bootstrap?.desktopBrowserFd;
   const desktopBrowserControlFd = bootstrap?.desktopBrowserControlFd;
+  const desktopComputerFd = bootstrap?.desktopComputerFd;
+  const desktopComputerControlFd = bootstrap?.desktopComputerControlFd;
   const desktopWindowCaptureFd = bootstrap?.desktopWindowCaptureFd;
   const desktopWindowCaptureControlFd = bootstrap?.desktopWindowCaptureControlFd;
   const resourceMonitorPath = bootstrap?.resourceMonitorPath;
@@ -529,11 +535,14 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(desktopAppUpdate === undefined ? {} : { desktopAppUpdate }),
     desktopBrowserFd,
     desktopBrowserControlFd,
+    desktopComputerFd,
+    desktopComputerControlFd,
     desktopWindowCaptureFd,
     desktopWindowCaptureControlFd,
     resourceMonitorPath,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,
+    ...(env.secretCacheTtl === undefined ? {} : { secretCacheTtl: env.secretCacheTtl }),
     tailscaleServeEnabled,
     tailscaleServePort,
   };

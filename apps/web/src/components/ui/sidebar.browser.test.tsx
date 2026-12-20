@@ -58,12 +58,22 @@ describe("Sidebar", () => {
     expect(runWindowControl(scroll, () => false)).toBe(false);
     expect(viewport.scrollTop).toBe(0);
     expect(runWindowControl(scroll, allow)).toBe(true);
+    const sidebar = viewport.closest<HTMLElement>('[data-slot="sidebar"]')!;
     const scrollTop = viewport.scrollTop;
     expect(scrollTop).toBe(50);
 
+    using scrollBy = vi.spyOn(viewport, "scrollBy");
+    const applied = runWindowControl(scroll, () => {
+      sidebar.inert = true;
+      return true;
+    });
+    sidebar.inert = false;
+    expect(applied).toBe(false);
+    expect(viewport.scrollTop).toBe(scrollTop);
     await userEvent.click(screen.getByRole("button", { name: "Collapse" }));
-
+    await vi.waitFor(() => expect(sidebar.inert).toBe(true));
     expect(runWindowControl(scroll, allow)).toBe(false);
+    expect(scrollBy).not.toHaveBeenCalled();
     expect(viewport.scrollTop).toBe(scrollTop);
   });
 

@@ -86,7 +86,7 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
-  it("keeps the active window share's stop button reachable in the modal palette", async () => {
+  it("keeps an active window share reachable inside the modal palette", async () => {
     setup();
     using cleanup = new DisposableStack();
     const windowCapture = {
@@ -121,6 +121,7 @@ describe("CommandPalette open intents", () => {
     const dialog = page.getByRole("dialog", { name: "Command palette" });
     const stop = dialog.getByRole("button", { name: "Stop sharing" });
     await expect.element(dialog.getByRole("combobox")).toHaveFocus();
+    await expect.element(stop).toBeVisible();
     await userEvent.click(stop);
     expect(windowCapture.stop).toHaveBeenCalledWith("palette-share");
     await expect.element(dialog).toBeVisible();

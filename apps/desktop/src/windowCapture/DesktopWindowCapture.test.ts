@@ -206,12 +206,18 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* input("request-input", draft);
       expect((yield* Queue.take(responses)).result._tag).toBe("input_approval_required");
       yield* service.approveInput(grant!.id, 7);
-      yield* input("queued-draft", draft);
-      expect(yield* Queue.take(dispatched)).toBe("queued-draft");
+      const scroll = {
+        _tag: "scroll",
+        observationId: "fresh",
+        direction: "down",
+        pixels: 50,
+      } as const;
+      yield* input("queued-scroll", scroll);
+      expect(yield* Queue.take(dispatched)).toBe("queued-scroll");
       yield* service.stop(grant!.id, 7);
-      expect(yield* service.claimInputAction("queued-draft", 7)).toBeUndefined();
+      expect(yield* service.claimInputAction("queued-scroll", 7)).toBeUndefined();
       expect(yield* Queue.take(responses)).toEqual({
-        requestId: "queued-draft",
+        requestId: "queued-scroll",
         result: { _tag: "share_ended" },
       });
 
@@ -230,13 +236,32 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       expect(yield* service.claimInputAction("expired-before-claim", 7)).toBeUndefined();
       expect((yield* Queue.take(responses)).result._tag).toBe("window_unavailable");
 
-      yield* input("missing-reply", draft);
+      yield* input("missing-reply", scroll);
       expect(yield* Queue.take(dispatched)).toBe("missing-reply");
       expect(yield* service.claimInputAction("missing-reply", 7)).toBeDefined();
       yield* TestClock.adjust(17_001);
       expect((yield* Queue.take(responses)).result._tag).toBe("input_result_unknown");
       yield* capture("after-missing-reply", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+
+      for (const [id, text, expected] of [
+        ["open", undefined, "draft_opened"],
+        ["fill", "hello", "draft_filled"],
+        ["rejected", "again", "draft_unavailable"],
+      ] as const) {
+        yield* input(id, text ? { _tag: "fillDraft", observationId: "fresh", text } : draft);
+        expect(yield* Queue.take(dispatched)).toBe(id);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+        expect(yield* service.claimInputAction(id, 7)).toBeDefined();
+        yield* service.finishInputAction(
+          id === "rejected" ? { id } : { id, draftId: "new-draft" },
+          7,
+        );
+        expect((yield* Queue.take(responses)).result._tag).toBe(expected);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+        yield* capture("after-" + id, "observe");
+        expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+      }
 
       yield* input("committed-draft", draft);
       expect(yield* Queue.take(dispatched)).toBe("committed-draft");

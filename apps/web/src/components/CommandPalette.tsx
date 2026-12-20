@@ -364,6 +364,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           {children}
         </div>
         <CommandPaletteDialog
+          open={state.open}
           mode={state.mode}
           session={state.session}
           openIntent={state.openIntent}
@@ -396,6 +397,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 }
 
 function CommandPaletteDialog(props: {
+  readonly open: boolean;
   readonly onHandoff: (threadRef: ReturnType<typeof scopeThreadRef>) => void;
   readonly mode: SearchOverlayMode;
   readonly session: number;
@@ -451,7 +453,7 @@ function CommandPaletteDialog(props: {
           onHandoff={props.onHandoff}
         />
       )}
-      <WindowSharingDialogSlot />
+      {props.open ? <WindowSharingDialogSlot dialog="palette" /> : null}
     </CommandDialogPopup>
   );
 }
@@ -726,6 +728,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
     browseEnvironment?.serverConfig?.environment.platform.os,
+    navigator.platform,
   );
   const isRemoteProjectCloneFlow = addProjectCloneFlow !== null;
   const isRemoteProjectRepositoryStep = addProjectCloneFlow?.step === "repository";

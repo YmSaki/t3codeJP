@@ -8,10 +8,16 @@ import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
+import { resolveComposerPlugins } from "@t3tools/client-runtime/providerSkills";
+import {
+  serializeComposerFileLink,
+  serializeComposerPluginMention,
+} from "@t3tools/shared/composerTrigger";
 import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  resolveProjectProviderInstanceEnabled,
   type ChatAttachment,
   type EnvironmentId,
   type MessageId,
@@ -109,6 +115,7 @@ import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { ProviderSkillWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
@@ -274,17 +281,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
-    onPresent: () => {
+    onPresent: (quickSettings) => {
       if (settingsRoutePresentedRef.current) return;
       settingsRoutePresentedRef.current = true;
       // The draft composer edits the new-task flow, which owns its own settings route.
       navigation.dispatch(
         props.isDraft
-          ? StackActions.push("NewTaskThreadSettings")
+          ? StackActions.push("NewTaskThreadSettings", { quickSettings })
           : StackActions.push("ThreadSettingsSheet", {
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
               draftKey: composerDraftKey,
+              quickSettings,
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },
@@ -400,6 +408,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
+      // oxlint-disable-next-line react/purity -- this clock read runs in composer action handlers.
       Date.now(),
       currentModelSelection.model,
     );
@@ -414,6 +423,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const mentionableEnvironments = useMentionableEnvironments();
+  const serverConfig = props.serverConfig;
+  const projectCwd = props.projectCwd;
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
   const mentionModelOptions = buildModelOptions(
     props.serverConfig,
@@ -445,6 +456,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onOpenModelPicker: settingsSheetPresentation.open,
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
+    ...(serverConfig && {
+      skillProviders: serverConfig.providers.filter((provider) =>
+        resolveProjectProviderInstanceEnabled(
+          serverConfig.settings,
+          props.selectedThread.projectId,
+          provider.instanceId,
+        ),
+      ),
+    }),
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
   });
@@ -614,6 +634,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const openSettings = () => {
     settingsSheetPresentation.open();
   };
+  const addFromComposerMenu = (reference: string) => {
+    const draft = getComposerDraftSnapshot(composerDraftKey).text;
+    const selection = composerMenu.selection;
+    const needsSpace = selection.start > 0 && !/\s/u.test(draft[selection.start - 1] ?? "");
+    const next = replaceTextSelection({
+      value: draft,
+      selection,
+      text: `${needsSpace ? " " : ""}${reference} `,
+    });
+    props.onChangeDraftMessage(next.value);
+    composerMenu.onSelectionChange({ start: next.cursor, end: next.cursor });
+  };
 
   useFocusEffect(() => {
     if (!settingsRoutePresentedRef.current) {
@@ -693,7 +725,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         prompt={draftMessage}
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
-        onPress={openSettings}
+        onPress={() => settingsSheetPresentation.open(true)}
       />
     </View>
   );
@@ -735,6 +767,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
       }}
     >
+      {composerMenu.trigger?.kind === "path" && projectCwd
+        ? composerMenu.delegatedSkillProviders.map((provider) => (
+            <ProviderSkillWorkspaceSnapshotRefresh
+              key={provider.instanceId}
+              environmentId={props.environmentId}
+              cwd={projectCwd}
+              instanceId={provider.instanceId}
+            />
+          ))
+        : null}
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View
         className={
@@ -834,9 +876,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               hidden={showsCompactDictation}
             >
               <ComposerAttachmentButton
+                key={composerDraftKey}
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}
+                references={{
+                  environmentId: props.environmentId,
+                  cwd: projectCwd,
+                  plugins: resolveComposerPlugins(selectedProviderStatus, projectCwd),
+                  onFolder: (path) => addFromComposerMenu(serializeComposerFileLink(path)),
+                  onPlugin: (plugin) => addFromComposerMenu(serializeComposerPluginMention(plugin)),
+                }}
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
               />

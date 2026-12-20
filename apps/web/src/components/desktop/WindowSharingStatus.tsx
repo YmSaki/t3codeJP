@@ -5,32 +5,41 @@ import { createPortal } from "react-dom";
 
 import { Button } from "../ui/button";
 
-const SetWindowSharingDialogSlot = createContext<((element: HTMLDivElement | null) => void) | null>(
-  null,
-);
+type SharingDialog = "appRoute" | "palette";
+const WindowSharingDialogSlots = createContext<Record<
+  SharingDialog,
+  (element: HTMLDivElement | null) => void
+> | null>(null);
 
 export function WindowSharingStatusHost({ children }: { readonly children: ReactNode }) {
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [appRoute, setAppRoute] = useState<HTMLDivElement | null>(null);
+  const [palette, setPalette] = useState<HTMLDivElement | null>(null);
 
   return (
-    <SetWindowSharingDialogSlot.Provider value={setSlot}>
-      <WindowSharingStatus dialogSlot={slot} />
+    <WindowSharingDialogSlots value={{ appRoute: setAppRoute, palette: setPalette }}>
+      <WindowSharingStatus dialogSlot={palette ?? appRoute} inPalette={palette !== null} />
       {children}
-    </SetWindowSharingDialogSlot.Provider>
+    </WindowSharingDialogSlots>
   );
 }
 
-export function WindowSharingDialogSlot() {
-  const setSlot = useContext(SetWindowSharingDialogSlot);
-  return setSlot && typeof window !== "undefined" && window.desktopBridge?.windowCapture ? (
-    <div className="shrink-0 empty:hidden" ref={setSlot} />
+export function WindowSharingDialogSlot({ dialog }: { readonly dialog: SharingDialog }) {
+  const slots = useContext(WindowSharingDialogSlots);
+  return slots && typeof window !== "undefined" && window.desktopBridge?.windowCapture ? (
+    <div className="shrink-0 empty:hidden" ref={slots[dialog]} />
   ) : null;
 }
 
-export function WindowSharingStatus({
-  dialogSlot = null,
+function showSharingPopover(element: HTMLElement | null) {
+  element?.showPopover();
+}
+
+function WindowSharingStatus({
+  dialogSlot,
+  inPalette,
 }: {
-  readonly dialogSlot?: HTMLDivElement | null;
+  readonly dialogSlot: HTMLDivElement | null;
+  readonly inPalette: boolean;
 }) {
   const gt = useGT();
   const [shares, setShares] = useState<ReadonlyArray<DesktopWindowShare>>([]);
@@ -65,23 +74,27 @@ export function WindowSharingStatus({
     void bridge[action](id).catch(() => setFailed(true));
   };
 
+  // Settings puts the controls in its focus scope. The popover keeps them above the theme editor.
+  const inAppRoute = dialogSlot !== null && !inPalette;
   const panel = (
     <section
       aria-label={gt("Window sharing")}
       className={
-        dialogSlot
+        inPalette
           ? "grid max-h-[min(12rem,28vh)] gap-2 overflow-auto border-t p-2"
-          : "fixed right-4 bottom-4 z-[120] grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto"
+          : "fixed top-auto right-4 bottom-4 left-auto z-[120] m-0 grid max-h-[calc(100vh-2rem)] w-96 max-w-[calc(100vw-2rem)] gap-2 overflow-auto bg-transparent p-0 text-inherit"
       }
       data-window-sharing=""
+      popover={inAppRoute ? "manual" : undefined}
+      ref={inAppRoute ? showSharingPopover : undefined}
     >
       {shares.map(({ id, approvalCode, clientLabel, windowTitle, status, input }) => (
         <div key={id} className="rounded-lg border bg-background p-3 text-sm shadow-lg">
           <p role="status" className="font-medium">
             {input === "active"
-              ? gt("Window shared for viewing and input")
+              ? gt("Window shared for viewing and draft input")
               : input === "pending"
-                ? gt("Window input request")
+                ? gt("Window draft input request")
                 : status === "active"
                   ? gt("Window shared for viewing")
                   : gt("Window viewing request")}
@@ -92,13 +105,6 @@ export function WindowSharingStatus({
           <p className="text-muted-foreground">
             {gt("Connection code {code}", { code: approvalCode })}
           </p>
-          {input !== "idle" && (
-            <p className="mt-1 text-muted-foreground">
-              {gt(
-                "Open and fill drafts, open and close the command palette, and scroll the thread list.",
-              )}
-            </p>
-          )}
           <div className="mt-2 flex flex-wrap gap-2">
             {status === "pending" && (
               <Button size="sm" onClick={() => changeShare("approve", id)}>
@@ -107,7 +113,7 @@ export function WindowSharingStatus({
             )}
             {input === "pending" && (
               <Button size="sm" onClick={() => changeShare("approveInput", id)}>
-                {gt("Allow window input")}
+                {gt("Allow draft input")}
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={() => changeShare("stop", id)}>

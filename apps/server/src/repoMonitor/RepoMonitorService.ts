@@ -53,6 +53,8 @@ export interface RepoMonitorActionDispatchInput {
 
 export interface RepoMonitorActionDispatchResult {
   readonly dispatchedThreadId?: ThreadId | null | undefined;
+  /** The target thread already receives this through its pull request watch. */
+  readonly deliveredByWatch?: true | undefined;
 }
 
 export type RepoMonitorActionDispatcher = (
@@ -369,6 +371,7 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
       );
 
       let dispatchedThreadId: ThreadId | null = null;
+      let outcome = guard.outcome;
       if (guard.allowed && options?.onActionTriggered !== undefined) {
         // One rule's failed action must not abort the poll: the cursor would never advance and
         // every rule on the project would retry the same match forever. A redelivered webhook retries it.
@@ -390,6 +393,14 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
           );
         if (dispatchResult === null) return null;
         dispatchedThreadId = dispatchResult.dispatchedThreadId ?? null;
+        if (dispatchResult.deliveredByWatch === true) {
+          outcome = "skipped_dedupe";
+          yield* Effect.logInfo("repo monitor skipped a send the pull request watch delivers", {
+            ruleId: input.rule.id,
+            threadId: input.rule.targetThreadId,
+            url: input.event.url,
+          });
+        }
       }
 
       const eventId = RepoMonitorEventId.make(`rm-evt:${yield* random.uuidV4()}`);
@@ -411,7 +422,7 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
         issueKey: optTrimmed(input.event.issueKey),
         commentId: optTrimmed(input.event.commentId),
         url: optTrimmed(input.event.url),
-        outcome: guard.outcome,
+        outcome,
         dispatchedThreadId,
         renderedPrompt: rendered.prompt,
         occurredAt: DateTime.formatIso(input.now),

@@ -4,12 +4,16 @@ import { ProviderDriverKind, type ModelCapabilities } from "@t3tools/contracts";
 import {
   DESCRIPTOR_PRESETS_BY_KIND,
   descriptorFromPreset,
+  emptyEditorChoice,
+  emptyEditorDescriptor,
   definitionFromDraft,
   descriptorsFromCapabilities,
   draftFromDefinition,
   validateDraft,
   type CustomModelDraft,
 } from "./customModelEditor.logic";
+
+const newKey = "test";
 
 const draft = (overrides: Partial<CustomModelDraft>): CustomModelDraft => ({
   slug: "my-model",
@@ -59,7 +63,8 @@ describe("customModelEditor.logic", () => {
       },
     });
 
-    const reopened = draftFromDefinition(definition);
+    const reopened = draftFromDefinition(definition, newKey);
+    expect(draftFromDefinition(definition, newKey)).toEqual(reopened);
     expect(reopened.name).toBe("My Model");
     expect(reopened.descriptors.map((descriptor) => descriptor.id)).toEqual([
       "reasoningEffort",
@@ -88,7 +93,18 @@ describe("customModelEditor.logic", () => {
         ],
       },
       ProviderDriverKind.make("claudeAgent"),
+      newKey,
     );
+    expect(
+      descriptorsFromCapabilities(
+        {
+          optionDescriptors: definitionFromDraft(draft({ descriptors })).capabilities
+            ?.optionDescriptors,
+        },
+        ProviderDriverKind.make("claudeAgent"),
+        newKey,
+      ),
+    ).toEqual(descriptors);
     expect(descriptors[0]!.choices.map((choice) => choice.isDefault)).toEqual([false, true]);
     expect(
       definitionFromDraft(draft({ descriptors })).capabilities?.optionDescriptors?.[0],
@@ -112,6 +128,7 @@ describe("customModelEditor.logic", () => {
         ],
       },
       ProviderDriverKind.make("claudeAgent"),
+      newKey,
     );
     expect(copied!.choices.map((choice) => choice.id)).toEqual(["high"]);
   });
@@ -130,23 +147,63 @@ describe("customModelEditor.logic", () => {
     };
     const claude = ProviderDriverKind.make("claudeAgent");
     const copied = definitionFromDraft(
-      draft({ descriptors: descriptorsFromCapabilities(capabilities, claude) }),
+      draft({ descriptors: descriptorsFromCapabilities(capabilities, claude, newKey) }),
     );
     expect(copied.capabilities?.optionDescriptors).toEqual([capabilities.optionDescriptors![1]]);
     const presets = definitionFromDraft(
       draft({
-        descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map(descriptorFromPreset),
+        descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map((preset) =>
+          descriptorFromPreset(preset, newKey),
+        ),
       }),
     );
     expect(
       presets.capabilities?.optionDescriptors?.some((option) => option.id === "contextWindow"),
     ).toBe(false);
-    const cursorCopy = descriptorsFromCapabilities(capabilities, ProviderDriverKind.make("cursor"));
+    const cursorCopy = descriptorsFromCapabilities(
+      capabilities,
+      ProviderDriverKind.make("cursor"),
+      newKey,
+    );
     expect(cursorCopy.map((option) => option.id)).toEqual(["contextWindow", "thinking"]);
     const authored = { slug: "custom", name: "Custom", capabilities };
     expect(
-      definitionFromDraft(draftFromDefinition(authored)).capabilities?.optionDescriptors?.[0],
+      definitionFromDraft(draftFromDefinition(authored, newKey)).capabilities
+        ?.optionDescriptors?.[0],
     ).toMatchObject(capabilities.optionDescriptors![0]!);
+  });
+
+  it("keeps allocated keys stable when updates are replayed and saves added and removed rows", () => {
+    const preset = DESCRIPTOR_PRESETS_BY_KIND[ProviderDriverKind.make("codex")]![0]!;
+    const descriptor = descriptorFromPreset(preset, "preset");
+    expect(descriptorFromPreset(preset, "preset")).toEqual(descriptor);
+    const initial = draft({ descriptors: [descriptor] });
+    const added = { ...emptyEditorDescriptor("added"), id: "custom", label: "Custom" };
+    const choice = { ...emptyEditorChoice("choice"), id: "on", label: "On" };
+    const update = (current: CustomModelDraft) => ({
+      ...current,
+      descriptors: [...current.descriptors, { ...added, choices: [choice] }],
+    });
+    expect(update(initial)).toEqual(update(initial));
+    const edited = update(initial);
+    const keys = edited.descriptors.flatMap((row) => [
+      row.key,
+      ...row.choices.map((item) => item.key),
+    ]);
+    expect(new Set(keys).size).toBe(keys.length);
+    const saved = definitionFromDraft({
+      ...edited,
+      descriptors: edited.descriptors.filter((row) => row.key !== descriptor.key),
+    });
+    expect(saved.capabilities?.optionDescriptors).toEqual([
+      {
+        id: "custom",
+        label: "Custom",
+        type: "select",
+        options: [{ id: "on", label: "On" }],
+      },
+    ]);
+    expect(draftFromDefinition(saved, "loaded")).toEqual(draftFromDefinition(saved, "loaded"));
   });
 
   it("rejects duplicate ids, blank ids, and selects without choices", () => {

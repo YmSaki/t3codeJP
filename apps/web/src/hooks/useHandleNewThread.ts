@@ -18,10 +18,12 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { newDraftId, newThreadId } from "../lib/utils";
-import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
+import {
+  buildSidebarProjectSnapshots,
+  orderSidebarProjectCheckouts,
+} from "../sidebarProjectGrouping";
 import {
   deriveLogicalProjectKeyFromSettings,
-  getProjectOrderKey,
   resolveGroupDefaultProject,
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
@@ -48,7 +50,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
-import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
+import { type ProjectOrderEntry, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
 import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
 import * as Schema from "effect/Schema";
@@ -109,6 +111,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       beforeCommit?: () => boolean;
+      /** "manual" keeps the draft on this checkout; automatic routing must not move it. */
+      environmentSelection?: "manual";
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -120,19 +124,33 @@ export function createNewThreadHandler(router: AnyRouter) {
     const {
       getComposerDraft,
       getDraftSessionByLogicalProjectKey,
+      getDraftSessionByProjectRef,
       getDraftSession,
       getDraftThread,
       applyStickyState,
       setDraftThreadContext,
       setLogicalProjectDraftThreadId,
+      setProjectDraftThreadId,
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
     const draftContentOptions = { preserveWhitespace: options?.beforeCommit !== undefined };
     const hasDraftContent = (draftId: DraftId) =>
       composerDraftHasUserContent(getComposerDraft(draftId), draftContentOptions);
-    // Never over text the user wrote: a draft can gain some while this awaits.
+    const manual = options?.environmentSelection === "manual";
+    // A reused folder draft becomes the chosen checkout's own, keeping its id, text and checkout,
+    // so removal and the composer treat it as chosen; load balancing never moves it.
+    const claimForCheckout = (draftId: DraftId) => {
+      if (!manual) return;
+      setProjectDraftThreadId(projectRef, draftId, {
+        environmentSelection: "manual",
+        loadBalancedEnvironmentId: null,
+      });
+    };
+    // Runs before every navigation.
     const seedPrompt = (draftId: DraftId) => {
+      claimForCheckout(draftId);
+      // Never over text the user wrote: a draft can gain some while this awaits.
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
       setPrompt(draftId, options.prompt);
@@ -171,8 +189,23 @@ export function createNewThreadHandler(router: AnyRouter) {
         candidate.id === projectRef.projectId &&
         candidate.environmentId === projectRef.environmentId,
     );
+    const manualTargetAvailable = () => {
+      const currentProject = readProject(projectRef);
+      return (
+        currentProject !== null &&
+        currentProject.archivedAt == null &&
+        appAtomRegistry
+          .get(environmentSummaries.connectedEnvironmentIdsAtom)
+          .includes(projectRef.environmentId)
+      );
+    };
+    if (manual && !manualTargetAvailable()) {
+      return Promise.resolve(null);
+    }
     const abandonedSinceRequest = () =>
-      routeChangedSinceRequest() || (project !== undefined && readProject(projectRef) === null);
+      routeChangedSinceRequest() ||
+      (project !== undefined && readProject(projectRef) === null) ||
+      (manual && !manualTargetAvailable());
     const projectSettings = resolveProjectSettings(
       targetServerSettings,
       project?.id ?? null,
@@ -243,26 +276,40 @@ export function createNewThreadHandler(router: AnyRouter) {
     const logicalProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(projectRef);
+    // A chosen checkout keeps its own draft first; others in its group keep theirs.
+    const getTargetDraft = () => {
+      if (!manual) return getDraftSessionByLogicalProjectKey(logicalProjectKey);
+      const checkoutDraft = getDraftSessionByLogicalProjectKey(scopedProjectKey(projectRef));
+      return checkoutDraft?.environmentId === projectRef.environmentId &&
+        checkoutDraft.projectId === projectRef.projectId
+        ? checkoutDraft
+        : getDraftSessionByProjectRef(projectRef);
+    };
     // Another opener (home's own first-project draft) may have reached this project's draft first.
     // Matches lag the location during a navigation, so compare against the location.
     const resultIfAbandoned = () => {
-      const draft = getDraftSessionByLogicalProjectKey(logicalProjectKey);
-      if (draft === null || draft.promotedTo != null || readProject(projectRef) === null) {
+      const draft = getTargetDraft();
+      if (
+        draft === null ||
+        draft.promotedTo != null ||
+        readProject(projectRef) === null ||
+        (manual && !manualTargetAvailable())
+      ) {
         return null;
       }
       const draftHref = router.buildLocation({
         to: "/draft/$draftId",
         params: { draftId: draft.draftId },
       }).href;
-      return router.state.location.href === draftHref
-        ? { draftId: draft.draftId, threadId: draft.threadId }
-        : null;
+      if (router.state.location.href !== draftHref) return null;
+      claimForCheckout(draft.draftId);
+      return { draftId: draft.draftId, threadId: draft.threadId };
     };
     const hasBranchOption = options?.branch !== undefined;
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+    const storedDraftThread = getTargetDraft();
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -275,6 +322,20 @@ export function createNewThreadHandler(router: AnyRouter) {
         : null;
     if (!options?.beforeCommit && storedDraftThreadRef && reusableStoredDraftThread === null) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
+    }
+    // The checkout's own draft comes back as it was left, branch and worktree included.
+    if (manual && reusableStoredDraftThread) {
+      seedPrompt(reusableStoredDraftThread.draftId);
+      return router
+        .navigate({
+          to: "/draft/$draftId",
+          params: { draftId: reusableStoredDraftThread.draftId },
+          replace: options?.replace ?? false,
+        })
+        .then(() => ({
+          draftId: reusableStoredDraftThread.draftId,
+          threadId: reusableStoredDraftThread.threadId,
+        }));
     }
     const emptyStoredDraftThread =
       reusableStoredDraftThread && !hasDraftContent(reusableStoredDraftThread.draftId)
@@ -387,6 +448,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !manual &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
@@ -438,7 +500,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         markPromotedDraftThreadByRef(storedDraftThreadRef);
       }
       // Reuse drafts registered while awaiting so their pending navigation cannot lose them.
-      const racedDraft = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+      const racedDraft = getTargetDraft();
       if (options?.beforeCommit && racedDraft) {
         const draft = getComposerDraft(racedDraft.draftId);
         // Replacing the project's mapping can discard a draft the store treats as empty.
@@ -453,13 +515,16 @@ export function createNewThreadHandler(router: AnyRouter) {
         racedDraft.draftId !== storedDraftThread?.draftId &&
         readThreadShell(scopeThreadRef(racedDraft.environmentId, racedDraft.threadId)) === null
       ) {
-        setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
-          threadId: racedDraft.threadId,
-          createdAt: racedDraft.createdAt,
-          runtimeMode: racedDraft.runtimeMode,
-          interactionMode: racedDraft.interactionMode,
-          ...pickExplicitWorkspaceOptions(options),
-        });
+        // A chosen checkout's raced draft is already its own; remapping would clear its context.
+        if (!manual) {
+          setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
+            threadId: racedDraft.threadId,
+            createdAt: racedDraft.createdAt,
+            runtimeMode: racedDraft.runtimeMode,
+            interactionMode: racedDraft.interactionMode,
+            ...pickExplicitWorkspaceOptions(options),
+          });
+        }
         seedPrompt(racedDraft.draftId);
         await router.navigate({
           to: "/draft/$draftId",
@@ -468,7 +533,10 @@ export function createNewThreadHandler(router: AnyRouter) {
         });
         return { draftId: racedDraft.draftId, threadId: racedDraft.threadId };
       }
-      setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+      const registerDraft: typeof setProjectDraftThreadId = manual
+        ? setProjectDraftThreadId
+        : (ref, id, context) => setLogicalProjectDraftThreadId(logicalProjectKey, ref, id, context);
+      registerDraft(projectRef, draftId, {
         threadId,
         createdAt,
         branch: options?.branch ?? null,
@@ -501,7 +569,7 @@ export function createNewThreadHandler(router: AnyRouter) {
 
 export function resolveDefaultProjectRef(
   projects: ReadonlyArray<EnvironmentProject>,
-  projectOrder: readonly string[],
+  projectOrder: readonly ProjectOrderEntry[],
   lastUsedProjectKey: string | null,
   fallbackReady = true,
   groupingSettings?: ProjectGroupingSettings,
@@ -514,15 +582,16 @@ export function resolveDefaultProjectRef(
   if (lastUsed) return scopeProjectRef(lastUsed.environmentId, lastUsed.id);
   if (!fallbackReady) return null;
   const liveProjects = projects.filter((project) => project.archivedAt == null);
-  const [firstProject] = orderItemsByPreferredIds({
-    items: liveProjects,
-    preferredIds: projectOrder,
-    getId: getProjectOrderKey,
-    getPreferenceIds: (project) => [
-      getProjectOrderKey(project),
-      legacyProjectCwdPreferenceKey(project.workspaceRoot),
-    ],
-  });
+  const firstProject =
+    groupingSettings && projectOrder.some((entry) => typeof entry !== "string")
+      ? buildSidebarProjectSnapshots({
+          projects: liveProjects,
+          settings: groupingSettings,
+          projectOrder,
+          primaryEnvironmentId: null,
+          resolveEnvironmentLabel: () => null,
+        })[0]?.memberProjects[0]
+      : orderSidebarProjectCheckouts(liveProjects, projectOrder)[0];
   if (!firstProject) return null;
   const defaultProject = groupingSettings
     ? resolveGroupDefaultProject(firstProject, liveProjects, groupingSettings)
