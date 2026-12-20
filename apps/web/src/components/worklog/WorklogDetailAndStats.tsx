@@ -1,19 +1,29 @@
-import { type EnvironmentId, type IcalFeedId } from "@t3tools/contracts";
 import {
-  formatWorklogDurationLabel,
-  generateWorklogIcalFeed,
-  worklogEntriesToIcalEvents,
-} from "@t3tools/shared/icalGenerator.core";
+  EnvironmentId,
+  type IcalFeedId,
+  type ScopedThreadRef,
+  ThreadId,
+  type ThreadIssueLink,
+  type ThreadPullRequestLink,
+  threadIssueKeyOf,
+} from "@t3tools/contracts";
+import {
+  threadPullRequestKeyOf,
+  threadPullRequestsOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import { partitionWorklogThreadLinks } from "@t3tools/client-runtime/worklog-thread-links";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { formatWorklogDurationLabel } from "@t3tools/shared/icalGenerator.core";
 import {
   type MergedWorklogCoreBlock,
   type WorklogCoreEntry,
-  type GroupWorklogEntriesOptions,
+  type WorklogCoreEntryStatus,
   type WorklogDaySlice,
 } from "@t3tools/shared/worklogGrouping.core";
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
 import { type WorklogRangeStatsSummary } from "@t3tools/shared/worklogStats.core";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   CalendarIcon,
   CheckIcon,
@@ -24,8 +34,11 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { type Ref, useState } from "react";
+import { type ComponentProps, type ReactNode, type Ref, useState } from "react";
 
+import { IssueGlyph, IssueStateGlyph } from "~/components/issue/issuePresentation";
+import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { PullRequestStateGlyph } from "~/components/pullRequest/pullRequestPresentation";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -46,11 +59,24 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Separator } from "~/components/ui/separator";
+import { tickTextContent } from "~/lib/tickTextContent";
+import { useQuietThreadShell } from "~/state/entities";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useLinkedIssueDetail } from "~/state/issues";
+import { orchestrationEnvironment } from "~/state/orchestration";
+import { useEnvironmentQuery } from "~/state/query";
 import {
   buildIcalSubscriptionUrl,
   type EnvironmentWorklogStatus,
   useWorklogIcalFeeds,
 } from "~/state/worklog";
+
+import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "../Sidebar.logic";
+import { worklogRoleMessages, worklogStatusMessages } from "./worklogCopy";
+import { resolveWorklogLiveRunStartedAtMs } from "./worklogDetail.core";
+import { generateWorklogDownload } from "./worklogDownload.core";
+
+type BadgeVariant = ComponentProps<typeof Badge>["variant"];
 
 function formatLocalTimestamp(isoOrMs: string | number, timeZone: string, locale: string): string {
   const date = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(Date.parse(isoOrMs));
@@ -87,10 +113,36 @@ function triggerIcsDownload(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
+const RUN_STATUS_BADGE_VARIANT = {
+  running: "info",
+  completed: "success",
+  failed: "error",
+  interrupted: "warning",
+  cancelled: "warning",
+} as const satisfies Record<WorklogCoreEntryStatus, BadgeVariant>;
+
+// The sidebar's status, plus settled for a finished conversation and unknown when no shell is loaded.
+type WorklogThreadState = SidebarThreadStatus | "settled" | "unknown";
+
+const THREAD_STATE_BADGE_VARIANT = {
+  approval: "warning",
+  input: "warning",
+  request: "warning",
+  preparing: "info",
+  working: "info",
+  waiting: "secondary",
+  failed: "error",
+  limited: "warning",
+  ready: "secondary",
+  settled: "success",
+  unknown: "outline",
+} as const satisfies Record<WorklogThreadState, BadgeVariant>;
+
 export interface WorklogBlockDetailProps {
   readonly ref?: Ref<HTMLElement>;
   readonly slice: WorklogDaySlice | null;
   readonly block: MergedWorklogCoreBlock | null;
+  readonly entries: ReadonlyArray<WorklogCoreEntry>;
   readonly timeZone: string;
   readonly environmentLabels: ReadonlyMap<string, string>;
   readonly onClose: () => void;
@@ -98,26 +150,49 @@ export interface WorklogBlockDetailProps {
 
 export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale() || "en-US";
   const navigate = useNavigate();
 
   const target = props.block ?? props.slice;
   const shortCode = target ? getAgentShortCode(target.provider) : "";
-  const environmentId = target?.environmentId ?? "";
+  const environmentId = target?.queriedEnvironmentId ?? target?.environmentId ?? "";
   const environmentLabel = props.environmentLabels.get(environmentId) ?? environmentId;
-  const threadId = target?.threadId ?? null;
+  const threadRef: ScopedThreadRef | null =
+    target?.threadId != null && environmentId.length > 0
+      ? {
+          environmentId: EnvironmentId.make(environmentId),
+          threadId: ThreadId.make(target.threadId),
+        }
+      : null;
   const durationMs = props.block?.durationMs ?? props.slice?.durationMs ?? 0;
-
-  const statusBadgeVariant =
-    target?.status === "completed"
-      ? "success"
-      : target?.status === "failed"
-        ? "error"
-        : target?.status === "running"
-          ? "info"
-          : "warning";
+  const threadShell = useQuietThreadShell(threadRef);
+  const liveRunStartedAtMs = props.block
+    ? resolveWorklogLiveRunStartedAtMs(props.block, props.entries)
+    : null;
 
   if (!target) return null;
+
+  const threadStateLabels: Record<WorklogThreadState, string> = {
+    approval: gt("Approval", { $context: "thread status: needs approval" }),
+    input: gt("Input", { $context: "thread status: needs user input" }),
+    request: gt("Request", { $context: "thread status: guest request" }),
+    preparing: gt("Setting up"),
+    working: gt("Working", { $context: "thread status" }),
+    waiting: gt("Waiting", { $context: "thread status" }),
+    failed: gt("Failed", { $context: "thread status" }),
+    limited: gt("Limited", { $context: "thread status: usage limited" }),
+    ready: gt("Active", { $context: "worklog thread state" }),
+    settled: gt("Settled", { $context: "worklog thread state" }),
+    unknown: gt("Unknown", { $context: "worklog thread state" }),
+  };
+  const sidebarStatus = threadShell === null ? null : resolveSidebarThreadStatus(threadShell);
+  const threadState: WorklogThreadState =
+    sidebarStatus === null
+      ? "unknown"
+      : sidebarStatus === "ready" && threadShell?.settledOverride === "settled"
+        ? "settled"
+        : sidebarStatus;
 
   return (
     <section
@@ -130,8 +205,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline">{`[${shortCode}] ${target.provider}`}</Badge>
-            <Badge variant={statusBadgeVariant}>{target.status}</Badge>
-            <Badge variant="secondary">{target.threadRole}</Badge>
+            <Badge variant="secondary">{m(worklogRoleMessages[target.threadRole])}</Badge>
           </div>
           <Button aria-label={gt("Close")} size="icon-xs" variant="ghost" onClick={props.onClose}>
             <XIcon className="size-4" />
@@ -145,10 +219,39 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
       <div className="space-y-4 px-4 pb-4">
         <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
           <div>
-            <div className="text-xs text-muted-foreground">{gt("Duration")}</div>
-            <div className="font-semibold tabular-nums">
-              {formatWorklogDurationLabel(durationMs)}
+            <div className="text-xs text-muted-foreground">{gt("Run status")}</div>
+            <Badge variant={RUN_STATUS_BADGE_VARIANT[target.status]}>
+              {m(worklogStatusMessages[target.status])}
+            </Badge>
+          </div>
+          {threadRef !== null ? (
+            <div>
+              <div className="text-xs text-muted-foreground">{gt("Thread status")}</div>
+              <Badge variant={THREAD_STATE_BADGE_VARIANT[threadState]}>
+                {threadStateLabels[threadState]}
+              </Badge>
             </div>
+          ) : null}
+          <div>
+            <div className="text-xs text-muted-foreground">
+              {liveRunStartedAtMs !== null ? gt("Elapsed") : gt("Duration")}
+            </div>
+            {liveRunStartedAtMs !== null ? (
+              <div
+                className="font-semibold tabular-nums"
+                ref={tickTextContent(
+                  (nowMs) =>
+                    formatWorklogDurationLabel(
+                      toServerClock(EnvironmentId.make(environmentId), nowMs) - liveRunStartedAtMs,
+                    ),
+                  true,
+                )}
+              />
+            ) : (
+              <div className="font-semibold tabular-nums">
+                {formatWorklogDurationLabel(durationMs)}
+              </div>
+            )}
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{gt("Turns")}</div>
@@ -164,16 +267,18 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
               )}
             </div>
           </div>
-          <div>
-            <div className="text-xs text-muted-foreground">{gt("Ended")}</div>
-            <div className="font-medium tabular-nums">
-              {formatLocalTimestamp(
-                props.block ? props.block.endedAtMs : props.slice!.sliceEndMs,
-                props.timeZone,
-                locale,
-              )}
+          {target.status === "running" ? null : (
+            <div>
+              <div className="text-xs text-muted-foreground">{gt("Ended")}</div>
+              <div className="font-medium tabular-nums">
+                {formatLocalTimestamp(
+                  props.block ? props.block.endedAtMs : props.slice!.sliceEndMs,
+                  props.timeZone,
+                  locale,
+                )}
+              </div>
             </div>
-          </div>
+          )}
           <div>
             <div className="text-xs text-muted-foreground">{gt("Environment")}</div>
             <div className="truncate font-medium">{environmentLabel}</div>
@@ -230,29 +335,152 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
           </div>
         ) : null}
 
-        {threadId !== null && environmentId.length > 0 ? (
-          <div className="pt-2">
-            <Button
-              className="w-full"
-              variant="default"
-              onClick={() => {
-                props.onClose();
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: {
-                    environmentId: environmentId as EnvironmentId,
-                    threadId,
-                  },
-                });
-              }}
-            >
-              <ExternalLinkIcon className="size-4" />
-              {gt("Open Thread")}
-            </Button>
-          </div>
+        {threadRef ? (
+          <>
+            <WorklogThreadLinks
+              threadRef={threadRef}
+              window={
+                props.block
+                  ? { startMs: props.block.startedAtMs, endMs: props.block.endedAtMs }
+                  : { startMs: props.slice!.sliceStartMs, endMs: props.slice!.sliceEndMs }
+              }
+            />
+            <div className="pt-2">
+              <Button
+                className="w-full"
+                variant="default"
+                onClick={() => {
+                  props.onClose();
+                  void navigate({ to: "/$environmentId/$threadId", params: threadRef });
+                }}
+              >
+                <ExternalLinkIcon className="size-4" />
+                {gt("Open Thread")}
+              </Button>
+            </div>
+          </>
         ) : null}
       </div>
     </section>
+  );
+}
+
+function WorklogThreadLinks(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly window: { readonly startMs: number; readonly endMs: number };
+}) {
+  const gt = useGT();
+  const liveShell = useQuietThreadShell(props.threadRef);
+  // The live shell list leaves out older settled threads, which most worklog history is.
+  const family = useEnvironmentQuery(
+    liveShell === null
+      ? orchestrationEnvironment.threadFamily({
+          environmentId: props.threadRef.environmentId,
+          input: { threadId: props.threadRef.threadId },
+        })
+      : null,
+  ).data;
+  const storedShell = family?.threads.find((thread) => thread.id === props.threadRef.threadId);
+  const links = partitionWorklogThreadLinks(
+    liveShell ??
+      (storedShell
+        ? { pullRequests: threadPullRequestsOf(storedShell), issues: storedShell.issues }
+        : null),
+    props.window,
+  );
+  const pullRequestRow = (link: ThreadPullRequestLink) => (
+    <WorklogLinkRow
+      key={threadPullRequestKeyOf(link)}
+      url={link.url}
+      glyph={
+        link.snapshot ? (
+          <PullRequestStateGlyph state={link.snapshot.state} isDraft={link.snapshot.isDraft} />
+        ) : (
+          <PullRequestGlyph.pullRequest
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        )
+      }
+      reference={`${link.repository} #${link.number}`}
+      title={link.snapshot?.title}
+    />
+  );
+  return (
+    <>
+      {links.runPullRequests.length > 0 ? (
+        <WorklogLinkGroup title={gt("From this run")}>
+          {links.runPullRequests.map(pullRequestRow)}
+        </WorklogLinkGroup>
+      ) : null}
+      {links.issues.length + links.threadPullRequests.length > 0 ? (
+        <WorklogLinkGroup title={gt("Linked to this thread")}>
+          {links.issues.map((link) => (
+            <WorklogIssueLinkRow
+              key={threadIssueKeyOf(link)}
+              environmentId={props.threadRef.environmentId}
+              link={link}
+            />
+          ))}
+          {links.threadPullRequests.map(pullRequestRow)}
+        </WorklogLinkGroup>
+      ) : null}
+    </>
+  );
+}
+
+function WorklogLinkGroup(props: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="text-xs font-medium text-muted-foreground">{props.title}</div>
+      <div className="space-y-1.5">{props.children}</div>
+    </div>
+  );
+}
+
+function WorklogIssueLinkRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly link: ThreadIssueLink;
+}) {
+  const detail = useLinkedIssueDetail(props.environmentId, props.link);
+  return (
+    <WorklogLinkRow
+      url={props.link.url}
+      glyph={
+        detail ? (
+          <IssueStateGlyph state={detail.state} tracker={detail.tracker} />
+        ) : (
+          <IssueGlyph.issue aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        )
+      }
+      reference={`${props.link.scope} ${props.link.displayKey}`}
+      title={detail?.title ?? props.link.title}
+    />
+  );
+}
+
+function WorklogLinkRow(props: {
+  readonly url: string;
+  readonly glyph: ReactNode;
+  readonly reference: string;
+  readonly title: string | undefined;
+}) {
+  return (
+    <a
+      href={props.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+    >
+      {props.glyph}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-mono text-xs text-muted-foreground">
+          {props.reference}
+        </span>
+        {props.title ? <span className="block truncate">{props.title}</span> : null}
+      </span>
+      <ExternalLinkIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+    </a>
   );
 }
 
@@ -397,23 +625,23 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
 
 export interface WorklogIcalDialogProps {
   readonly open: boolean;
-  readonly entries: ReadonlyArray<WorklogCoreEntry>;
-  readonly groupingOptions: Pick<GroupWorklogEntriesOptions, "mode" | "gapToleranceMinutes">;
+  readonly blocks: ReadonlyArray<MergedWorklogCoreBlock>;
   readonly timeZone: string;
   readonly nowMs: number;
   readonly environments: ReadonlyArray<EnvironmentWorklogStatus>;
-  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly defaultEnvironmentId: EnvironmentId | null;
   readonly onOpenChange: (open: boolean) => void;
 }
 
 export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const gt = useGT();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedEnvironments = props.environments.filter((env) => env.isConnected);
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(
-    props.primaryEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null,
+    props.defaultEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null,
   );
   const effectiveEnvId =
-    selectedEnvId ?? props.primaryEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null;
+    selectedEnvId ?? props.defaultEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null;
 
   const { feeds, isPending, httpBaseUrl, canManage, createFeed, rotateToken, deleteFeed } =
     useWorklogIcalFeeds(effectiveEnvId);
@@ -422,15 +650,10 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const [latestIssuedUrl, setLatestIssuedUrl] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const downloadEvents =
-    props.open && props.primaryEnvironmentId !== null
-      ? worklogEntriesToIcalEvents(props.entries, props.primaryEnvironmentId, props.groupingOptions)
-      : null;
-
   const handleDownloadIcs = () => {
-    if (downloadEvents === null) return;
-    const ics = generateWorklogIcalFeed(downloadEvents, {
-      calendarName: "T3 Code Agent Worklog",
+    if (primaryEnvironmentId === null) return;
+    const ics = generateWorklogDownload(props.blocks, {
+      primaryEnvironmentId,
       timeZone: props.timeZone,
       generatedAt: props.nowMs,
     });
@@ -492,7 +715,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
               <div className="text-sm font-medium">{gt("One-click .ics Export")}</div>
               <div className="text-xs text-muted-foreground">
                 {gt("Includes {count} worklog blocks in RFC 5545 format.", {
-                  count: downloadEvents?.length ?? 0,
+                  count: props.blocks.length,
                 })}
               </div>
             </div>
@@ -500,7 +723,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
               size="sm"
               variant="default"
               onClick={handleDownloadIcs}
-              disabled={downloadEvents === null}
+              disabled={primaryEnvironmentId === null}
             >
               <DownloadIcon className="size-4" />
               {gt("Download .ics")}

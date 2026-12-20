@@ -1,6 +1,11 @@
 import * as DateTime from "effect/DateTime";
 
-import { getLocalDateTimeParts, parseFixedOffsetMs } from "./localDateTime.ts";
+import {
+  formatDayKey,
+  getLocalDateTimeParts,
+  parseFixedOffsetMs,
+  type LocalDateTimeParts,
+} from "./localDateTime.ts";
 
 export { getLocalDateTimeParts, type LocalDateTimeParts } from "./localDateTime.ts";
 
@@ -24,10 +29,10 @@ export interface WorklogCoreStats {
 
 export interface WorklogCoreEntry {
   readonly id: string;
-  readonly originalId?: string | undefined;
-  readonly originalEnvironmentId?: string | undefined;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
+  /** Server queried for this row; independent of historical environment labels. */
+  readonly queriedEnvironmentId?: string | undefined;
   readonly projectId: string | null;
   readonly projectTitle?: string | undefined;
   readonly threadId: string | null;
@@ -49,10 +54,11 @@ export interface WorklogCoreEntry {
 
 export interface MergedWorklogCoreBlock {
   readonly id: string;
-  readonly originalId?: string | undefined;
   readonly entryIds: ReadonlyArray<string>;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
+  /** Server queried for this row; independent of historical environment labels. */
+  readonly queriedEnvironmentId?: string | undefined;
   readonly projectId: string | null;
   readonly projectTitle?: string | undefined;
   readonly threadId: string | null;
@@ -85,7 +91,6 @@ export interface DeduplicateWorklogResult {
 }
 
 export interface GroupWorklogEntriesOptions {
-  readonly primaryExportEnvironmentId?: string | undefined;
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly deduplicateImported?: boolean | undefined;
@@ -108,6 +113,7 @@ export interface WorklogDaySlice {
   readonly isClippedEnd: boolean;
   readonly source: WorklogCoreSource;
   readonly environmentId: string;
+  readonly queriedEnvironmentId?: string | undefined;
   readonly projectId: string | null;
   readonly projectTitle?: string | undefined;
   readonly threadId: string | null;
@@ -160,22 +166,23 @@ function getLocalMidnightUtcMs(year: number, month: number, day: number, timeZon
   return targetLocalAsUtc - getInstantOffsetMs(firstGuess, timeZone);
 }
 
-export function getDayBoundsForTimestamp(
-  utcMs: number,
+function getDayBoundsForTimestamp(utcMs: number, timeZone: string) {
+  return getDayBoundsForLocalDate(getLocalDateTimeParts(utcMs, timeZone), timeZone);
+}
+
+export function getDayBoundsForLocalDate(
+  { year, month, day }: Pick<LocalDateTimeParts, "year" | "month" | "day">,
   timeZone: string,
 ): {
   readonly dayKey: string;
   readonly dayStartMs: number;
   readonly dayEndMs: number;
 } {
-  const parts = getLocalDateTimeParts(utcMs, timeZone);
-  const dayStartMs = getLocalMidnightUtcMs(parts.year, parts.month, parts.day, timeZone);
-  const nextDate = DateTime.toPartsUtc(
-    DateTime.makeUnsafe(Date.UTC(parts.year, parts.month - 1, parts.day + 1, 0, 0, 0, 0)),
-  );
+  const dayStartMs = getLocalMidnightUtcMs(year, month, day, timeZone);
+  const nextDate = DateTime.toPartsUtc(DateTime.makeUnsafe(Date.UTC(year, month - 1, day + 1)));
   const dayEndMs = getLocalMidnightUtcMs(nextDate.year, nextDate.month, nextDate.day, timeZone);
   return {
-    dayKey: parts.dayKey,
+    dayKey: formatDayKey(year, month, day),
     dayStartMs,
     dayEndMs,
   };
@@ -258,9 +265,8 @@ export function deduplicateWorklogEntries(
     readonly endMs: number;
   }> = [];
 
-  const seenIds = new Set<string>();
   for (const entry of entries) {
-    if (entry.source === "t3_run" && !seenIds.has(entry.id)) {
+    if (entry.source === "t3_run") {
       const { startMs, endMs } = parseTimestampBounds(entry);
       t3Runs.push({ entry, startMs, endMs });
     }
@@ -268,21 +274,31 @@ export function deduplicateWorklogEntries(
 
   const kept: Array<WorklogCoreEntry> = [];
   const excludedEntryIds: Array<string> = [];
+  const seenIds = new Set<string>();
 
   for (const entry of entries) {
-    if (seenIds.has(entry.id)) {
+    const key = JSON.stringify([entry.queriedEnvironmentId, entry.environmentId, entry.id]);
+    if (seenIds.has(key)) {
       excludedEntryIds.push(entry.id);
       continue;
     }
 
     if (entry.source === "t3_run") {
-      seenIds.add(entry.id);
+      seenIds.add(key);
       kept.push(entry);
       continue;
     }
 
     const { startMs, endMs } = parseTimestampBounds(entry);
     const isOverlappingWithT3Run = t3Runs.some((t3) => {
+      if (entry.queriedEnvironmentId !== t3.entry.queriedEnvironmentId) return false;
+      if (
+        entry.environmentId.length > 0 &&
+        t3.entry.environmentId.length > 0 &&
+        entry.environmentId !== t3.entry.environmentId
+      ) {
+        return false;
+      }
       if (
         entry.runId !== undefined &&
         entry.runId !== null &&
@@ -294,22 +310,6 @@ export function deduplicateWorklogEntries(
       }
 
       if (entry.provider !== t3.entry.provider) return false;
-      if (
-        entry.environmentId.length > 0 &&
-        t3.entry.environmentId.length > 0 &&
-        entry.environmentId !== t3.entry.environmentId
-      ) {
-        return false;
-      }
-      const storedEnvironmentId = entry.originalEnvironmentId ?? entry.environmentId;
-      const storedT3EnvironmentId = t3.entry.originalEnvironmentId ?? t3.entry.environmentId;
-      if (
-        storedEnvironmentId.length > 0 &&
-        storedT3EnvironmentId.length > 0 &&
-        storedEnvironmentId !== storedT3EnvironmentId
-      ) {
-        return false;
-      }
       if (
         entry.projectId !== null &&
         t3.entry.projectId !== null &&
@@ -336,7 +336,7 @@ export function deduplicateWorklogEntries(
     if (isOverlappingWithT3Run) {
       excludedEntryIds.push(entry.id);
     } else {
-      seenIds.add(entry.id);
+      seenIds.add(key);
       kept.push(entry);
     }
   }
@@ -345,6 +345,30 @@ export function deduplicateWorklogEntries(
     entries: kept,
     excludedEntryIds,
   };
+}
+
+// Calendar subscribers retain the identity used before environment-scoped UI selection.
+export function getWorklogBlockCalendarId(block: MergedWorklogCoreBlock): string {
+  const firstEntryId = block.entryIds[0]!;
+  return block.entryIds.length === 1
+    ? firstEntryId
+    : `merged:${firstEntryId}:${block.entryIds.length}`;
+}
+
+export function getWorklogBlockEntries<
+  T extends {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly queriedEnvironmentId?: string | undefined;
+  },
+>(entries: ReadonlyArray<T>, block: MergedWorklogCoreBlock): ReadonlyArray<T> {
+  const entryIds = new Set(block.entryIds);
+  return entries.filter(
+    (entry) =>
+      entry.queriedEnvironmentId === block.queriedEnvironmentId &&
+      entry.environmentId === block.environmentId &&
+      entryIds.has(entry.id),
+  );
 }
 
 function buildBlockFromCluster(
@@ -408,18 +432,15 @@ function buildBlockFromCluster(
 
   const durationMs = Math.max(0, maxEndMs - minStartMs);
   const activeDurationMs = calculateMergedIntervalDurationMs(intervals);
-  const blockId =
-    cluster.length === 1 ? first.entry.id : `merged:${first.entry.id}:${cluster.length}`;
+  const blockId = JSON.stringify([first.entry.environmentId, first.entry.id, cluster.length]);
 
   return {
-    id: blockId,
-    ...(first.entry.originalId !== undefined
-      ? {
-          originalId:
-            cluster.length === 1
-              ? first.entry.originalId
-              : `merged:${first.entry.originalId}:${cluster.length}`,
-        }
+    id:
+      first.entry.queriedEnvironmentId === undefined
+        ? blockId
+        : JSON.stringify([first.entry.queriedEnvironmentId, blockId]),
+    ...(first.entry.queriedEnvironmentId !== undefined
+      ? { queriedEnvironmentId: first.entry.queriedEnvironmentId }
       : {}),
     entryIds,
     source: first.entry.source,
@@ -491,11 +512,12 @@ export function groupWorklogEntries(
       standaloneBlocks.push(buildBlockFromCluster([item], gapToleranceMinutes));
       continue;
     }
-    const originalEnvironmentId =
-      item.entry.environmentId === options?.primaryExportEnvironmentId
-        ? item.entry.originalEnvironmentId
-        : undefined;
-    const key = `${item.entry.environmentId}\0${originalEnvironmentId ?? ""}\0${item.entry.provider}\0${item.entry.threadId}`;
+    const key = JSON.stringify([
+      item.entry.queriedEnvironmentId,
+      item.entry.environmentId,
+      item.entry.provider,
+      item.entry.threadId,
+    ]);
     const bucket = groupsByThreadKey.get(key);
     if (bucket) {
       bucket.push(item);
@@ -564,6 +586,9 @@ function splitWorklogBlockByDay(
         isClippedEnd: false,
         source: block.source,
         environmentId: block.environmentId,
+        ...(block.queriedEnvironmentId !== undefined
+          ? { queriedEnvironmentId: block.queriedEnvironmentId }
+          : {}),
         projectId: block.projectId,
         ...(block.projectTitle !== undefined ? { projectTitle: block.projectTitle } : {}),
         threadId: block.threadId,
@@ -616,6 +641,9 @@ function splitWorklogBlockByDay(
       isClippedEnd: sliceEndMs < endMs,
       source: block.source,
       environmentId: block.environmentId,
+      ...(block.queriedEnvironmentId !== undefined
+        ? { queriedEnvironmentId: block.queriedEnvironmentId }
+        : {}),
       projectId: block.projectId,
       ...(block.projectTitle !== undefined ? { projectTitle: block.projectTitle } : {}),
       threadId: block.threadId,

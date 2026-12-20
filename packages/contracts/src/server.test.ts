@@ -11,11 +11,14 @@ import {
   ServerProvider,
   serverProviderDeltas,
   ServerProviders,
+  ServerTelemetryStatus,
+  telemetryRecipientHost,
 } from "./server.ts";
 import { ServerSettings } from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
+const decodeServerTelemetryStatus = Schema.decodeUnknownSync(ServerTelemetryStatus);
 
 const baseProviderSnapshot = {
   instanceId: "codex",
@@ -56,7 +59,16 @@ describe("provider status deltas", () => {
     const previous = [codex];
     const next = [
       claude,
-      { ...codex, checkedAt: "2026-04-10T00:05:00.000Z", skills: [], message: "Checked" },
+      {
+        ...codex,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        skills: [],
+        message: "Checked",
+        accountUsageReference: {
+          status: "available" as const,
+          windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 40 }],
+        },
+      },
     ];
 
     const deltas = serverProviderDeltas(previous, next);
@@ -74,6 +86,12 @@ describe("provider status deltas", () => {
     expect(applyServerProviderDeltas(previous, received)).toEqual(next);
     // Without the provider the delta builds on, its lists are unknown.
     expect(applyServerProviderDeltas([], received)).toEqual([claude]);
+
+    const removedWire = Schema.encodeSync(codec)({
+      providers: serverProviderDeltas(next, previous),
+    });
+    const removed = Schema.decodeSync(codec)(removedWire).providers;
+    expect(applyServerProviderDeltas(next, removed)).toEqual(previous);
   });
 });
 
@@ -105,6 +123,20 @@ describe("server config forward compatibility", () => {
     expect(parsed.usageLimits?.windows).toEqual([
       { id: "primary", kind: "session", label: "Session", usedPercent: 12 },
     ]);
+  });
+});
+
+describe("telemetryRecipientHost", () => {
+  it.each([
+    {
+      name: "configured host",
+      wire: { source: "settings", recipientHost: "eu.i.posthog.com" },
+      host: "eu.i.posthog.com",
+    },
+    { name: "no host", wire: { source: "unconfigured", recipientHost: null }, host: undefined },
+    { name: "older server", wire: { source: "settings" }, host: undefined },
+  ])("$name", ({ wire, host }) => {
+    expect(telemetryRecipientHost(decodeServerTelemetryStatus(wire))).toBe(host);
   });
 });
 

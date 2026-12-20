@@ -1623,6 +1623,39 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("shells flag a latest run that continues a usage-limit stop", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("limit-continuation");
+    const initial = yield* store.getThreadProjection(threadId);
+    const source = initial.runs[0]!;
+    const at = initial.updatedAt;
+    const shells = Effect.gen(function* () {
+      return [
+        (yield* store.getThreadShell(threadId))?.latestRunUsageLimitContinuation,
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId))
+          .latestRunUsageLimitContinuation,
+      ];
+    });
+    assert.deepEqual(yield* shells, [false, false]);
+    yield* store.apply({
+      id: EventId.make("event:limit-continuation:run"),
+      type: "run.created",
+      threadId,
+      occurredAt: at,
+      payload: {
+        ...source,
+        id: RunId.make("run:limit-continuation:continuation"),
+        ordinal: 2,
+        userMessageId: MessageId.make("message:limit-continuation:continuation"),
+        status: "running",
+        usageLimitContinuationOfRunId: source.id,
+      },
+    });
+    assert.deepEqual(yield* shells, [true, true]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -3120,6 +3153,11 @@ const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(functio
   );
   const fork = active.threads.find((thread) => thread.id === forkThreadId);
   assert.isAbove(fork?.visibleItemCount ?? 0, 0);
+  const inProjects = yield* projectionStore.getShellSnapshot({
+    projectIds: [projectId, ProjectId.make(`project:${suffix}:missing`)],
+    location: "active",
+  });
+  assert.deepEqual(inProjects.threads, active.threads);
 
   const all = yield* projectionStore.getShellSnapshot({ projectId });
   assert.deepEqual(all.threads, active.threads);
@@ -3331,6 +3369,88 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("recent delegated threads exclude listed parents before limiting each project", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const parent = (environment: string) => ({
+      environmentId: EnvironmentId.make(environment),
+      threadId: ThreadId.make("same-parent-id"),
+    });
+    const visible = parent("linked");
+    const absent = parent("unlisted");
+    const first = ProjectId.make("project:first");
+    const second = ProjectId.make("project:second");
+    const other = ProjectId.make("project:other");
+    const id = ThreadId.make;
+    const put = Effect.fn("test.seedRecentDelegatedThread")(function* (
+      name: string,
+      projectId: ProjectId,
+      delegatedFrom: ReturnType<typeof parent>,
+      age: number,
+      options: { readonly archived?: boolean; readonly snoozed?: boolean } = {},
+    ) {
+      const settledAt = DateTime.add(now, { seconds: -age });
+      yield* store.apply({
+        id: EventId.make(`test:recent-delegated:${name}`),
+        type: "thread.created",
+        threadId: id(name),
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: id(name),
+          projectId,
+          title: name,
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          delegatedFrom: { ...delegatedFrom, title: "Parent" },
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id(name) },
+          forkedFrom: null,
+          createdAt: settledAt,
+          updatedAt: settledAt,
+          archivedAt: options.archived ? now : null,
+          settledOverride: "settled",
+          settledAt,
+          snoozedUntil: options.snoozed ? DateTime.add(now, { days: 1 }) : null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+    });
+    for (const name of ["nested-a", "nested-b", "nested-c", "nested-d"]) {
+      yield* put(name, first, visible, 2);
+    }
+    for (const name of ["standalone-d", "standalone-c", "standalone-b", "standalone-a"]) {
+      yield* put(name, first, absent, 3);
+    }
+    yield* put("other-project", second, absent, 3);
+    yield* put("outside-scope", other, parent("other-project"), 3);
+    yield* put("at-cut", first, parent("at-cut"), 1);
+    yield* put("archived", first, parent("archived"), 3, { archived: true });
+    yield* put("snoozed", first, parent("snoozed"), 3, { snoozed: true });
+
+    const query = {
+      before: DateTime.formatIso(DateTime.add(now, { seconds: -1 })),
+      projectIds: [first, second],
+    };
+    assert.deepEqual(yield* store.listRecentDelegatedParents(query), [visible, absent]);
+    assert.deepEqual(
+      yield* store.listRecentDelegatedThreadIds({ ...query, standaloneParents: [absent] }),
+      ["other-project", "standalone-a", "standalone-b", "standalone-c"].map((name) => id(name)),
+    );
+    assert.deepEqual(
+      yield* store.listRecentDelegatedThreadIds({ ...query, standaloneParents: [] }),
+      [],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3687,6 +3807,103 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
         projection: { ...window.projection, contextHandoffs: handoffs.slice(0, 2) },
       }),
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("bounds repository candidate IDs in SQL after scope without decoding metadata", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const insert = Effect.fnUntraced(function* (
+      id: string,
+      project = "member",
+      payload = {},
+      archived: string | null = null,
+      deleted: string | null = null,
+      updated = "2026-01-05T00:00:00.000Z",
+    ) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, archived_at, deleted_at, payload_json
+        ) VALUES (${id}, ${project}, '', 'codex', 'full-access', 'default',
+          ${updated}, ${updated}, ${archived}, ${deleted},
+          ${JSON.stringify({ snoozedUntil: "invalid", runtimeMode: "invalid", ...payload })})
+      `;
+    });
+    for (let i = 0; i < 510; i += 1) {
+      yield* insert(`member-${String(i).padStart(3, "0")}`);
+      yield* insert(
+        `outside-${String(i).padStart(3, "0")}`,
+        "outside",
+        {},
+        null,
+        null,
+        "2026-01-06T00:00:00.000Z",
+      );
+    }
+    const ties = ["-", "A", "a", "a!", "aa", "é", "\uE000", "😀"];
+    for (const id of ties.toReversed()) yield* insert(id);
+    yield* insert("linked", "outside");
+    yield* insert(
+      "settled",
+      "member",
+      { settledAt: "invalid" },
+      null,
+      null,
+      "2026-01-07T00:00:00.000Z",
+    );
+    yield* insert("subagent", "member", { lineage: { relationshipToParent: "subagent" } });
+    yield* insert("sidechat", "member", { lineage: { sideChat: true } });
+    yield* insert("archived", "member", {}, "archived");
+    yield* insert("deleted", "member", {}, null, "deleted");
+    const scope = {
+      projectIds: [ProjectId.make("member"), ProjectId.make("member")],
+      threadIds: [ThreadId.make("linked"), ThreadId.make("A"), ThreadId.make("linked")],
+    };
+    const { statements, tracer } = traceSqlStatements();
+    const ids = yield* store
+      .listRepositoryThreadCandidateIds(scope)
+      .pipe(Effect.withTracer(tracer));
+    assert.deepEqual(ids.map(String), [
+      "-",
+      "A",
+      "a",
+      "a!",
+      "aa",
+      "linked",
+      ...Array.from({ length: 494 }, (_, i) => `member-${String(i).padStart(3, "0")}`),
+    ]);
+    assert.isTrue(
+      statements.some(
+        (q) => /SELECT\s+t.thread_id\s+FROM/i.test(q) && /ORDER BY[\s\S]+LIMIT 500/i.test(q),
+      ),
+    );
+    assert.deepEqual(
+      yield* store.listRepositoryThreadCandidateIds({ projectIds: [], threadIds: [] }),
+      [],
+    );
+    assert.deepEqual(
+      yield* store.listRepositoryThreadCandidateIds({
+        projectIds: [],
+        threadIds: [
+          ThreadId.make("😀"),
+          ThreadId.make("é"),
+          ThreadId.make("\uE000"),
+          ThreadId.make("settled"),
+        ],
+      }),
+      ["é", "\uE000", "😀", "settled"].map((id) => ThreadId.make(id)),
+    );
+    assert.deepEqual(
+      yield* store.listRepositoryThreadCandidateIds(),
+      Array.from({ length: 500 }, (_, i) => ThreadId.make(`outside-${String(i).padStart(3, "0")}`)),
+    );
+    const malformed = yield* sql<{
+      id: string;
+      hex: string;
+    }>`SELECT ${"\uD800"} AS id, hex(${"\uD800"}) AS hex`;
+    assert.deepEqual(malformed, [{ id: "\uFFFD", hex: "EFBFBD" }]);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -8910,6 +9127,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             pendingRuntimeRequest: null,
             limitRecovery: sqlShell.limitRecovery,
             snoozedUntil: sqlShell.snoozedUntil,
+            providerInstanceId: sqlShell.providerInstanceId,
+            latestRunProviderInstanceId: sqlShell.providerInstanceId,
           });
         } else assert.isUndefined(candidate);
         assert.isUndefined(candidates.find((row) => row.id === otherThreadId));

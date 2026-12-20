@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   createWorklogEnvironmentAtoms,
   mergeEnvironmentWorklogs,
@@ -116,6 +117,7 @@ export function useMultiEnvironmentWorklog(params: {
   readonly mode: "raw" | "merged";
   readonly gapToleranceMinutes: number | null;
   readonly filter?: WorklogFilter | undefined;
+  readonly nowMs: number;
 }): MultiEnvironmentWorklogState {
   const windowKey = JSON.stringify({
     since: params.since,
@@ -140,7 +142,11 @@ export function useMultiEnvironmentWorklog(params: {
         };
 
   const merged = mergeEnvironmentWorklogs({
-    entriesByEnvironment: activeStatuses,
+    entriesByEnvironment: activeStatuses.map(({ environmentId, entries }) => ({
+      environmentId,
+      entries,
+      nowMs: toServerClock(environmentId, params.nowMs),
+    })),
     mode: params.mode,
     gapToleranceMinutes: params.gapToleranceMinutes,
     timeZone: params.timeZone,

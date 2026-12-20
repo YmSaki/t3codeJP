@@ -2,14 +2,11 @@ import * as DateTime from "effect/DateTime";
 
 import { utf8ByteLength, utf8CodePointByteLength } from "./String.ts";
 import { formatAgentSummaryTitle, getAgentShortCode } from "./worklogLayout.core.ts";
-import {
-  groupWorklogEntries,
-  type GroupWorklogEntriesOptions,
-  type WorklogCoreEntry,
-  type WorklogCoreEntryStatus,
-  type WorklogCoreSource,
-  type WorklogCoreStats,
-  type WorklogCoreThreadRole,
+import type {
+  WorklogCoreEntryStatus,
+  WorklogCoreSource,
+  WorklogCoreStats,
+  WorklogCoreThreadRole,
 } from "./worklogGrouping.core.ts";
 
 export { utf8ByteLength };
@@ -19,6 +16,8 @@ const ICAL_CRLF = "\r\n";
 
 export interface IcalWorklogEventInput {
   readonly id: string;
+  readonly environmentId?: string | undefined;
+  readonly uidOwnership?: "legacy" | "local" | "scoped" | undefined;
   readonly provider: string;
   readonly title: string;
   readonly startedAt: string | number;
@@ -184,6 +183,60 @@ function mapStatusToIcalStatus(
   return "CONFIRMED";
 }
 
+// Fixed-width UTF-16 encoding preserves every code unit, including lone surrogates.
+function encodeUidComponent(value: string): string {
+  let encoded = "";
+  for (let i = 0; i < value.length; i++) {
+    encoded += value.charCodeAt(i).toString(16).padStart(4, "0");
+  }
+  return encoded;
+}
+
+// Peer availability must never change UID ownership. Only local events compete for legacy IDs.
+function resolveUids(
+  events: ReadonlyArray<IcalWorklogEventInput>,
+  uidDomain: string,
+): ReadonlyArray<string> {
+  const ids = events.map((event) => event.id.replace(/[^a-zA-Z0-9._:-]/g, "-"));
+  const uids = ids.map((id) => `${id}@${uidDomain}`);
+  const groups = new Map<string, Array<number>>();
+  for (const [index, event] of events.entries()) {
+    if (event.environmentId !== undefined && event.uidOwnership !== "legacy") {
+      uids[index] =
+        encodeUidComponent(event.id) +
+        ":env:" +
+        encodeUidComponent(event.environmentId) +
+        (event.uidOwnership === "local" ? "@local." : "@env.") +
+        uidDomain;
+      continue;
+    }
+    const id = ids[index]!;
+    const group = groups.get(id);
+    if (group) group.push(index);
+    else groups.set(id, [index]);
+  }
+  for (const indices of groups.values()) {
+    if (indices.length < 2) continue;
+    indices.sort((a, b) => {
+      const envA = events[a]!.environmentId ?? "";
+      const envB = events[b]!.environmentId ?? "";
+      const idA = events[a]!.id;
+      const idB = events[b]!.id;
+      return (envA < envB ? -1 : envA > envB ? 1 : 0) || (idA < idB ? -1 : idA > idB ? 1 : 0);
+    });
+    for (const index of indices.slice(1)) {
+      const event = events[index]!;
+      uids[index] =
+        encodeUidComponent(event.id) +
+        ":env:" +
+        encodeUidComponent(event.environmentId ?? "") +
+        "@local." +
+        uidDomain;
+    }
+  }
+  return uids;
+}
+
 export function generateWorklogIcalFeed(
   events: ReadonlyArray<IcalWorklogEventInput>,
   options?: IcalFeedGenerationOptions,
@@ -192,6 +245,7 @@ export function generateWorklogIcalFeed(
   const calendarName = options?.calendarName ?? "T3 Code Agent Worklog";
   const uidDomain = options?.uidDomain ?? "t3.codes";
   const dtStamp = formatIcalUtcDateTime(options?.generatedAt ?? "2026-01-01T00:00:00.000Z");
+  const uids = resolveUids(events, uidDomain);
 
   const rawLines: Array<string> = [
     "BEGIN:VCALENDAR",
@@ -206,7 +260,7 @@ export function generateWorklogIcalFeed(
     rawLines.push(`X-WR-TIMEZONE:${escapeIcalText(options.timeZone.trim())}`);
   }
 
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     const summaryText = formatAgentSummaryTitle(event.provider, event.title);
     const descriptionText = buildWorklogIcalDescription(event, {
       includeStatsInDescription: options?.includeStatsInDescription,
@@ -215,10 +269,9 @@ export function generateWorklogIcalFeed(
     const categories = buildCategoriesList(event)
       .map((cat) => escapeIcalText(cat))
       .join(",");
-    const sanitizedUidId = event.id.replace(/[^a-zA-Z0-9._:-]/g, "-");
 
     rawLines.push("BEGIN:VEVENT");
-    rawLines.push(`UID:${sanitizedUidId}@${uidDomain}`);
+    rawLines.push(`UID:${uids[index]!}`);
     rawLines.push(`DTSTAMP:${dtStamp}`);
     rawLines.push(`DTSTART:${formatIcalUtcDateTime(event.startedAt)}`);
     rawLines.push(`DTEND:${formatIcalUtcDateTime(event.endedAt)}`);
@@ -241,36 +294,4 @@ export function generateWorklogIcalFeed(
   rawLines.push("END:VCALENDAR");
 
   return `${rawLines.map((line) => foldIcalLine(line, ICAL_MAX_LINE_OCTETS)).join(ICAL_CRLF)}${ICAL_CRLF}`;
-}
-
-export function worklogEntriesToIcalEvents(
-  entries: ReadonlyArray<WorklogCoreEntry>,
-  primaryEnvironmentId: string | null,
-  options: Pick<GroupWorklogEntriesOptions, "mode" | "gapToleranceMinutes">,
-): ReadonlyArray<IcalWorklogEventInput> {
-  if (primaryEnvironmentId === null) {
-    throw new Error("Worklog export requires the configured primary environment identity.");
-  }
-  for (const entry of entries) {
-    if (entry.originalId === undefined || entry.originalEnvironmentId === undefined) {
-      throw new Error("Worklog export requires the original entry identity.");
-    }
-  }
-  const blocks = groupWorklogEntries(entries, {
-    ...options,
-    deduplicateImported: false,
-    primaryExportEnvironmentId: primaryEnvironmentId,
-  });
-  return blocks.map((block) => {
-    if (block.originalId === undefined) {
-      throw new Error("Worklog export requires the original block identity.");
-    }
-    return {
-      ...block,
-      id:
-        block.environmentId === primaryEnvironmentId
-          ? block.originalId
-          : `${block.environmentId}:${block.originalId}`,
-    };
-  });
 }

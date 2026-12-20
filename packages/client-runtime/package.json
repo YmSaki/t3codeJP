@@ -555,6 +555,10 @@
       "types": "./src/threadPullRequests.ts",
       "default": "./src/threadPullRequests.ts"
     },
+    "./worklog-thread-links": {
+      "types": "./src/worklogThreadLinks.ts",
+      "default": "./src/worklogThreadLinks.ts"
+    },
     "./thread-reference": {
       "types": "./src/threadReference.ts",
       "default": "./src/threadReference.ts"

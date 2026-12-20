@@ -13,6 +13,7 @@ import {
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
+  useUiStateStore,
 } from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
@@ -20,6 +21,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
+    sidebarScopeCheckoutKeys: [],
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
     defaultAdvertisedEndpointKey: null,
@@ -81,16 +83,41 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
-  it("moves grouped project members together", () => {
+  it("moves grouped project members together and preserves unavailable project positions", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
     const keyB = "env-local:proj-b";
     const keyC = "env-local:proj-c";
-    const currentOrder = [keyALocal, keyARemote, keyB, keyC];
+    const groupA = {
+      projectKey: "github.com/example/alpha",
+      memberProjects: [
+        { physicalProjectKey: keyALocal, workspaceRoot: "/alpha" },
+        { physicalProjectKey: keyARemote, workspaceRoot: "/remote/alpha" },
+      ],
+    };
+    const groupB = {
+      projectKey: keyB,
+      memberProjects: [{ physicalProjectKey: keyB, workspaceRoot: "/beta" }],
+    };
+    const groupC = {
+      projectKey: keyC,
+      memberProjects: [{ physicalProjectKey: keyC, workspaceRoot: "/charlie" }],
+    };
+    const legacyLocal = legacyProjectCwdPreferenceKey("/alpha");
+    const offlineFirst = "env-offline:/first";
+    const offlineSecond = legacyProjectCwdPreferenceKey("/second");
+    const state = makeUiState({
+      projectOrder: [legacyLocal, offlineFirst, keyARemote, keyB, offlineSecond, keyC],
+    });
+    const next = reorderProjects(state, [groupA, groupB, groupC], groupA.projectKey, keyC);
 
-    const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
-
-    expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    expect(next.projectOrder).toEqual([
+      { groupKey: keyB, checkoutKeys: [keyB] },
+      offlineFirst,
+      { groupKey: keyC, checkoutKeys: [keyC] },
+      offlineSecond,
+      { groupKey: groupA.projectKey, checkoutKeys: [keyALocal, keyARemote] },
+    ]);
   });
 });
 
@@ -126,6 +153,7 @@ describe("parsePersistedState", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      sidebarScopeCheckoutKeys: [],
       pullRequestMergeMethod: "merge",
       threadChangedFilesExpandedById: {
         "environment:thread-1": {
@@ -209,7 +237,7 @@ describe("uiStateStore persistence", () => {
       projectExpandedById: {
         logical: false,
       },
-      projectOrder: ["physical-b", "physical-a"],
+      projectOrder: [{ groupKey: "group", checkoutKeys: ["physical-b", "physical-a"] }],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -232,12 +260,14 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      projectOrderEntries: state.projectOrder,
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
+      sidebarScopeCheckoutKeys: [],
       threadChangedFilesExpansionVersion: 2,
       threadChangedFilesExpandedById: {
         "environment:thread-1": {
@@ -252,15 +282,31 @@ describe("uiStateStore persistence", () => {
     });
   });
 
-  it("restores the sidebar project scope across reloads", () => {
+  it("restores the sidebar project scope and its checkout narrowing across reloads", () => {
     const keys = ["github.com/pingdotgg/t3code", "github.com/pingdotgg/uploadthing"];
-    persistState(makeUiState({ sidebarProjectScopeKeys: keys }));
+    const checkoutKeys = ["local:t3code"];
+    persistState(
+      makeUiState({ sidebarProjectScopeKeys: keys, sidebarScopeCheckoutKeys: checkoutKeys }),
+    );
 
     const persisted = JSON.parse(
       localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
     ) as PersistedUiState;
 
-    expect(parsePersistedState(persisted).sidebarProjectScopeKeys).toEqual(keys);
+    expect(parsePersistedState(persisted)).toMatchObject({
+      sidebarProjectScopeKeys: keys,
+      sidebarScopeCheckoutKeys: checkoutKeys,
+    });
+  });
+
+  it("drops a checkout narrowing whenever the scope changes without one", () => {
+    useUiStateStore.getState().setSidebarProjectScopeKeys(["web"], ["local:web"]);
+    expect(useUiStateStore.getState().sidebarScopeCheckoutKeys).toEqual(["local:web"]);
+    useUiStateStore.getState().setSidebarProjectScopeKeys(["web"]);
+    expect(useUiStateStore.getState()).toMatchObject({
+      sidebarProjectScopeKeys: ["web"],
+      sidebarScopeCheckoutKeys: [],
+    });
   });
 
   it("keeps a single-project scope readable by older clients", () => {

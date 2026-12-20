@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   type AgentWorklogEntry,
+  DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
   EnvironmentId,
   type IcalFeedId,
   type MergedWorklogBlock,
@@ -29,6 +30,7 @@ import {
   groupWorklogEntries,
   summarizeWorklogByDay,
   type DailyWorklogDurationSummary,
+  getWorklogBlockCalendarId,
   type MergedWorklogCoreBlock,
   type WorklogCoreEntry,
   type WorklogDaySlice,
@@ -140,6 +142,13 @@ export class WorklogService extends Context.Service<
       runIds: ReadonlyArray<RunId>,
       options?: BackfillOrchestrationV2Options,
     ) => Effect.Effect<BackfillOrchestrationV2Result, WorklogError>;
+    /**
+     * Discovers unrecorded active runs and re-reads stored running entries, so missed starts and
+     * completions are recovered. A stored entry with no run left is cancelled.
+     */
+    readonly reconcileRunningEntries: (
+      options?: BackfillOrchestrationV2Options & { readonly threadId?: ThreadId | undefined },
+    ) => Effect.Effect<void, WorklogError>;
     readonly ingestExternalSessions: (
       sessions: ReadonlyArray<ExternalCliSessionWorklogInput>,
       options?: IngestExternalSessionsOptions,
@@ -353,7 +362,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
   const defaultEnvId = EnvironmentId.make(
     config?.defaultEnvironmentId !== undefined && config.defaultEnvironmentId.trim().length > 0
       ? config.defaultEnvironmentId.trim()
-      : "env-local",
+      : DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
   );
 
   const queryFailed = (detail: string) => (cause: unknown) =>
@@ -415,6 +424,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       readonly thread_title: string;
       readonly default_provider: string;
       readonly thread_updated_at: string;
+      readonly thread_deleted_at: string | null;
       readonly thread_payload_json: string;
     }
 
@@ -433,11 +443,12 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
             t.title AS thread_title,
             t.default_provider,
             t.updated_at AS thread_updated_at,
+            t.deleted_at AS thread_deleted_at,
             t.payload_json AS thread_payload_json
           FROM orchestration_v2_projection_runs r
           INNER JOIN orchestration_v2_projection_threads t
             ON t.thread_id = r.thread_id
-          WHERE t.deleted_at IS NULL
+          WHERE ${runIds === null ? sql`t.deleted_at IS NULL` : sql`1 = 1`}
             AND ${runFilter("r.run_id")}
           ORDER BY r.requested_at ASC, r.ordinal ASC, r.run_id ASC
         `.pipe(Effect.mapError(queryFailed("Could not query orchestration_v2 runs for backfill.")));
@@ -480,8 +491,17 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       }
     }
 
-    const upsertInputs: Array<StoredWorklogEntryInput> = rows.map((row) => {
+    const upsertInputs: Array<StoredWorklogEntryInput> = rows.flatMap((row) => {
       const runPayload = safeParseJsonObject(row.run_payload_json);
+      const runStatus = normalizeRunStatus(row.status, row.completed_at);
+      const runStartedAt = asNonEmptyString(runPayload.startedAt);
+      // A queued run can fail or be cancelled before execution begins.
+      if (
+        runStartedAt === undefined &&
+        (runStatus === "running" || runStatus === "cancelled" || runStatus === "failed")
+      ) {
+        return [];
+      }
       const threadPayload = safeParseJsonObject(row.thread_payload_json);
       const payloadStats =
         typeof runPayload.stats === "object" && runPayload.stats !== null
@@ -505,18 +525,23 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       const role = normalizeThreadRole(
         runPayload.threadRole ?? threadPayload.threadRole ?? threadPayload.role,
       );
-      const startedAt = row.requested_at;
+      // Time spent queued is not work, so a run counts from when it started executing.
+      const startedAt = runStartedAt ?? row.requested_at;
+      // Deleting a thread ends a run the projection never completed.
+      const deletedAt =
+        runStatus === "running" || runStatus === "cancelled" ? row.thread_deleted_at : null;
+      const status = deletedAt !== null ? "cancelled" : runStatus;
       const endedAt =
         row.completed_at ??
+        (deletedAt !== null && deletedAt >= startedAt ? deletedAt : null) ??
         asNonEmptyString(runPayload.updatedAt) ??
         (row.thread_updated_at >= startedAt ? row.thread_updated_at : nowIso);
-      const status = normalizeRunStatus(row.status, row.completed_at);
       const turnCount = Math.max(
         1,
         asNonNegativeInt(runPayload.turnCount ?? runPayload.turnsCount, 1),
       );
 
-      return {
+      const entry: StoredWorklogEntryInput = {
         id: `wl-run-${row.run_id}`,
         sourceKey: `t3_run:${row.run_id}`,
         source: "t3_run",
@@ -574,6 +599,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
         },
         ...(threadUrlStr !== undefined ? { threadUrl: threadUrlStr } : {}),
       };
+      return [entry];
     });
 
     const entries = yield* store.upsertEntries(upsertInputs);
@@ -593,6 +619,34 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
     "WorklogService.recordRuns",
   )(function* (runIds, options) {
     return yield* syncRuns(resolveEnvId(options?.environmentId), runIds);
+  });
+
+  const reconcileRunningEntries: WorklogService["Service"]["reconcileRunningEntries"] = Effect.fn(
+    "WorklogService.reconcileRunningEntries",
+  )(function* (options) {
+    const running = yield* store.queryEntries({
+      sources: ["t3_run"],
+      statuses: ["running"],
+      ...(options?.threadId !== undefined ? { threadIds: [options.threadId] } : {}),
+    });
+    const activeRuns = yield* sql<{ readonly run_id: string }>`
+      SELECT run_id FROM orchestration_v2_projection_runs
+      WHERE completed_at IS NULL
+        AND ${options?.threadId === undefined ? sql`1 = 1` : sql`thread_id = ${options.threadId}`}
+    `.pipe(Effect.mapError(queryFailed("Could not query active runs for worklog reconciliation.")));
+    const runIds = [
+      ...new Set([
+        ...running.flatMap((entry) => (entry.runId === null ? [] : [entry.runId])),
+        ...activeRuns.map((run) => RunId.make(run.run_id)),
+      ]),
+    ];
+    const synced = yield* syncRuns(resolveEnvId(options?.environmentId), runIds);
+    const syncedRunIds = new Set(synced.entries.map((entry) => entry.runId));
+    yield* store.upsertEntries(
+      running
+        .filter((entry) => entry.runId !== null && !syncedRunIds.has(entry.runId))
+        .map((entry) => ({ ...entry, sourceKey: `t3_run:${entry.runId}`, status: "cancelled" })),
+    );
   });
 
   const ingestExternalSessions: WorklogService["Service"]["ingestExternalSessions"] = Effect.fn(
@@ -732,24 +786,29 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       }
 
       const extraPeerEntries = includePeers ? (params.peerEntries ?? []) : [];
-      const allRaw = [...localEntries, ...fetchedPeerEntries, ...extraPeerEntries].filter((entry) =>
-        matchesWorklogFilter(entry, params.filter),
-      );
-
-      const byCompositeId = new Map<string, AgentWorklogEntry>();
-      for (const entry of allRaw) {
-        const key = `${entry.environmentId}:${entry.source}:${entry.runId ?? entry.id}`;
-        const existing = byCompositeId.get(key);
-        if (!existing || entry.endedAt >= existing.endedAt) {
-          byCompositeId.set(key, entry);
+      // Store provenance is independent of the environment label accepted by backfill.
+      const groups = [
+        { origin: "local" as const, entries: localEntries },
+        { origin: "peer" as const, entries: [...fetchedPeerEntries, ...extraPeerEntries] },
+      ].map(({ origin, entries }) => {
+        const byCompositeId = new Map<string, AgentWorklogEntry>();
+        for (const entry of entries) {
+          if (!matchesWorklogFilter(entry, params.filter)) continue;
+          const key = `${entry.environmentId}:${entry.source}:${entry.runId ?? entry.id}`;
+          const existing = byCompositeId.get(key);
+          if (!existing || entry.endedAt >= existing.endedAt) byCompositeId.set(key, entry);
         }
-      }
-
-      const dedupedCore = deduplicateWorklogEntries([...byCompositeId.values()].map(toCoreEntry), {
-        overlapToleranceMs: params.overlapToleranceMs,
+        return {
+          origin,
+          entries: deduplicateWorklogEntries([...byCompositeId.values()].map(toCoreEntry), {
+            overlapToleranceMs: params.overlapToleranceMs,
+          }).entries,
+        };
       });
-
-      return dedupedCore.entries.map(coreEntryToContract);
+      return {
+        entries: groups.flatMap((group) => group.entries.map(coreEntryToContract)),
+        groups,
+      };
     },
   );
 
@@ -760,7 +819,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       input?.timeZone !== undefined && input.timeZone.trim().length > 0
         ? input.timeZone.trim()
         : "UTC";
-    const entries = yield* collectCombinedEntries({
+    const { entries, groups } = yield* collectCombinedEntries({
       filter: input?.filter,
       includePeers: input?.includePeers,
       peerFetcher: input?.peerFetcher,
@@ -768,12 +827,13 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       overlapToleranceMs: input?.overlapToleranceMs,
     });
 
-    const coreEntries = entries.map(toCoreEntry);
-    const coreBlocks = groupWorklogEntries(coreEntries, {
-      mode: input?.mode,
-      gapToleranceMinutes: input?.gapToleranceMinutes,
-      deduplicateImported: false,
-    });
+    const coreBlocks = groups.flatMap(({ origin, entries }) =>
+      groupWorklogEntries(entries, {
+        mode: input?.mode,
+        gapToleranceMinutes: input?.gapToleranceMinutes,
+        deduplicateImported: false,
+      }).map((block) => ({ ...block, id: JSON.stringify([origin, block.id]) })),
+    );
 
     const blocks = coreBlocks.map(coreBlockToContract);
     const dailySummaries = summarizeWorklogByDay(coreBlocks, timeZone);
@@ -797,7 +857,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
         input?.timeZone !== undefined && input.timeZone.trim().length > 0
           ? input.timeZone.trim()
           : "UTC";
-      const entries = yield* collectCombinedEntries({
+      const { entries } = yield* collectCombinedEntries({
         filter: input?.filter,
         includePeers: input?.includePeers,
         peerFetcher: input?.peerFetcher,
@@ -889,15 +949,17 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       });
     }
 
-    const entries = yield* collectCombinedEntries({
+    const { groups } = yield* collectCombinedEntries({
       filter: feed.filter,
     });
 
-    const coreBlocks = groupWorklogEntries(entries.map(toCoreEntry), {
-      mode: feed.gapToleranceMinutes === 0 ? "raw" : "merged",
-      gapToleranceMinutes: feed.gapToleranceMinutes,
-      deduplicateImported: false,
-    });
+    const coreBlocks = groups.flatMap(({ origin, entries }) =>
+      groupWorklogEntries(entries, {
+        mode: feed.gapToleranceMinutes === 0 ? "raw" : "merged",
+        gapToleranceMinutes: feed.gapToleranceMinutes,
+        deduplicateImported: false,
+      }).map((block) => ({ ...block, origin })),
+    );
 
     let latestTimestampIso = feed.updatedAt;
     for (const block of coreBlocks) {
@@ -908,7 +970,16 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
 
     const icsText = generateWorklogIcalFeed(
       coreBlocks.map((block) => ({
-        id: block.id,
+        id: getWorklogBlockCalendarId(block),
+        environmentId: block.environmentId,
+        // Backfill accepts arbitrary labels; local storage alone does not own a legacy UID.
+        uidOwnership:
+          block.origin !== "local"
+            ? "scoped"
+            : block.environmentId === defaultEnvId ||
+                block.environmentId === DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID
+              ? "legacy"
+              : "local",
         provider: block.provider,
         title: block.title,
         startedAt: block.startedAt,
@@ -945,6 +1016,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
   return WorklogService.of({
     backfillFromOrchestrationV2,
     recordRuns,
+    reconcileRunningEntries,
     ingestExternalSessions,
     queryWorklog,
     getStats,

@@ -23,9 +23,23 @@ const github = {
   graphql: async () => ({
     repository: { releases: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
   }),
+  paginate: {
+    async *iterator() {
+      yield { data: [] };
+    },
+  },
   rest: {
+    pulls: { list: () => undefined },
     actions: { getWorkflowRun: async () => ({ data: { created_at: "2026-11-24T23:55:00Z" } }) },
-    repos: { compareCommitsWithBasehead: async () => ({ data: { status: "ahead" } }) },
+    repos: {
+      compareCommitsWithBasehead: async () => ({
+        data: { status: "ahead", total_commits: 0, commits: [] },
+      }),
+      // Only a Stable promotion of a Nightly reads a commit.
+      getCommit: async (): Promise<never> => {
+        throw new Error("Unexpected getCommit.");
+      },
+    },
   },
 };
 
@@ -61,10 +75,13 @@ describe("fork release preflight", () => {
       make_latest: false,
       has_update_feed: true,
       publish: true,
-      require_signing: true,
+      signing_platforms: "mac,win",
+      mac_update_feed: true,
       distribution: "all",
       desktop_matrix: expect.stringContaining('"label":"macOS arm64"'),
       cli_matrix: JSON.stringify({ include: [] }),
+      has_cli_jobs: false,
+      manifest_platforms: "all",
       deploy_web: true,
     });
   });
@@ -85,7 +102,10 @@ describe("fork release preflight", () => {
       distribution: "windows",
       publish: true,
       has_update_feed: true,
-      require_signing: true,
+      signing_platforms: "win",
+      mac_update_feed: false,
+      has_cli_jobs: true,
+      manifest_platforms: "win",
     });
     expect(targets("desktop_matrix")).toEqual(["win-x64", "win-arm64"]);
     expect(targets("cli_matrix")).toEqual(["linux-x64", "linux-arm64"]);
@@ -132,7 +152,7 @@ describe("fork release preflight", () => {
       publish: true,
       draft: false,
       has_update_feed: true,
-      require_signing: false,
+      signing_platforms: "",
     });
   });
 
@@ -171,7 +191,7 @@ describe("fork release preflight", () => {
     ],
     [
       { T3CODEJP_RELEASE_SIGNING_MODE: "off" },
-      "T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.",
+      "T3CODEJP_RELEASE_SIGNING_MODE must be required, unsigned, or a comma-separated list of mac:<mode> and win:<mode>.",
     ],
   ])("rejects %j before planning outputs", async (overrides, message) => {
     const core = captureCore();

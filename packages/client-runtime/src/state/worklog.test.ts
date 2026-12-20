@@ -1,5 +1,5 @@
 import {
-  type AgentWorklogEntry,
+  AgentWorklogEntry,
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   type AuthSessionState,
@@ -17,14 +17,11 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import {
-  generateWorklogIcalFeed,
-  worklogEntriesToIcalEvents,
-} from "@t3tools/shared/icalGenerator.core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -65,6 +62,8 @@ import {
   shiftWorklogAnchorMs,
 } from "./worklog.ts";
 
+const decodeWorklogEntry = Schema.decodeUnknownSync(AgentWorklogEntry);
+
 function makeWorklogEntry(
   overrides: Partial<AgentWorklogEntry> & { readonly id: string },
 ): AgentWorklogEntry {
@@ -96,6 +95,82 @@ function makeWorklogEntry(
 }
 
 describe("client-runtime worklog state", () => {
+  it.each(["raw", "merged"] as const)(
+    "preserves stored labels while separating queried servers in %s mode",
+    (mode) => {
+      const response = () => ({
+        entries: [
+          decodeWorklogEntry(
+            makeWorklogEntry({
+              id: WorklogEntryId.make("wl-shared"),
+              runId: RunId.make("run-shared"),
+              environmentId: EnvironmentId.make("env-local"),
+            }),
+          ),
+        ],
+        blocks: [],
+        dailySummaries: [],
+        dayLayouts: {},
+      });
+      const first = response();
+      const second = response();
+      const sources = [
+        { environmentId: EnvironmentId.make("server-a"), entries: first.entries },
+        { environmentId: EnvironmentId.make("server-b"), entries: second.entries },
+      ];
+      const merged = mergeEnvironmentWorklogs({
+        entriesByEnvironment: sources,
+        mode,
+        timeZone: "UTC",
+      });
+      expect(
+        merged.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+      ).toEqual([
+        ["server-a", "env-local"],
+        ["server-b", "env-local"],
+      ]);
+      expect(merged.blocks).toHaveLength(2);
+      expect(new Set(merged.blocks.map((block) => block.id)).size).toBe(2);
+      expect(merged.stats.totalEntriesCount).toBe(2);
+      expect(first.entries[0]?.environmentId).toBe("env-local");
+      const filtered = mergeEnvironmentWorklogs({
+        entriesByEnvironment: sources,
+        mode,
+        timeZone: "UTC",
+        filter: { environmentIds: [EnvironmentId.make("server-b")] },
+      });
+      expect(
+        filtered.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+      ).toEqual([["server-b", "env-local"]]);
+    },
+  );
+
+  it.each(["raw", "merged"] as const)(
+    "filters by queried connection despite a backfilled label in %s mode",
+    (mode) => {
+      const row = makeWorklogEntry({
+        id: WorklogEntryId.make("shared"),
+        environmentId: EnvironmentId.make("env-b"),
+        threadId: ThreadId.make("shared-thread"),
+      });
+      const sources = [
+        { environmentId: EnvironmentId.make("env-a"), entries: [row] },
+        { environmentId: EnvironmentId.make("env-b"), entries: [row] },
+      ];
+      for (const selected of ["env-a", "env-b"]) {
+        const result = mergeEnvironmentWorklogs({
+          entriesByEnvironment: sources,
+          mode,
+          timeZone: "UTC",
+          filter: { environmentIds: [EnvironmentId.make(selected)] },
+        });
+        expect(
+          result.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+        ).toEqual([[selected, "env-b"]]);
+      }
+    },
+  );
+
   it("merges entries across multiple environments, deduplicates overlapping imported CLI runs, and computes daily layout & stats", () => {
     const hubEntry = makeWorklogEntry({
       id: WorklogEntryId.make("wl-hub-1"),
@@ -131,15 +206,15 @@ describe("client-runtime worklog state", () => {
 
     const merged = mergeEnvironmentWorklogs({
       entriesByEnvironment: [
-        { environmentId: EnvironmentId.make("env-hub"), entries: [hubEntry, overlappingCli] },
-        { environmentId: EnvironmentId.make("env-laptop"), entries: [workerPcEntry] },
+        { environmentId: hubEntry.environmentId, entries: [hubEntry, overlappingCli] },
+        { environmentId: workerPcEntry.environmentId, entries: [workerPcEntry] },
       ],
       mode: "merged",
       gapToleranceMinutes: 5,
       timeZone: "UTC",
     });
 
-    expect(merged.entries.map((e) => e.id)).toEqual(["env-hub:wl-hub-1", "env-laptop:wl-pc-1"]);
+    expect(merged.entries.map((e) => e.id)).toEqual(["wl-hub-1", "wl-pc-1"]);
     expect(merged.blocks).toHaveLength(2);
     expect(merged.stats.totalEntriesCount).toBe(2);
     expect(merged.stats.maxConcurrency).toBe(2);
@@ -184,134 +259,10 @@ describe("client-runtime worklog state", () => {
         filter: { environmentIds },
       });
       return {
-        entries: view.entries.map((entry) => [entry.environmentId, entry.title]),
-        blocks: view.blocks.map((block) => [block.environmentId, block.title]),
+        entries: view.entries.map((entry) => [entry.queriedEnvironmentId, entry.title]),
+        blocks: view.blocks.map((block) => [block.queriedEnvironmentId, block.title]),
       };
     };
-    const single = mergeEnvironmentWorklogs({
-      entriesByEnvironment: [responses[0]!],
-      mode: "raw",
-      timeZone: "UTC",
-    });
-    expect(
-      generateWorklogIcalFeed(worklogEntriesToIcalEvents(single.entries, laptop, { mode: "raw" }), {
-        generatedAt: 0,
-      }),
-    ).toContain("UID:wl-run-shared@t3.codes");
-    for (const mode of ["raw", "merged"] as const) {
-      const exportResponses = responses.map((response) => ({
-        ...response,
-        entries:
-          mode === "raw"
-            ? response.entries
-            : [
-                response.entries[0]!,
-                makeWorklogEntry({
-                  ...response.entries[0]!,
-                  id: WorklogEntryId.make("wl-run-next"),
-                  runId: RunId.make("run-next"),
-                  startedAt: response.entries[0]!.endedAt,
-                  endedAt:
-                    response.environmentId === laptop
-                      ? "2026-11-22T02:30:00.000Z"
-                      : "2026-11-22T05:30:00.000Z",
-                }),
-              ],
-      }));
-      const originalId = mode === "raw" ? "wl-run-shared" : "merged:wl-run-shared:2";
-      for (const selected of [[], [laptop], [desktop]]) {
-        const subset = exportResponses.filter(
-          (response) => selected.length === 0 || selected.includes(response.environmentId),
-        );
-        for (const entriesByEnvironment of [subset, subset.toReversed()]) {
-          const view = mergeEnvironmentWorklogs({ entriesByEnvironment, mode, timeZone: "UTC" });
-          const events = worklogEntriesToIcalEvents(view.entries, laptop, {
-            mode,
-            gapToleranceMinutes: 5,
-          });
-          expect(
-            events.map((event, index) => [view.blocks[index]!.environmentId, event.id]),
-          ).toEqual(
-            subset.map((response) => [
-              response.environmentId,
-              response.environmentId === laptop ? originalId : `${desktop}:${originalId}`,
-            ]),
-          );
-          const ics = generateWorklogIcalFeed(events, { generatedAt: 0 });
-          for (const event of events) expect(ics).toContain(`UID:${event.id}@t3.codes`);
-          expect(new Set(events.map((event) => event.id)).size).toBe(events.length);
-          expect(() => worklogEntriesToIcalEvents(view.entries, null, { mode })).toThrow(
-            "primary environment identity",
-          );
-        }
-      }
-    }
-    const mixed = [
-      {
-        id: "wl-run-one",
-        environmentId: "env-local",
-        startedAt: "2026-11-22T01:00:00.000Z",
-        endedAt: "2026-11-22T01:01:00.000Z",
-      },
-      {
-        id: "wl-run-two",
-        environmentId: laptop,
-        startedAt: "2026-11-22T01:02:00.000Z",
-        endedAt: "2026-11-22T01:03:00.000Z",
-      },
-      {
-        id: "wl-run-three",
-        environmentId: "env-local",
-        startedAt: "2026-11-22T01:04:00.000Z",
-        endedAt: "2026-11-22T01:05:00.000Z",
-      },
-    ].map((entry) =>
-      makeWorklogEntry({
-        ...entry,
-        id: WorklogEntryId.make(entry.id),
-        environmentId: EnvironmentId.make(entry.environmentId),
-        threadId: ThreadId.make("same-primary-thread"),
-      }),
-    );
-    for (const count of [2, 3]) {
-      for (const mode of ["raw", "merged"] as const) {
-        for (const gapToleranceMinutes of [0, 5, null]) {
-          const entries = mixed.slice(0, count);
-          for (const inputEntries of [entries, entries.toReversed()]) {
-            const view = mergeEnvironmentWorklogs({
-              entriesByEnvironment: [{ environmentId: laptop, entries: inputEntries }],
-              mode,
-              gapToleranceMinutes,
-              timeZone: "UTC",
-            });
-            const events = worklogEntriesToIcalEvents(view.entries, laptop, {
-              mode,
-              gapToleranceMinutes,
-            });
-            const expected =
-              mode === "merged" && gapToleranceMinutes === 5 && count === 3
-                ? ["merged:wl-run-one:2", "wl-run-two"]
-                : entries.map((entry) => entry.id);
-            expect(events.map((event) => event.id)).toEqual(expected);
-            const ics = generateWorklogIcalFeed(events, { generatedAt: 0 });
-            for (const id of expected) expect(ics).toContain(`UID:${id}@t3.codes`);
-            const nonPrimary = worklogEntriesToIcalEvents(view.entries, desktop, {
-              mode,
-              gapToleranceMinutes,
-            });
-            expect(nonPrimary.map((event) => event.id)).toEqual(
-              mode === "merged" && gapToleranceMinutes === 5
-                ? [`${laptop}:merged:wl-run-one:${count}`]
-                : entries.map((entry) => `${laptop}:${entry.id}`),
-            );
-            expect(view.blocks.every((block) => block.environmentId === laptop)).toBe(true);
-            expect(view.blocks).toHaveLength(
-              mode === "merged" && gapToleranceMinutes === 5 ? 1 : count,
-            );
-          }
-        }
-      }
-    }
     for (const cliEnvironmentId of ["legacy-storage", "env-local"]) {
       const sameOrigin = cliEnvironmentId === "legacy-storage";
       const imported = [
@@ -340,14 +291,9 @@ describe("client-runtime worklog state", () => {
             mode,
             timeZone: "UTC",
           });
-          const events = worklogEntriesToIcalEvents(view.entries, laptop, { mode });
           const expected = sameOrigin ? ["wl-run-one"] : ["wl-run-one", "wl-cli-two"];
-          expect(events.map((event) => event.id)).toEqual(expected);
-          expect(view.entries).toHaveLength(expected.length);
-          expect(view.entries.every((entry) => entry.environmentId === laptop)).toBe(true);
-          const ics = generateWorklogIcalFeed(events, { generatedAt: 0 });
-          for (const id of expected) expect(ics).toContain(`UID:${id}@t3.codes`);
-          expect(ics.includes("UID:wl-cli-two@t3.codes")).toBe(!sameOrigin);
+          expect(view.entries.map((entry) => entry.id)).toEqual(expected);
+          expect(view.blocks).toHaveLength(expected.length);
         }
       }
     }
@@ -368,6 +314,38 @@ describe("client-runtime worklog state", () => {
     expect(visible([desktop]).entries).toEqual([[desktop, "Desktop"]]);
     // The empty-history notice stays hidden only while the selected response is on screen.
     expect(isWorklogHistoryEmpty([responses[0]!], false)).toBe(false);
+  });
+
+  it.each(["raw", "merged"] as const)("extends running runs to now in %s mode", (mode) => {
+    const running = makeWorklogEntry({
+      id: WorklogEntryId.make("wl-running"),
+      status: "running",
+      // Recorded at creation, so the stored end is the start and predates the window.
+      startedAt: "2026-11-21T23:30:00.000Z",
+      endedAt: "2026-11-21T23:30:00.000Z",
+      durationMs: NonNegativeInt.make(0),
+    });
+    const finished = makeWorklogEntry({ id: WorklogEntryId.make("wl-finished") });
+    const merged = mergeEnvironmentWorklogs({
+      entriesByEnvironment: [
+        {
+          environmentId: EnvironmentId.make("env-1"),
+          entries: [running, finished],
+          nowMs: Date.parse("2026-11-22T00:15:00.000Z"),
+        },
+      ],
+      mode,
+      gapToleranceMinutes: 0,
+      timeZone: "UTC",
+      filter: { since: "2026-11-22T00:00:00.000Z", until: "2026-11-23T00:00:00.000Z" },
+    });
+    expect(
+      merged.entries.map((entry) => [entry.id, entry.endedAt, entry.durationMs]),
+    ).toStrictEqual([
+      ["wl-running", "2026-11-22T00:15:00.000Z", 45 * 60_000],
+      ["wl-finished", "2026-11-22T02:00:00.000Z", 3_600_000],
+    ]);
+    expect(merged.blocks.find((block) => block.status === "running")?.durationMs).toBe(45 * 60_000);
   });
 
   it("builds deterministic week/day windows and shifts anchor timestamps", () => {
@@ -429,6 +407,63 @@ describe("client-runtime worklog state", () => {
       laptop,
     ]);
     expect(resolveWorklogBackfillEnvironmentIds(statuses, [readOnly])).toEqual([]);
+  });
+  it.each([
+    {
+      timeZone: "Pacific/Kiritimati",
+      anchor: "2023-12-31T12:00:00.000Z",
+      firstDay: "2024-01-01",
+      lastDay: "2024-01-31",
+      since: "2023-12-31T10:00:00.000Z",
+      until: "2024-01-31T10:00:00.000Z",
+      previous: "2023-12-01",
+      nextLastDay: "2024-02-29",
+    },
+    {
+      timeZone: "America/Los_Angeles",
+      anchor: "2026-04-01T06:30:00.000Z",
+      firstDay: "2026-03-01",
+      lastDay: "2026-03-31",
+      since: "2026-03-01T08:00:00.000Z",
+      until: "2026-04-01T07:00:00.000Z",
+      previous: "2026-02-01",
+      nextLastDay: "2026-04-30",
+    },
+  ])("builds and shifts complete local months in $timeZone", (example) => {
+    const anchorMs = Date.parse(example.anchor);
+    const { timeZone } = example;
+    const month = buildWorklogWindowRange({ anchorMs, viewMode: "month", timeZone });
+
+    expect(month.sinceIso).toBe(example.since);
+    expect(month.untilIso).toBe(example.until);
+    expect(month.days.map((day) => day.dayKey)).toEqual(
+      Array.from(
+        { length: 31 },
+        (_, index) => `${example.firstDay.slice(0, 7)}-${String(index + 1).padStart(2, "0")}`,
+      ),
+    );
+    const last = month.days.at(-1)!;
+    const day = buildWorklogWindowRange({
+      anchorMs: (last.dayStartMs + last.dayEndMs) / 2,
+      viewMode: "day",
+      timeZone,
+    });
+    expect(day.days[0]?.dayKey).toBe(example.lastDay);
+
+    const previous = buildWorklogWindowRange({
+      anchorMs: shiftWorklogAnchorMs(anchorMs, -1, "month", timeZone),
+      viewMode: "month",
+      timeZone,
+    });
+    const next = buildWorklogWindowRange({
+      anchorMs: shiftWorklogAnchorMs(anchorMs, 1, "month", timeZone),
+      viewMode: "month",
+      timeZone,
+    });
+    expect(previous.days[0]?.dayKey).toBe(example.previous);
+    expect(previous.untilIso).toBe(month.sinceIso);
+    expect(next.sinceIso).toBe(month.untilIso);
+    expect(next.days.at(-1)?.dayKey).toBe(example.nextLastDay);
   });
 
   it.effect(
