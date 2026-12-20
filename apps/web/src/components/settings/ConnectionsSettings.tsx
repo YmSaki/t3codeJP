@@ -19,6 +19,7 @@ import {
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
+  type DesktopConnectMachine,
   type DesktopServerExposureState,
   type DesktopWslState,
   EnvironmentId,
@@ -49,6 +50,7 @@ import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
+import { useDesktopConnectDiscovery } from "./useDesktopConnectDiscovery";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -370,7 +372,8 @@ function ConnectionsSettingsContent({
   const [addBackendHost, setAddBackendHost] = useState("");
   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
   // Set by a read-only linked thread whose machine this client is about to pair with.
-  const [addPrefill, setAddPrefill] = useAtom(addEnvironmentPrefillAtom);
+  const [threadPrefill, setThreadPrefill] = useAtom(addEnvironmentPrefillAtom);
+  const [selectedMachine, setSelectedMachine] = useState<DesktopConnectMachine | null>(null);
   const handleAddBackendDialogOpenChange = (open: boolean) => {
     setAddBackendDialogOpen(open);
     if (open) {
@@ -378,7 +381,8 @@ function ConnectionsSettingsContent({
       setAddBackendHost("");
     } else {
       setSavedBackendError(null);
-      setAddPrefill(null);
+      setThreadPrefill(null);
+      setSelectedMachine(null);
     }
   };
   const openAddRoute = (target: EnvironmentPresentation) => {
@@ -440,6 +444,43 @@ function ConnectionsSettingsContent({
     (state) => state.setDefaultAdvertisedEndpointKey,
   );
   const showsAccess = view === "access";
+  const discovery = useDesktopConnectDiscovery(
+    !showsAccess &&
+      primaryEnvironment?.connection.phase === "connected" &&
+      !isLocalEnvironmentDisabled() &&
+      !managedCapabilityDenial(primaryServerConfig?.managedPolicy, "connect", m)
+      ? primaryEnvironmentId
+      : null,
+  );
+  const desktopMachines = discovery.machines.filter(
+    (machine) => !environments.some((known) => known.environmentId === machine.environmentId),
+  );
+  const addPrefill =
+    threadPrefill ??
+    (selectedMachine && discovery.machines.includes(selectedMachine) ? selectedMachine : null);
+  const openDesktopMachine = (environmentId: EnvironmentId) => {
+    const machine = discovery.machines.find((item) => item.environmentId === environmentId);
+    if (!machine) return;
+    setRouteTarget(savedEnvironments.find((item) => item.environmentId === environmentId) ?? null);
+    setSavedBackendError(null);
+    setSelectedMachine(machine);
+  };
+  const renderDesktopMachine = (machine: DesktopConnectMachine) => (
+    <SettingsRow
+      key={machine.environmentId}
+      title={machine.label}
+      description={`T3 Connect · ${machine.host}`}
+      control={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => openDesktopMachine(machine.environmentId)}
+        >
+          {gt("Connect")}
+        </Button>
+      }
+    />
+  );
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
@@ -1955,7 +1996,12 @@ function ConnectionsSettingsContent({
             {savedServerUpdateTargets.length > 0 ? (
               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
             ) : null}
-            {/* Actions on several machines at once, such as linking several, go here. */}
+            {discovery.loading ? <Spinner size="sm" /> : null}
+            {discovery.listed ? (
+              <Button size="xs" variant="ghost-muted" onClick={discovery.refresh}>
+                {gt("Refresh")}
+              </Button>
+            ) : null}
             <AddEnvironmentDialog
               key={`${addPrefill?.environmentId ?? "any"}:${addBackendHost}`}
               open={addBackendDialogOpen || addPrefill !== null}
@@ -1970,8 +2016,20 @@ function ConnectionsSettingsContent({
           </div>
         }
       >
+        {discovery.failed ? (
+          <SettingsRow
+            title={<T>Could not load T3 Connect environments</T>}
+            control={
+              <Button size="sm" variant="outline" onClick={discovery.refresh}>
+                {gt("Retry")}
+              </Button>
+            }
+          />
+        ) : null}
         {environmentsView === "map" ? (
           <EnvironmentsMap
+            desktopMachines={discovery.machines}
+            onConnectMachine={openDesktopMachine}
             footerId={searchableSetting("linked-environments").id}
             onAddEnvironment={openAddEnvironment}
             renderSavedEnvironment={(environment) =>
@@ -1989,13 +2047,18 @@ function ConnectionsSettingsContent({
                 />
               ) : null
             }
-            renderConnectMachine={(environmentId) => (
-              <CloudRemoteEnvironmentRows
-                only={environmentId}
-                primaryEnvironmentId={primaryEnvironmentId}
-                savedEnvironments={savedEnvironments}
-              />
-            )}
+            renderConnectMachine={(environmentId) => {
+              const machine = desktopMachines.find((item) => item.environmentId === environmentId);
+              return machine ? (
+                renderDesktopMachine(machine)
+              ) : (
+                <CloudRemoteEnvironmentRows
+                  only={environmentId}
+                  primaryEnvironmentId={primaryEnvironmentId}
+                  savedEnvironments={savedEnvironments}
+                />
+              );
+            }}
           />
         ) : (
           <>
@@ -2009,10 +2072,13 @@ function ConnectionsSettingsContent({
                 onAddRoute={openAddRoute}
               />
             ))}
-            <CloudRemoteEnvironmentRows
-              primaryEnvironmentId={primaryEnvironmentId}
-              savedEnvironments={savedEnvironments}
-            />
+            {desktopMachines.map(renderDesktopMachine)}
+            {desktopMachines.length === 0 && !discovery.loading && !discovery.failed ? (
+              <CloudRemoteEnvironmentRows
+                primaryEnvironmentId={primaryEnvironmentId}
+                savedEnvironments={savedEnvironments}
+              />
+            ) : null}
           </>
         )}
       </SettingsSection>

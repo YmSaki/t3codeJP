@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { DevicePlatform, ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
+import type { DeviceTabTarget } from "./rightPanelStore";
 
 export interface PreviewMiniPlayerPosition {
   readonly x: number;
@@ -16,6 +17,7 @@ export type PreviewMiniPlayerSource =
   | { readonly kind: "browser"; readonly tabId: string }
   | {
       readonly kind: "device";
+      readonly remote?: DeviceTabTarget["remote"];
       readonly hostId: string;
       readonly deviceId: string;
       readonly platform: DevicePlatform;
@@ -51,7 +53,7 @@ interface PreviewMiniPlayerStoreState {
 export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
   return source.kind === "browser"
     ? `browser:${source.tabId}`
-    : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
+    : `device:${source.remote ? encodeURIComponent(source.remote.environmentId) + ":" + source.remote.sessionId + ":" : ""}${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
 }
 
 export const browserMiniPlayerSource = (tabId: string): PreviewMiniPlayerSource => ({

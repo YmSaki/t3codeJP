@@ -47,6 +47,8 @@ import {
 } from "./easDeviceHostsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
+import { officialConnectPreference } from "~/cloud/publicConfig";
+import { ConnectDevices } from "../device/ConnectDevices";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
@@ -663,6 +665,10 @@ export function DeviceSourcesSettings(props: {
       {rows.map((row) => (
         <DeviceSourceRow key={row.key} row={row} />
       ))}
+      {officialConnectPreference() === true &&
+        environments.some((env) => env.entry.target._tag === "PrimaryConnectionTarget") && (
+          <ConnectDevices />
+        )}
       {editing?.kind === "ssh" ? (
         <DeviceHostEditor
           key={editing.host.id}

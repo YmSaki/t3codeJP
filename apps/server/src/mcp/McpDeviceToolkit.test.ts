@@ -8,6 +8,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Control from "../device/ConnectDeviceControl.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
@@ -147,10 +149,21 @@ const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
 });
 
 const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
+  Layer.provideMerge(Control.layer),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(layerDeviceServiceMock),
   Layer.provide(layerProjectsMock),
+  Layer.provide(
+    Layer.effect(
+      ServerConfig.ServerConfig,
+      Effect.map(ServerConfig.ServerConfig, (config) => ({
+        ...config,
+        mode: "desktop" as const,
+        officialConnectEnabled: true,
+      })),
+    ),
+  ),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" })),
   Layer.provide(NodeServices.layer),
 );
@@ -160,10 +173,59 @@ it.effect("registers the device tools and returns the screenshot as image conten
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const names = server.tools.map(({ tool }) => tool.name).toSorted();
-      expect(names).toEqual(["device_close", "device_list", "device_open", "device_screenshot"]);
+      expect(names).toEqual([
+        "device_close",
+        "device_list",
+        "device_open",
+        "device_remote",
+        "device_screenshot",
+      ]);
 
       const callWith = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) =>
         Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities));
+
+      const remote = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) =>
+        server
+          .callTool({ name: "device_remote", arguments: { operation: { action: "screen" } } })
+          .pipe(callWith(capabilities), Effect.provideService(McpSchema.McpServerClient, client));
+      const broker = yield* Control.ConnectDeviceControl;
+      const grantId = "b8def209-b090-40e5-af26-155853cf711b";
+      const poll = yield* Effect.forkChild(broker.exchange({ threadId, grantId }), {
+        startImmediately: true,
+      });
+      expect((yield* remote([])).isError).toBe(true);
+      expect(
+        yield* Effect.flip(broker.invoke(ThreadId.make("other"), { action: "screen" })),
+      ).toMatchObject({ _tag: "DeviceToolUnavailableError" });
+      expect(
+        yield* Effect.flip(
+          broker.invoke(threadId, {
+            action: "tap",
+            grantId: "c8def209-b090-40e5-af26-155853cf711b",
+            x: 0,
+            y: 0,
+          }),
+        ),
+      ).toMatchObject({ _tag: "DeviceToolUnavailableError" });
+      const invocationFiber = yield* Effect.forkChild(remote(["device"]));
+      const { request } = yield* Fiber.join(poll);
+      expect(request?.operation).toEqual({ action: "screen" });
+      const reply = {
+        requestId: request!.requestId,
+        frame: {
+          grantId,
+          screenshot: { mimeType: "image/png" as const, width: 1, height: 1, data: "YWJj" },
+        },
+      };
+      const next = yield* Effect.forkChild(broker.exchange({ threadId, grantId, reply }), {
+        startImmediately: true,
+      });
+      const response = yield* Fiber.join(invocationFiber);
+      expect(response.content).toContainEqual(
+        expect.objectContaining({ type: "image", data: new Uint8Array([97, 98, 99]) }),
+      );
+      yield* Fiber.interrupt(next);
+      expect((yield* remote(["device"])).isError).toBe(true);
 
       const opened = yield* server
         .callTool({ name: "device_open", arguments: { platform: "ios" } })

@@ -134,6 +134,23 @@ describe("rightPanelStore", () => {
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
     ).toEqual([expect.objectContaining({ id: "file:src/app.ts" })]);
+    const remote = {
+      environmentId: EnvironmentId.make("mac"),
+      sessionId: ThreadId.make("connect-device-1"),
+      label: "Mac",
+    };
+    store.openDevice(refA, { ...device, remote });
+    store.openDevice(refA, device);
+    store.openDevice(refA, {
+      ...device,
+      remote: { ...remote, sessionId: ThreadId.make("connect-device-2") },
+    });
+    const tabs = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refA,
+    ).surfaces.filter((s) => s.kind === "device");
+    expect(tabs).toHaveLength(2);
+    expect(tabs.map((s) => s.target?.remote?.sessionId)).toEqual(["connect-device-2", undefined]);
   });
 
   it("records only closed tabs when a panel is hidden or a terminal tab closes", () => {

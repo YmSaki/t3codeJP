@@ -35,6 +35,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopComputerChannel from "../computerUse/DesktopComputerChannel.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as Control from "../device/ConnectDeviceControl.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -100,6 +101,8 @@ import {
 } from "./toolkits/computer/tools.ts";
 import {
   DeviceScreenshotTool,
+  ConnectDeviceTool,
+  ConnectDeviceToolkit,
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
@@ -983,6 +986,30 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
   );
 });
 
+const registerConnectDevice = Effect.fn("McpHttpServer.registerConnectDevice")(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  if (config.mode !== "desktop" || !config.officialConnectEnabled) return;
+  const devices = yield* DeviceService.DeviceService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const control = yield* Control.ConnectDeviceControl;
+  const built = yield* decodeAsAdvertised(ConnectDeviceToolkit);
+  yield* registerImageTool(
+    ConnectDeviceTool,
+    (payload) =>
+      built
+        .handle("device_remote", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(DeviceService.DeviceService, devices),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.provideService(Control.ConnectDeviceControl, control),
+      ),
+    "device_remote",
+    (error) => (isDeviceToolError(error) ? error.message : "Remote simulator unavailable."),
+  );
+});
+
 const decodeComputerToolsInput = Schema.decodeUnknownEffect(ComputerToolsInput);
 const decodeComputerCallInput = Schema.decodeUnknownEffect(ComputerCallInput);
 
@@ -1484,6 +1511,9 @@ const layerComputerTools = Layer.effectDiscard(
 );
 
 export const layerDeviceToolkit = Layer.mergeAll(
+  imageToolRegistration(registerConnectDevice(), DeviceHandlers.layerRemote).pipe(
+    Layer.provide(Control.layer),
+  ),
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
 );
