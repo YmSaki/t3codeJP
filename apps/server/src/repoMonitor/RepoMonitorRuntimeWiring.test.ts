@@ -17,6 +17,7 @@ import {
   RepoMonitorRuleId,
   type ServerProvider,
   ThreadId,
+  type ThreadPullRequestLink,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -42,8 +43,8 @@ import type * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
-import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
-import Migration0116 from "../persistence/Migrations/116_RepoMonitorPendingActions.ts";
+import Migration0116 from "../persistence/Migrations/116_RepoMonitorRuleModelSelection.ts";
+import Migration0117 from "../persistence/Migrations/117_RepoMonitorPendingActions.ts";
 import * as PmStore from "../pm/PmStore.ts";
 import * as RepoMonitorRuntimeWiring from "./RepoMonitorRuntimeWiring.ts";
 import type { RepoMonitorActionDispatchInput } from "./RepoMonitorService.ts";
@@ -84,6 +85,7 @@ const makeHarness = () => {
     issues: [] as ReadonlyArray<RepoMonitorIssueSnapshot>,
     failLaunch: false,
     failObserve: false,
+    pullRequests: [] as ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>,
   };
   const dispatched: Array<{ kind: string; input: RepoMonitorActionDispatchInput }> = [];
   const ports: RepoMonitorRuntimeWiring.RepoMonitorDispatchPorts = {
@@ -96,6 +98,7 @@ const makeHarness = () => {
             Effect.as(LAUNCHED),
           ),
     sendToThread: (input) => Effect.sync(() => void dispatched.push({ kind: "send", input })),
+    threadPullRequests: () => Effect.sync(() => state.pullRequests),
   };
   const source = RepoMonitorRuntimeWiring.makeSnapshotSource({
     workspaceRoot: (projectId) => Effect.succeed(projectId === PROJECT_ID ? "/work/repo" : null),
@@ -155,6 +158,7 @@ describe("RepoMonitorRuntimeWiring", () => {
           ),
         launchThread: () => Effect.sync(() => (calls.push("launch"), LAUNCHED)),
         sendToThread: (input) => Effect.sync(() => void calls.push(`send:${input.threadId}`)),
+        threadPullRequests: () => Effect.die("only a pull request comment asks"),
       });
       const rule: RepoMonitorRule = {
         ...pushRule,
@@ -187,6 +191,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         dispatchedThreadId: LAUNCHED,
       });
       const target = ThreadId.make("thread-target");
+      // Only a pull request comment can be one a watch already delivers.
       assert.deepStrictEqual(
         yield* dispatch(input({ actionKind: "send_to_thread", targetThreadId: target })),
         { dispatchedThreadId: target },
@@ -390,7 +395,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       state.deliveredCount = 0;
       assert.include((yield* Effect.flip(notifyPm(input))).message, "Could not notify");
       yield* Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         state.checkPolicy = true;
         state.deliveredCount = 1;
@@ -445,7 +450,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     "resolves persisted PM ownership without list-order or remote-environment fallbacks",
     () =>
       Effect.gen(function* () {
-        yield* runMigrations({ toMigrationInclusive: 113 });
+        yield* runMigrations({ toMigrationInclusive: 114 });
         const metaProjects = yield* MetaProjectStore.MetaProjectStore;
         const pmStore = yield* PmStore.PmStore;
         const here = EnvironmentId.make("local");
@@ -790,7 +795,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule(pushRule);
@@ -835,7 +840,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -917,6 +922,81 @@ describe("RepoMonitorRuntimeWiring", () => {
     },
   );
 
+  it.effect("leaves a pull request comment to the watch of the thread it would go to", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* Migration0109;
+      yield* TestClock.adjust(Duration.hours(100));
+      const service = yield* RepoMonitorService.RepoMonitorService;
+      yield* service.upsertRule({
+        ...pushRule,
+        eventKinds: ["pr_comment"],
+        actionKind: "send_to_thread",
+        targetThreadId: ThreadId.make("thread-watching"),
+      });
+      harness.state.viewers = ["t3-agent"];
+      yield* RepoMonitorRuntimeWiring.runRepoMonitorPollCycle();
+      // The thread started watching #7 at 11:30; it reads only remarks made after that.
+      const startedAt = "2026-11-22T11:30:00.000Z";
+      harness.state.pullRequests = [
+        {
+          url: "https://github.com/o/r/pull/7",
+          watch: {
+            startedAt,
+            headSha: null,
+            failedChecks: [],
+            passed: false,
+            passedChecks: [],
+            remarksThrough: startedAt,
+            remarkIds: [],
+            conflicting: false,
+            wakes: 0,
+          },
+        },
+        { url: "https://github.com/o/r/pull/8" },
+      ];
+      const comment = (number: number, id: number, createdAt = "2026-11-22T11:45:00Z") => {
+        const body = JSON.stringify({
+          action: "created",
+          issue: { number, title: "Feature", html_url: "", labels: [], pull_request: {} },
+          comment: {
+            id,
+            body: "Please rename this.",
+            html_url: `https://github.com/o/r/pull/${number}#c${id}`,
+            user: { login: "bob" },
+            created_at: createdAt,
+          },
+        });
+        return RepoMonitorRuntimeWiring.handleRepoMonitorWebhook({
+          projectId: PROJECT_ID,
+          secret: SECRET,
+          headers: { "x-github-event": "issue_comment", "x-hub-signature-256": sign(body) },
+          body: new TextEncoder().encode(body),
+        }).pipe(
+          Effect.map((outcome) =>
+            outcome.status === "accepted"
+              ? outcome.events.map((event): ReadonlyArray<string | null | undefined> => [
+                  event.outcome,
+                  event.dispatchedThreadId,
+                ])
+              : outcome.status,
+          ),
+        );
+      };
+
+      assert.deepStrictEqual(yield* comment(7, 1), [["skipped_dedupe", null]]);
+      assert.deepStrictEqual(yield* comment(8, 2), [["triggered", "thread-watching"]]);
+      // Posted before the watch started, its webhook arriving after: only the monitor sends it.
+      assert.deepStrictEqual(yield* comment(7, 3, "2026-11-22T11:00:00Z"), [
+        ["triggered", "thread-watching"],
+      ]);
+      assert.deepStrictEqual(
+        harness.dispatched.map(({ input }) => input.event.commentId),
+        ["2", "3"],
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect(
     "never runs on its own issues while pull requests cannot be listed, and recovers once they can",
     () => {
@@ -937,7 +1017,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         );
       };
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({
@@ -971,7 +1051,7 @@ describe("RepoMonitorRuntimeWiring", () => {
   it.effect("skips authored webhooks until the forge identity is known", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+      yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService.RepoMonitorService;
       yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -1050,7 +1130,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       );
 
       yield* Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         const repoService = yield* RepoMonitorService.RepoMonitorService;
         yield* repoService.upsertRule({ ...pushRule, actionKind: "notify_pm" });

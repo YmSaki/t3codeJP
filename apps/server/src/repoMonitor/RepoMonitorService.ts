@@ -54,6 +54,8 @@ export interface RepoMonitorActionDispatchInput {
 
 export interface RepoMonitorActionDispatchResult {
   readonly dispatchedThreadId?: ThreadId | null | undefined;
+  /** The target thread already receives this through its pull request watch. */
+  readonly deliveredByWatch?: true | undefined;
 }
 
 export type RepoMonitorActionDispatcher = (
@@ -452,6 +454,7 @@ export const make = Effect.fn("RepoMonitorService.make")(function* (
         });
         return yield* store.completePendingAction({
           ...action.record,
+          outcome: dispatched.deliveredByWatch ? "skipped_dedupe" : action.record.outcome,
           dispatchedThreadId: dispatched.dispatchedThreadId ?? null,
         });
       }).pipe(

@@ -92,6 +92,7 @@ import {
   type RepoMonitorRuleDraftProblem,
 } from "./RepoMonitorPanel.logic";
 import { RepoMonitorRuleModelField } from "./RepoMonitorRuleModelField";
+import { repoMonitorPresetCopy, repoMonitorRuleCopy } from "./repoMonitorCopy";
 
 export interface RepoMonitorPanelProps {
   readonly environmentId?: EnvironmentId | null | undefined;
@@ -129,6 +130,10 @@ interface RuleFormDraft {
   readonly presetId?: string | undefined;
   readonly name: string;
   readonly description: string;
+  readonly originalCopy?: {
+    readonly stored: Pick<RepoMonitorRule, "name" | "description">;
+    readonly displayed: ReturnType<typeof repoMonitorRuleCopy>;
+  };
   readonly enabled: boolean;
   readonly eventKinds: ReadonlyArray<RepoMonitorEventKind>;
   readonly branchGlobs: string;
@@ -170,12 +175,16 @@ function createEmptyRuleDraft(): RuleFormDraft {
   };
 }
 
-function ruleToDraft(rule: RepoMonitorRule): RuleFormDraft {
+function ruleToDraft(
+  rule: RepoMonitorRule,
+  displayed: ReturnType<typeof repoMonitorRuleCopy>,
+): RuleFormDraft {
   return {
     id: rule.id,
     presetId: rule.presetId,
-    name: rule.name,
-    description: rule.description ?? "",
+    name: displayed.name,
+    description: displayed.description ?? "",
+    originalCopy: { stored: { name: rule.name, description: rule.description }, displayed },
     enabled: rule.enabled,
     eventKinds: [...rule.eventKinds],
     branchGlobs: formatRepoMonitorCommaList(rule.filter.branchGlobs),
@@ -222,7 +231,7 @@ export function RepoMonitorPanel({
   onOpenThread,
 }: RepoMonitorPanelProps) {
   const gt = useGT();
-  const messages = useMessages();
+  const m = useMessages();
   const settingsScope = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -326,6 +335,7 @@ export function RepoMonitorPanel({
         }));
 
   const rules = rulesQuery.data?.rules ?? [];
+  const rulesWithCopy = rules.map((rule) => ({ rule, copy: repoMonitorRuleCopy(rule, m) }));
 
   const eventKindLabel = (kind: RepoMonitorEventKind): string => {
     switch (kind) {
@@ -426,8 +436,8 @@ export function RepoMonitorPanel({
       input: buildRepoMonitorRuleUpsertFromPreset({
         preset: {
           ...preset,
-          name: repoMonitorPresetName(preset, messages),
-          description: repoMonitorPresetDescription(preset, messages),
+          name: repoMonitorPresetName(preset, m),
+          description: repoMonitorPresetDescription(preset, m),
         },
         projectId: activeProjectId,
         environmentId: activeEnvironmentId,
@@ -438,7 +448,7 @@ export function RepoMonitorPanel({
       toastManager.add({
         type: "success",
         title: gt("Rule created from preset"),
-        description: result.value.name,
+        description: repoMonitorRuleCopy(result.value, resolveMessage).name,
       });
       return;
     }
@@ -518,7 +528,7 @@ export function RepoMonitorPanel({
   };
 
   const openEditDialog = (rule: RepoMonitorRule) => {
-    setDraft(ruleToDraft(rule));
+    setDraft(ruleToDraft(rule, repoMonitorRuleCopy(rule, m)));
     setFormError(null);
     setEditorOpen(true);
   };
@@ -556,6 +566,16 @@ export function RepoMonitorPanel({
     const allowedAuthors = parseRepoMonitorCommaList(draft.allowedAuthors);
     const excludedAuthors = parseRepoMonitorCommaList(draft.excludedAuthors);
     const keywords = parseRepoMonitorCommaList(draft.keywords);
+    const trimmedDescription = draft.description.trim();
+    const originalCopy = draft.originalCopy;
+    const name =
+      originalCopy && trimmedName === originalCopy.displayed.name
+        ? originalCopy.stored.name
+        : TrimmedNonEmptyString.make(trimmedName);
+    const description =
+      originalCopy && trimmedDescription === originalCopy.displayed.description
+        ? originalCopy.stored.description
+        : trimmedDescription;
 
     setFormError(null);
     setIsSaving(true);
@@ -566,8 +586,8 @@ export function RepoMonitorPanel({
         ...(draft.id === undefined ? {} : { id: draft.id }),
         projectId: activeProjectId,
         environmentId: activeEnvironmentId,
-        name: TrimmedNonEmptyString.make(trimmedName),
-        ...(draft.description.trim().length > 0 ? { description: draft.description.trim() } : {}),
+        name,
+        ...(description ? { description } : {}),
         enabled: draft.enabled,
         eventKinds: draft.eventKinds,
         filter: {
@@ -761,53 +781,47 @@ export function RepoMonitorPanel({
               </h3>
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {presets.map((preset) => (
-                <div
-                  key={preset.id}
-                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3"
-                >
-                  <div className="space-y-1">
+              {presets.map((preset) => {
+                const copy = repoMonitorPresetCopy(preset, m);
+                return (
+                  <div
+                    key={preset.id}
+                    className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-card/40 p-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-foreground">{copy.name}</span>
+                        <Badge variant="outline" size="sm">
+                          {actionKindLabel(preset.actionKind)}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{copy.description}</p>
+                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">
-                        {repoMonitorPresetName(preset, messages)}
-                      </span>
-                      <Badge variant="outline" size="sm">
-                        {actionKindLabel(preset.actionKind)}
-                      </Badge>
+                      <div className="flex flex-wrap gap-1">
+                        {preset.eventKinds.map((kind) => (
+                          <Badge key={kind} variant="secondary" size="sm">
+                            {eventKindLabel(kind)}
+                          </Badge>
+                        ))}
+                      </div>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={activeProjectId === null || creatingPresetId !== null}
+                        onClick={() => void handleCreateFromPreset(preset)}
+                      >
+                        {creatingPresetId === preset.id ? (
+                          <Spinner className="size-3" />
+                        ) : (
+                          <PlusIcon />
+                        )}
+                        {gt("Add preset")}
+                      </Button>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      {repoMonitorPresetDescription(preset, messages)}
-                    </p>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap gap-1">
-                      {preset.eventKinds.map((kind) => (
-                        <Badge key={kind} variant="secondary" size="sm">
-                          {eventKindLabel(kind)}
-                        </Badge>
-                      ))}
-                      {preset.eventKinds.some(isRepoMonitorWebhookOnlyEventKind) ? (
-                        <Badge variant="info" size="sm">
-                          {gt("Webhook only")}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={activeProjectId === null || creatingPresetId !== null}
-                      onClick={() => void handleCreateFromPreset(preset)}
-                    >
-                      {creatingPresetId === preset.id ? (
-                        <Spinner className="size-3" />
-                      ) : (
-                        <PlusIcon />
-                      )}
-                      {gt("Add preset")}
-                    </Button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -842,7 +856,7 @@ export function RepoMonitorPanel({
             </Empty>
           ) : (
             <div className="space-y-2.5">
-              {rules.map((rule) => (
+              {rulesWithCopy.map(({ rule, copy }) => (
                 <div
                   key={rule.id}
                   className="flex flex-col gap-3 rounded-xl border border-border/60 bg-card/50 p-3.5"
@@ -850,7 +864,7 @@ export function RepoMonitorPanel({
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-foreground">{rule.name}</span>
+                        <span className="text-sm font-semibold text-foreground">{copy.name}</span>
                         <Badge variant={rule.enabled ? "success" : "secondary"} size="sm">
                           {rule.enabled ? gt("Active") : gt("Paused")}
                         </Badge>
@@ -859,8 +873,8 @@ export function RepoMonitorPanel({
                         </Badge>
                       </div>
 
-                      {rule.description ? (
-                        <p className="text-xs text-muted-foreground">{rule.description}</p>
+                      {copy.description ? (
+                        <p className="text-xs text-muted-foreground">{copy.description}</p>
                       ) : null}
 
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -896,7 +910,7 @@ export function RepoMonitorPanel({
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       <Switch
                         size="sm"
-                        aria-label={gt("Toggle rule {name}", { name: rule.name })}
+                        aria-label={gt("Toggle rule {name}", { name: copy.name })}
                         checked={rule.enabled}
                         disabled={togglingRuleId === rule.id}
                         onCheckedChange={(checked) => void handleToggleRuleEnabled(rule, checked)}
@@ -917,7 +931,7 @@ export function RepoMonitorPanel({
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={gt("Edit rule {name}", { name: rule.name })}
+                        aria-label={gt("Edit rule {name}", { name: copy.name })}
                         onClick={() => openEditDialog(rule)}
                       >
                         <PencilIcon />
@@ -926,7 +940,7 @@ export function RepoMonitorPanel({
                       <Button
                         size="icon-xs"
                         variant="ghost-destructive"
-                        aria-label={gt("Delete rule {name}", { name: rule.name })}
+                        aria-label={gt("Delete rule {name}", { name: copy.name })}
                         disabled={deletingRuleId === rule.id}
                         onClick={() => void handleDeleteRule(rule)}
                       >
@@ -1226,9 +1240,10 @@ export function RepoMonitorPanel({
                   onChange={(event) => setDraft({ ...draft, promptTemplate: event.target.value })}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {gt(
-                    "Placeholders like {{title}}, {{body}}, {{author}}, {{branch}}, {{pr.number}}, {{issue.key}}, and {{url}} are framed as untrusted data.",
-                  )}
+                  {gt("Placeholders like {placeholders} are framed as untrusted data.", {
+                    placeholders:
+                      "{{title}}, {{body}}, {{author}}, {{branch}}, {{pr.number}}, {{issue.key}}, {{url}}",
+                  })}
                 </p>
               </div>
             </div>

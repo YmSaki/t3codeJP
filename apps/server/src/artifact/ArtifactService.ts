@@ -44,6 +44,7 @@ import {
 } from "@t3tools/shared/artifactState.core";
 import {
   type MarkdownLineComment,
+  MARKDOWN_SELECTION_REVISION_ACTION,
   buildMarkdownRevisionPrompt,
   buildUnifiedDiff,
   toggleTaskCheckbox,
@@ -52,6 +53,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { randomUuidV4 } from "@t3tools/shared/randomUuid";
 
 import * as ArtifactStore from "./ArtifactStore.ts";
 
@@ -221,16 +223,10 @@ const formatUserActionPrompt = (artifact: Artifact, action: ArtifactUserAction):
 
 const make = Effect.fn("ArtifactService.make")(function* (serviceOptions?: ArtifactServiceOptions) {
   const store = yield* ArtifactStore.ArtifactStore;
-  let nextSequence = 0;
-
-  const nextId = (prefix: string) => {
-    nextSequence += 1;
-    return `${prefix}-${nextSequence}`;
-  };
 
   const create: ArtifactService["Service"]["create"] = Effect.fn("ArtifactService.create")(
     function* (input) {
-      const id = input.id ?? ArtifactId.make(nextId("artifact"));
+      const id = input.id ?? ArtifactId.make(`artifact-${yield* randomUuidV4}`);
       const initialState = input.initialState ?? {};
       const stateProblem = validateArtifactState(initialState, ARTIFACT_STATE_MAX_BYTES);
       if (stateProblem !== null) {
@@ -390,13 +386,31 @@ const make = Effect.fn("ArtifactService.make")(function* (serviceOptions?: Artif
       return yield* new ArtifactArchivedError({ artifactId: input.artifactId });
     }
 
+    // Older clients send no version; one that is sent pins the lines it quotes to that version.
+    const quotedVersion =
+      artifact.kind === "markdown" &&
+      resolvedAction.actionName === MARKDOWN_SELECTION_REVISION_ACTION
+        ? resolvedAction.payload.version
+        : undefined;
+    const expectedVersion =
+      typeof quotedVersion === "number" && Number.isSafeInteger(quotedVersion) && quotedVersion > 0
+        ? quotedVersion
+        : undefined;
+    if (quotedVersion !== undefined && expectedVersion === undefined) {
+      return yield* new ArtifactInvalidStateError({
+        artifactId: input.artifactId,
+        detail: "A selection revision's payload.version must be a positive integer.",
+      });
+    }
+
     const prompt = formatUserActionPrompt(artifact, resolvedAction);
     const record = yield* store.recordAction({
-      id: nextId("artifact-action"),
+      id: `artifact-action-${yield* randomUuidV4}`,
       artifactId: artifact.id,
       threadId: artifact.threadId,
       action: resolvedAction,
       stateVersion: artifact.stateVersion,
+      expectedVersion,
     });
 
     const turnStarter = serviceOptions?.turnStarter;

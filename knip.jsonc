@@ -8,12 +8,7 @@
     ".": {
       // Keep vendored reference repositories outside the root project.
       "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
-      "entry": [
-        // CodeRabbit loads its configuration by filename.
-        ".coderabbit.config.ts",
-        ".github/scripts/thread-transfer-report.cjs",
-        ".github/scripts/pr-limits.cjs",
-      ],
+      "entry": [".github/scripts/thread-transfer-report.cjs"],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
@@ -39,6 +34,7 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
+        "probe-macos-update-a1.ts",
         "smoke-desktop-app.ts",
         "smoke-linux-installer.ts",
         "smoke-macos-installer.ts",
@@ -128,6 +124,8 @@
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
+        // expo-observe's Android Gradle build resolves this module project directly.
+        "expo-app-metrics",
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
       ],

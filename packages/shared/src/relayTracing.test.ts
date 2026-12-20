@@ -8,6 +8,8 @@ import * as Tracer from "effect/Tracer";
 import {
   nonInterferingTracer,
   RelayClientTracer,
+  RelayTraceConsent,
+  withEnvironmentRelayClientTracing,
   withLocalTracing,
   withRelayClientTracing,
 } from "./relayTracing.ts";
@@ -46,6 +48,32 @@ describe("withRelayClientTracing", () => {
       expect(productSpans).toEqual(["relay.operation"]);
     }),
   );
+
+  it.effect("exports each environment's relay spans only under that environment's consent", () =>
+    Effect.gen(function* () {
+      const productSpans: Array<string> = [];
+      const relay = (name: string, environmentId?: string) =>
+        Effect.void.pipe(
+          Effect.withSpan(name),
+          environmentId === undefined
+            ? withRelayClientTracing
+            : withEnvironmentRelayClientTracing(environmentId),
+        );
+
+      yield* Effect.all([
+        relay("relay.account"),
+        relay("relay.consenting", "consenting"),
+        relay("relay.refusing", "refusing"),
+        // Account-level relay work nested in a refusing environment's operation stays local.
+        relay("relay.refusing.nested").pipe(withEnvironmentRelayClientTracing("refusing")),
+      ]).pipe(
+        Effect.provideService(RelayClientTracer, Option.some(collectingTracer(productSpans))),
+        Effect.provideService(RelayTraceConsent, (environmentId) => environmentId !== "refusing"),
+      );
+
+      expect(productSpans).toEqual(["relay.account", "relay.consenting"]);
+    }),
+  );
 });
 
 describe("nonInterferingTracer", () => {
@@ -65,7 +93,8 @@ describe("nonInterferingTracer", () => {
       });
       const cause = Object.assign(new Error("connect ECONNREFUSED studio-mac.local"), {
         name: "SocketError\n    at connect (/home/alice/app.js:7:2)",
-        stack: "SocketError\n    at inner (/Users/bob/project/cause.ts:12:3)",
+        stack:
+          "SocketError\n    at inner (/Users/bob/project/cause.ts:12:3)\n    at connect (<anonymous>)",
       });
       const failure = Object.assign(
         new Error("studio-mac could not establish a WebSocket connection.", { cause }),
@@ -92,6 +121,7 @@ describe("nonInterferingTracer", () => {
       expect(text).not.toContain("/Users/bob");
       expect(text).not.toContain("/var/app");
       expect(text).not.toContain("relayTracing.test");
+      expect(text).not.toMatch(/^\s*at\s+/m);
     }),
   );
 });

@@ -23,8 +23,8 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
-import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
-import Migration0116 from "../persistence/Migrations/116_RepoMonitorPendingActions.ts";
+import Migration0116 from "../persistence/Migrations/116_RepoMonitorRuleModelSelection.ts";
+import Migration0117 from "../persistence/Migrations/117_RepoMonitorPendingActions.ts";
 import { RepoMonitorStore, layer as repoMonitorStoreLayer } from "./RepoMonitorStore.ts";
 
 const repositoryLayer = Layer.mergeAll(
@@ -172,7 +172,7 @@ it.effect(
   "acknowledges durable admission without waiting for delivery, and rejects failed admission",
   () =>
     Effect.gen(function* () {
-      yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+      yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
       const store = yield* RepoMonitorStore;
       const sql = yield* SqlClient.SqlClient;
       let deliveries = 0;

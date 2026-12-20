@@ -19,6 +19,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { mobileDevClient } from "../apps/mobile/app-identity.core.mts";
+
 export type NativePlatform = "ios" | "android";
 const NativeClientRecord = Schema.Struct({ fingerprint: Schema.String, binary: Schema.String });
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(NativeClientRecord));
@@ -135,7 +137,7 @@ export const hashBundle = Effect.fn("hashBundle")(function* (root: string) {
 });
 type FileSystemError = import("effect/PlatformError").PlatformError;
 
-const bundleId = "com.t3tools.t3code.dev";
+const appId = mobileDevClient.appId;
 const roots = Effect.gen(function* () {
   const path = yield* Path.Path;
   const repo = yield* path.fromFileUrl(new URL("../", import.meta.url));
@@ -213,7 +215,7 @@ const command = Effect.fn("nativeClient.command")(function* (
       env: {
         ...environment,
         ...(sdk ? { ANDROID_HOME: sdk } : {}),
-        APP_VARIANT: "development",
+        APP_VARIANT: mobileDevClient.variant,
         MOBILE_VERSION_POLICY: "appVersion",
         T3CODE_IOS_PERSONAL_TEAM: "0",
         CI: "1",
@@ -265,7 +267,8 @@ const fingerprint = Effect.fn("nativeClient.fingerprint")(function* (platform: N
     ?.split("=")[1];
   if (!hash || !/^[a-f0-9]{40,64}$/.test(hash))
     return yield* new NativeClientError({ message: "Expo did not return a native fingerprint." });
-  return hash;
+  // The cached iOS archive includes the app directory name.
+  return platform === "ios" ? yield* digest(`${hash}:${mobileDevClient.iosApp}`) : hash;
 });
 
 const runtimeName = (runtime: string) =>
@@ -372,14 +375,14 @@ export const installedBinary = Effect.fn("installedBinary")(function* (
 ) {
   if (platform === "ios") {
     const apps = yield* run("xcrun", ["simctl", "listapps", device]);
-    if (!apps.includes(`"${bundleId}"`)) return null;
+    if (!apps.includes(`"${appId}"`)) return null;
     return yield* hashBundle(
-      yield* run("xcrun", ["simctl", "get_app_container", device, bundleId, "app"]),
+      yield* run("xcrun", ["simctl", "get_app_container", device, appId, "app"]),
     );
   }
-  const installed = yield* run("adb", ["-s", device, "shell", "pm", "list", "packages", bundleId]);
-  if (!installed.split("\n").some((line) => line.trim() === `package:${bundleId}`)) return null;
-  const packages = yield* run("adb", ["-s", device, "shell", "pm", "path", bundleId]);
+  const installed = yield* run("adb", ["-s", device, "shell", "pm", "list", "packages", appId]);
+  if (!installed.split("\n").some((line) => line.trim() === `package:${appId}`)) return null;
+  const packages = yield* run("adb", ["-s", device, "shell", "pm", "path", appId]);
   const apks = packages
     .split("\n")
     .filter((line) => line.startsWith("package:"))
@@ -431,7 +434,7 @@ export const prebuildAndroid = Effect.fn("nativeClient.prebuildAndroid")(functio
   );
 });
 
-const artifactNames = { ios: "T3CodeDev.app", android: "app-debug.apk" } as const;
+const artifactNames = { ios: mobileDevClient.iosApp, android: "app-debug.apk" } as const;
 // R2 requires equal-sized parts and Workers cap request bodies at 100 MB.
 const partSize = 64 * 1024 * 1024;
 const RemoteCredentials = Schema.fromJsonString(
@@ -743,9 +746,9 @@ const build = Effect.fn("nativeClient.build")(function* (
         [
           "xcodebuild",
           "-workspace",
-          path.join(mobile, "ios/T3CodeDev.xcworkspace"),
+          path.join(mobile, "ios", mobileDevClient.iosWorkspace),
           "-scheme",
-          "T3CodeDev",
+          mobileDevClient.iosScheme,
           "-configuration",
           "Debug",
           "-destination",
@@ -820,161 +823,19 @@ const prune = Effect.fn("nativeClient.prune")(
   (effect) => Effect.ignore(effect),
 );
 
-const buildWorkflow = "mobile-dev-client.yml";
-const WorkflowRun = Schema.Struct({
-  displayTitle: Schema.String,
-  status: Schema.String,
-  conclusion: Schema.NullOr(Schema.String),
-  createdAt: Schema.String,
+/** Local artifact, then the shared cache, then a build on this machine. */
+export const resolveSource = Effect.fn("nativeClient.resolveSource")(function* <E, R>(operations: {
+  local: Effect.Effect<boolean, E, R>;
+  shared: Effect.Effect<boolean, E, R>;
+  build: Effect.Effect<void, E, R>;
+}) {
+  if (yield* operations.local) return "local" as const;
+  if (yield* operations.shared) return "remote" as const;
+  yield* operations.build;
+  return "build" as const;
 });
-const decodeWorkflowRuns = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Array(WorkflowRun)),
-);
 
-/** The workflow names each run after the client it builds, which is how a waiting machine finds it. */
-export const buildRunTitle = (platform: NativePlatform, abi: string | null, fingerprint: string) =>
-  `Dev client ${platform}${abi ? ` ${abi}` : ""} ${fingerprint}`;
-
-export type RemoteBuildState = "none" | "running" | "failed" | "succeeded";
-
-/** The newest run with this title that was created at or after `sinceMs`. */
-export const remoteBuildState = (
-  runs: ReadonlyArray<typeof WorkflowRun.Type>,
-  title: string,
-  sinceMs: number,
-): RemoteBuildState => {
-  const run = runs
-    .filter((run) => run.displayTitle === title && Date.parse(run.createdAt) >= sinceMs)
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-  if (!run) return "none";
-  if (run.status !== "completed") return "running";
-  return run.conclusion === "success" ? "succeeded" : "failed";
-};
-
-const remoteBuildPollMs = 20_000;
-const remoteBuildTimeoutMs = 25 * 60_000;
-/** A run this recent for the same client is joined instead of dispatching a second one. */
-const remoteBuildJoinMs = 30 * 60_000;
-
-/**
- * Build the client for HEAD in the `mobile-dev-client.yml` workflow (Blacksmith runners with warm
- * Gradle and ccache state) and download it from the shared cache. False means "build here
- * instead": no `gh`, no permission to dispatch, HEAD not on GitHub, native edits that HEAD does
- * not have (the workflow rejects a fingerprint it does not compute), or a failed run.
- */
-const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
-  function* (
-    remote: RemoteCache,
-    platform: NativePlatform,
-    abi: string | null,
-    fingerprint: string,
-    key: string,
-    directory: string,
-  ) {
-    const environment = yield* HostProcess.Environment;
-    // The workflow itself runs this script: it must build, never dispatch.
-    if (environment.GITHUB_ACTIONS === "true" || environment.T3_NATIVE_CLIENT_BUILD === "local")
-      return false;
-    if (!(yield* isCommandAvailable("gh"))) return false;
-    const repository = environment.T3_NATIVE_CLIENT_REPOSITORY ?? "pingdotgg/t3code";
-    const { repo } = yield* roots;
-    const sha = yield* command("git", ["rev-parse", "HEAD"], false, repo);
-    const pushed = yield* command(
-      "gh",
-      ["api", `repos/${repository}/commits/${sha}`, "--jq", ".sha"],
-      false,
-      repo,
-    ).pipe(
-      Effect.map((found) => found === sha),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!pushed) {
-      yield* Console.error(`HEAD ${sha.slice(0, 10)} is not on GitHub yet; building here.`);
-      return false;
-    }
-    const title = buildRunTitle(platform, abi, fingerprint);
-    const state = (sinceMs: number) =>
-      command(
-        "gh",
-        [
-          "run",
-          "list",
-          "--repo",
-          repository,
-          "--workflow",
-          buildWorkflow,
-          "--event",
-          "workflow_dispatch",
-          "--limit",
-          "30",
-          "--json",
-          "displayTitle,status,conclusion,createdAt",
-        ],
-        false,
-        repo,
-      ).pipe(
-        Effect.flatMap(decodeWorkflowRuns),
-        Effect.map((runs) => remoteBuildState(runs, title, sinceMs)),
-        // A failed listing says nothing about the build; keep waiting on the cache.
-        Effect.orElseSucceed((): RemoteBuildState => "none"),
-      );
-    const started = yield* Clock.currentTimeMillis;
-    const joined = (yield* state(started - remoteBuildJoinMs)) === "running";
-    if (!joined) {
-      const dispatched = yield* command(
-        "gh",
-        [
-          "workflow",
-          "run",
-          buildWorkflow,
-          "--repo",
-          repository,
-          "--ref",
-          "main",
-          "-f",
-          `ref=${sha}`,
-          "-f",
-          `platform=${platform}`,
-          "-f",
-          `abi=${abi ?? "x86_64"}`,
-          "-f",
-          `fingerprint=${fingerprint}`,
-        ],
-        false,
-        repo,
-      ).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
-      if (!dispatched) return false;
-    }
-    yield* Console.error(
-      `${joined ? "A Blacksmith build of" : "Building"} ${key} ${joined ? "is already running" : "on Blacksmith"}; waiting for it in the shared cache...`,
-    );
-    const since = joined ? started - remoteBuildJoinMs : started - 60_000;
-    const fetched = download(remote, platform, key, directory).pipe(
-      Effect.orElseSucceed(() => false),
-    );
-    while ((yield* Clock.currentTimeMillis) - started < remoteBuildTimeoutMs) {
-      yield* Effect.sleep(remoteBuildPollMs);
-      if (yield* fetched) return true;
-      const now = yield* state(since);
-      if (now === "failed" || (now === "succeeded" && !(yield* fetched))) {
-        yield* Console.error(
-          now === "failed"
-            ? "The Blacksmith build failed (or HEAD lacks this checkout's native edits); building here."
-            : "The Blacksmith run finished without sharing this client; building here.",
-        );
-        return false;
-      }
-    }
-    yield* Console.error("The Blacksmith build did not finish in time; building here.");
-    return false;
-  },
-  Effect.orElseSucceed(() => false),
-);
-
-/** Local artifact, then the shared cache, then a Blacksmith build when this user can start one, then a build here that is shared back when credentials allow. */
+/** Resolves the client for this fingerprint; a build here is shared back when credentials allow. */
 export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(function* (
   home: string,
   platform: NativePlatform,
@@ -986,56 +847,50 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
   const key = `${platform}/${abi ? `development-${abi}` : "development"}/${fingerprint}`;
   const directory = path.join(home, ".cache/t3code/native-clients/artifacts", key);
   const artifact = { directory, file: path.join(directory, artifactNames[platform]) };
-  if (yield* fs.exists(artifact.file)) {
-    yield* Console.error(`Using cached client ${key}.`);
-    // Pruning keeps the most recently used, so a client another checkout is installing stays.
-    const now = yield* Clock.currentTimeMillis;
-    yield* fs.utimes(directory, now / 1000, now / 1000).pipe(Effect.ignore);
-    return { ...artifact, source: "local" as const, buildMs: yield* readBuildMs(directory) };
-  }
-  yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
   const remote = yield* remoteCache(home);
-  if (remote) {
-    const downloaded = yield* download(remote, platform, key, directory).pipe(
-      Effect.catch((error) =>
-        Console.error(`Shared native client cache unavailable (${describe(error)}).`).pipe(
-          Effect.as(false),
+  const source = yield* resolveSource({
+    local: Effect.gen(function* () {
+      if (!(yield* fs.exists(artifact.file))) return false;
+      yield* Console.error(`Using cached client ${key}.`);
+      // Pruning keeps the most recently used, so a client another checkout is installing stays.
+      const now = yield* Clock.currentTimeMillis;
+      yield* fs.utimes(directory, now / 1000, now / 1000).pipe(Effect.ignore);
+      return true;
+    }),
+    shared: Effect.gen(function* () {
+      yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
+      if (!remote) return false;
+      return yield* download(remote, platform, key, directory).pipe(
+        Effect.catch((error) =>
+          Console.error(`Shared native client cache unavailable (${describe(error)}).`).pipe(
+            Effect.as(false),
+          ),
         ),
-      ),
-    );
-    if (downloaded) {
-      yield* prune(path.dirname(directory), fingerprint);
-      return { ...artifact, source: "remote" as const, buildMs: yield* readBuildMs(directory) };
-    }
-  }
-  if (remote && (yield* buildOnBlacksmith(remote, platform, abi, fingerprint, key, directory))) {
-    yield* prune(path.dirname(directory), fingerprint);
-    return { ...artifact, source: "remote" as const, buildMs: yield* readBuildMs(directory) };
-  }
-  const log = yield* BuildLog;
-  yield* Console.error(
-    `No cached client for ${key}. Building it here once for every machine (5-15 min)${log ? `. Log: ${log}` : ""}`,
-  );
-  const started = yield* Clock.currentTimeMillis;
-  yield* build(platform, abi, directory, fingerprint);
-  yield* writeBuildMs(directory, (yield* Clock.currentTimeMillis) - started);
-  yield* prune(path.dirname(directory), fingerprint);
-  if (remote && (yield* HostProcess.Environment).T3_NATIVE_CLIENT_CACHE !== "read") {
-    // The Blacksmith workflow exists to share the client: there a failed upload fails the run.
-    const required = (yield* HostProcess.Environment).T3_NATIVE_CLIENT_SHARE === "required";
-    yield* upload(remote, platform, key, directory).pipe(
-      Effect.catch((error) =>
-        required
-          ? Effect.fail(
-              new NativeClientError({
-                message: `Native client was not shared (${describe(error)}).`,
-              }),
-            )
-          : Console.error(`Native client was not shared (${describe(error)}).`),
-      ),
-    );
-  }
-  return { ...artifact, source: "build" as const, buildMs: 0 };
+      );
+    }),
+    build: Effect.gen(function* () {
+      const log = yield* BuildLog;
+      yield* Console.error(
+        `No cached client for ${key}. Building it here once for every machine (5-15 min)${log ? `. Log: ${log}` : ""}`,
+      );
+      const started = yield* Clock.currentTimeMillis;
+      yield* build(platform, abi, directory, fingerprint);
+      yield* writeBuildMs(directory, (yield* Clock.currentTimeMillis) - started);
+      if (remote && (yield* HostProcess.Environment).T3_NATIVE_CLIENT_CACHE !== "read") {
+        yield* upload(remote, platform, key, directory).pipe(
+          Effect.catch((error) =>
+            Console.error(`Native client was not shared (${describe(error)}).`),
+          ),
+        );
+      }
+    }),
+  });
+  if (source !== "local") yield* prune(path.dirname(directory), fingerprint);
+  return {
+    ...artifact,
+    source,
+    buildMs: source === "build" ? 0 : yield* readBuildMs(directory),
+  };
 });
 
 const describe = (error: unknown) =>
@@ -1061,7 +916,7 @@ const install = Effect.fn("nativeClient.install")(function* (
         Effect.fail(
           error.message.includes("INSTALL_FAILED_UPDATE_INCOMPATIBLE")
             ? new NativeClientError({
-                message: `The installed client has a different signature. Remove it with adb -s ${device} uninstall ${bundleId} (this clears its pairings), then run ensure again.`,
+                message: `The installed client has a different signature. Remove it with adb -s ${device} uninstall ${appId} (this clears its pairings), then run ensure again.`,
               })
             : error,
         ),
@@ -1178,7 +1033,7 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
         yield* Console.error(`Installing into agent-device session ${session}...`);
         yield* command(
           node,
-          [agentDevice, "install", bundleId, local.file, ...target],
+          [agentDevice, "install", appId, local.file, ...target],
           true,
           workspace,
           agentDeviceEnvironment,
@@ -1192,8 +1047,8 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
       [
         agentDevice,
         "open",
-        bundleId,
-        `t3code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
+        appId,
+        `${mobileDevClient.scheme}://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
         ...target,
       ],
       true,

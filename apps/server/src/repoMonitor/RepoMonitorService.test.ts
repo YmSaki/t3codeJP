@@ -21,8 +21,8 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
-import Migration0115 from "../persistence/Migrations/115_RepoMonitorRuleModelSelection.ts";
-import Migration0116 from "../persistence/Migrations/116_RepoMonitorPendingActions.ts";
+import Migration0116 from "../persistence/Migrations/116_RepoMonitorRuleModelSelection.ts";
+import Migration0117 from "../persistence/Migrations/117_RepoMonitorPendingActions.ts";
 import {
   type RepoMonitorActionDispatchInput,
   RepoMonitorService,
@@ -112,7 +112,7 @@ describe("RepoMonitorService", () => {
       const dispatched: RepoMonitorActionDispatchInput[] = [];
       let failing = true;
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         let service = yield* RepoMonitorService;
         yield* service.upsertRule({
@@ -217,7 +217,7 @@ describe("RepoMonitorService", () => {
       const dispatched: RepoMonitorActionDispatchInput[] = [];
       let failing = true;
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService;
         const store = yield* RepoMonitorStore;
@@ -303,7 +303,7 @@ describe("RepoMonitorService", () => {
 
   it.effect("lists the current global stop state even when the project has no rules", () =>
     Effect.gen(function* () {
-      yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+      yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
       const stopped = yield* Ref.make(true);
       const service = yield* RepoMonitorService.pipe(
         Effect.provide(
@@ -334,7 +334,7 @@ describe("RepoMonitorService", () => {
     "evaluates poll diffs, sanitizes untrusted text, enforces cooldown/loop guards, and converges with webhooks",
     () =>
       Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService;
 
@@ -464,7 +464,7 @@ describe("RepoMonitorService", () => {
 
   it.effect("serializes concurrent poll and webhook operations per project", () =>
     Effect.gen(function* () {
-      yield* Migration0109.pipe(Effect.andThen(Migration0115), Effect.andThen(Migration0116));
+      yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService;
 

@@ -28,12 +28,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render, type Screen } from "../../../test/render";
+import { makeThreadFixture } from "../../test-fixtures";
 import type { Project } from "../../types";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
   projects: [] as Project[],
+  threads: [] as ReturnType<typeof makeThreadFixture>[],
   update:
     vi.fn<
       (request: {
@@ -46,11 +48,10 @@ const state = vi.hoisted(() => ({
       (request: {
         environmentId: EnvironmentId;
         input: DeleteProjectInput;
-      }) => Promise<AsyncResult.Success<void>>
+      }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
-  confirm: vi.fn<() => Promise<boolean>>(),
+  confirm: vi.fn<(message: string) => Promise<boolean>>(),
   releaseUploads: vi.fn(),
-  clearDraft: vi.fn(),
   toast: vi.fn(),
 }));
 
@@ -77,7 +78,8 @@ vi.mock(import("~/state/environments"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => state.projects) as never,
-  useThreadShells: () => [],
+  useThreadShells: () => state.threads,
+  readThreadShells: () => state.threads,
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
@@ -136,6 +138,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
+import { metaProjectEnvironment } from "../../state/metaProjects";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
@@ -180,6 +183,7 @@ function deferred<T>() {
 
 function setup() {
   vi.clearAllMocks();
+  state.threads = [];
   state.sessions.clear();
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
@@ -215,7 +219,11 @@ function setup() {
   });
   state.delete.mockResolvedValue(AsyncResult.success(undefined));
   state.confirm.mockResolvedValue(true);
-  useComposerDraftStore.setState({ clearProjectDraftThreadId: state.clearDraft });
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
 }
 
 function projectKey() {
@@ -403,19 +411,22 @@ describe("project settings permissions", () => {
 
   it("removes a writable checkout while removal of the mixed group stays denied", async () => {
     setup();
+    state.threads = state.projects.map(({ environmentId, id }) =>
+      makeThreadFixture({ environmentId, projectId: id }),
+    );
     await grant(remoteId, AsyncResult.success(session([])));
     await using screen = await mountPanel();
     const initialHref = screen.router.state.location.href;
     expect(removeAll(screen).disabled).toBe(true);
 
     await userEvent.click(removeCheckout(screen, "/work/primary"));
+    expect(state.confirm.mock.calls[0]?.[0]).toContain("At least 1 thread");
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
     expect(state.delete).toHaveBeenCalledWith({
       environmentId: primaryId,
       input: { projectId: state.projects[0]!.id, force: true },
     });
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
-    expect(state.clearDraft).toHaveBeenCalledOnce();
     expect(screen.router.state.location.href).toBe(initialHref);
   });
 
@@ -452,6 +463,11 @@ describe("project settings permissions", () => {
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {
     setup();
+    const draftId = DraftId.make("draft-kept");
+    const draftProjectRef = scopeProjectRef(primaryId, state.projects[0]!.id);
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId("github.com/example/shared-repo", draftProjectRef, draftId);
     const confirmed = deferred<boolean>();
     state.confirm.mockReturnValueOnce(confirmed.promise);
     await using screen = await mountPanel();
@@ -466,7 +482,33 @@ describe("project settings permissions", () => {
     await expectProjectAccessDeniedToast("Failed to remove project");
     expect(state.delete).not.toHaveBeenCalled();
     expect(state.releaseUploads).not.toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      environmentId: draftProjectRef.environmentId,
+      projectId: draftProjectRef.projectId,
+    });
+  });
+
+  it("refreshes workspaces for an entry already removed when a later removal fails", async () => {
+    setup();
+    state.delete
+      .mockResolvedValueOnce(AsyncResult.success(undefined))
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Disconnected"))));
+    using refresh = vi.spyOn(metaProjectEnvironment, "refresh");
+    await using screen = await mountPanel();
+    await userEvent.click(removeAll(screen));
+
+    await vi.waitFor(() => expect(state.delete).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(expect.anything(), primaryId),
+    );
+    // Only the entry that was removed lets go of its drafts.
+    expect(state.releaseUploads).toHaveBeenCalledOnce();
+    expect(state.releaseUploads.mock.lastCall?.[0]).toEqual(
+      scopeProjectRef(
+        state.delete.mock.calls[0]![0].environmentId,
+        state.delete.mock.calls[0]![0].input.projectId,
+      ),
+    );
   });
 
   it("does not save an edit whose grant was revoked mid-edit, and recovers when restored", async () => {

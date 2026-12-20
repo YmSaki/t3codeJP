@@ -208,8 +208,10 @@ function previousCursorOf(
 
 function toViewerPermissions(raw: {
   readonly viewerPermission?: string | null | undefined;
+  readonly isArchived?: boolean | undefined;
   readonly issue: {
     readonly state: string;
+    readonly locked?: boolean | undefined;
     readonly viewerCanUpdate: boolean;
     readonly viewerCanClose: boolean;
     readonly viewerCanReopen: boolean;
@@ -219,12 +221,21 @@ function toViewerPermissions(raw: {
   const canTriage = ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"].includes(
     raw.viewerPermission?.trim().toUpperCase() ?? "",
   );
+  // GitHub has no "can comment" field. An archived repository takes no comments, and a locked
+  // conversation takes them only from collaborators; anything else GitHub refuses on posting.
+  const commentRestriction =
+    raw.isArchived === true
+      ? ("archived" as const)
+      : raw.issue?.locked === true && !canTriage
+        ? ("locked" as const)
+        : undefined;
   return {
     // Triage may close and reopen an issue it may not edit, so this is not `viewerCanUpdate`.
     setState:
       raw.issue === null ||
       (raw.issue.state === "CLOSED" ? raw.issue.viewerCanReopen : raw.issue.viewerCanClose),
-    comment: true,
+    comment: commentRestriction === undefined,
+    ...(commentRestriction === undefined ? {} : { commentRestriction }),
     edit: canUpdate,
     labels: canTriage,
     assignees: canTriage,
@@ -280,6 +291,7 @@ export function toIssueDetail({
     viewer,
     viewerPermissions: toViewerPermissions({
       viewerPermission: repository?.viewerPermission,
+      isArchived: repository?.isArchived,
       issue,
     }),
     states: ISSUE_STATES,

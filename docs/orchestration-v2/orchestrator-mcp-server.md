@@ -343,8 +343,9 @@ without a prompt remain idle. `create_threads` is local-only: `target.environmen
 ### `t3_thread_launch`
 
 Launches one ordinary top-level thread through the app's launch service. Use an
-explicit `workspaceStrategy` to create a new worktree (`worktree` with `baseRef`),
-attach an existing checkout (`existing_worktree` with `worktreePath`), or use the
+explicit `workspaceStrategy` to create a new worktree (`worktree` with `baseRef`;
+without one, the default branch is fetched and fixed to its commit at launch, or
+the launch is refused), attach an existing checkout (`existing_worktree` with `worktreePath`), or use the
 project root (`root`, also the default). The thread is bound to that workspace
 before the agent starts. Creating a worktree in the task prompt does not update
 this binding.
@@ -419,6 +420,13 @@ fields behind the sidebar's Waiting label, so an agent can see what a thread
 still waits on after its run completed. A subagent or `background_task` holds
 the thread. A command or monitor holds it only with `awaited: true`, since agents
 often leave a dev server running.
+
+A `waiting` status does not mean the thread needs the user: a run waits after its
+turn for its checkpoint, and awaited background work reports `waiting` too. List
+items say what the user owes in `pendingRequestKind`: `approval`, `user_input`,
+or `null`. It is always sent, so a reader takes its absence as a linked
+environment that predates it and treats that environment's `waiting` as needing
+the user.
 
 ### `t3_thread_update`
 

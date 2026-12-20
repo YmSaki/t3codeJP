@@ -3143,6 +3143,35 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("answers shell requests once in full access without prompting", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        shellAskEvent,
+        out("permission.reply", {
+          sessionID: SESSION,
+          requestID: shellAsk.data.id,
+          decision: "once",
+        }),
+        reply("permission.reply", null),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const result = yield* runtime.events.pipe(
+        Stream.filter(
+          (event) => event.type === "turn.terminal" || event.type === "runtime_request.updated",
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      assert.deepInclude(Option.getOrThrow(yield* Fiber.join(result)), {
+        type: "turn.terminal",
+        status: "completed",
+      });
+    }),
+  );
+
   it.effect("ends the turn when an answer to its request cannot be delivered", () =>
     Effect.gen(function* () {
       const failedReply = reply("permission.reply", {

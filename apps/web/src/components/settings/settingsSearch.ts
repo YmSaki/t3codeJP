@@ -15,6 +15,7 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
+import { isConnectedWithConfig, supportsPullRequestWatchOwnPosts } from "./scopedSettings";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -31,6 +32,7 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
+  | "/settings/computer-use"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
   | "/settings/worktrees"
@@ -72,6 +74,7 @@ export interface SettingsSearchItem {
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
+  readonly pullRequestWatchOwnPostsOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -88,6 +91,7 @@ export interface SettingsSearchAvailability {
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
+  readonly hasPullRequestWatchOwnPostsEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -107,6 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
+  "/settings/computer-use": msg("Computer Use"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -157,6 +162,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
+      "/settings/computer-use",
       "/settings/scheduled-tasks",
     ],
   },
@@ -493,23 +499,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "sidebar-layout",
+    title: msg("Sidebar layout"),
+    to: "/settings/general",
+    searchTerms: [msg("folders group by project list classic boring sidebar reorder")],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
-    id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
-    to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
-  },
-  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
-    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
-    targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
 
@@ -563,6 +567,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment",
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
+  },
+  {
+    id: "pr-watch-own-posts-owned",
+    pullRequestWatchOwnPostsOnly: true,
+    title: msg("Detect my posts in repositories I own"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta PR watch GitHub comments reviews")],
+  },
+  {
+    id: "pr-watch-own-posts-everywhere",
+    pullRequestWatchOwnPostsOnly: true,
+    title: msg("Detect my posts in all repositories"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta PR watch GitHub comments reviews")],
   },
   {
     id: "simlock-hosts",
@@ -762,7 +782,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "product-telemetry",
-    title: msg("Share anonymous usage telemetry"),
+    title: msg("Share usage telemetry"),
     to: "/settings/general",
     searchTerms: [msg("analytics telemetry posthog tracking privacy opt-in usage")],
   },
@@ -1141,6 +1161,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("simulator support xcode android studio sdk avd runtime")],
   },
   {
+    id: "computer-use-enabled",
+    title: msg("Computer Use"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("desktop automation operate apps windows click type cua driver agents")],
+  },
+  {
+    id: "computer-use-foreground",
+    title: msg("When an action needs the front"),
+    to: "/settings/computer-use",
+    targetId: "computer-use-enabled",
+    searchTerms: [msg("foreground background focus front window stop")],
+  },
+  {
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
@@ -1517,6 +1550,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
+  "/settings/computer-use": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
@@ -1569,6 +1603,7 @@ export function getSettingsSearchTargetScope(targetId: string) {
     ? {
         title: item.title,
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
+        ...(item.pullRequestWatchOwnPostsOnly ? { pullRequestWatchOwnPostsOnly: true } : {}),
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
       }
     : null;
@@ -1599,6 +1634,26 @@ export function getThreadAutoSettlementSearchAvailability(
       scope.kind !== "unavailable" &&
       selected.length > 0 &&
       selected.every((environment) => eligibleEnvironmentIds.includes(environment.environmentId)),
+  };
+}
+
+export function getPullRequestWatchOwnPostsSearchAvailability(
+  environments: readonly (Omit<AutoSettlementSearchEnvironment, "serverConfig"> &
+    Parameters<typeof supportsPullRequestWatchOwnPosts>[0][number])[],
+  scope?: Pick<ResolvedSettingsScope, "kind"> & {
+    readonly connectedEnvironments: Parameters<typeof supportsPullRequestWatchOwnPosts>[0];
+  },
+) {
+  const eligibleEnvironmentIds = environments
+    .filter(isConnectedWithConfig)
+    .filter((environment) => supportsPullRequestWatchOwnPosts([environment]))
+    .map((environment) => environment.environmentId);
+  return {
+    eligibleEnvironmentIds,
+    isTargetAvailable:
+      scope !== undefined &&
+      scope.kind !== "unavailable" &&
+      supportsPullRequestWatchOwnPosts(scope.connectedEnvironments),
   };
 }
 
@@ -1662,6 +1717,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
+      (!item.pullRequestWatchOwnPostsOnly ||
+        availability.hasPullRequestWatchOwnPostsEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );

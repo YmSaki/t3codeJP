@@ -91,10 +91,48 @@ T3 Code.
 - To hand off work, start a thread with `t3_thread_launch`, then follow it with
   `t3_thread_wait` or `t3_thread_read`, instead of `create_threads` or
   `delegate_task`.
+- To list a completed run's changed files in a single Git repository, call
+  `t3_thread_changed_files` with its `threadId` and `runId`. It returns
+  repository-relative paths and change types. Like the turn diff, it skips
+  changes brought in only by a pull, merge, or rebase. Retry if the run is
+  still `pending`. Pass `nextCursor` as `cursor` for the next page.
 - Tools that default to the caller's own project or thread need an explicit
   `projectId` or `threadId`.
 - To list threads across projects, call `t3_thread_list` with
   `allProjects: true`, or use `t3_thread_search`.
+
+## Share a Windows desktop window
+
+Connect the external MCP client to the Windows desktop app's native Windows
+environment. Window sharing requires Windows Graphics Capture with controls for
+excluding the cursor and secondary windows. A WSL-only environment does not
+offer these tools.
+
+Use `t3_window_screenshot` for one image at a time or `t3_window_elements` for
+the names, roles, and states of visible controls, including in-window menus and
+dialogs. Element references apply to the observation that returned them.
+Restore a minimized window to view it.
+
+Compare the connection code returned to the client with the code on the
+request card. Check the connection name and window, then select **Share this
+window** and retry. The same approval covers both tools.
+
+**Stop sharing** revokes the approval. Closing the window or ending the MCP
+session also revokes it. Otherwise the approval expires five minutes after you
+grant it. Approval is for viewing that window on that connection.
+
+For input, call `t3_window_draft` or `t3_window_control` and choose
+**Allow window input** on the same connection's card. Bring another window
+to the front and get a fresh observation. Use `openDraft`, then observe
+again and use `fillDraft` to add text to the empty draft. Send the message
+in T3 Code when it is ready.
+
+With `t3_window_control`, use `Ctrl+K` or `Escape` to open or close the
+command palette, or scroll the thread sidebar. You can also close the
+palette with its Close button's element reference or a point in the latest
+screenshot. Screenshot coordinates start at the image's top-left corner.
+Get a fresh observation or screenshot when the tool reports a stale
+reference. Input is available until the window share ends.
 
 ## Claude Code
 
@@ -109,6 +147,40 @@ paste the final URL back when asked. `claude mcp list` shows `t3` as connected
 once you approve.
 
 ## Codex
+
+### Use the T3CodeJP plugin
+
+[Copy the environment's MCP URL](#get-the-mcp-url) from T3CodeJP. Use its loopback
+URL on the host or a reachable HTTPS hostname, such as its T3 Connect address,
+from another computer. Some Codex versions reject OAuth discovery for private
+IP addresses even over HTTPS. With the T3CodeJP CLI installed, replace the
+example URL with the copied URL to generate the plugin in a new directory.
+
+```sh
+t3 mcp codex-plugin --url 'https://<environment-address>/mcp' --output t3codejp-codex
+```
+
+On the computer running Codex, add that directory by its absolute path. If you
+generated it on another computer, copy the entire directory, including `.agents`
+and the hidden files under `t3codejp`.
+
+```sh
+codex plugin marketplace add "<absolute-path-to-t3codejp-codex>"
+codex plugin add t3codejp@t3codejp-local
+codex mcp login t3codejp
+```
+
+Approve the connection and choose its access level. Start a new Codex session and
+select **T3CodeJP** from the plugin mentions. Keep the generated directory while
+the marketplace is registered.
+
+The plugin points at one environment. To switch, run `codex mcp logout t3codejp`,
+`codex plugin remove t3codejp@t3codejp-local`, and
+`codex plugin marketplace remove t3codejp-local`. Generate a new directory with
+the new URL, then install and approve it. To revoke access on the old
+environment, remove the connection in **Settings → Sharing & access**.
+
+### Register the MCP server directly
 
 ```sh
 codex mcp add t3 --url https://<environment-address>/mcp

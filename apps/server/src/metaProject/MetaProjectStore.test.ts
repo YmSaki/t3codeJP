@@ -14,7 +14,7 @@ const testLayer = MetaProjectStore.layer.pipe(
   Layer.provideMerge(
     NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
       Layer.tap((context) =>
-        runMigrations({ toMigrationInclusive: 113 }).pipe(Effect.provideContext(context)),
+        runMigrations({ toMigrationInclusive: 114 }).pipe(Effect.provideContext(context)),
       ),
     ),
   ),

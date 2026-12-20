@@ -669,7 +669,7 @@ const make = Effect.gen(function* () {
     return yield* transaction(
       Effect.gen(function* () {
         const persisted = yield* recordEvent(record);
-        if (persisted.event.outcome !== "triggered") {
+        if (persisted.event.outcome !== record.outcome) {
           return yield* new RepoMonitorError({
             message: "Pending action conflicts with a rejected event",
             ruleId: record.ruleId,

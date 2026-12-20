@@ -30,6 +30,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
@@ -67,7 +68,11 @@ const descriptor = {
   // A matching version, since a mismatch adds an update banner a typical user never sees.
   serverVersion: APP_VERSION,
   orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-  capabilities: { repositoryIdentity: true, sideChats: true, freshContext: true },
+  capabilities: {
+    repositoryIdentity: true,
+    sideChats: true,
+    freshContext: true,
+  },
 };
 const auth = {
   policy: "loopback-browser",
@@ -225,6 +230,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly projectId?: ProjectId;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
@@ -318,7 +324,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -445,7 +451,7 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
-const handlers: Record<string, (input: never) => unknown> = {
+const handlers: Record<string, (input: never, environmentId: EnvironmentId) => unknown> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -577,14 +583,52 @@ export const fakeDriver = {
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
     Effect.succeed({
       prepared: {
-        environmentId: ENVIRONMENT_ID,
-        label: descriptor.label,
+        environmentId: entry.target.environmentId,
+        label: entry.target.label,
         httpBaseUrl: window.location.origin,
         socketUrl: window.location.origin.replace(/^http/, "ws"),
         httpAuthorization: null,
         target: entry.target,
       },
-      session,
+      session: {
+        ...session,
+        client: new Proxy(
+          {},
+          {
+            get: (_target, method: string) => (input: never) => {
+              if (method === WS_METHODS.subscribeServerConfig) {
+                const config = serverConfig();
+                return subscribe([
+                  {
+                    version: 1 as const,
+                    type: "snapshot" as const,
+                    config: {
+                      ...config,
+                      environment: {
+                        ...config.environment,
+                        environmentId: entry.target.environmentId,
+                      },
+                    },
+                  },
+                ]);
+              }
+              return (
+                client[method as keyof typeof client] as (
+                  input: never,
+                  environmentId: EnvironmentId,
+                ) => unknown
+              )(input, entry.target.environmentId);
+            },
+          },
+        ) as WsRpcProtocolClient,
+        initialConfig: Effect.sync(() => {
+          const config = serverConfig();
+          return {
+            ...config,
+            environment: { ...config.environment, environmentId: entry.target.environmentId },
+          };
+        }),
+      },
       refusedRouteIds: [],
     }),
   preflight: () => Effect.succeed(true),
@@ -602,25 +646,35 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly requiredWorktreeBootstrap?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
 ): Disposable {
   threads = fixtures;
+  const config = makeServerConfig(
+    options?.providers ?? [CODEX_PROVIDER],
+    fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
+  );
   baseServerConfig = {
-    ...makeServerConfig(
-      options?.providers ?? [CODEX_PROVIDER],
-      fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
-    ),
+    ...config,
+    environment: {
+      ...config.environment,
+      capabilities: {
+        ...config.environment.capabilities,
+        requiredWorktreeBootstrap: options?.requiredWorktreeBootstrap ?? false,
+      },
+    },
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    { ...project, repositoryIdentity: options?.repositoryIdentity ?? null },
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
@@ -699,7 +753,10 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
 /** Answers one RPC method with `handler` until disposed. */
-export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
+export function answerRpc(
+  method: string,
+  handler: (input: never, environmentId: EnvironmentId) => unknown,
+): Disposable {
   const previous = handlers[method];
   handlers[method] = handler;
   return {
@@ -708,6 +765,37 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
+}
+
+/** Publishes a newly launched thread through the same shell and thread streams as fixtures. */
+export function launchFakeThread(
+  input: OrchestrationV2ThreadLaunchInput & { readonly threadId: ThreadId },
+) {
+  const { threadId } = input;
+  const runId = RunId.make(`${threadId}-run-1`);
+  const messageId = input.initialMessage?.messageId ?? MessageId.make(`${threadId}-user-1`);
+  const thread: FakeThread = {
+    id: threadId,
+    projectId: input.projectId,
+    title: input.title,
+    modelSelection: input.modelSelection,
+    runs: [run(threadId, runId, 1, messageId, input.modelSelection)],
+    items: [userItem(threadId, runId, messageId, 0, input.initialMessage?.text ?? "")],
+  };
+  threads = [...threads, thread];
+  sequence += 1;
+  const published =
+    shellSubscriber === null
+      ? Effect.void
+      : Queue.offer(shellSubscriber, {
+          kind: "thread.updated" as const,
+          sequence,
+          location: "active" as const,
+          thread: shellOf(thread),
+        });
+  return published.pipe(
+    Effect.as({ threadId, projection: projectionOf(thread), resumed: false, sequence }),
+  );
 }
 
 export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {
