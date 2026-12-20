@@ -747,6 +747,8 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const preferencesLock = yield* Semaphore.make(1);
+
   const applyCloudRelayConfig = Effect.fn("environment.cloud.applyRelayConfig")(function* (
     payload: RelayEnvironmentConfigRequest,
     options?: {
@@ -799,6 +801,15 @@ const make = Effect.gen(function* () {
       // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
+      // Revoke consent before the new destination becomes visible to activity publishers.
+      const previousUrl = yield* secrets.get(RELAY_URL_SECRET);
+      if (
+        Option.isSome(previousUrl) &&
+        normalizeSecureRelayUrl(bytesToString(previousUrl.value)) !==
+          normalizeSecureRelayUrl(payload.relayUrl)
+      ) {
+        yield* secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET);
+      }
       yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
       yield* secrets.set(
         RELAY_ISSUER_SECRET,
@@ -835,7 +846,9 @@ const make = Effect.gen(function* () {
       yield* secrets.set(CLOUD_ENDPOINT_CONFIRMED_ORIGIN, stringToBytes(marker));
       return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
     });
-    return yield* options?.lockHeld ? apply : endpointRuntime.withLinkStateLock(apply);
+    // A failed preference update must finish rolling back before switching relays.
+    const locked = preferencesLock.withPermits(1)(apply);
+    return yield* options?.lockHeld ? locked : endpointRuntime.withLinkStateLock(locked);
   });
 
   const relayClientRequest = <A>(input: {
@@ -1391,8 +1404,6 @@ const make = Effect.gen(function* () {
     secrets
       .set(name, stringToBytes(String(value)))
       .pipe(Effect.catch(internalError("persist-preferences")));
-
-  const preferencesLock = yield* Semaphore.make(1);
 
   const savePreferences = Effect.fn("CloudPreferences.update")(
     function* (input: EnvironmentCloudPreferencesRequest) {
