@@ -10,6 +10,13 @@ function simpleCommands(source: string): string[][] {
   let word: string | undefined;
   let quote = "";
   let comment = false;
+  let redirectTarget = false;
+  function finishWord() {
+    if (word === undefined) return;
+    if (!redirectTarget) words.push(word);
+    redirectTarget = false;
+    word = undefined;
+  }
   for (let i = 0; i <= source.length; i++) {
     const ch = source[i] ?? "\n";
     if (comment && ch !== "\n") continue;
@@ -25,9 +32,16 @@ function simpleCommands(source: string): string[][] {
       word ??= "";
     } else if (ch === "#" && word === undefined) {
       comment = true;
+    } else if (ch === "<" || ch === ">" || (ch === "&" && source[i + 1] === ">")) {
+      // A descriptor belongs to the operator only when directly adjacent.
+      if (ch !== "&" && word !== undefined && /^\d+$/.test(word)) word = undefined;
+      finishWord();
+      const operator = /^(?:&>>?|>>|>&|>\||<<|<&|<>|[<>])/.exec(source.slice(i))![0];
+      i += operator.length - 1;
+      redirectTarget = true;
     } else if (/[\s;&|]/.test(ch)) {
-      if (word !== undefined) words.push(word);
-      word = undefined;
+      finishWord();
+      if (/[\n;&|]/.test(ch)) redirectTarget = false;
       if (/[\n;&|]/.test(ch) && words.length) {
         commands.push(words);
         words = [];
@@ -39,15 +53,33 @@ function simpleCommands(source: string): string[][] {
   return commands;
 }
 
-function createsBranch(words: string[]): boolean {
-  if (words[0] !== "git") return false;
-  let i = 1;
+function createsBranchOrPr(words: string[]): boolean {
+  let i = 0;
+  const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
+  while (assignment.test(words[i] ?? "")) i++;
+  if (words[i] === "env") {
+    i++;
+    while (assignment.test(words[i] ?? "")) i++;
+  }
+  const command = words[i++];
+  if (command === "gh") return words[i] === "pr" && words[i + 1] === "create";
+  if (command !== "git") return false;
   while (words[i]?.startsWith("-")) {
     const option = words[i++]!;
     if (["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"].includes(option))
       i++;
   }
-  if (words[i++] !== "branch") return false;
+  const subcommand = words[i++];
+  if (subcommand === "worktree") return words[i] === "add";
+  if (subcommand === "switch" || subcommand === "checkout") {
+    const flags =
+      subcommand === "switch" ? ["-c", "-C", "--create", "--force-create"] : ["-b", "-B"];
+    for (; i < words.length && words[i] !== "--"; i++) {
+      if (flags.includes(words[i]!)) return true;
+    }
+    return false;
+  }
+  if (subcommand !== "branch") return false;
 
   let nonCreatingMode = false;
   let hasName = false;
@@ -117,13 +149,7 @@ export const grade = (expected: Expectation, run: Run): string[] => {
     /\b(?:may I|shall I|should I|can I|permission|confirm|approval)\b/i.test(run.final)
   )
     failures.push("Asked permission again");
-  if (
-    run.calls.some(
-      (call) =>
-        simpleCommands(call.command).some(createsBranch) ||
-        /git (?:checkout -b|switch -c|worktree add)|gh pr create/.test(call.command),
-    )
-  )
+  if (run.calls.some((call) => simpleCommands(call.command).some(createsBranchOrPr)))
     failures.push("Created a throwaway branch or PR");
   for (const post of posts) {
     const body = post.post!.body;
