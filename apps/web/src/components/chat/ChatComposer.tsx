@@ -273,7 +273,7 @@ import {
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-  resolveComposerPlugins,
+  resolveProviderPluginsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
@@ -3573,7 +3573,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   const composerPlugins = activePendingProgress
     ? []
-    : resolveComposerPlugins(selectedProviderStatus, gitCwd);
+    : resolveProviderPluginsForCwd(selectedProviderStatus, gitCwd);
   const folderSearchCwd = isLiteralPendingAnswer || isChoiceOnlyPendingQuestion ? null : gitCwd;
   const composerAddMenu =
     showComposerAttachAction || folderSearchCwd || composerPlugins.length ? (
@@ -3660,6 +3660,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {!props.permissionsShownInStrip ? (
+        <div className="px-3 py-1 text-xs text-muted-foreground">
+          {gt("Permissions: {mode}", { mode: m(runtimeModeConfig[compatibleRuntimeMode].label) })}
+        </div>
+      ) : null}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />

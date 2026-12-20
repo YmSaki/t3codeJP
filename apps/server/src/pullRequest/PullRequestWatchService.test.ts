@@ -162,10 +162,33 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     commands,
     setWatching: (watching: boolean, target: PullRequestTarget) =>
       service.setWatching({ threadId: THREAD_ID, target, watching }),
+    postAsThread: service.postAsThread,
   };
 });
 
 describe("PullRequestWatchService", () => {
+  it.effect("says a post is running until it ends, with the remarks it made if it succeeded", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const pullRequest = { host: "github.com", repository: "t3tools/t3code", number: 9 };
+      yield* harness.postAsThread(THREAD_ID, pullRequest, Effect.succeed(["reply-1"]));
+      const failure = yield* harness
+        .postAsThread(THREAD_ID, pullRequest, Effect.fail("refused"))
+        .pipe(Effect.flip);
+      expect(failure).toBe("refused");
+      const commands = yield* Ref.get(harness.commands);
+      expect(commands).toMatchObject([
+        { type: "thread.pull-request-watch.posting", ...pullRequest },
+        { type: "thread.pull-request-watch.own-remarks", ...pullRequest, remarkIds: ["reply-1"] },
+        { type: "thread.pull-request-watch.posting", ...pullRequest },
+        { type: "thread.pull-request-watch.own-remarks", ...pullRequest, remarkIds: [] },
+      ]);
+      const postIds = commands.map((command) => ("postId" in command ? command.postId : null));
+      expect(postIds[0]).toBe(postIds[1]);
+      expect(postIds[2]).toBe(postIds[3]);
+    }),
+  );
+
   it.effect("links an unlinked watch even while the host has a transient read failure", () =>
     Effect.gen(function* () {
       const cases: ReadonlyArray<readonly [HarnessOptions, boolean | undefined]> = [

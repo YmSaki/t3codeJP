@@ -639,6 +639,9 @@ it.each([
       sendRole === "pm" || sendRole === "standard-failed" || remountDuringUpload
         ? "pm"
         : "standard";
+    if (expectedRole === "standard") {
+      await userEvent.click(page.getByRole("button", { name: "Thread options" }));
+    }
     await expect
       .element(page.getByRole("switch", { name: "Toggle PM role for this thread" }))
       .toHaveAttribute("aria-checked", String(expectedRole === "pm"));

@@ -96,6 +96,7 @@ export function withCreationProvenance(
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
+        agentProfile: _agentProfile,
         initialMessage: _initialMessage,
         ...rest
       } = command;
@@ -312,6 +313,15 @@ export class ThreadManagementThreadNotInterruptibleError extends Schema.TaggedEr
   }
 }
 
+export class ThreadManagementAcceptedSendError extends Schema.TaggedError<ThreadManagementAcceptedSendError>()(
+  "ThreadManagementAcceptedSendError",
+  { commandId: CommandId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not recover the accepted send.";
+  }
+}
+
 export class ThreadManagementProjectionLoadError extends Schema.TaggedError<ThreadManagementProjectionLoadError>()(
   "ThreadManagementProjectionLoadError",
   {
@@ -399,6 +409,7 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
 }
 
 export const ThreadManagementError = Schema.Union([
+  ThreadManagementAcceptedSendError,
   ThreadManagementThreadNotFoundError,
   ThreadManagementRunNotFoundError,
   ThreadManagementThreadArchivedError,
@@ -427,6 +438,7 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
+    options?: Orchestrator.ThreadCreateDispatchOptions,
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -490,6 +502,15 @@ export interface ThreadManagementServiceShape {
     readonly projectId?: ProjectId | undefined;
     readonly includeSubagents: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
+  readonly getAcceptedSend: (input: {
+    readonly commandId: CommandId;
+    readonly messageId: MessageId;
+    readonly projectId?: ProjectId;
+    readonly threadId?: ThreadId;
+  }) => Effect.Effect<
+    { readonly threadId: ThreadId; readonly projectId: ProjectId } | null,
+    ThreadManagementAcceptedSendError
+  >;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
@@ -853,10 +874,10 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (command, options) =>
     ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+      Effect.andThen(orchestrator.dispatch(command, options)),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
@@ -909,11 +930,38 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const getAcceptedSend: ThreadManagementServiceShape["getAcceptedSend"] = Effect.fn(
+    "ThreadManagementService.getAcceptedSend",
+  )(function* (input) {
+    const failure = (cause: unknown) =>
+      new ThreadManagementAcceptedSendError({ commandId: input.commandId, cause });
+    const receipt = yield* receipts.getByCommandId(input.commandId).pipe(Effect.mapError(failure));
+    if (Option.isNone(receipt)) return null;
+    if (
+      receipt.value.status !== "accepted" ||
+      receipt.value.commandType !== "message.dispatch" ||
+      (input.threadId !== undefined && receipt.value.threadId !== input.threadId)
+    ) {
+      return yield* failure("Command is not an accepted send to this thread.");
+    }
+    const records = yield* orchestrator
+      .getThreadRecords(receipt.value.threadId, ["messages"], { messageIds: [input.messageId] })
+      .pipe(Effect.mapError(failure));
+    if (
+      (input.projectId !== undefined && records.thread.projectId !== input.projectId) ||
+      !records.messages.some((message) => message.id === input.messageId)
+    ) {
+      return yield* failure("Accepted send identity changed.");
+    }
+    return { threadId: receipt.value.threadId, projectId: records.thread.projectId };
+  });
+
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
-    if (target.thread.archivedAt !== null) {
+    const accepted = yield* getAcceptedSend(input);
+    if (accepted === null && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });
@@ -960,7 +1008,7 @@ const make = Effect.gen(function* () {
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer and a receipt replay without a target turn need no workspace.
-    if (!missingSteeringTarget && dispatchMode.type !== "steer_active") {
+    if (accepted === null && !missingSteeringTarget && dispatchMode.type !== "steer_active") {
       yield* worktreeRestore
         .restore(target.thread)
         .pipe(
@@ -1911,6 +1959,7 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
+    getAcceptedSend,
     sendToThread,
     submitRunOutput,
     askDelegator,

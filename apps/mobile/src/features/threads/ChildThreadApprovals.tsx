@@ -28,6 +28,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           Approval from <Var>{entry.title}</Var>
         </T>
       </AppText>
+      <AppText className="text-xs text-foreground-secondary">{entry.thread.environmentId}</AppText>
       <PendingApprovalCard
         canOperateThread={canRespond}
         approval={entry.approval}
