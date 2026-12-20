@@ -6,23 +6,18 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 
-import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { WebPushSubscriptionId } from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import migrate111 from "../persistence/Migrations/111_WebPushSubscriptions.ts";
 import * as WebPushStore from "./WebPushStore.ts";
+import { testLayer } from "./WebPushTestLayer.ts";
 
 vi.mock("node:dns/promises", async (importOriginal) => ({
   ...(await importOriginal<typeof NodeDnsPromises>()),
@@ -45,27 +40,11 @@ vi.mock("node:os", async (importOriginal) => ({
   }),
 }));
 
-const platformLayer = Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer);
-
-const testLayer = (filename = ":memory:") =>
-  Layer.mergeAll(
-    NodeSqliteClient.layer({ filename }),
-    ServerSecretStore.layer.pipe(
-      Layer.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-web-push-test-" }).pipe(
-          Layer.provide(platformLayer),
-        ),
-      ),
-      Layer.provide(platformLayer),
-    ),
-  );
-
 const layer = it.layer(testLayer());
 
 layer("WebPushStore", (it) => {
   it.effect("generates and persists an ECDSA P-256 VAPID key pair idempotently", () =>
     Effect.gen(function* () {
-      yield* migrate111;
       const store = yield* WebPushStore.WebPushStore.pipe(Effect.provide(WebPushStore.layer));
 
       const first = yield* store.ensureVapidKeys("mailto:ops@example.com");
@@ -81,7 +60,6 @@ layer("WebPushStore", (it) => {
 
   it.effect("upserts, lists, filters, and deletes Web Push subscriptions", () =>
     Effect.gen(function* () {
-      yield* migrate111;
       const store = yield* WebPushStore.WebPushStore.pipe(Effect.provide(WebPushStore.layer));
 
       for (const endpoint of [
@@ -184,10 +162,7 @@ const readRowPrivateKey = Effect.gen(function* () {
   `;
   return rows[0]?.value;
 });
-const makeStore = Effect.gen(function* () {
-  yield* migrate111;
-  return yield* WebPushStore.WebPushStore.pipe(Effect.provide(WebPushStore.layer));
-});
+const makeStore = WebPushStore.WebPushStore.pipe(Effect.provide(WebPushStore.layer));
 
 it.effect("keeps a generated VAPID private key out of SQLite and serves one key concurrently", () =>
   Effect.gen(function* () {
