@@ -62,6 +62,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
   OrchestrationV2DispatchCommandError,
@@ -89,6 +90,7 @@ import {
   type RelayClientInstallProgressEvent,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
+  type ServerTelemetryStatus,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   serverProviderDeltas,
@@ -130,6 +132,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import * as ManagedMcpImport from "./mcp/ManagedMcpImport.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
@@ -254,6 +257,7 @@ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
+import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -304,6 +308,7 @@ import * as WebPushService from "./push/WebPushService.ts";
 import * as MetaProjectService from "./metaProject/MetaProjectService.ts";
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmService from "./pm/PmService.ts";
+import * as SessionMonitorService from "./sessionMonitor/SessionMonitorService.ts";
 import * as ArtifactService from "./artifact/ArtifactService.ts";
 import * as RepoMonitorService from "./repoMonitor/RepoMonitorService.ts";
 import * as WorklogService from "./worklog/WorklogService.ts";
@@ -360,6 +365,8 @@ export const withLateConfigDiscovery = <E, R>(
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  // Desktop shell discovery can set T3CODE_TELEMETRY_ENABLED after the snapshot.
+  telemetryChanges: Stream.Stream<ServerTelemetryStatus> = Stream.empty,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -392,9 +399,16 @@ export const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  const lateTelemetry = telemetryChanges.pipe(
+    Stream.map((telemetry) => ({ type: "telemetryResolved" as const, telemetry })),
+  );
+
   return Stream.merge(
     liveUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateTelemetry)),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -419,6 +433,13 @@ export const withLateConfigDiscovery = <E, R>(
               return [current, []];
             }
             const next = { ...current, directEndpoints: event.endpoints };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "telemetryResolved": {
+            if (JSON.stringify(current.telemetry) === JSON.stringify(event.telemetry)) {
+              return [current, []];
+            }
+            const next = { ...current, telemetry: event.telemetry };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -827,7 +848,10 @@ function hasCompatibleOrchestrationProtocol(url: URL): boolean {
 
 function readSettingsClient(url: URL) {
   const capabilities = url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)?.split(",") ?? [];
-  return { secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY) };
+  return {
+    secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY),
+    httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
+  };
 }
 
 function shouldUseBoundedThreadSnapshot(input: {
@@ -915,6 +939,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
               project: {
                 ...project,
                 repositoryIdentity: enrichment.repositoryIdentity,
+                localRepository: enrichment.localRepository ?? null,
               },
               repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
             })),
@@ -1323,17 +1348,21 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       Stream.mapEffect((changes) =>
         Effect.gen(function* () {
           const identities = new Map(
-            Array.from(changes, (change) => [
-              change.workspaceRoot,
-              change.enrichment.repositoryIdentity,
-            ]),
+            Array.from(changes, (change) => [change.workspaceRoot, change.enrichment]),
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
-          const changedProjects = (yield* projects.listShells()).flatMap((project) =>
-            identities.has(project.workspaceRoot)
-              ? [{ ...project, repositoryIdentity: identities.get(project.workspaceRoot) ?? null }]
-              : [],
-          );
+          const changedProjects = (yield* projects.listShells()).flatMap((project) => {
+            const enrichment = identities.get(project.workspaceRoot);
+            return enrichment === undefined
+              ? []
+              : [
+                  {
+                    ...project,
+                    repositoryIdentity: enrichment.repositoryIdentity,
+                    localRepository: enrichment.localRepository ?? null,
+                  },
+                ];
+          });
           return shellStreamItemFromEnrichmentRefresh({
             snapshot: {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -1468,7 +1497,7 @@ export const layerWsRpc = (
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
-  settingsClient: { readonly secretReferences: boolean },
+  settingsClient: ServerSettings.SettingsClient,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -1494,6 +1523,7 @@ export const layerWsRpc = (
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const managedMcpImport = yield* ManagedMcpImport.ManagedMcpImport;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -1601,6 +1631,7 @@ export const layerWsRpc = (
       const webPushService = yield* WebPushService.WebPushService;
       const metaProjectService = yield* MetaProjectService.MetaProjectService;
       const pmService = yield* PmService.PmService;
+      const sessionMonitor = yield* SessionMonitorService.SessionMonitorService;
       const threadHandoff = yield* ThreadHandoffService.ThreadHandoffService;
       const kanbanService = yield* GithiveKanbanService.GithiveKanbanService;
       const artifactService = yield* ArtifactService.ArtifactService;
@@ -1673,6 +1704,7 @@ export const layerWsRpc = (
       const hostResources = yield* HostResources.HostResources;
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
+      const desktopTelemetry = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
       const relayClient = yield* RelayClient.RelayClient;
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
       const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
@@ -1974,6 +2006,7 @@ export const layerWsRpc = (
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
+          telemetry: yield* analytics.status,
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
@@ -2616,6 +2649,16 @@ export const layerWsRpc = (
               yield* providerRegistry.refreshModelCatalog;
               return { providers: [] };
             }
+            if (input.limitsOnly === true) {
+              yield* Effect.all(
+                [
+                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                  providerRegistry.refreshUsageLimits(input.instanceId),
+                ],
+                { concurrency: "unbounded", discard: true },
+              );
+              return { providers: [] };
+            }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,
@@ -2711,6 +2754,8 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
+        [WS_METHODS.providerImportMcpServers]: (input) =>
+          managedMcpImport.importFromProvider(input.providerInstanceId),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -2894,6 +2939,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
+        [WS_METHODS.serverTriageReport]: (input) => triage.report(currentSessionId, input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
@@ -2990,13 +3036,13 @@ export const layerWsRpc = (
         [WS_METHODS.pullRequestsUpdate]: (input) =>
           withPullRequestViewer(input, pullRequests.update(input)),
         [WS_METHODS.pullRequestsComment]: (input) =>
-          withPullRequestViewer(input, pullRequests.comment(input)),
+          withPullRequestViewer(input, pullRequests.comment(input).pipe(Effect.asVoid)),
         [WS_METHODS.pullRequestsUpdateComment]: (input) =>
           withPullRequestViewer(input, pullRequests.updateComment(input)),
         [WS_METHODS.pullRequestsSubmitReview]: (input) =>
-          withPullRequestViewer(input, pullRequests.submitReview(input)),
+          withPullRequestViewer(input, pullRequests.submitReview(input).pipe(Effect.asVoid)),
         [WS_METHODS.pullRequestsReplyToThread]: (input) =>
-          withPullRequestViewer(input, pullRequests.replyToThread(input)),
+          withPullRequestViewer(input, pullRequests.replyToThread(input).pipe(Effect.asVoid)),
         [WS_METHODS.pullRequestsSetThreadResolution]: (input) =>
           withPullRequestViewer(input, pullRequests.setThreadResolution(input)),
         [WS_METHODS.pullRequestsSetReaction]: (input) =>
@@ -3513,6 +3559,8 @@ export const layerWsRpc = (
         [WS_METHODS.deviceShutdown]: (input) => deviceService.shutdown(input),
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
+        [WS_METHODS.deviceResolveRegistrations]: (input) =>
+          deviceService.resolveRegistrations(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
@@ -3565,6 +3613,15 @@ export const layerWsRpc = (
               // Buffer changes through discovery and the initial snapshot's send.
               const keybindingsChanges = yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              // Subscribe before the snapshot read; shell notifications do not replay current state.
+              // Buffer refresh signals, then read live status after the snapshot is sent.
+              const telemetryBuffer = yield* Queue.unbounded<void>();
+              yield* Effect.forkScoped(
+                desktopTelemetry.shellEnvironmentChanges.pipe(
+                  Stream.runForEach(() => Queue.offer(telemetryBuffer, undefined)),
+                ),
+                { startImmediately: true },
+              );
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -3688,6 +3745,7 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
+                Stream.fromQueue(telemetryBuffer).pipe(Stream.mapEffect(() => analytics.status)),
               );
               return Stream.concat(
                 rpcInitialItems([
@@ -3807,7 +3865,9 @@ export const layerWsRpc = (
         [WS_METHODS.kanbanListBoard]: (input) => kanbanService.listBoard(input),
         [WS_METHODS.kanbanMoveCard]: (input) => kanbanService.moveCard(input),
         [WS_METHODS.pmGetBoard]: (input) =>
-          pmService.getBoardSnapshot(input.pmThreadId).pipe(Effect.mapError(toPmRpcError)),
+          pmService
+            .getBoardSnapshot(input.pmThreadId, { includeDelegatedTasks: true })
+            .pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmSetRole]: (input) =>
           pmService.setThreadRole(input).pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmSetKillSwitch]: (input) =>
@@ -3816,6 +3876,8 @@ export const layerWsRpc = (
           pmService.dispatchBatch(input).pipe(Effect.mapError(toPmRpcError)),
         [WS_METHODS.pmStopAllWorkers]: (input) =>
           pmService.stopAllWorkers(input).pipe(Effect.mapError(toPmRpcError)),
+        [WS_METHODS.sessionMonitorSet]: (input) => sessionMonitor.set(input),
+        [WS_METHODS.sessionMonitorSubscribe]: (input) => sessionMonitor.subscribe(input.threadId),
         [WS_METHODS.threadHandoff]: (input) =>
           startup
             .enqueueCommand(
@@ -3931,6 +3993,7 @@ export const layer = Layer.unwrap(
     const webPushService = yield* WebPushService.WebPushService;
     const metaProjectService = yield* MetaProjectService.MetaProjectService;
     const pmService = yield* PmService.PmService;
+    const sessionMonitor = yield* SessionMonitorService.SessionMonitorService;
     const threadHandoff = yield* ThreadHandoffService.ThreadHandoffService;
     const kanbanService = yield* GithiveKanbanService.GithiveKanbanService;
     const artifactService = yield* ArtifactService.ArtifactService;
@@ -3975,7 +4038,10 @@ export const layer = Layer.unwrap(
           ];
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
-        yield* analytics.recordOwners(readClientOwners(request), "client");
+        yield* analytics.recordOwners(
+          Effect.sync(() => readClientOwners(request)),
+          "client",
+        );
         const reportProfiles = yield* serverBrowser.profileReporter;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
@@ -4052,6 +4118,9 @@ export const layer = Layer.unwrap(
                   Layer.succeed(MetaProjectService.MetaProjectService, metaProjectService),
                 ),
                 Layer.provide(Layer.succeed(PmService.PmService, pmService)),
+                Layer.provide(
+                  Layer.succeed(SessionMonitorService.SessionMonitorService, sessionMonitor),
+                ),
                 Layer.provide(
                   Layer.succeed(ThreadHandoffService.ThreadHandoffService, threadHandoff),
                 ),

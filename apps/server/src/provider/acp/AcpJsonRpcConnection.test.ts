@@ -569,15 +569,25 @@ describe("AcpSessionRuntime", () => {
         Effect.sync(() => setProcessEnv("T3_ACP_RUNTIME_AMBIENT", "sentinel")),
         (restore) => Effect.sync(restore),
       );
+      const environment = { T3_ACP_RUNTIME_EXPLICIT: "kept", T3CODE_THREAD_ID: "thread-test" };
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
           command: process.execPath,
           args: mockAgentArgs,
           extendEnv: false,
-          env: { T3_ACP_RUNTIME_EXPLICIT: "kept" },
+          env: environment,
         },
-      });
+      }).pipe(
+        Effect.provideService(AgentScope, {
+          ...AgentScope.defaultValue(),
+          wrap: ({ command, args, env }) =>
+            Effect.sync(() => {
+              expect(env).toEqual(environment);
+              return { command, args };
+            }),
+        }),
+      );
       yield* runtime.initialize();
       expect(yield* runtime.request("_test/environment", {})).toEqual({
         inherited: false,

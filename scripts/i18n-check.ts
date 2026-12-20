@@ -1,20 +1,20 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
-// Fails when a committed GT catalog drifts from the source: `gt generate` would write a different
-// en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
+// Checks the extracted source, catalog syntax, and Japanese translations without GT credentials.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-// Desktop only depends on gt-i18n, so the gt CLI hides `generate` there; its script adds it back.
-// oxlint-disable-next-line t3code/no-global-process-runtime -- one-shot Node CLI script
-const isWin32 = NodeOS.platform() === "win32";
-const gtBin = NodePath.join("node_modules", ".bin", isWin32 ? "gt.cmd" : "gt");
-const GENERATE: Record<string, readonly [string, ...string[]]> = {
-  "apps/web": [gtBin, "generate"],
-  "apps/mobile": [gtBin, "generate"],
-  "apps/desktop": [process.execPath, "scripts/i18n-generate.mjs"],
+import { checkTranslationCatalog } from "./i18n-catalog.ts";
+import unchangedJapanese from "./i18n-ja-unchanged.json" with { type: "json" };
+
+// Run the GT entry point with the same Node executable, including on Windows without working shims.
+const GT_GENERATE = ["node_modules/gt/bin/main.js", "generate", "--skip-version-check"];
+const GENERATE = {
+  "apps/web": GT_GENERATE,
+  "apps/mobile": GT_GENERATE,
+  "apps/desktop": ["scripts/i18n-generate.mjs"],
 };
 const APPS = Object.keys(GENERATE);
 
@@ -25,9 +25,45 @@ const missingFrom = (from: Catalog, catalog: Catalog) =>
   Object.keys(from).filter((key) => !Object.hasOwn(catalog, key));
 
 const root = NodePath.resolve(import.meta.dirname, "..");
-const problems: string[] = [];
+const exceptionLabel = (key: string, fragment?: string) =>
+  fragment === undefined ? key : `${key} ${JSON.stringify(fragment)}`;
+const unusedExceptions = new Set(
+  Object.entries(unchangedJapanese).flatMap(([key, exception]) =>
+    typeof exception === "string"
+      ? [key]
+      : Object.keys(exception).map((fragment) => exceptionLabel(key, fragment)),
+  ),
+);
 
-for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
+function runGenerate(
+  args: readonly string[],
+  cwd: string,
+): Promise<{ status: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(process.execPath, args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      output += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      output += chunk;
+    });
+    child.on("error", (error) => {
+      resolve({ status: 1, output: `${output}${error.message}` });
+    });
+    child.on("close", (status) => {
+      resolve({ status, output });
+    });
+  });
+}
+
+async function checkApp(app: string, args: readonly string[]): Promise<string[]> {
+  const problems: string[] = [];
   const appDir = NodePath.join(root, app);
   const config = readJson(NodePath.join(appDir, "gt.config.json"));
   const catalogDir = NodePath.join(appDir, NodePath.dirname(config.files.gt.output));
@@ -41,14 +77,10 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
       tmpConfig,
       JSON.stringify({ ...config, locales: [], files: { gt: { output: `${tmp}/[locale].json` } } }),
     );
-    const gt = NodeChildProcess.spawnSync(command, [...args, "--config", tmpConfig], {
-      cwd: appDir,
-      encoding: "utf8",
-      shell: isWin32 && command.endsWith(".cmd"),
-    });
+    const gt = await runGenerate([...args, "--config", tmpConfig], appDir);
     if (gt.status !== 0) {
-      problems.push(`${app}: gt generate failed\n${gt.stdout}${gt.stderr}`);
-      continue;
+      problems.push(`${app}: gt generate failed\n${gt.output}`);
+      return problems;
     }
     const generated: Catalog = readJson(NodePath.join(tmp, `${config.defaultLocale}.json`));
     for (const [key, text] of Object.entries(generated)) {
@@ -69,13 +101,22 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
-    for (const key of missingFrom(source, catalog)) {
-      problems.push(`${app}: ${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
-    }
-    for (const key of missingFrom(catalog, source)) {
-      problems.push(`${app}: ${locale}.json has ${key}, which en.json lacks`);
-    }
+    problems.push(
+      ...checkTranslationCatalog(source, catalog, locale, unchangedJapanese, (key, fragment) => {
+        unusedExceptions.delete(exceptionLabel(key, fragment));
+      }).map((problem) => `${app}: ${problem}`),
+    );
   }
+
+  return problems;
+}
+
+const problems = (
+  await Promise.all(Object.entries(GENERATE).map(([app, args]) => checkApp(app, args)))
+).flat();
+
+for (const key of unusedExceptions) {
+  problems.push(`${key} is an unused exception in i18n-ja-unchanged.json`);
 }
 
 if (problems.length > 0) {

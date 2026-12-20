@@ -207,8 +207,7 @@ function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
 export function keybindingConflictLabels(
   rows: ReadonlyArray<KeybindingRow>,
   input: { readonly rowId: string; readonly key: string; readonly when: string },
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads navigator; pass the platform as an input
-  platform = navigator.platform,
+  platform: string,
   resolve: MessageResolver = m,
 ): ReadonlyArray<string> {
   if (input.key.trim().length === 0) return [];
@@ -283,8 +282,7 @@ export function groupKeybindingRows(
 
 export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads navigator; pass the platform as an input
-  platform = navigator.platform,
+  platform: string,
   sendShortcut: ClientSettings["sendShortcut"] = "enter",
   resolve: MessageResolver = m,
 ): ReadonlyArray<KeybindingRow> {
@@ -468,7 +466,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "commandPalette.toggle": msg("Command Palette: Toggle"),
   "filePicker.toggle": msg("File Picker: Toggle"),
   "projectSearch.toggle": msg("Project Search: Toggle"),
-  "usage.open": msg("Usage: Open"),
+  "usage.open": msg("Usage: Toggle"),
   "theme.select": msg("Theme: Select"),
   "appearance.cycle": msg("Appearance: Cycle"),
   "themeEditor.toggle": msg("Theme Editor: Toggle"),

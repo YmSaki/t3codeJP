@@ -18,6 +18,7 @@ import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
+  type ComputerUseToolResult,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -32,7 +33,9 @@ import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as DesktopComputerChannel from "../computerUse/DesktopComputerChannel.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as Control from "../device/ConnectDeviceControl.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -51,6 +54,7 @@ import {
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as ManagedMcpGateway from "./ManagedMcpGateway.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -68,6 +72,8 @@ import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import * as WindowCaptureMcp from "./WindowCaptureMcp.ts";
+import * as DesktopWindowCaptureChannel from "../windowCapture/DesktopWindowCaptureChannel.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit, ThreadChangedFilesToolkit } from "./toolkits/orchestrator/tools.ts";
@@ -88,7 +94,15 @@ import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
+  ComputerCallInput,
+  ComputerCallTool,
+  ComputerToolsInput,
+  ComputerToolsTool,
+} from "./toolkits/computer/tools.ts";
+import {
   DeviceScreenshotTool,
+  ConnectDeviceTool,
+  ConnectDeviceToolkit,
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
@@ -286,6 +300,9 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
+  const capture = yield* Effect.serviceOption(
+    DesktopWindowCaptureChannel.DesktopWindowCaptureChannel,
+  );
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const linksEnabled = serverSettings.getSettings.pipe(
@@ -293,6 +310,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const computer = yield* Effect.serviceOption(DesktopComputerChannel.DesktopComputerChannel);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
@@ -347,7 +365,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(forgeOfThread, limited.thread.threadId);
-    return { ...limited, linkedEnvironments, origin, ...(forge === undefined ? {} : { forge }) };
+    const transportSessionId = request.headers["mcp-session-id"];
+    return {
+      ...limited,
+      linkedEnvironments,
+      origin,
+      ...(forge === undefined ? {} : { forge }),
+      ...(Option.isSome(computer) && computer.value.enabled() ? { computerUse: true } : {}),
+      ...(transportSessionId === undefined ? {} : { transportSessionId }),
+    };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
@@ -360,6 +386,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.tap((response) => {
+        const connection = WindowCaptureMcp.windowShareConnection(admitted);
+        return Option.isSome(capture) &&
+          connection &&
+          request.method === "DELETE" &&
+          response.status === 204
+          ? capture.value.endShare(connection)
+          : Effect.void;
+      }),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) =>
         linkExpiresAt === undefined
@@ -951,6 +986,117 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
   );
 });
 
+const registerConnectDevice = Effect.fn("McpHttpServer.registerConnectDevice")(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  if (config.mode !== "desktop" || !config.officialConnectEnabled) return;
+  const devices = yield* DeviceService.DeviceService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const control = yield* Control.ConnectDeviceControl;
+  const built = yield* decodeAsAdvertised(ConnectDeviceToolkit);
+  yield* registerImageTool(
+    ConnectDeviceTool,
+    (payload) =>
+      built
+        .handle("device_remote", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(DeviceService.DeviceService, devices),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.provideService(Control.ConnectDeviceControl, control),
+      ),
+    "device_remote",
+    (error) => (isDeviceToolError(error) ? error.message : "Remote simulator unavailable."),
+  );
+});
+
+const decodeComputerToolsInput = Schema.decodeUnknownEffect(ComputerToolsInput);
+const decodeComputerCallInput = Schema.decodeUnknownEffect(ComputerCallInput);
+
+const computerToolResult = (result: ComputerUseToolResult) =>
+  new McpSchema.CallToolResult({
+    isError: result.isError,
+    ...(result.structuredContent === undefined
+      ? {}
+      : { structuredContent: result.structuredContent }),
+    content: result.content.map((item) =>
+      item.type === "text"
+        ? { type: "text" as const, text: item.text }
+        : {
+            type: "image" as const,
+            data: new Uint8Array(Buffer.from(item.data, "base64")),
+            mimeType: item.mimeType,
+          },
+    ),
+  });
+
+/** Relays to the desktop app, which runs the driver and owns every policy about what reaches the screen. */
+const registerComputerTools = Effect.fn("McpHttpServer.registerComputerTools")(function* () {
+  const server = yield* McpServer.McpServer;
+  const channel = yield* Effect.serviceOption(DesktopComputerChannel.DesktopComputerChannel);
+  if (Option.isNone(channel)) return;
+  const computer = channel.value;
+  yield* computer.changes.pipe(
+    Stream.runForEach(() =>
+      server.notifications["notifications/tools/list_changed"]({}).pipe(Effect.ignore),
+    ),
+    Effect.forkScoped,
+  );
+  const register = (
+    tool: Tool.Any,
+    handle: (payload: unknown, threadId: string) => Effect.Effect<ComputerUseToolResult>,
+  ) =>
+    server.addTool({
+      tool: new McpSchema.Tool({
+        name: tool.name,
+        description: Tool.getDescription(tool),
+        inputSchema: advertisedJsonSchema(tool),
+        annotations: {
+          ...Context.getOption(tool.annotations, Tool.Title).pipe(
+            Option.map((title) => ({ title })),
+            Option.getOrUndefined,
+          ),
+          readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+          destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+          idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+          openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+        },
+      }),
+      annotations: tool.annotations,
+      handle: (payload) =>
+        Effect.withFiber((fiber) => {
+          const scope = Context.getUnsafe(fiber.context, McpInvocationContext.McpInvocationContext);
+          // A thread on this machine is the only caller whose agent shares the user's desktop.
+          if (scope.thread === undefined) {
+            return Effect.succeed(
+              computerToolResult(
+                DesktopComputerChannel.errorResult(
+                  "Computer Use is only available to agents running in this T3 Code app.",
+                ),
+              ),
+            );
+          }
+          return handle(payload, scope.thread.threadId).pipe(Effect.map(computerToolResult));
+        }),
+    });
+  const invalid = (error: Schema.SchemaError) =>
+    Effect.succeed(DesktopComputerChannel.errorResult(`Invalid arguments: ${error.message}`));
+  yield* register(ComputerToolsTool, (payload) =>
+    decodeComputerToolsInput(payload).pipe(
+      Effect.flatMap(({ names }) => computer.listTools(names)),
+      Effect.catch(invalid),
+    ),
+  );
+  yield* register(ComputerCallTool, (payload, threadId) =>
+    decodeComputerCallInput(payload).pipe(
+      Effect.flatMap((input) =>
+        computer.call({ threadId, tool: input.tool, arguments: input.arguments ?? {} }),
+      ),
+      Effect.catch(invalid),
+    ),
+  );
+});
+
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
 
@@ -1360,7 +1506,14 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
+const layerComputerTools = Layer.effectDiscard(
+  withToolAnalytics(withToolSpans(registerComputerTools())),
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
+  imageToolRegistration(registerConnectDevice(), DeviceHandlers.layerRemote).pipe(
+    Layer.provide(Control.layer),
+  ),
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
 );
@@ -1415,6 +1568,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerComputerTools,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerMetaProjectToolkit,
@@ -1428,9 +1582,16 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const routes = yield* ManagedMcpGateway.ManagedMcpRoutes;
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
+        server.tools
+          .filter(
+            ({ tool }) =>
+              !WindowCaptureMcp.isWindowTool(tool.name) &&
+              !ManagedMcpGateway.isHiddenManagedTool(routes, tool.name),
+          )
+          .map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1462,6 +1623,114 @@ const layerDeferredListing = McpServer.visibility(
 export const layerToolSearch = Layer.mergeAll(
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   layerDeferredListing,
-).pipe(Layer.provide(layerToolExposure));
+).pipe(Layer.provide(layerToolExposure), Layer.provide(ManagedMcpGateway.ManagedMcpRoutes.layer));
 
-export const layer = layerMcpTransport(Layer.mergeAll(layerTools, layerToolSearch));
+const layerWindowCaptureVisibility = McpServer.visibility(
+  ({ target }) =>
+    WindowCaptureMcp.isWindowTool(target)
+      ? Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
+          Effect.map(
+            (scope) =>
+              WindowCaptureMcp.windowShareConnection(Option.getOrUndefined(scope)) !== undefined,
+          ),
+        )
+      : Effect.succeed(true),
+  { global: true },
+);
+
+const layerWindowCapture = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const capture = yield* DesktopWindowCaptureChannel.DesktopWindowCaptureChannel;
+    if (!capture.available) return;
+    const server = yield* McpServer.McpServer;
+    for (const { name, description, operation } of WindowCaptureMcp.tools) {
+      yield* server.addTool({
+        annotations: Context.empty(),
+        tool: new McpSchema.Tool({
+          name,
+          description,
+          inputSchema:
+            operation === "input"
+              ? WindowCaptureMcp.draftInputSchema
+              : operation === "control"
+                ? WindowCaptureMcp.controlInputSchema
+                : { type: "object", properties: {}, additionalProperties: false },
+          annotations: {
+            readOnlyHint: operation !== "input" && operation !== "control",
+            destructiveHint: false,
+          },
+        }),
+        handle: (payload) =>
+          Effect.withFiber((fiber) =>
+            WindowCaptureMcp.handle(
+              capture,
+              Option.getOrUndefined(
+                Context.getOption(fiber.context, McpInvocationContext.McpInvocationContext),
+              ),
+              payload,
+              operation,
+            ),
+          ),
+      });
+    }
+  }),
+);
+
+export const layerExternalWindowCapture = Layer.mergeAll(
+  layerWindowCapture,
+  layerWindowCaptureVisibility,
+);
+
+/** Tools of the user's managed MCP servers, behind the same access check as T3's own. */
+export const layerManagedMcp = ManagedMcpGateway.layer.pipe(
+  Layer.provide(
+    Layer.effect(
+      ManagedMcpGateway.ManagedToolRegistry,
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        return {
+          add: Effect.fn("McpHttpServer.addManagedTool")(function* (tool, call) {
+            yield* server.addTool({
+              tool,
+              annotations: Context.empty(),
+              // The auth middleware provides the invocation context for each /mcp request.
+              handle: (payload) =>
+                Effect.withFiber((fiber) =>
+                  McpToolAccess.managedServerCall(call(payload)).pipe(
+                    Effect.provideService(
+                      McpInvocationContext.McpInvocationContext,
+                      Context.getUnsafe(fiber.context, McpInvocationContext.McpInvocationContext),
+                    ),
+                    Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+                    Effect.catch((failure) =>
+                      Effect.succeed(ManagedMcpGateway.managedToolError(failure.message)),
+                    ),
+                  ),
+                ),
+            });
+          }),
+          toolsChanged: server.notifications["notifications/tools/list_changed"]({}),
+        };
+      }),
+    ),
+  ),
+  Layer.merge(
+    McpServer.visibility(
+      Effect.gen(function* () {
+        const routes = yield* ManagedMcpGateway.ManagedMcpRoutes;
+        return ({ method, target }: McpServer.MiddlewareOptions) =>
+          Effect.succeed(
+            method !== "tools/list" || !ManagedMcpGateway.isHiddenManagedTool(routes, target),
+          );
+      }),
+      { global: true },
+    ),
+  ),
+  Layer.provide(ManagedMcpGateway.ManagedMcpRoutes.layer),
+);
+
+/** Managed servers sit outside layerTools: their tools are the user's, not T3's budget. */
+export const layer = layerMcpTransport(
+  Layer.mergeAll(layerTools, layerToolSearch, layerExternalWindowCapture, layerManagedMcp),
+);

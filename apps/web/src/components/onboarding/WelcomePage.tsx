@@ -26,13 +26,16 @@ import {
   isManagedDriverAllowed,
   ProviderDriverKind,
   ThreadId,
+  withProviderUsageAccess,
 } from "@t3tools/contracts";
+import { PRIVACY_POLICY_URL } from "@t3tools/shared/productIdentity";
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  FolderSearchIcon,
   PlusIcon,
   SmartphoneIcon,
   TerminalIcon,
@@ -47,7 +50,6 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
@@ -83,7 +85,7 @@ import {
 } from "../../onboarding/welcomeState";
 import { newProjectId, randomUUID } from "../../lib/utils";
 import { agentSessionImport } from "../../state/agentSessions";
-import { readProjects, useProjects, waitForProject } from "../../state/entities";
+import { readProjects, useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { managedTelemetryOffMessage, useManagedPolicy } from "../../state/managedPolicy";
 import { useProjectScans } from "../../onboarding/useProjectScans";
@@ -102,6 +104,7 @@ import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
+import { telemetryStatusReason } from "../settings/SettingsPanels.logic";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ACPRegistryIcon } from "../Icons";
@@ -150,12 +153,14 @@ export function WelcomePage({
     canShare: canReadRelay && canWriteRelay,
     policy: useManagedPolicy(environmentId),
   });
-  const scans = useProjectScans([environmentId]);
   const [storedSelection, storeSelection] = useLocalStorage(
     welcomeImportSelectionKey(environmentId),
     null,
     StoredWelcomeImportSelection,
   );
+  // Agent history is read only after the user asks or has saved a selection.
+  const [scanRequested, setScanRequested] = useState(() => storedSelection !== null);
+  const scans = useProjectScans(scanRequested ? [environmentId] : []);
   // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
   const [importSelection, setImportSelectionState] = useState(storedSelection);
   const setImportSelection = (next: WelcomeImportSelection | null) => {
@@ -298,11 +303,22 @@ export function WelcomePage({
                 isPrimary={isPrimary}
                 onImportSourceEnabled={() => scans[0]?.refresh()}
               />
-              <ProjectsSection
-                scan={scans[0]}
-                projectImport={projectImport}
-                isImporting={isImporting}
-              />
+              <div id={`projects:${environmentId}`}>
+                {scanRequested ? (
+                  <ProjectsSection
+                    environmentId={environmentId}
+                    scan={scans[0]}
+                    projectImport={projectImport}
+                    isImporting={isImporting}
+                  />
+                ) : (
+                  <FindProjectsSection
+                    environmentId={environmentId}
+                    disabled={isImporting}
+                    onFind={() => setScanRequested(true)}
+                  />
+                )}
+              </div>
               {showPhone ? <PhoneSection environmentId={environmentId} /> : null}
             </div>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
@@ -345,10 +361,13 @@ export function WelcomePage({
 
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const messages = useMessages();
-  const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
+  const config = useServerConfigs().get(environmentId);
+  const override =
+    managedTelemetryOffMessage(config?.managedPolicy, messages) ??
+    telemetryStatusReason(config, messages);
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
-      {telemetryOff === undefined ? (
+      {override === undefined ? (
         <T>
           T3CodeJP usage telemetry is off by default and can be enabled optionally. For details, see
           the{" "}
@@ -364,7 +383,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
         </T>
       ) : (
         <>
-          {telemetryOff}{" "}
+          {override}{" "}
           <T>
             See the{" "}
             <a
@@ -796,18 +815,100 @@ function AgentLogoStack({
   );
 }
 
+/** Asks before reading agent history: one click finds projects and can also allow usage stats. */
+function FindProjectsSection({
+  environmentId,
+  disabled,
+  onFind,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly disabled: boolean;
+  readonly onFind: () => void;
+}) {
+  const gt = useGT();
+  const { label: importSourcesLabel, count: importSourceCount } =
+    useImportSourcesLabel(environmentId);
+  const { providers, serverConfig } = useWelcomeAgents(environmentId);
+  const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const [includeUsage, setIncludeUsage] = useState(true);
+  const usageCheckboxId = `welcome-usage-access-${environmentId}`;
+  const find = async () => {
+    onFind();
+    if (!includeUsage || !serverConfig) return;
+    const results = await Promise.all(
+      (providers ?? []).flatMap((provider) => {
+        if (!provider.enabled || !isImportSource(provider.driver)) return [];
+        const instance = serverConfig.settings.providerInstances[provider.instanceId];
+        if (instance?.usageAccess !== undefined) return [];
+        return [
+          persistProviderInstance({
+            operation: "upsert",
+            instanceId: provider.instanceId,
+            instance: withProviderUsageAccess(instance, provider.driver, "allowed"),
+          }),
+        ];
+      }),
+    );
+    // Discovery goes ahead either way; Usage asks again for any agent that did not save.
+    if (results.some((result) => result._tag === "Failure" && !isAtomCommandInterrupted(result))) {
+      toastManager.add({ type: "error", title: gt("Could not save usage access") });
+    }
+  };
+  if (importSourceCount === 0) return null;
+  return (
+    <WelcomeSection title={gt("Projects")}>
+      <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2 py-1">
+        <RowIcon>
+          <FolderSearchIcon className="size-4" />
+        </RowIcon>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-foreground">
+            <T>Bring in your projects</T>
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            <T>
+              T3 Code can read your <Var>{importSourcesLabel}</Var> session history to find the
+              folders you worked in, and their git remotes.
+            </T>
+          </span>
+        </span>
+        <Button size="sm" variant="outline" disabled={disabled} onClick={() => void find()}>
+          <T>Find my projects</T>
+        </Button>
+      </div>
+      <label htmlFor={usageCheckboxId} className="flex items-center gap-3 py-1 ps-8 text-xs">
+        <RowIcon>
+          <Checkbox
+            id={usageCheckboxId}
+            checked={includeUsage}
+            disabled={disabled}
+            onCheckedChange={(checked) => setIncludeUsage(Boolean(checked))}
+          />
+        </RowIcon>
+        <span className="text-muted-foreground">
+          <T>
+            Also show my usage stats from these agents, which can read their sign-in to check limits
+          </T>
+        </span>
+      </label>
+    </WelcomeSection>
+  );
+}
+
 function ProjectsSection({
+  environmentId,
   scan,
   projectImport,
   isImporting,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
   readonly projectImport: ReturnType<typeof useProjectImport>;
   readonly isImporting: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const importSourcesLabel = useImportSourcesLabel();
+  const { label: importSourcesLabel } = useImportSourcesLabel(environmentId);
   const [reviewing, setReviewing] = useState(false);
   const {
     canWrite,
@@ -1527,6 +1628,8 @@ function useProjectImport({
         key: onboardingProjectKey(scan.environmentId, candidate.path),
       })),
     ),
+    // oxlint-disable-next-line react/purity -- The 30-day recent window samples the clock when the scans change; it needs no live clock.
+    Date.now(),
   );
   // Projects already in T3 Code stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
@@ -1953,10 +2056,18 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   codex: "Codex",
   pi: "Pi",
 };
-function useImportSourcesLabel() {
-  return new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
-    AgentSessionSource.literals.map((source) => IMPORT_SOURCE_NAMES[source]),
+// The scan reads only agents that are turned on, so name only those.
+function useImportSourcesLabel(environmentId: EnvironmentId) {
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const sources = AgentSessionSource.literals.filter((source) =>
+    providers?.some((provider) => provider.enabled && provider.driver === source),
   );
+  return {
+    count: sources.length,
+    label: new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
+      sources.map((source) => IMPORT_SOURCE_NAMES[source]),
+    ),
+  };
 }
 
 function ImportRowMeta({

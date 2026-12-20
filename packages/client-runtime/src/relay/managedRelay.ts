@@ -33,7 +33,10 @@ import {
 } from "@t3tools/contracts/relay";
 import { encodeOAuthScope, oauthScopeSetEquals } from "@t3tools/shared/oauthScope";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+import {
+  withEnvironmentRelayClientTracing,
+  withRelayClientTracing,
+} from "@t3tools/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -924,7 +927,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           );
       },
       Effect.withSpan("clientRuntime.managedRelay.unlinkEnvironment"),
-      withRelayClientTracing,
+      (effect, input) => withEnvironmentRelayClientTracing(input.environmentId)(effect),
     ),
     getT3ChatLink: Effect.fnUntraced(
       function* (input) {
@@ -986,7 +989,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         );
       },
       Effect.withSpan("clientRuntime.managedRelay.getEnvironmentStatus"),
-      withRelayClientTracing,
+      (effect, input) => withEnvironmentRelayClientTracing(input.environmentId)(effect),
     ),
     connectEnvironment: Effect.fnUntraced(
       function* (input) {
@@ -1018,7 +1021,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         );
       },
       Effect.withSpan("clientRuntime.managedRelay.connectEnvironment"),
-      withRelayClientTracing,
+      (effect, input) => withEnvironmentRelayClientTracing(input.environmentId)(effect),
     ),
     registerDevice: Effect.fnUntraced(
       function* (input) {

@@ -15,6 +15,7 @@ import {
   SecretProviderId,
   ServerSettings,
   ServerSettingsPatch,
+  UsageLimitSourceConfig,
   UsageLimitSourceId,
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
@@ -42,6 +43,15 @@ import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { resolveProviderInstanceTerminalEnvironment } from "./terminal/Manager.ts";
+
+const encodeServerSettings = Schema.encodeSync(ServerSettings);
+// Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
+const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
+  Schema.Record(
+    UsageLimitSourceId,
+    Schema.Struct({ ...UsageLimitSourceConfig.fields, kind: Schema.Literal("cliproxy") }),
+  ),
+);
 
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
@@ -86,6 +96,23 @@ const layerFailingSecretStore = (cause: ServerSecretStore.SecretStoreError) =>
       remove: () => Effect.void,
     }),
   );
+
+const managedMcpSettingsFile = (token: string) => ({
+  managedMcpServers: [
+    {
+      id: "github",
+      transport: {
+        type: "http",
+        url: "https://mcp.example",
+        headers: { Authorization: "Bearer ${TOKEN}" },
+      },
+      environment: [
+        { name: "TOKEN", value: token, sensitive: true },
+        { name: "TOKEN", value: "plain-duplicate", sensitive: false },
+      ],
+    },
+  ],
+});
 
 const recordProviderUsage = (provider: string, instanceId: string | null = provider) =>
   Effect.gen(function* () {
@@ -1809,6 +1836,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const antigravity = ProviderInstanceId.make("antigravity");
         const openCode = ProviderInstanceId.make("opencode");
         const hub = UsageLimitSourceId.make("hub");
+        const quota = UsageLimitSourceId.make("quota");
         const router = ProviderInstanceId.make("openrouter");
         const withUsage = yield* serverSettings.updateSettings({
           cloudSpeechCredentials: { openai: usageReference, xai: "literal-fixture" },
@@ -1825,6 +1853,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               kind: "cliproxy",
               url: "https://hub.test",
               managementKey: usageReference,
+              enabled: true,
+            },
+            [quota]: {
+              kind: "http",
+              url: "https://quota.test/v1",
+              managementKey: "",
               enabled: true,
             },
           },
@@ -1872,6 +1906,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         });
         assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
+        assert.deepEqual(
+          Object.keys(
+            decodePreHttpUsageLimitSources(encodeServerSettings(legacy).usageLimitSources),
+          ),
+          [hub],
+        );
+        assert.equal(
+          ServerSettingsModule.redactServerSettingsForClient(withUsage, {
+            secretReferences: false,
+            httpUsageLimitSources: true,
+          }).usageLimitSources[quota]?.kind,
+          "http",
+        );
         assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
         assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);
@@ -1894,6 +1941,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           "ghe.acme.test": "ghp_ghe",
         });
         assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
+        assert.equal(echoed.usageLimitSources[quota]?.kind, "http");
         assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
         assert.deepEqual(echoed.cloudSpeechCredentials, {
           openai: usageReference,
@@ -2153,6 +2201,78 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.include(persisted, '"valueRedacted": true');
     }).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("moves a hand-edited managed MCP server's sensitive variable to the secret store", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const handEdit = (token: string) =>
+        fs.writeFileString(config.settingsPath, JSON.stringify(managedMcpSettingsFile(token)));
+      const token = (settings: ServerSettings) =>
+        settings.managedMcpServers[0]?.environment[0]?.value;
+      const assertRedacted = Effect.fn(function* (settings: ServerSettings, value: string) {
+        const persisted = yield* fs.readFileString(config.settingsPath);
+        assert.notInclude(persisted, value);
+        assert.include(persisted, "plain-duplicate");
+        assert.include(persisted, '"valueRedacted": true');
+        const client = ServerSettingsModule.redactServerSettingsForClient(settings, {
+          secretReferences: true,
+        });
+        assert.notInclude(JSON.stringify(client), value);
+      });
+
+      yield* handEdit("ghp-first");
+      const loaded = yield* service.getSettings;
+      assert.equal(token(loaded), "ghp-first");
+      yield* assertRedacted(loaded, "ghp-first");
+
+      // Every save reloads the file first, as the file watch does.
+      yield* handEdit("ghp-rotated");
+      const saved = yield* service.updateSettings({ defaultAutoPull: true });
+      assert.equal(token(saved), "ghp-rotated");
+      assert.equal(token(yield* service.getSettings), "ghp-rotated");
+      yield* assertRedacted(saved, "ghp-rotated");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+  it.effect("keeps a managed MCP server's variable inline when the secret store fails", () => {
+    const layerSecret = Layer.effect(
+      ServerSecretStore.ServerSecretStore,
+      Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+        ...store,
+        set: () =>
+          Effect.fail(
+            new ServerSecretStore.SecretStorePersistError({
+              resource: "managed MCP secret",
+              cause: new Error("Secret storage unavailable"),
+            }),
+          ),
+      })),
+    ).pipe(Layer.provide(ServerSecretStore.layer));
+    return Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const original = JSON.stringify(managedMcpSettingsFile("ghp-kept"));
+      yield* fs.writeFileString(config.settingsPath, original);
+
+      const settings = yield* service.getSettings;
+      assert.equal(settings.managedMcpServers[0]?.environment[0]?.value, "ghp-kept");
+      assert.equal(yield* fs.readFileString(config.settingsPath), original);
+    }).pipe(
+      Effect.provide(
+        ServerSettingsModule.layer.pipe(
+          Layer.provide(layerSecret),
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+          Layer.provideMerge(
+            Layer.fresh(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3code-managed-mcp-secret-test-" }),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
   it.effect("rolls back provider secret changes when the settings file commit fails", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2452,6 +2572,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const settings = yield* serverSettings.getSettings;
       assert.isFalse(settings.projectSettingsFolded);
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
+      assert.isFalse(settings.enableProviderUpdateChecks);
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
@@ -2609,6 +2730,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.isFalse(settings.projectSettingsOverrides[projectId]?.enableAgentDeviceAccess);
         assert.deepEqual(service.managedPolicy, {
           organization: "Example Corp",
+          origin: "product",
           lockedSettings: ["enableAgentDeviceAccess"],
         });
 

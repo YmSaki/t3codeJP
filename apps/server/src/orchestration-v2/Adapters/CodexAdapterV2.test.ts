@@ -48,6 +48,7 @@ import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -2572,97 +2573,140 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("adds the session MCP server and gives stdio servers the thread id", () =>
-    Effect.gen(function* () {
-      const scenario = "launch-mcp-servers";
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-codex-mcp"),
-        threadId: ThreadId.make(`thread-${scenario}`),
-        providerSessionId: `provider-session-${scenario}`,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer secret-codex-token",
-        browserToolsAvailable: true,
-      });
-      const requests: Array<unknown> = [];
-      const preamble = codexReplayPreamble({
-        nativeThreadId: "launch-mcp-thread",
-        nativeTurnId: "unused",
-        prompt: "unused",
-      });
-      yield* makeCodexReplayHarness(
-        makeCodexReplayTranscript({
-          scenario,
-          entries: [
-            ...preamble.slice(0, 3),
-            {
-              type: "expect_outbound",
-              label: "config/read",
-              frame: { id: 2, method: "config/read", params: { includeLayers: false } },
-            },
-            {
-              type: "emit_inbound",
-              label: "config/read",
-              frame: {
-                id: 2,
-                result: {
-                  config: {
-                    mcp_servers: {
-                      envprobe: { command: "python3", env: { FOO: "bar" } },
-                      remote: { url: "https://example.com/mcp" },
-                      "dotted.name": { command: "node" },
+  it.effect(
+    "adds the session MCP server, gives stdio servers the thread id and turns off replaced ones",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "launch-mcp-servers";
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+        });
+        const requests: Array<unknown> = [];
+        const preamble = codexReplayPreamble({
+          nativeThreadId: "launch-mcp-thread",
+          nativeTurnId: "unused",
+          prompt: "unused",
+        });
+        yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble.slice(0, 3),
+              {
+                type: "expect_outbound",
+                label: "config/read",
+                frame: { id: 2, method: "config/read", params: { includeLayers: false } },
+              },
+              {
+                type: "emit_inbound",
+                label: "config/read",
+                frame: {
+                  id: 2,
+                  result: {
+                    config: {
+                      mcp_servers: {
+                        envprobe: { command: "python3", env: { FOO: "bar" } },
+                        remote: { url: "https://example.com/mcp" },
+                        "dotted.name": { command: "node" },
+                      },
                     },
+                    origins: {},
                   },
-                  origins: {},
                 },
               },
-            },
-            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
-          ],
-        }),
-        () => Effect.void,
-        (method, params) =>
-          Effect.sync(() => {
-            if (method === "thread/start") requests.push(params);
+              ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+            ],
           }),
-      );
-      assert.deepEqual(requests, [
-        {
-          cwd: "/workspace",
-          model: "gpt-5.4",
-          config: {
-            "tools.update_plan.enabled": true,
-            mcp_optional_startup_grace_ms: 10_000,
-            "features.concurrent_reasoning_summaries": true,
-            "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.t3-code": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-              disabled_tools: ["t3_thread_wait", "delegate_task"],
-            },
-            "mcp_servers.t3-code-direct": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-              enabled_tools: ["t3_thread_wait", "delegate_task"],
-              omit_tools_from: ["code_mode", "deferred"],
+          () => Effect.void,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "thread/start") requests.push(params);
+            }),
+        );
+        assert.deepEqual(requests, [
+          {
+            cwd: "/workspace",
+            model: "gpt-5.4",
+            config: {
+              "tools.update_plan.enabled": true,
+              mcp_optional_startup_grace_ms: 10_000,
+              "features.concurrent_reasoning_summaries": true,
+              "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
+              "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+              "mcp_servers.t3-code": {
+                url: "http://127.0.0.1:43123/mcp",
+                tool_timeout_sec: 3_900,
+                http_headers: { Authorization: "Bearer secret-codex-token" },
+                disabled_tools: ["t3_thread_wait", "delegate_task"],
+              },
+              "mcp_servers.t3-code-direct": {
+                url: "http://127.0.0.1:43123/mcp",
+                tool_timeout_sec: 3_900,
+                http_headers: { Authorization: "Bearer secret-codex-token" },
+                enabled_tools: ["t3_thread_wait", "delegate_task"],
+                omit_tools_from: ["code_mode", "deferred"],
+              },
+              "mcp_servers.remote.enabled": false,
             },
           },
-        },
-      ]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+            ServerSettingsService.layerTest({
+              managedMcpServers: [
+                {
+                  id: "remote",
+                  enabled: true,
+                  transport: { type: "http", url: "https://example.com/mcp", headers: {} },
+                  environment: [],
+                  source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "remote" },
+                },
+                // Removed from Codex's config after the import.
+                {
+                  id: "gone",
+                  enabled: true,
+                  transport: { type: "stdio", command: "node", args: [] },
+                  environment: [],
+                  source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "gone" },
+                },
+                // Turned off in T3 Code, so Codex keeps its own copy.
+                {
+                  id: "envprobe",
+                  enabled: false,
+                  transport: { type: "stdio", command: "python3", args: [] },
+                  environment: [],
+                  source: {
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                    name: "envprobe",
+                  },
+                },
+                {
+                  id: "other",
+                  enabled: true,
+                  transport: { type: "stdio", command: "node", args: [] },
+                  environment: [],
+                  source: {
+                    providerInstanceId: ProviderInstanceId.make("codex-work"),
+                    name: "dotted",
+                  },
+                },
+              ],
+            }),
+          ),
         ),
       ),
-    ),
   );
 
   // regression: #36520 MCP servers can tell a delegate_task child from a user thread
@@ -3888,6 +3932,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         readonly id: number;
         readonly turnId: string;
         readonly kind: "commandExecution" | "fileChange";
+        readonly stdin?: boolean;
         readonly itemId: string;
         readonly decision: string;
       }): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
@@ -3902,6 +3947,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               turnId: input.turnId,
               itemId: input.itemId,
               startedAtMs: 1782622441000,
+              ...(input.stdin ? { kind: "writeStdin" } : {}),
               ...(input.kind === "commandExecution" ? { command: `cat ${input.itemId}` } : {}),
             },
           },
@@ -3963,6 +4009,41 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           turnEvent("turn/completed", turnIds[0]!),
           ...startTurn(1),
           patchDecision!,
+          ...approval({
+            id: 105,
+            turnId: turnIds[1]!,
+            kind: "commandExecution",
+            itemId: "full-access-command",
+            decision: "accept",
+          }),
+          {
+            type: "emit_inbound",
+            label: "legacy full access command",
+            frame: {
+              id: 106,
+              method: "execCommandApproval",
+              params: {
+                conversationId: nativeThreadId,
+                callId: "legacy-command",
+                command: ["pwd"],
+                cwd: "/workspace",
+                parsedCmd: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "legacy full access decision",
+            frame: { id: 106, result: { decision: "approved" } },
+          },
+          ...approval({
+            id: 107,
+            turnId: turnIds[1]!,
+            kind: "commandExecution",
+            stdin: true,
+            itemId: "terminal-input",
+            decision: "decline",
+          }),
           turnEvent("turn/completed", turnIds[1]!),
           ...startTurn(2),
           ...approval({
@@ -4026,12 +4107,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.awaitTerminal(1);
       yield* runTurn(1);
       yield* answer(2, "file-change", "acceptForSession");
+      yield* harness.until(() => requests().length > 2 || harness.terminalEvents().length === 2);
+      assert.equal(requests()[2]?.nativeRequestRef?.nativeId, "terminal-input");
+      yield* answer(3, "command", "decline");
       yield* harness.awaitTerminal(2);
       yield* runTurn(2);
-      yield* answer(3, "command", "accept");
-      yield* answer(4, "file-change", "accept");
+      yield* answer(4, "command", "accept");
+      yield* answer(5, "file-change", "accept");
       yield* harness.awaitTerminal(3);
-      assert.lengthOf(requests(), 4);
+      assert.lengthOf(requests(), 5);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

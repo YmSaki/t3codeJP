@@ -142,9 +142,14 @@ const normalizeServerSettings = (
     ),
   );
 
+export interface SettingsClient {
+  readonly secretReferences: boolean;
+  readonly httpUsageLimitSources?: boolean;
+}
+
 export function redactServerSettingsForClient(
   settings: ServerSettings,
-  client: { readonly secretReferences: boolean },
+  client: SettingsClient,
 ): ServerSettings {
   const redacted = mapSettingsSecrets(settings, (secret) =>
     secret.sensitive
@@ -157,7 +162,18 @@ export function redactServerSettingsForClient(
     : mapSettingsSecretValues(redacted, (value) =>
         isSecretReference(value) ? SECRET_REDACTED : value,
       );
-  return { ...shaped, secretProviders: withoutUnknownSecretProviderConfigs(shaped) };
+  return {
+    ...shaped,
+    secretProviders: withoutUnknownSecretProviderConfigs(shaped),
+    // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
+    usageLimitSources: client.httpUsageLimitSources
+      ? shaped.usageLimitSources
+      : Object.fromEntries(
+          Object.entries(shaped.usageLimitSources).filter(
+            ([, source]) => source.kind === "cliproxy",
+          ),
+        ),
+  };
 }
 
 /** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
@@ -789,15 +805,18 @@ const make = Effect.gen(function* () {
 
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
     function* (settings: ServerSettings) {
-      const pending: SettingsSecret[] = [];
+      const pending = new Map<string, SettingsSecret>();
       mapSettingsSecrets(settings, (secret) => {
-        if (secret.kind === "field" && !secret.redacted && secret.value.length > 0) {
-          pending.push(secret);
+        // Managed MCP servers are set up by editing the file, so their sensitive variables move too.
+        const movable =
+          secret.kind === "field" || (secret.sensitive && secret.managedMcpServerId !== undefined);
+        if (movable && !secret.redacted && secret.value.length > 0) {
+          pending.set(secret.secretName, secret);
         }
         return secret;
       });
       const moved = new Set<string>();
-      for (const secret of pending) {
+      for (const secret of pending.values()) {
         const stored = yield* secretStore
           .set(secret.secretName, textEncoder.encode(secret.value))
           .pipe(
@@ -812,7 +831,7 @@ const make = Effect.gen(function* () {
       }
       if (moved.size === 0) return settings;
       return mapSettingsSecrets(settings, (secret) =>
-        moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
+        secret.sensitive && moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
       );
     },
   );
@@ -839,10 +858,11 @@ const make = Effect.gen(function* () {
       }
       if (decoded._tag === "Failure" || legacySettings._tag === "Failure") {
         const failure = decoded._tag === "Failure" ? decoded : legacySettings;
-        // The file may hold an opt-out we can no longer read; never resume threads on a guess.
+        // The file may hold an opt-out we can no longer read; never resume threads or go online on a guess.
         settings = {
           ...managed.defaults,
           continueThreadsAfterServerUpdate: false,
+          enableProviderUpdateChecks: false,
           usageHistoryRetentionDays: "unlimited",
         };
         if (failure._tag === "Failure") {

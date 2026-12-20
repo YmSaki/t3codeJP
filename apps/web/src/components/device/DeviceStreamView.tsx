@@ -1,4 +1,5 @@
-import type { DevicePlatform, EnvironmentId } from "@t3tools/contracts";
+import type { DevicePlatform, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { DeviceAgentAccess } from "./DeviceAgentAccess";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
@@ -82,6 +83,7 @@ export interface DeviceStreamHandle {
 }
 
 export function DeviceStreamView(props: {
+  readonly agentThread?: ScopedThreadRef | undefined;
   readonly environmentId: EnvironmentId;
   readonly platform: DevicePlatform;
   readonly deviceId: string;
@@ -258,6 +260,27 @@ export function DeviceStreamView(props: {
         props.allowPhoneView ? "bg-background" : "bg-black/90",
       )}
     >
+      {props.agentThread &&
+        session &&
+        status === "streaming" &&
+        props.visible &&
+        hasFrame &&
+        inputState.connected &&
+        !mjpegUrl && (
+          <DeviceAgentAccess
+            key={JSON.stringify([
+              props.agentThread.threadId,
+              props.environmentId,
+              props.hostId,
+              props.deviceId,
+              rotation,
+            ])}
+            thread={props.agentThread}
+            environmentId={props.environmentId}
+            session={session}
+            rotation={rotation}
+          />
+        )}
       {props.renderControls ? (
         <DeviceControlsSlot
           renderControls={props.renderControls}

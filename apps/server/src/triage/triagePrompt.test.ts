@@ -8,6 +8,7 @@ import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import {
   buildTriageContext,
   buildTriageLaunchPrompt,
+  T3CODE_REPOSITORY_URL,
   type TriageContextInput,
   TRIAGE_PLAYBOOK,
 } from "./triagePrompt.ts";
@@ -19,6 +20,10 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     "../../../../.github/triage/PLAYBOOK.md",
   );
   assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
+  // Pinned to the release: the playbook never sends the agent to another copy of itself.
+  assert.notInclude(TRIAGE_PLAYBOOK, "raw.githubusercontent.com");
+  assert.notInclude(TRIAGE_PLAYBOOK, "PLAYBOOK.md");
+  assert.notMatch(TRIAGE_PLAYBOOK, /newer playbook/iu);
   const repositories = Array.from(
     TRIAGE_PLAYBOOK.matchAll(
       /(?:https:\/\/(?:github\.com|raw\.githubusercontent\.com)\/|\brepos\/)([\w.-]+\/[\w.-]+)/gu,
@@ -26,6 +31,11 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     ([, repository]) => repository,
   );
   assert.deepEqual([...new Set(repositories)], [CLI_RELEASE_REPOSITORY]);
+  // The user approves where a report goes, not only what it says.
+  const approval = TRIAGE_PLAYBOOK.split("\n- ")
+    .map((bullet) => bullet.replaceAll(/\s+/gu, " "))
+    .find((bullet) => bullet.includes("explicit yes"));
+  assert.include(approval ?? "", `the ${CLI_RELEASE_REPOSITORY} repository`);
 });
 
 it("launch prompt stays a single argv-safe line naming the prompt file", () => {
@@ -34,6 +44,15 @@ it("launch prompt stays a single argv-safe line naming the prompt file", () => {
   assert.notInclude(launch, "\n");
   assert.include(launch, String.raw`C:\Users\a b\.t3\userdata\triage\x\prompt.md`);
   assert.isBelow(launch.length, 1_000);
+});
+
+it("names every owner/t3code* repository, bare or in a URL, as the release repository", () => {
+  const mentions = Array.from(
+    TRIAGE_PLAYBOOK.matchAll(/[\w.-]+\/t3code(?:[\w.-]*\w)?/giu),
+    ([m]) => m,
+  );
+  assert.isNotEmpty(mentions);
+  assert.deepEqual([...new Set(mentions)], [CLI_RELEASE_REPOSITORY]);
 });
 
 it("context file labels the CLI version as the CLI's, not the user's build", () => {
@@ -46,7 +65,7 @@ it("context file labels the CLI version as the CLI's, not the user's build", () 
   assert.notInclude(context, "Release tag");
   assert.include(context, "- Triage CLI version: 0.0.42 (");
   assert.include(context, "version 0.0.43-nightly.20260923.2173");
-  assert.include(context, "- Repo: https://github.com/YmSaki/t3codeJP\n");
+  assert.include(context, `- Repo: ${T3CODE_REPOSITORY_URL}\n`);
   assert.notInclude(context, "runs inside T3 Code");
 });
 

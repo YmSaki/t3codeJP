@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import {
+  poolSources,
+  resolveThreadDetailsLimits,
+  resolveThreadHttpQuotas,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -112,6 +116,23 @@ function shown(
 }
 
 describe("resolveThreadDetailsLimits", () => {
+  it("shows the signed-in account as a reference only when the endpoint has no limits", () => {
+    const windows = limitsAt(11).windows;
+    const provider: ServerProvider = {
+      ...claudeInstance(unsupported),
+      driver: codex,
+      accountUsageReference: { status: "available", windows },
+    };
+    expect(resolveThreadDetailsLimits(instanceId, null, [provider], [], now)).toEqual({
+      kind: "reference",
+      windows,
+    });
+    const source = hub("Hub", [{ id: "account", driver: codex, limits: limitsAt(50) }]);
+    expect(resolveThreadDetailsLimits(instanceId, null, [provider], [source], now)?.kind).toBe(
+      "pool",
+    );
+  });
+
   it("keeps an instance's failed reading instead of a hub it is not sent to", () => {
     const failed: ServerProviderUsageLimits = {
       checkedAt,
@@ -143,5 +164,32 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
+  });
+});
+
+describe("resolveThreadHttpQuotas", () => {
+  it("shows only the quota accounts bound to the thread's provider instance", () => {
+    const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 } as const;
+    const source: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("quota"),
+      kind: "http",
+      label: "Quota server",
+      checkedAt,
+      accounts: [],
+      quotaAccounts: [
+        { id: "bound", label: "Work plan", providerInstanceId: instanceId, windows: [window] },
+        { id: "unbound", label: "Unbound", windows: [window] },
+        {
+          id: "other",
+          label: "Other plan",
+          providerInstanceId: ProviderInstanceId.make("other"),
+          windows: [window],
+        },
+      ],
+    };
+    expect(
+      resolveThreadHttpQuotas(instanceId, [source]).map((quota) => quota.accountLabel),
+    ).toEqual(["Work plan"]);
+    expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
   });
 });

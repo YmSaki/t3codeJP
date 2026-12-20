@@ -10,24 +10,35 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { EnvironmentId } from "@t3tools/contracts";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { makeCli } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink } from "./connect.ts";
+import { authorizeCli, acquireRelayClientForLink, unlinkRelayEnvironment } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 
 const managedExecutable = {
@@ -64,6 +75,123 @@ it.effect("does not install the relay client when the user declines the managed 
     assert.isTrue(Option.isNone(result));
     assert.equal(installCalls, 0);
   }),
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "t3 connect unlink relay revocation",
+  (it) => {
+    const runUnlink = (boundRelayOrigin: string, failSend = false) =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const stored = new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "cli-access",
+            refreshToken: "cli-refresh",
+            expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+            version: 2,
+            binding: {
+              issuer: "https://clerk.example.test",
+              clientId: "oauth_client_test",
+              relayOrigin: boundRelayOrigin,
+            },
+          }),
+        );
+        let persisted: Uint8Array | undefined = stored;
+        const fetchOptions: Array<RequestInit | undefined> = [];
+        let writes = 0;
+        const result = yield* unlinkRelayEnvironment().pipe(
+          Effect.provide(
+            CliTokenManager.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(ServerSecretStore.ServerSecretStore)({
+                    get: () => Effect.sync(() => Option.fromNullishOr(persisted)),
+                    set: (_name, value) =>
+                      Effect.sync(() => {
+                        persisted = new Uint8Array(value);
+                        writes++;
+                      }),
+                    remove: () =>
+                      Effect.sync(() => {
+                        persisted = undefined;
+                        writes++;
+                      }),
+                  }),
+                  Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+                ),
+              ),
+            ),
+          ),
+          Effect.result,
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+            fetchOptions.push(init);
+            const headers = new Headers(init?.headers);
+            requests.push(`${init?.method} ${String(input)} ${headers.get("authorization")}`);
+            if (failSend) throw new TypeError("fetch failed: redirect rejected");
+            return Response.json({ ok: true });
+          }),
+          Effect.provideService(
+            ServerEnvironment.ServerEnvironmentIdentity,
+            ServerEnvironment.ServerEnvironmentIdentity.of({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("env_123")),
+            }),
+          ),
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: {
+                  T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+                  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+                  T3CODE_RELAY_URL: "https://relay.example.test",
+                },
+              }),
+            ),
+          ),
+        );
+        assert.deepEqual(persisted, stored);
+        assert.equal(writes, 0);
+        return { result, requests, fetchOptions };
+      });
+
+    it.effect("revokes through the relay the credential is bound to", () =>
+      Effect.gen(function* () {
+        const { result, requests, fetchOptions } = yield* runUnlink("https://relay.example.test");
+
+        assert.equal(result._tag, "Success");
+        if (result._tag === "Success") assert.deepEqual(result.success, { status: "revoked" });
+        assert.equal(fetchOptions[0]?.redirect, "error");
+        assert.deepEqual(requests, [
+          "DELETE https://relay.example.test/v1/client/environment-links/env_123 Bearer cli-access",
+        ]);
+      }),
+    );
+
+    it.effect(
+      "rejects redirects at the Fetch boundary on unlink without changing credentials",
+      () =>
+        Effect.gen(function* () {
+          const { result, requests, fetchOptions } = yield* runUnlink(
+            "https://relay.example.test",
+            true,
+          );
+          assert.equal(result._tag, "Failure");
+          assert.lengthOf(requests, 1);
+          assert.equal(fetchOptions[0]?.redirect, "error");
+        }),
+    );
+
+    it.effect("sends nothing when the credential is bound to another relay", () =>
+      Effect.gen(function* () {
+        const { result, requests } = yield* runUnlink("https://relay.other.test");
+
+        assert.equal(result._tag, "Success");
+        if (result._tag === "Success")
+          assert.deepEqual(result.success, { status: "not-authenticated" });
+        assert.deepEqual(requests, []);
+      }),
+    );
+  },
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
@@ -107,10 +235,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       recordedPid: number,
       options?: {
         readonly portFreed?: boolean;
-        readonly command?: "unlink" | "status";
+        readonly command?: "unlink" | "status" | "publish";
         readonly linkMode?: "managed" | "publish_only";
         /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
         readonly linkedByApp?: boolean;
+        readonly appLinkRelayUrl?: string;
+        /** A stored CLI sign-in bound to this relay, or a pre-binding record when `"unbound"`. */
+        readonly cliTokenRelay?: string;
       },
     ) =>
       Effect.gen(function* () {
@@ -147,7 +278,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: recordedPid },
         });
-        if (options?.command === "status") {
+        if (options?.command === "status" || options?.command === "publish") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
           yield* options.linkedByApp
@@ -164,11 +295,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                   `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
                   "relay_credential",
                 ),
+                fs.writeFileString(
+                  `${baseDir}/userdata/secrets/${RELAY_URL_SECRET}.bin`,
+                  options.appLinkRelayUrl ?? "https://relay.example.test",
+                ),
               ])
             : fs.writeFileString(
                 `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
                 options.linkMode ?? "managed",
               );
+          if (options.cliTokenRelay !== undefined) {
+            yield* fs.writeFileString(
+              `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
+              JSON.stringify({
+                accessToken: "stored-access",
+                refreshToken: "stored-refresh",
+                expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                ...(options.cliTokenRelay === "unbound"
+                  ? {}
+                  : {
+                      version: 2,
+                      binding: {
+                        issuer: "https://clerk.example.test",
+                        clientId: "oauth_client_test",
+                        relayOrigin: options.cliTokenRelay,
+                      },
+                    }),
+              }),
+            );
+          }
         }
 
         yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
@@ -191,7 +346,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: {
+                  T3CODE_RELAY_URL: "https://relay.example.test",
+                  T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+                  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+                },
+              }),
+            ),
             Layer.fresh(TestConsole.layer),
           ),
         ),
@@ -255,6 +418,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
+    it.effect.each([
+      { cliTokenRelay: "https://relay.example.test", authorization: "stored credential" },
+      {
+        cliTokenRelay: "https://old-relay.example.test",
+        authorization: "sign in again (the stored sign-in is for a different T3 Connect relay)",
+      },
+      {
+        cliTokenRelay: "unbound",
+        authorization: "sign in again (the stored sign-in predates connection binding)",
+      },
+    ])("status reports a CLI sign-in for $cliTokenRelay as $authorization", (row) =>
+      Effect.gen(function* () {
+        const { printed } = yield* runConnect(deadPid, {
+          command: "status",
+          cliTokenRelay: row.cliTokenRelay,
+        });
+
+        assert.include(printed, `Authorization: ${row.authorization}`);
+      }),
+    );
+
+    it.effect("status reports an app link through another relay as suspended", () =>
+      Effect.gen(function* () {
+        const { printed } = yield* runConnect(deadPid, {
+          command: "status",
+          linkedByApp: true,
+          appLinkRelayUrl: "https://old-relay.example.test",
+        });
+
+        assert.include(
+          printed,
+          "Environment link: suspended (linked through a different relay than this host is configured for)",
+        );
+        assert.include(printed, "Authorization: missing");
+        assert.include(printed, "Next:");
+      }),
+    );
+
+    it.effect("publish does not relink a suspended app link as publish-only", () =>
+      Effect.gen(function* () {
+        const { printed } = yield* runConnect(deadPid, {
+          command: "publish",
+          linkedByApp: true,
+          appLinkRelayUrl: "https://old-relay.example.test",
+          cliTokenRelay: "https://relay.example.test",
+        });
+
+        assert.include(printed, "T3 Connect link is suspended");
+        assert.notInclude(printed, "Restart T3 to finish authorizing");
+      }),
+    );
+
     it.effect("status does not report a publish-only link as exposed", () =>
       Effect.gen(function* () {
         const { printed } = yield* runConnect(process.pid, {
@@ -277,4 +492,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
   },
+);
+
+it.effect("headless login persists the authority resolved before device authorization", () =>
+  Effect.gen(function* () {
+    const env = {
+      T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_client_test",
+      T3CODE_RELAY_URL: "https://relay.example.test",
+    };
+    let stored: Uint8Array | undefined;
+    const requests: string[] = [];
+    const dependencies = Layer.mergeAll(
+      Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: () => Effect.sync(() => Option.fromNullishOr(stored)),
+        set: (_name, value) =>
+          Effect.sync(() => {
+            stored = new Uint8Array(value);
+          }),
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(request.url);
+            const params = new URLSearchParams(
+              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+            );
+            assert.equal(params.get("client_id"), "oauth_client_test");
+            if (request.url.endsWith("/device_authorization")) {
+              env.T3CODE_RELAY_URL = "https://other-relay.example.test";
+              env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID = "other-client";
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  device_code: "synthetic-device",
+                  user_code: "TEST-CODE",
+                  verification_uri: "https://clerk.example.test/device",
+                  expires_in: 600,
+                  interval: 1,
+                }),
+              );
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                access_token: "synthetic-access",
+                refresh_token: "synthetic-refresh",
+                expires_in: 3600,
+                token_type: "bearer",
+              }),
+            );
+          }),
+        ),
+      ),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+      NodeServices.layer,
+      NodeCrypto.layer,
+    );
+    const program = authorizeCli({ headless: true }).pipe(
+      Effect.provide(CliTokenManager.layer.pipe(Layer.provideMerge(dependencies))),
+    );
+    const fiber = yield* program.pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(fiber);
+    assert.deepEqual(requests, [
+      "https://clerk.example.test/oauth/device_authorization",
+      "https://clerk.example.test/oauth/token",
+    ]);
+    assert.isDefined(stored);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(stored)).binding, {
+      issuer: "https://clerk.example.test",
+      clientId: "oauth_client_test",
+      relayOrigin: "https://relay.example.test",
+    });
+  }),
 );

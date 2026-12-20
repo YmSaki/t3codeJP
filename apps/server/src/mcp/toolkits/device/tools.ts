@@ -7,6 +7,8 @@ import {
   DeviceToolOpenResult,
   DeviceToolScreenshotResult,
   DeviceToolTargetInput,
+  ConnectDeviceOperation,
+  ConnectDeviceFrame,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
@@ -16,6 +18,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
+import { ConnectDeviceControl } from "../../../device/ConnectDeviceControl.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 
@@ -84,6 +87,22 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const ConnectDeviceTool = Tool.make("device_remote", {
+  description:
+    "Use only for the T3 Connect simulator the user explicitly shared with this thread. First send operation {action:'screen'}. Use the returned grantId for tap, swipe or text. Coordinates are fractions from 0 to 1, origin top left. Each call returns a frame. Check screen again after changes. Never retry uncertain input.",
+  parameters: Schema.Struct({ operation: ConnectDeviceOperation }),
+  success: ConnectDeviceFrame,
+  failure: DeviceToolFailure,
+  dependencies: [...dependencies, ConnectDeviceControl],
+})
+  .annotate(Tool.Title, "Control shared simulator")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+export const ConnectDeviceToolkit = Toolkit.make(ConnectDeviceTool);
 
 const DeviceCloseTool = Tool.make("device_close", {
   description:

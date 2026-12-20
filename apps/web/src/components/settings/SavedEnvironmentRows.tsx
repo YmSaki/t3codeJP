@@ -15,6 +15,7 @@ import {
   formatConnectReachable,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import {
   connectionRoutes,
   hasSavedBearerRoute,
@@ -585,6 +586,7 @@ function ConfiguredCloudLinkRow({
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
+    resolvePublishPlan,
     reconcileCloudState,
   } = useCloudLinkController(environmentId);
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
@@ -639,6 +641,7 @@ function ConfiguredCloudLinkRow({
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
     return () => window.clearInterval(interval);
   }, []);
+  const linkSuspended = linkRevoked ? undefined : cloudLinkState.data?.linkSuspended;
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
   const reachabilityStatus =
     reachability?.status === "reachable" ? (
@@ -681,10 +684,20 @@ function ConfiguredCloudLinkRow({
     setIsUpdating(false);
   };
 
+  const publishingRelayUrl = resolvePublishPlan({
+    managedTunnel: managedTunnelActive,
+    publish: true,
+  })?.relayUrl;
+  const publishingRelayHost = publishingRelayUrl
+    ? (parseUrl(publishingRelayUrl)?.host ?? null)
+    : null;
   const updatePublishAgentActivity = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
+    const ok = await reconcileCloudState(
+      { managedTunnel: managedTunnelActive, publish: enabled },
+      publishingRelayUrl ?? undefined,
+    );
     if (ok) {
       toastManager.add({
         type: "success",
@@ -734,21 +747,27 @@ function ConfiguredCloudLinkRow({
                   )
                 : linkRevoked
                   ? gt("This environment was removed from T3 Connect. Turn it on to link it again.")
-                  : managedTunnelActive
-                    ? reachability?.status === "unreachable"
-                      ? gt("T3 Connect is on, but other devices cannot reach this environment.")
-                      : reachability?.status === "reachable"
-                        ? gt(
-                            "This environment is available to your other devices through T3 Connect.",
-                          )
-                        : gt("T3 Connect is on. Reachability has not been checked yet.")
-                    : managedTunnelOutOfSync
+                  : linkSuspended === "relay_unconfigured"
+                    ? gt("T3 Connect is paused: this environment's host has no valid relay set.")
+                    : linkSuspended === "relay_changed"
                       ? gt(
-                          "T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.",
+                          "T3 Connect is paused: this environment's host now uses a different relay. To relink, review the destination below and turn on agent activity publishing, or restore the host's previous relay.",
                         )
-                      : gt(
-                          "Make this environment available to your other devices through T3 Connect.",
-                        )
+                      : managedTunnelActive
+                        ? reachability?.status === "unreachable"
+                          ? gt("T3 Connect is on, but other devices cannot reach this environment.")
+                          : reachability?.status === "reachable"
+                            ? gt(
+                                "This environment is available to your other devices through T3 Connect.",
+                              )
+                            : gt("T3 Connect is on. Reachability has not been checked yet.")
+                        : managedTunnelOutOfSync
+                          ? gt(
+                              "T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.",
+                            )
+                          : gt(
+                              "Make this environment available to your other devices through T3 Connect.",
+                            )
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
           managed={managedTunnelActive ? undefined : connectDenial}
@@ -776,6 +795,17 @@ function ConfiguredCloudLinkRow({
             "This environment was removed from T3 Connect. Run `t3 connect link` on the host to link it again.",
           )}
         />
+      ) : linkSuspended !== undefined ? (
+        <SettingsRow
+          title={setting("t3-connect").title}
+          description={
+            linkSuspended === "relay_unconfigured"
+              ? gt("T3 Connect is paused: this environment's host has no valid relay set.")
+              : gt(
+                  "T3 Connect is paused: this environment's host now uses a different relay. Run `t3 connect link` on the host to link it again, or restore its previous relay.",
+                )
+          }
+        />
       ) : (
         <SettingsRow
           title={setting("t3-connect").title}
@@ -788,7 +818,12 @@ function ConfiguredCloudLinkRow({
           description={
             signedOut
               ? gt("Sign in to send activity to mobile notifications and Live Activities.")
-              : gt("Send activity to mobile notifications and Live Activities without T3 Connect.")
+              : publishingRelayHost
+                ? gt(
+                    "This environment will share project and thread titles, model names, activity status, and environment and thread IDs with {relay}.",
+                    { relay: publishingRelayHost },
+                  )
+                : gt("Relay URL is not configured.")
           }
           managed={connectDenial}
           control={
@@ -798,7 +833,11 @@ function ConfiguredCloudLinkRow({
               <CloudLinkSwitch
                 ariaLabel={gt("Publish agent activity to mobile clients")}
                 checked={publishAgentActivity}
-                disabled={switchDisabled || publishNeedsConfigure}
+                disabled={
+                  switchDisabled ||
+                  publishNeedsConfigure ||
+                  (!publishAgentActivity && !publishingRelayHost)
+                }
                 disabledReason={disabledReason ?? (publishNeedsConfigure ? configureReason : null)}
                 onCheckedChange={(enabled) => void updatePublishAgentActivity(enabled)}
               />

@@ -5,6 +5,8 @@ import type {
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
   AcpRegistrySetProviderInput,
+  ManagedMcpServerTransport,
+  ProviderInstanceEnvironment,
   ProviderDriverKind,
   ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
@@ -30,10 +32,19 @@ export interface ProviderDriverMetadata {
   readonly hasDefaultInstance?: boolean;
 }
 
+/** An MCP server the provider registers itself, read for import into T3 Code's managed list. */
+export type NativeMcpServer =
+  | {
+      readonly name: string;
+      readonly transport: ManagedMcpServerTransport;
+      readonly environment: ProviderInstanceEnvironment;
+    }
+  | { readonly name: string; readonly unsupported: string };
+
 export type ProviderWorkspaceSnapshot = ServerProvider &
   Pick<
     ServerProviderWorkspaceSnapshot,
-    "slashCommandsPending" | "optionDescriptors" | "plugins"
+    "slashCommandsPending" | "optionDescriptors" | "plugins" | "pluginsStatus"
   > & {
     /** Set only when the directory's catalog differs from the machine snapshot's. */
     readonly workspaceModels?: ServerProviderWorkspaceSnapshot["models"];
@@ -65,6 +76,11 @@ export interface ProviderInstance {
   readonly consumeResetCredit?: (
     creditId: string | undefined,
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
+  /**
+   * The provider's own user-level MCP servers. Only drivers whose sessions can turn an imported
+   * server off again offer this; the others keep their servers.
+   */
+  readonly nativeMcpServers?: Effect.Effect<ReadonlyArray<NativeMcpServer>, ProviderDriverError>;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
@@ -114,6 +130,11 @@ export interface ProviderDriverCreateInput<Config> {
   readonly accentColor?: string | undefined;
   readonly environment: ResolvedProviderInstanceEnvironment;
   readonly enabled: boolean;
+  /**
+   * Whether the user lets T3 read this provider's usage files and sign-in. Absent means not
+   * allowed. Read it on each probe: it changes without recreating the instance.
+   */
+  readonly usageAccess?: Effect.Effect<boolean>;
   readonly config: Config;
 }
 

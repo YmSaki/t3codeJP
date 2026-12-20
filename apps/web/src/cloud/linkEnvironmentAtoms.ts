@@ -6,29 +6,36 @@ import {
 import { connectionAtomRuntime } from "../connection/runtime";
 import {
   checkCloudReachability,
-  linkEnvironmentToCloud,
+  applyCloudLink,
+  desktopDeviceAccess,
+  desktopDeviceControl,
   readCloudLinkState,
-  type CloudLinkMode,
   type CloudLinkTarget,
   unlinkEnvironmentFromCloud,
-  updateCloudPreferences,
 } from "./linkEnvironment";
 
+export const exchangeDeviceControl = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:device-control",
+  execute: desktopDeviceControl,
+});
 const cloudLinkScheduler = createAtomCommandScheduler();
 const cloudLinkConcurrency = {
   mode: "serial" as const,
   key: (input: { readonly target: CloudLinkTarget }) => input.target.environmentId,
 };
 
-export const linkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
-  label: "web:cloud:link-environment",
+export const desktopDevice = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:desktop-device",
   scheduler: cloudLinkScheduler,
   concurrency: cloudLinkConcurrency,
-  execute: (input: {
-    readonly target: CloudLinkTarget;
-    readonly clerkToken: string;
-    readonly mode?: CloudLinkMode;
-  }) => linkEnvironmentToCloud(input),
+  execute: desktopDeviceAccess,
+});
+
+export const applyEnvironmentLink = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:apply-environment-link",
+  scheduler: cloudLinkScheduler,
+  concurrency: cloudLinkConcurrency,
+  execute: applyCloudLink,
 });
 
 export const unlinkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
@@ -37,17 +44,6 @@ export const unlinkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   concurrency: cloudLinkConcurrency,
   execute: (input: { readonly target: CloudLinkTarget; readonly clerkToken: string | null }) =>
     unlinkEnvironmentFromCloud(input),
-});
-
-export const updateEnvironmentPreferences = createRuntimeCommand(connectionAtomRuntime, {
-  label: "web:cloud:update-environment-preferences",
-  scheduler: cloudLinkScheduler,
-  concurrency: cloudLinkConcurrency,
-  execute: (input: {
-    readonly target: CloudLinkTarget;
-    readonly publishAgentActivity: boolean;
-    readonly holdWebhooksWhileOffline?: boolean;
-  }) => updateCloudPreferences(input),
 });
 
 export const checkReachability = createRuntimeCommand(connectionAtomRuntime, {

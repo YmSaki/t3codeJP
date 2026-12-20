@@ -43,6 +43,7 @@ import {
 } from "@t3tools/shared/model";
 import { parseSemver } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { withoutReservedProviderEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 const encodeUnknownJsonStringExit = Schema.encodeUnknownExit(Schema.fromJsonString(Schema.Unknown));
 const OPENCODE_EMPTY_CONFIG_CONTENT = "{}";
 
@@ -513,20 +514,24 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
   const serverLedger = yield* OpenCodeServerLedger.OpenCodeServerLedger;
   const agentScope = yield* AgentScope;
   // npm's Windows shim lets the child escape libuv kill-on-close; run its executable directly.
-  const resolveCommand = (command: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
-    resolveSpawnCommand(command, args, { ...(env ? { env } : {}), bypassNpmShim: true });
+  const resolveCommand = (command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+    resolveSpawnCommand(command, args, { env, extendEnv: false, bypassNpmShim: true });
 
   const runOpenCodeCommand: OpenCodeRuntime["Service"]["runOpenCodeCommand"] = Effect.fn(
     "OpenCodeRuntime.runOpenCodeCommand",
   )(
     function* (input) {
-      const spawnCommand = yield* resolveCommand(input.binaryPath, input.args, input.environment);
+      const env = withoutReservedProviderEnvironment(
+        input.environment ?? (yield* HostProcess.Environment),
+      );
+      const spawnCommand = yield* resolveCommand(input.binaryPath, input.args, env);
       const child = yield* spawner.spawn(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           detached: hostPlatform !== "win32",
           shell: spawnCommand.shell,
           ...(input.cwd ? { cwd: input.cwd } : {}),
-          ...(input.environment ? { env: input.environment } : { extendEnv: true }),
+          env,
+          extendEnv: false,
         }),
       );
       const terminateCommandGroup =
@@ -608,19 +613,27 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
         input.environment,
       );
     const args = ["serve", `--hostname=${hostname}`, `--port=${port}`];
+    const environment = withoutReservedProviderEnvironment(
+      input.environment ?? (yield* HostProcess.Environment),
+    );
+    const serverPassword = resolveOpenCodeServerPassword({
+      external: false,
+      ...(input.serverPassword !== undefined ? { serverPassword: input.serverPassword } : {}),
+      environment,
+    });
+    const env = {
+      ...environment,
+      ...(serverPassword !== undefined ? { OPENCODE_SERVER_PASSWORD: serverPassword } : {}),
+      OPENCODE_CONFIG_CONTENT: resolveOpenCodeConfigContent(environment),
+    };
     const launch = yield* agentScope.wrap({
       command: input.binaryPath,
       args,
       name: "opencode",
-      env: input.environment,
+      env,
       shared: true,
     });
-    const spawnCommand = yield* resolveCommand(launch.command, launch.args, input.environment);
-    const serverPassword = resolveOpenCodeServerPassword({
-      external: false,
-      ...(input.serverPassword !== undefined ? { serverPassword: input.serverPassword } : {}),
-      ...(input.environment !== undefined ? { environment: input.environment } : {}),
-    });
+    const spawnCommand = yield* resolveCommand(launch.command, launch.args, env);
 
     // Scopes close in reverse order. Forking this before the group kill is
     // registered forgets the ledger entry only once the group is stopped.
@@ -630,14 +643,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           detached: hostPlatform !== "win32",
           shell: spawnCommand.shell,
-          env: {
-            ...input.environment,
-            ...(serverPassword !== undefined ? { OPENCODE_SERVER_PASSWORD: serverPassword } : {}),
-            // The value is set explicitly (rather than relying on inheritance) because
-            // `extendEnv` is false whenever `input.environment` is provided.
-            OPENCODE_CONFIG_CONTENT: resolveOpenCodeConfigContent(input.environment),
-          },
-          extendEnv: input.environment === undefined,
+          env,
+          extendEnv: false,
         }),
       )
       .pipe(

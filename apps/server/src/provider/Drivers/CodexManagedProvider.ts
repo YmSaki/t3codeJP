@@ -286,6 +286,11 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       protect("generateThreadTitle", nativeGeneration.generateThreadTitle(value)),
     generateReviewGuide: (value) =>
       protect("generateReviewGuide", nativeGeneration.generateReviewGuide(value)),
+    classifySessionMonitorRecords: (value) =>
+      protect(
+        "classifySessionMonitorRecords",
+        nativeGeneration.classifySessionMonitorRecords(value),
+      ),
     generateTranscriptionPostProcessing: (value) =>
       protect(
         "generateTranscriptionPostProcessing",
@@ -323,6 +328,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   cwd,
                   workspaceCwd,
                   environment: effective.environment,
+                  managed: true,
                 }).pipe(
                   Effect.flatMap((inventory) =>
                     snapshot.getSnapshot.pipe(Effect.map((draft) => ({ ...draft, ...inventory }))),
@@ -331,6 +337,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             }),
             Effect.scoped,
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
             // Fail instead of returning machine inventory, which the registry would publish as workspace inventory.
             Effect.mapError(
               (cause) =>

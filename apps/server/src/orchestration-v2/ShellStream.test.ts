@@ -260,6 +260,8 @@ describe("omitOlderSettledShells", () => {
       sideChat,
       row("old", 30),
       row("b-old", 40),
+      row("import:codex:recent-import", 40),
+      row("import-unified:codex:unified-import", 40),
       row("unsettled", null),
     ]);
     expect(result.threads.map((thread) => thread.id)).toEqual([
@@ -271,7 +273,7 @@ describe("omitOlderSettledShells", () => {
       before: DateTime.formatIso(DateTime.makeUnsafe(100 * DAY - 2.4 * DAY)),
       asOfSequence: 7,
       counts: [
-        { projectId: "project-a", count: 1 },
+        { projectId: "project-a", count: 3 },
         { projectId: "project-b", count: 1 },
       ],
     });

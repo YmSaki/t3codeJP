@@ -146,6 +146,13 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
 );
 
+/**
+ * A call to a tool of a managed MCP server, which may change anything: only a thread's own
+ * live provider session reaches it, never an outside client or a read-only one.
+ */
+export const managedServerCall = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+  requireThreadCaller.pipe(Effect.andThen(writingCaller), Effect.andThen(call));
+
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(
     (params: P) => handle(params),
@@ -417,6 +424,7 @@ const linksUnavailable = new OrchestratorMcpFailure({
 const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
+  McpInvocationContext.onlyForSubagents,
 ]);
 
 /**

@@ -11,6 +11,13 @@ session or catalog state. For a new driver, start with [adding a provider](./add
 
 ## Process and account isolation
 
+The [provider environment resolver](../../packages/provider-core/src/server/instanceEnvironment.ts)
+reserves T3's environment names across parent and provider settings. T3 adds
+thread identity, credentials, and runtime flags for each launch that needs them.
+Pass the resolved environment to executable lookup, wrappers, and the child.
+OpenCode's service replacement runs its SDK in a helper with that environment
+because the SDK inherits from the process that runs it.
+
 The `opencode` driver probes the installed version and runs the 1.x or 2.x runtime. OpenCode's MCP
 registrations are directory-scoped, while T3's MCP connection is thread-scoped, so threads in one
 directory must not share one T3 MCP entry.

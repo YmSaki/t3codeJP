@@ -6,6 +6,11 @@ import {
   KanbanMoveCardInput,
 } from "./kanban.ts";
 import {
+  ManagedMcpImportError,
+  ManagedMcpImportInput,
+  ManagedMcpImportResult,
+} from "./managedMcp.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -52,7 +57,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NodeId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -359,6 +364,7 @@ import {
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceResolveRegistrationsInput,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -376,6 +382,9 @@ import {
   ServerConfigStreamEvent,
   DesktopUpdateCommitInput,
   OtlpEndpointCheckInput,
+  TriageReportError,
+  TriageReportInput,
+  TriageReportResult,
   ServerPrepareTriageError,
   ServerPrepareTriageInput,
   ServerPrepareTriageResult,
@@ -484,6 +493,7 @@ import {
 } from "./selfHost.ts";
 import {
   MetaProjectAddMemberResult,
+  MetaProjectAppearance,
   MetaProjectCreateResult,
   MetaProjectDeleteResult,
   MetaProjectError,
@@ -498,6 +508,7 @@ import {
   MetaProjectUpdateResult,
 } from "./metaProject.ts";
 import {
+  PmBoardDelegatedTask,
   PmBoardWorkerSummary,
   PmDispatchBatchInput,
   PmDispatchBatchResult,
@@ -507,6 +518,12 @@ import {
   PmWorkerStatus,
   ThreadRole,
 } from "./pm.ts";
+import {
+  SessionMonitorError,
+  SessionMonitorSetInput,
+  SessionMonitorThreadInput,
+  SessionMonitorThreadState,
+} from "./sessionMonitor.ts";
 import {
   ThreadHandoffError,
   ThreadHandoffInput,
@@ -609,6 +626,7 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  providerImportMcpServers: "provider.importMcpServers",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -670,6 +688,7 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  deviceResolveRegistrations: "device.resolveRegistrations",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -718,6 +737,7 @@ export const WS_METHODS = {
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
+  serverTriageReport: "server.triageReport",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
@@ -838,6 +858,8 @@ export const WS_METHODS = {
   pmSetKillSwitch: "pm.setKillSwitch",
   pmDispatchBatch: "pm.dispatchBatch",
   pmStopAllWorkers: "pm.stopAllWorkers",
+  sessionMonitorSet: "sessionMonitor.set",
+  sessionMonitorSubscribe: "sessionMonitor.subscribe",
 
   threadHandoff: "thread.handoff",
 
@@ -907,6 +929,12 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * only when it changed. The other fields are ignored and the config stream carries the result.
      */
     modelCatalogOnly: Schema.optional(Schema.Boolean),
+    /**
+     * Usage limits view refreshed: refresh usage limit sources and provider usage limits in
+     * parallel without full provider health checks, PATH/maintenance lookups, or model discovery.
+     * The config stream carries the result.
+     */
+    limitsOnly: Schema.optional(Schema.Boolean),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
     reloadSecrets: Schema.optional(Schema.Boolean),
     /**
@@ -1295,6 +1323,11 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
   error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 });
 
+const WsServerTriageReportRpc = Rpc.make(WS_METHODS.serverTriageReport, {
+  payload: TriageReportInput,
+  success: TriageReportResult,
+  error: Schema.Union([TriageReportError, EnvironmentAuthorizationError]),
+});
 const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   payload: ServerPrepareTriageInput,
   success: ServerPrepareTriageResult,
@@ -1938,6 +1971,12 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const WsProviderImportMcpServersRpc = Rpc.make(WS_METHODS.providerImportMcpServers, {
+  payload: ManagedMcpImportInput,
+  success: ManagedMcpImportResult,
+  error: Schema.Union([ManagedMcpImportError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -2218,6 +2257,12 @@ const WsDeviceDetailRpc = Rpc.make(WS_METHODS.deviceDetail, {
 const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   payload: DeviceActionInput,
   success: DeviceDetail,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceResolveRegistrationsRpc = Rpc.make(WS_METHODS.deviceResolveRegistrations, {
+  payload: DeviceResolveRegistrationsInput,
+  success: DeviceServiceState,
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
@@ -2622,6 +2667,7 @@ const MetaProjectTreeNodeRpcSchema = Schema.Struct({
   metaProjectId: Schema.String,
   title: Schema.String,
   description: Schema.NullOr(Schema.String),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   pinned: Schema.Boolean,
   archived: Schema.Boolean,
   pmThreads: Schema.Array(MetaProjectThreadNodeRpcSchema),
@@ -2837,6 +2883,10 @@ const WsPmGetBoardRpc = Rpc.make(WS_METHODS.pmGetBoard, {
         questions: Schema.Array(Schema.String),
       }),
     ),
+    /** Every active direct task and the newest finished ones; absent on older servers. */
+    delegatedTasks: Schema.optional(Schema.Array(PmBoardDelegatedTask)),
+    /** All direct app-owned tasks of the PM thread, including those `delegatedTasks` leaves out. */
+    delegatedTaskCount: Schema.optional(NonNegativeInt),
   }),
   error: PmRpcError,
 });
@@ -2877,6 +2927,19 @@ const WsPmSetKillSwitchRpc = Rpc.make(WS_METHODS.pmSetKillSwitch, {
   error: PmRpcError,
 });
 
+const WsSessionMonitorSetRpc = Rpc.make(WS_METHODS.sessionMonitorSet, {
+  payload: SessionMonitorSetInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionMonitorSubscribeRpc = Rpc.make(WS_METHODS.sessionMonitorSubscribe, {
+  payload: SessionMonitorThreadInput,
+  success: SessionMonitorThreadState,
+  error: Schema.Union([SessionMonitorError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsPmDispatchBatchRpc = Rpc.make(WS_METHODS.pmDispatchBatch, {
   payload: PmDispatchBatchInput,
   success: PmDispatchBatchResult,
@@ -2888,11 +2951,15 @@ const WsPmStopAllWorkersRpc = Rpc.make(WS_METHODS.pmStopAllWorkers, {
     pmThreadId: ThreadId,
     activateKillSwitch: Schema.optional(Schema.Boolean),
     reason: Schema.optional(Schema.String),
+    /** Also stops the PM thread's active direct delegated tasks; older servers drop it. */
+    includeDelegatedTasks: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     pmThreadId: ThreadId,
     killSwitchActive: Schema.Boolean,
     stoppedWorkerThreadIds: Schema.Array(ThreadId),
+    /** Tasks whose stop committed; sent only when `includeDelegatedTasks` was. */
+    stoppedDelegatedTaskIds: Schema.optional(Schema.Array(NodeId)),
   }),
   error: PmRpcError,
 });
@@ -3260,6 +3327,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
   WsServerListTextGeneratorModelsRpc,
+  WsServerTriageReportRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
@@ -3354,6 +3422,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsProviderImportMcpServersRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
@@ -3402,6 +3471,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDeviceResolveRegistrationsRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
@@ -3451,6 +3521,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPmSetKillSwitchRpc,
   WsPmDispatchBatchRpc,
   WsPmStopAllWorkersRpc,
+  WsSessionMonitorSetRpc,
+  WsSessionMonitorSubscribeRpc,
   WsThreadHandoffRpc,
   WsArtifactsListRpc,
   WsArtifactsGetRpc,

@@ -48,11 +48,10 @@ const updateEnvironment = vi.fn<
 >(() => Effect.succeed("updated"));
 
 const linkEnvironment = vi.fn<
-  (
-    id: EnvironmentId,
-    input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
-  ) => Effect.Effect<void, CloudEnvironmentLinkError>
->(() => Effect.void);
+  Parameters<typeof setLiveActivityUpdatesEnabled>[0]["linkEnvironment"]
+>(() => Effect.succeed("linked"));
+
+const confirmPublishing = () => Promise.resolve(true);
 
 const saveLocalPreference = vi.fn<
   (enabled: boolean) => Effect.Effect<void, MobilePreferencesSaveError>
@@ -147,12 +146,11 @@ describe("liveActivityPreferences", () => {
     }).pipe(withRelayClient);
   });
 
-  it.effect("reports a relay preference committed before environment configuration fails", () => {
+  it.effect("reports a link whose host has not confirmed configuration", () => {
     const failure = new CloudEnvironmentLinkError({
       message: "environment configuration failed",
-      relayLinkCommitted: true,
+      linkProgress: "relay-registered",
     });
-    updateEnvironment.mockReturnValueOnce(Effect.succeed("unlinked"));
     linkEnvironment.mockReturnValueOnce(Effect.fail(failure));
 
     return Effect.gen(function* () {
@@ -164,20 +162,15 @@ describe("liveActivityPreferences", () => {
           enabled: true,
           previousEnabled: false,
           clerkToken: "clerk-token",
+          cloudUserId: "user_123",
+          confirmPublishing,
           connections: [connection],
           canConfigureEnvironment: () => true,
           canUpdateEnvironment: () => true,
         }),
       );
 
-      expect(Exit.findErrorOption(exit)).toEqual(
-        Option.some(
-          expect.objectContaining({
-            updatedEnvironments: [connection.environmentLabel],
-            cause: failure,
-          }),
-        ),
-      );
+      expect(Exit.findErrorOption(exit)).toEqual(Option.some(failure));
       expect(updateAgentAwarenessRegistrationPreferences).toHaveBeenLastCalledWith({
         liveActivitiesEnabled: false,
       });
@@ -185,7 +178,6 @@ describe("liveActivityPreferences", () => {
   });
 
   it.effect("only creates missing links when the session can configure Connect", () => {
-    updateEnvironment.mockReturnValueOnce(Effect.succeed("unlinked" as const));
     const readOnlyConnection: SavedRemoteConnection = {
       ...connection,
       environmentId: "read-only" as EnvironmentId,
@@ -205,6 +197,8 @@ describe("liveActivityPreferences", () => {
         enabled: true,
         previousEnabled: false,
         clerkToken: "clerk-token",
+        cloudUserId: "user_123",
+        confirmPublishing,
         connections: [readOnlyConnection, dpopConnection],
         canUpdateEnvironment: (environmentId) => environmentId === connection.environmentId,
         canConfigureEnvironment: (environmentId) => environmentId === connection.environmentId,
@@ -215,7 +209,8 @@ describe("liveActivityPreferences", () => {
       });
       expect(linkEnvironment).toHaveBeenCalledExactlyOnceWith(connection.environmentId, {
         clerkToken: "clerk-token",
-        liveActivitiesEnabled: true,
+        cloudUserId: "user_123",
+        confirmPublishing: expect.any(Function),
       });
     }).pipe(withRelayClient);
   });

@@ -16,6 +16,7 @@ import {
 } from "./config.ts";
 
 export const CLOUD_CLI_DESIRED_LINK_SECRET = "cloud-cli-desired-link";
+export const CLOUD_CLI_PENDING_ACTIVITY_DESTINATION = "cloud-cli-pending-activity-destination";
 
 export type CliDesiredLinkMode = "managed" | "publish_only";
 
@@ -50,6 +51,7 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
     );
   } else {
     yield* secrets.remove(CLOUD_CLI_DESIRED_LINK_SECRET);
+    yield* secrets.remove(CLOUD_CLI_PENDING_ACTIVITY_DESTINATION);
   }
 });
 
@@ -78,6 +80,7 @@ export const clearPersistedCloudLink = Effect.gen(function* () {
   yield* Effect.all(
     [
       secrets.remove(CLOUD_CLI_DESIRED_LINK_SECRET),
+      secrets.remove(CLOUD_CLI_PENDING_ACTIVITY_DESTINATION),
       secrets.remove(CLOUD_LINKED_USER_ID),
       secrets.remove(RELAY_URL_SECRET),
       secrets.remove(RELAY_ISSUER_SECRET),

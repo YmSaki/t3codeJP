@@ -34,6 +34,7 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
+        "probe-macos-update-a1.ts",
         "smoke-desktop-app.ts",
         "smoke-linux-installer.ts",
         "smoke-macos-installer.ts",
@@ -70,7 +71,6 @@
       "ignoreDependencies": [
         "@effect/platform-node-shared",
         "@t3tools/web",
-        "@napi-rs/keyring",
         "ffi-rs",
         "transcribe-cpp",
       ],
@@ -123,6 +123,8 @@
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
+        // expo-observe's Android Gradle build resolves this module project directly.
+        "expo-app-metrics",
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
       ],

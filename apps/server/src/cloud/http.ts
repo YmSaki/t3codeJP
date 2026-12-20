@@ -1,5 +1,6 @@
 import {
   AuthRelayReadScope,
+  AuthOrchestrationOperateScope,
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
   EnvironmentCloudEndpointUnavailableError,
@@ -11,6 +12,9 @@ import {
   EnvironmentHttpUnauthorizedError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Control from "../device/ConnectDeviceControl.ts";
+import * as ServerConfig from "../config.ts";
 import * as HttpEffect from "effect/http/HttpEffect";
 import { HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -64,9 +68,11 @@ const connectErrorCases = {
   CloudLinkOriginInvalidError: badRequest,
   CloudLinkNotLinkedError: badRequest,
   CloudLinkAccountMismatchError: conflict,
+  CloudLinkActivityDestinationChangedError: conflict,
   CloudLinkAuthorizationMissingError: unauthorized,
   CloudLinkProofRejectedError: unauthorized,
   CloudLinkProofReplayedError: conflict,
+  CloudLinkRelayMismatchError: conflict,
   CloudLinkTunnelSupersededError: conflict,
   ManagedPolicyRefusedError: (error: ManagedLimits.ManagedPolicyRefusedError) =>
     Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
@@ -113,6 +119,8 @@ export const layer = HttpApiBuilder.group(
   "connect",
   Effect.fnUntraced(function* (handlers) {
     const cloudLink = yield* CloudLink.CloudLink;
+    const control = yield* Control.ConnectDeviceControl;
+    const config = yield* ServerConfig.ServerConfig;
     const reachability = yield* ConnectReachability.ConnectReachability;
     return handlers
       .handle("linkProof", ({ payload }) =>
@@ -127,6 +135,42 @@ export const layer = HttpApiBuilder.group(
         Effect.gen(function* () {
           yield* requireEnvironmentScope(AuthRelayConfigureScope);
           return yield* toHttpErrorOrUnavailable(cloudLink.applyRelayConfig(payload));
+        }),
+      )
+      .handle("desktopDeviceControl", ({ payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          yield* requireEnvironmentScope(AuthRelayConfigureScope);
+          if (
+            principal.subject !== "desktop-bootstrap" ||
+            config.mode !== "desktop" ||
+            !config.officialConnectEnabled
+          )
+            return yield* new EnvironmentHttpForbiddenError({ message: "Local desktop required." });
+          const link = yield* toHttpError(cloudLink.linkState());
+          if (!link.linked || link.linkRevoked)
+            return yield* new EnvironmentHttpForbiddenError({
+              message: "T3 Connect is disconnected.",
+            });
+          yield* appendCloudCredentialResponseHeaders;
+          const response = yield* control.exchange(payload);
+          if (response.conflict)
+            return yield* new EnvironmentHttpConflictError({
+              message: "A device already has control in this thread.",
+            });
+          return { request: response.request };
+        }),
+      )
+      .handle("desktopDevice", ({ payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* requireEnvironmentScope(AuthRelayConfigureScope);
+          yield* requireEnvironmentScope(AuthRelayWriteScope);
+          if (principal.subject !== "desktop-bootstrap") {
+            return yield* new EnvironmentHttpForbiddenError({ message: "Local desktop required." });
+          }
+          if (payload.action === "discover") yield* requireEnvironmentScope(AuthRelayReadScope);
+          yield* appendCloudCredentialResponseHeaders;
+          return yield* cloudLink.deviceAccess(payload.action);
         }),
       )
       .handle("linkState", () =>
@@ -173,4 +217,4 @@ export const layer = HttpApiBuilder.group(
         ),
       );
   }),
-);
+).pipe(Layer.provide(Control.layer));
