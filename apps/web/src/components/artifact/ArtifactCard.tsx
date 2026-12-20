@@ -2,12 +2,19 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { Artifact, ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
-  buildMarkdownRevisionPrompt,
+  ArtifactStateConflictError,
+  type Artifact,
+  type ArtifactId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import {
+  buildMarkdownDocumentRevisionPrompt,
   listTaskCheckboxes,
   toggleTaskCheckbox,
 } from "@t3tools/shared/markdownArtifact.core";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { FileCode2Icon, FileTextIcon, PanelRightOpenIcon, SendIcon } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +25,8 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+
+const isArtifactStateConflict = Schema.is(ArtifactStateConflictError);
 
 export interface ArtifactCardProps {
   readonly environmentId: EnvironmentId;
@@ -53,11 +62,13 @@ export function ArtifactCard(props: ArtifactCardProps) {
         content: toggled.markdown,
         author: "user",
         summary: gt("Toggled task #{number}", { number: index + 1 }),
+        expectedVersion: version.version,
       },
     });
     setIsBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const err = squashAtomCommandFailure(result);
+      if (isArtifactStateConflict(err)) artifactQuery.refresh();
       toastManager.add({
         type: "error",
         title: gt("Could not update checkbox"),
@@ -67,14 +78,10 @@ export function ArtifactCard(props: ArtifactCardProps) {
   };
 
   const handleQuickRevision = async () => {
-    const trimmed = quickComment.trim();
-    if (trimmed === "" || version === null) return;
-    const lineCount = Math.max(1, version.content.split(/\r\n|\n|\r/).length);
-    const prompt = buildMarkdownRevisionPrompt({
+    const prompt = buildMarkdownDocumentRevisionPrompt({
       artifactId: artifact.id,
       title: artifact.title,
-      markdown: version.content,
-      comments: [{ startLine: 1, endLine: lineCount, comment: trimmed }],
+      comment: quickComment,
     });
     if (prompt === null) return;
 
@@ -85,7 +92,7 @@ export function ArtifactCard(props: ArtifactCardProps) {
         artifactId: artifact.id,
         action: {
           actionName: "revise_markdown_card",
-          payload: { startLine: 1, endLine: lineCount },
+          payload: {},
           promptText: prompt,
         },
       },

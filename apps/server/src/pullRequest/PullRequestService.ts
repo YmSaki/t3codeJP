@@ -96,6 +96,7 @@ import {
   type ProviderListCursor,
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
+  type PostedRemarkIds,
   type PullRequestProviderApi,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -288,16 +289,18 @@ export class PullRequestService extends Context.Service<
       input: PullRequestRef & { readonly check?: string },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
     readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
-    readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
+    readonly comment: (
+      input: PullRequestCommentInput,
+    ) => Effect.Effect<PostedRemarkIds, PullRequestError>;
     readonly updateComment: (
       input: PullRequestCommentUpdateInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly submitReview: (
       input: PullRequestSubmitReviewInput,
-    ) => Effect.Effect<void, PullRequestError>;
+    ) => Effect.Effect<PostedRemarkIds, PullRequestError>;
     readonly replyToThread: (
       input: PullRequestThreadReplyInput,
-    ) => Effect.Effect<void, PullRequestError>;
+    ) => Effect.Effect<PostedRemarkIds, PullRequestError>;
     readonly setThreadResolution: (
       input: PullRequestThreadResolutionInput,
     ) => Effect.Effect<void, PullRequestError>;
@@ -1959,6 +1962,9 @@ export const make = Effect.gen(function* () {
               : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
             ...(changeRequest.headSha ? { headSha: changeRequest.headSha } : {}),
             baseBranch: changeRequest.baseBranch,
+            ...(changeRequest.baseRepositoryUserOwnerLogin === undefined
+              ? {}
+              : { baseRepositoryUserOwnerLogin: changeRequest.baseRepositoryUserOwnerLogin }),
             createdAt: changeRequest.createdAt,
             updatedAt: changeRequest.updatedAt,
             observedAt,
@@ -2392,7 +2398,7 @@ export const make = Effect.gen(function* () {
         )
       : requireProject(input)
     ).pipe(
-      Effect.flatMap((project): Effect.Effect<void, PullRequestError> => {
+      Effect.flatMap((project): Effect.Effect<PostedRemarkIds, PullRequestError> => {
         if (!project.api.capabilities.comment) {
           return Effect.fail(
             new PullRequestOperationError({
@@ -2402,7 +2408,7 @@ export const make = Effect.gen(function* () {
           );
         }
         return viewerPermissionsOf(project, input, "comment").pipe(
-          Effect.flatMap((viewer): Effect.Effect<void, PullRequestError> => {
+          Effect.flatMap((viewer): Effect.Effect<PostedRemarkIds, PullRequestError> => {
             if (!viewer.comment) {
               return Effect.fail(
                 new PullRequestOperationError({
@@ -2510,7 +2516,7 @@ export const make = Effect.gen(function* () {
 
   const submitReview: PullRequestService["Service"]["submitReview"] = (input) =>
     requireProject(input).pipe(
-      Effect.flatMap((project): Effect.Effect<void, PullRequestError> => {
+      Effect.flatMap((project): Effect.Effect<PostedRemarkIds, PullRequestError> => {
         const review = project.api.capabilities.review;
         const refuse = (detail: string) =>
           Effect.fail(new PullRequestOperationError({ operation: "submitReview", detail }));
@@ -2528,7 +2534,7 @@ export const make = Effect.gen(function* () {
           return refuse("A review needs a summary or at least one comment.");
         }
         return viewerPermissionsOf(project, input, "submitReview").pipe(
-          Effect.flatMap((viewer): Effect.Effect<void, PullRequestError> => {
+          Effect.flatMap((viewer): Effect.Effect<PostedRemarkIds, PullRequestError> => {
             if (!viewer.verdicts.includes(input.verdict)) {
               return refuse(
                 `You need write access on this repository to ${
@@ -2567,7 +2573,7 @@ export const make = Effect.gen(function* () {
         )
       : requireProject(input)
     ).pipe(
-      Effect.flatMap((project): Effect.Effect<void, PullRequestError> => {
+      Effect.flatMap((project): Effect.Effect<PostedRemarkIds, PullRequestError> => {
         if (!project.api.capabilities.review.reply) {
           return Effect.fail(
             new PullRequestOperationError({
@@ -2577,7 +2583,7 @@ export const make = Effect.gen(function* () {
           );
         }
         return viewerPermissionsOf(project, input, "replyToThread").pipe(
-          Effect.flatMap((viewer): Effect.Effect<void, PullRequestError> => {
+          Effect.flatMap((viewer): Effect.Effect<PostedRemarkIds, PullRequestError> => {
             if (!viewer.comment) {
               return Effect.fail(
                 new PullRequestOperationError({
@@ -3836,13 +3842,13 @@ export const make = Effect.gen(function* () {
   );
 
   const invalidatedByMutation =
-    <I extends PullRequestRef>(
-      method: (input: I) => Effect.Effect<void, PullRequestError>,
-    ): ((input: I) => Effect.Effect<void, PullRequestError>) =>
+    <I extends PullRequestRef, A>(
+      method: (input: I) => Effect.Effect<A, PullRequestError>,
+    ): ((input: I) => Effect.Effect<A, PullRequestError>) =>
     (input) =>
       Effect.gen(function* () {
         const ref = yield* canonicalRef(input);
-        yield* readCache.invalidate(refScope(ref)).pipe(
+        const result = yield* readCache.invalidate(refScope(ref)).pipe(
           Effect.andThen(method(input)),
           Effect.ensuring(readCache.invalidate(refScope(ref))),
           Effect.tap(() =>
@@ -3853,6 +3859,7 @@ export const make = Effect.gen(function* () {
           ),
         );
         yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+        return result;
       });
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,

@@ -64,6 +64,7 @@ const connectErrorCases = {
   CloudLinkOriginInvalidError: badRequest,
   CloudLinkNotLinkedError: badRequest,
   CloudLinkAccountMismatchError: conflict,
+  CloudLinkActivityDestinationChangedError: conflict,
   CloudLinkAuthorizationMissingError: unauthorized,
   CloudLinkProofRejectedError: unauthorized,
   CloudLinkProofReplayedError: conflict,
@@ -127,6 +128,17 @@ export const layer = HttpApiBuilder.group(
         Effect.gen(function* () {
           yield* requireEnvironmentScope(AuthRelayConfigureScope);
           return yield* toHttpErrorOrUnavailable(cloudLink.applyRelayConfig(payload));
+        }),
+      )
+      .handle("desktopDevice", ({ payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* requireEnvironmentScope(AuthRelayConfigureScope);
+          yield* requireEnvironmentScope(AuthRelayWriteScope);
+          if (principal.subject !== "desktop-bootstrap") {
+            return yield* new EnvironmentHttpForbiddenError({ message: "Local desktop required." });
+          }
+          yield* appendCloudCredentialResponseHeaders;
+          return yield* cloudLink.deviceAccess(payload.action);
         }),
       )
       .handle("linkState", () =>

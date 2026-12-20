@@ -268,6 +268,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         </T>
                       </Text>
                     ) : null}
+                    {managedPolicy?.origin === "shared" ? (
+                      <Text className="text-sm text-foreground-muted">
+                        {gt(
+                          "This policy is inherited from the location shared with upstream T3 Code.",
+                        )}
+                      </Text>
+                    ) : null}
                     {updatesDenial ? (
                       <Text className="text-sm text-foreground-muted">{updatesDenial}</Text>
                     ) : null}
@@ -320,9 +327,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       loading={pending === "check"}
                       onPress={() => {
                         if (disabled) return;
-                        const fromVersion = config.environment.serverVersion;
+                        const descriptor = config.environment;
                         void run("check", async () => {
-                          const exit = await checkRelease(async () => fromVersion);
+                          const exit = await checkRelease(async () => descriptor);
                           // `run` owns the error message, so a failed lookup rethrows to it.
                           if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
                         });

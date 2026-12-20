@@ -1,6 +1,12 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  isProviderDriverKind,
+  PROVIDER_DISPLAY_NAMES,
+  ThreadId,
+} from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { getWorklogBlockEntries } from "@t3tools/shared/worklogGrouping.core";
 import { T, useGT, useMessages } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -24,12 +30,16 @@ export function WorklogBlockSheet({
   const insets = useSafeAreaInsets();
   const { view } = useWorklogDay(Number(route.params.anchorMs));
   const block = view.blocks.find((item) => item.id === route.params.blockId) ?? null;
-  const entries = block ? view.entries.filter((entry) => block.entryIds.includes(entry.id)) : [];
+  const provider = block?.provider;
+  const providerName = isProviderDriverKind(provider)
+    ? (PROVIDER_DISPLAY_NAMES[provider] ?? provider)
+    : provider;
+  const entries = block ? getWorklogBlockEntries(view.entries, block) : [];
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         title={block?.title ?? gt("Work block")}
-        subtitle={block ? `${block.provider}${block.model ? ` · ${block.model}` : ""}` : undefined}
+        subtitle={block?.model ? `${providerName} · ${block.model}` : providerName}
         onClose={() => navigation.goBack()}
       />
       <ScreenContent>
@@ -94,7 +104,9 @@ export function WorklogBlockSheet({
                   onPress={() =>
                     navigation.dispatch(
                       StackActions.replace("Thread", {
-                        environmentId: EnvironmentId.make(block.environmentId),
+                        environmentId: EnvironmentId.make(
+                          block.queriedEnvironmentId ?? block.environmentId,
+                        ),
                         threadId: ThreadId.make(block.threadId!),
                       }),
                     )

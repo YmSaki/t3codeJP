@@ -182,6 +182,10 @@ export function upsertProviderWorkspaceSnapshot(
       : scopedSnapshot.slashCommands,
     ...(scopedSnapshot.slashCommandsPending ? { slashCommandsPending: true } : {}),
     skills: scopedSnapshot.skills,
+    ...(scopedSnapshot.plugins === undefined ? {} : { plugins: scopedSnapshot.plugins }),
+    ...(scopedSnapshot.pluginsStatus === undefined
+      ? {}
+      : { pluginsStatus: scopedSnapshot.pluginsStatus }),
     ...(optionDescriptors === undefined ? {} : { optionDescriptors }),
     ...(models === undefined ? {} : { models }),
     ...(scopedSnapshot.workspaceModelsPending ? { modelsPending: true } : {}),
@@ -1211,7 +1215,7 @@ export const layer = Layer.effect(
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
         Effect.flatMap((scanBase) =>
-          Effect.map(snapshotForCwd(input.scanCwd ?? input.cwd), (scopedSnapshot) => ({
+          Effect.map(snapshotForCwd(input.scanCwd ?? input.cwd, input.cwd), (scopedSnapshot) => ({
             scanBase,
             scopedSnapshot,
           })),
@@ -1246,6 +1250,8 @@ export const layer = Layer.effect(
                   return input.rescan &&
                     !(
                       Equal.equals(rescanned?.skills, held?.skills) &&
+                      Equal.equals(rescanned?.plugins, held?.plugins) &&
+                      rescanned?.pluginsStatus === held?.pluginsStatus &&
                       Equal.equals(rescanned?.slashCommands, held?.slashCommands)
                     )
                     ? { ...scanned, workspaceRescannedAt: scannedAt }

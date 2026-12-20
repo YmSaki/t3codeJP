@@ -5360,3 +5360,29 @@ it.each([
     [],
   );
 });
+
+it("loads artifact routing cases and rejects the opposite tool choice", () => {
+  const cases = NodeFS.readFileSync(
+    new URL("./cases/artifact-routing.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line));
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  expect(base.t3.some((tool) => tool.name.endsWith("artifact_create"))).toBe(true);
+  expect(base.t3.some((tool) => tool.name.endsWith("html_render"))).toBe(true);
+  for (const testCase of cases) {
+    const sample = makeSample(testCase, base);
+    expect(buildMessages(sample).at(-1)?.content.at(-1)?.text).toContain(testCase.prompt);
+    const expected = testCase.expect.calls![0]!.tool;
+    const other = expected === "artifact_create" ? "html_render" : "artifact_create";
+    const run = (tool: string): SampleRun => ({
+      calls: [{ step: 0, tool, input: {} }],
+      text: "",
+      stopReason: "end_turn",
+    });
+    expect(failed(testCase.expect, run(expected))).toEqual([]);
+    expect(failed(testCase.expect, run(other)).length).toBeGreaterThan(0);
+  }
+});

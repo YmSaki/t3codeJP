@@ -1,4 +1,5 @@
 import {
+  type AgentProfileReference,
   CommandId,
   MessageId,
   ThreadId,
@@ -9,14 +10,19 @@ import {
   type Project as ProjectRecord,
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
+  resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { agentProfileModelSelection } from "../../../agentProfile/agentProfile.core.ts";
+import * as AgentProfileService from "../../../agentProfile/AgentProfileService.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -29,6 +35,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { withWorkspaceModels } from "../../../provider/providerModels.core.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
@@ -45,6 +52,93 @@ import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../t
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+
+/** A named project or the caller's; null outside a thread, which reaches user profiles only. */
+const agentProfileProject = Effect.fn("ProjectHandlers.agentProfileProject")(function* (
+  projectId: ProjectId | undefined,
+) {
+  const { caller } = yield* readCaller();
+  const id = projectId ?? caller?.projectId;
+  if (id === undefined) return null;
+  const project = yield* Project.ProjectService.pipe(
+    Effect.flatMap((projects) => projects.getById(id)),
+    Effect.mapError(unavailable),
+  );
+  if (Option.isNone(project))
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "The project was not found.",
+    });
+  return project.value;
+});
+
+/**
+ * Resolves a profile from this environment's files and holds its provider to delegate_task's
+ * bar: installed, healthy, signed in, with a V2 adapter, and on for the project.
+ */
+const resolveAgentProfile = Effect.fn("ProjectHandlers.resolveAgentProfile")(function* (
+  reference: AgentProfileReference,
+  project: Pick<ProjectRecord, "id" | "workspaceRoot"> | null,
+) {
+  const definition = yield* AgentProfileService.AgentProfileService.pipe(
+    Effect.flatMap((profiles) =>
+      profiles.resolve({ projectRoot: project?.workspaceRoot ?? null, reference }),
+    ),
+    Effect.catchTags({
+      AgentProfileReferenceError: (error) =>
+        Effect.fail(
+          new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+        ),
+      AgentProfileReadError: (error) =>
+        Effect.fail(
+          new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+        ),
+    }),
+  );
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const settings = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.flatMap((service) => service.getSettings),
+    Effect.mapError(unavailable),
+  );
+  const capable = new Set(
+    yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2.pipe(
+      Effect.flatMap((adapters) => adapters.list()),
+    ),
+  );
+  const select = (providers: ReadonlyArray<ServerProvider>) => {
+    const scoped = withWorkspaceModels(providers, project?.workspaceRoot);
+    const selection = agentProfileModelSelection(definition.target, scoped, (provider) =>
+      OrchestrationMcp.providerConstraints(
+        resolveProjectProviderInstanceEnabled(settings, project?.id ?? null, provider.instanceId)
+          ? provider
+          : { ...provider, enabled: false },
+        capable.has(provider.instanceId),
+      ),
+    );
+    return { scoped, selection };
+  };
+  let { scoped, selection } = select(yield* registry.getProviders);
+  const named = definition.target.providerInstanceId;
+  // As delegation does: background agents miss foreground-only health probes, so re-probe once.
+  if (Result.isFailure(selection) && named !== undefined)
+    ({ scoped, selection } = select(yield* registry.refreshInstance(named)));
+  if (Result.isFailure(selection))
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `Profile ${definition.name} (${definition.scope}): ${selection.failure}`,
+    });
+  const modelSelection = selection.success;
+  const provider =
+    modelSelection &&
+    scoped.find((candidate) => candidate.instanceId === modelSelection.instanceId);
+  if (modelSelection !== undefined && provider)
+    yield* OrchestrationMcp.requireAdvertisedOptions(
+      provider,
+      modelSelection.model,
+      modelSelection.options,
+    );
+  return { definition, modelSelection };
+});
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -65,9 +159,11 @@ function worktreeCheckHint(
     | ThreadLaunch.ThreadLaunchBranchExistsError
     | ThreadLaunch.ThreadLaunchBranchConflictError
     | ThreadLaunch.ThreadLaunchNotRepositoryError
+    | ThreadLaunch.ThreadLaunchDefaultBaseError
     | TaskFolderError,
   strategy: { readonly startFromOrigin?: boolean | undefined },
 ) {
+  if (error._tag === "ThreadLaunchDefaultBaseError") return "Pass a `baseRef` that exists there.";
   if (error._tag === "TaskFolderError")
     return "Pass `repositories` paths from the project's tracked Git folders.";
   if (error._tag === "ThreadLaunchNotRepositoryError")
@@ -188,23 +284,29 @@ const access = Effect.gen(function* () {
 });
 
 /** Settings, not the project record, hold the default model and actions that new threads use. */
-const withSavedProjectSettings = Effect.gen(function* () {
-  const settings = yield* ServerSettings.ServerSettingsService.pipe(
-    Effect.flatMap((service) => service.getSettings),
-    Effect.mapError(unavailable),
-  );
-  return (project: ProjectRecord) => {
-    const resolved = resolveProjectSettings(settings, project.id, project);
-    return {
-      ...project,
-      defaultModelSelection:
-        resolved.sources.defaultModelSelection === "project"
-          ? resolved.settings.defaultModelSelection
-          : null,
-      scripts: resolveProjectScripts(settings, project),
-    };
+const readSettings = ServerSettings.ServerSettingsService.pipe(
+  Effect.flatMap((service) => service.getSettings),
+  Effect.mapError(unavailable),
+);
+
+const savedProjectSettings = (
+  settings: Effect.Success<typeof readSettings>,
+  project: ProjectRecord,
+) => {
+  const resolved = resolveProjectSettings(settings, project.id, project);
+  return {
+    ...project,
+    defaultModelSelection:
+      resolved.sources.defaultModelSelection === "project"
+        ? resolved.settings.defaultModelSelection
+        : null,
+    scripts: resolveProjectScripts(settings, project),
   };
-});
+};
+
+const withSavedProjectSettings = readSettings.pipe(
+  Effect.map((settings) => (project: ProjectRecord) => savedProjectSettings(settings, project)),
+);
 
 // The project is already committed, so a failed Settings read must not report the create as failed.
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
@@ -309,41 +411,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               );
         if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree")
           yield* assertProjectWorktree(project.workspaceRoot, input.workspaceStrategy.worktreePath);
-        if (!replaying && input.modelSelection !== undefined) {
-          const { instanceId, model } = input.modelSelection;
-          const registry = yield* ProviderRegistry.ProviderRegistry;
-          // The thread runs in this folder, whose own provider config can add models.
-          const cwd =
+        if (!replaying && input.modelSelection !== undefined)
+          yield* OrchestrationMcp.requireWorkspaceModel(
+            input.modelSelection,
             input.workspaceStrategy?.type === "existing_worktree"
               ? input.workspaceStrategy.worktreePath
-              : project?.workspaceRoot;
-          const requireModel = (
-            providers: ReadonlyArray<ServerProvider>,
-          ): Effect.Effect<void, OrchestratorMcpFailure> => {
-            const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
-              (candidate) => candidate.instanceId === instanceId,
-            );
-            return provider === undefined
-              ? Effect.void
-              : OrchestrationMcp.requireAdvertisedModel(provider, model);
-          };
-          const checked = requireModel(yield* registry.getProviders);
-          yield* cwd === undefined
-            ? checked
-            : checked.pipe(
-                Effect.catchIf(
-                  (error) => error.code === "model_unavailable",
-                  () =>
-                    Project.ProjectService.pipe(
-                      Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
-                      Effect.flatMap((scanCwd) =>
-                        registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
-                      ),
-                      Effect.flatMap(requireModel),
-                    ),
-                ),
-              );
-        }
+              : project?.workspaceRoot,
+          );
         const projectSettings =
           replaying || project === undefined
             ? undefined
@@ -365,31 +439,46 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
             ? yield* defaultWorktreeStrategy(project.workspaceRoot)
             : input.workspaceStrategy;
-        // An omitted startFromOrigin follows the new-worktree setting, as the composer and
-        // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
-        const strategy =
-          projectSettings !== undefined &&
-          requestedStrategy?.type === "worktree" &&
-          requestedStrategy.startFromOrigin === undefined
-            ? {
-                ...requestedStrategy,
-                startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
-              }
-            : requestedStrategy;
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const rejectWorktree =
+          (worktree: { readonly startFromOrigin?: boolean | undefined }) =>
+          (error: Parameters<typeof worktreeCheckHint>[0]) =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `${error.message} No thread was created. ${worktreeCheckHint(error, worktree)}`,
+            });
+        const strategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined =
+          requestedStrategy?.type !== "worktree"
+            ? requestedStrategy
+            : requestedStrategy.baseRef === undefined
+              ? {
+                  ...requestedStrategy,
+                  // A replay prepares the commit its accepted launch fixed, so it resolves nothing again.
+                  baseRef: replaying
+                    ? "HEAD"
+                    : (yield* launches
+                        .pinDefaultWorktreeBase({
+                          projectId,
+                          repositories: requestedStrategy.repositories,
+                        })
+                        .pipe(Effect.mapError(rejectWorktree(requestedStrategy)))).commitSha,
+                  startFromOrigin: false,
+                  pinned: true,
+                }
+              : // An omitted startFromOrigin follows the new-worktree setting, as the composer and
+                // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
+                projectSettings !== undefined && requestedStrategy.startFromOrigin === undefined
+                ? {
+                    ...requestedStrategy,
+                    baseRef: requestedStrategy.baseRef,
+                    startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
+                  }
+                : { ...requestedStrategy, baseRef: requestedStrategy.baseRef };
         // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
         if (!replaying && strategy?.type === "worktree")
-          yield* ThreadLaunch.ThreadLaunchService.pipe(
-            Effect.flatMap((launches) =>
-              launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
-            ),
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
-                }),
-            ),
-          );
+          yield* launches
+            .checkWorktreeBase({ projectId, workspaceStrategy: strategy })
+            .pipe(Effect.mapError(rejectWorktree(strategy)));
         // A caller outside a thread has nothing to inherit, so it starts with the
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
@@ -497,6 +586,53 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     // The launched thread carries the caller's link, if it has one.
     "stamped",
   ),
+  t3_agent_profile_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const project = yield* agentProfileProject(input.projectId);
+      const catalog = yield* AgentProfileService.AgentProfileService.pipe(
+        Effect.flatMap((profiles) =>
+          profiles.list({ projectRoot: project?.workspaceRoot ?? null }),
+        ),
+        Effect.catchTags({
+          AgentProfileReadError: (error) =>
+            Effect.fail(
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+            ),
+        }),
+      );
+      return {
+        directories: catalog.directories,
+        profiles: catalog.profiles.map(({ name, scope, description, target }) => ({
+          name,
+          scope,
+          ...(description === undefined ? {} : { description }),
+          ...(target.providerInstanceId === undefined
+            ? {}
+            : { providerInstanceId: target.providerInstanceId }),
+          ...(target.driverKind === undefined ? {} : { driverKind: target.driverKind }),
+          ...(target.model === undefined ? {} : { model: target.model }),
+        })),
+        problems: catalog.problems.map(({ scope, fileName, message }) => ({
+          scope,
+          file: fileName,
+          message,
+        })),
+      };
+    }),
+  ),
+  t3_agent_profile_validate: McpToolAccess.reads(({ projectId, ...reference }) =>
+    Effect.gen(function* () {
+      const project = yield* agentProfileProject(projectId);
+      const { definition, modelSelection } = yield* resolveAgentProfile(reference, project);
+      if (modelSelection !== undefined)
+        yield* OrchestrationMcp.requireWorkspaceModel(modelSelection, project?.workspaceRoot);
+      return {
+        name: definition.name,
+        scope: definition.scope,
+        modelSelection: modelSelection ?? null,
+      };
+    }),
+  ),
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const projects = yield* access;
@@ -516,7 +652,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message: "The project was not found.",
         });
-      return (yield* withSavedProjectSettings)(result.value);
+      const settings = yield* readSettings;
+      return {
+        ...savedProjectSettings(settings, result.value),
+        effectiveDefaultModelSelection: resolveProjectSettings(
+          settings,
+          result.value.id,
+          result.value,
+        ).settings.defaultModelSelection,
+      };
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(

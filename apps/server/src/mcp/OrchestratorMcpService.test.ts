@@ -12,6 +12,7 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpListScheduledTasksInput,
+  OrchestratorMcpThreadListResult,
   type Project,
   OrchestratorMcpTarget,
   type OrchestrationV2ThreadShell,
@@ -24,6 +25,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -38,6 +40,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { layerDelegationIsolation } from "../pm/PmService.testkit.ts";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -72,6 +75,15 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as MetaProjectRuntimeWiring from "../metaProject/MetaProjectRuntimeWiring.ts";
+import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -81,8 +93,10 @@ import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+const encodeThreadList = Schema.encodeEffect(OrchestratorMcpThreadListResult);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  Layer.provide(layerDelegationIsolation()),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -2815,6 +2829,95 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect.each([
+    { caller: "pm", isolation: undefined, expected: "worktree" },
+    { caller: "pm", isolation: "worktree", expected: "worktree" },
+    { caller: "pm", isolation: "shared", expected: "invalid_request" },
+    { caller: "standard", isolation: undefined, expected: "shared" },
+    { caller: "standard", isolation: "shared", expected: "shared" },
+  ] as const)(
+    "applies the PM worktree policy to a $caller thread's local delegate_task asking $isolation",
+    ({ caller, isolation, expected }) =>
+      Effect.gen(function* () {
+        const parentCommit = "2222222222222222222222222222222222222222";
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: () => Effect.succeed(parentProjection([])),
+            dispatch: (command) =>
+              Effect.sync(() => dispatched.push(command)).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      cause: new Error("captured"),
+                    }) as never,
+                  ),
+                ),
+              ),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedSome({ title: "Repo", workspaceRoot: "/repo" } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(
+            layerDelegationIsolation(
+              caller === "pm"
+                ? new Map([[parentThreadId, { requireWorktreeIsolation: true }]])
+                : new Map(),
+            ),
+          ),
+          Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+          Layer.provide(
+            Layer.mock(GitVcsDriver.GitVcsDriver)({
+              resolveCommit: () => Effect.succeed({ commitSha: parentCommit } as never),
+            }),
+          ),
+          Layer.provide(layerDependencies),
+        );
+        const error = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, {
+              task: "Summarize the diff.",
+              mode: "async",
+              ...(isolation === undefined ? {} : { isolation }),
+            })
+            .pipe(Effect.flip);
+        }).pipe(Effect.provide(layerService));
+        if (expected === "invalid_request") {
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, "requires each worker in a worktree");
+          assert.deepEqual(dispatched, []);
+          return;
+        }
+        const request = dispatched.find((command) => command.type === "delegated_task.request");
+        assert.deepEqual(
+          request?.type === "delegated_task.request" ? request.workspaceStrategy : null,
+          expected === "worktree"
+            ? { type: "worktree", baseRef: parentCommit, startFromOrigin: false, pinned: true }
+            : undefined,
+        );
+      }),
+  );
+
+  it.effect.each([
     { failingType: "thread.create", prefix: "Unable to create thread 1: " },
     { failingType: "message.dispatch", prefix: "Unable to start thread 1: " },
     {
@@ -3139,6 +3242,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ServerSettings.layerTest(),
         );
         const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(layerDelegationIsolation()),
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               prepareRun: (input) =>
@@ -3944,6 +4048,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       saved: ScheduledTask = tasks[0]!,
     ) =>
       OrchestratorMcpService.layer.pipe(
+        Layer.provide(layerDelegationIsolation()),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(
           Layer.mock(GitVcsDriver.GitVcsDriver)({
@@ -4179,6 +4284,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       } = { project: existing.modelSelection },
     ) =>
       OrchestratorMcpService.layer.pipe(
+        Layer.provide(layerDelegationIsolation()),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)(git)),
         Layer.provide(
@@ -5094,7 +5200,7 @@ describe("OrchestratorMcpService thread lookup", () => {
         for (const link of [
           `t3-thread://v2/${ref.environmentId}/${ref.threadId}`,
           formatThreadLink(ref, "Delegated task"),
-          hostedThreadLink(ref),
+          hostedThreadLink(ref, "https://app.t3.codes"),
         ]) {
           const read = yield* mcp
             .readThread(client, { threadId: ThreadId.make(link) })
@@ -5299,7 +5405,7 @@ describe("OrchestratorMcpService thread list", () => {
         ]
       : [],
   });
-  const shells = [
+  const shells: OrchestrationV2ThreadShell[] = [
     shell("thread:a-snoozed", "project:a", true),
     shell("thread:a-awake", "project:a", false),
     shell("thread:b-snoozed", "project:b", true, true, true),
@@ -5322,8 +5428,102 @@ describe("OrchestratorMcpService thread list", () => {
         { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
       ],
     },
+    // One thread per reason a listed thread is still live.
+    {
+      ...shell("thread:w-checkpoint", "project:wait", false),
+      status: "waiting" as const,
+      activityRunStatus: "waiting" as const,
+    },
+    {
+      ...shell("thread:w-background", "project:wait", false),
+      activityRunStatus: null,
+      pendingBackgroundTasks: [
+        { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
+      ],
+    },
+    ...(["command", "user_input", "auth_refresh"] as const).map((kind) => ({
+      ...shell(`thread:w-${kind}`, "project:wait", false),
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make(`request:${kind}`),
+        kind,
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+      },
+    })),
   ];
+  for (const kind of ["command", "user_input", "auth_refresh", "none"] as const) {
+    const parent = {
+      ...shell(`thread:parent-${kind}`, "project:children", false),
+      activityRunStatus: null,
+      pendingBackgroundTasks: [
+        { taskId: `task:${kind}`, kind: "command" as const, awaited: true as const },
+      ],
+    };
+    shells.push(parent);
+    const intermediate = {
+      ...shell(`thread:middle-${kind}`, "project:children", false),
+      lineage: {
+        ...parent.lineage,
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    shells.push(intermediate);
+    shells.push({
+      ...shell(`thread:child-${kind}`, "project:children", false),
+      lineage: {
+        ...parent.lineage,
+        parentThreadId: intermediate.id,
+        relationshipToParent: "subagent" as const,
+      },
+      activityRunStatus: "running" as const,
+      pendingRuntimeRequest:
+        kind === "none"
+          ? null
+          : {
+              id: RuntimeRequestId.make(`child-request:${kind}`),
+              kind,
+              userOnly: true,
+              createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+            },
+    });
+  }
+  const approvalSibling = shells.find((thread) => thread.id === "thread:child-user_input")!;
+  shells.push({
+    ...approvalSibling,
+    id: ThreadId.make("thread:approval-sibling"),
+    lineage: { ...approvalSibling.lineage, parentThreadId: ThreadId.make("thread:parent-command") },
+  });
+  // A parent whose past delegations finished, with one approval behind a finished intermediate.
+  const historyParent = shell("thread:history-parent", "project:history", false);
+  const historySubagent = (id: string, parentThreadId: ThreadId) => ({
+    ...shell(id, "project:history", false),
+    lineage: {
+      ...historyParent.lineage,
+      parentThreadId,
+      relationshipToParent: "subagent" as const,
+    },
+  });
+  const historyMiddle = historySubagent("thread:history-middle", historyParent.id);
+  shells.push(
+    historyParent,
+    ...Array.from({ length: 1000 }, (_, index) =>
+      historySubagent(`thread:history-done-${index}`, historyParent.id),
+    ),
+    historyMiddle,
+    {
+      ...historySubagent("thread:history-grandchild", historyMiddle.id),
+      activityRunStatus: "running" as const,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("history-request"),
+        kind: "command" as const,
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+      },
+    },
+  );
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
+  let indexReads = 0;
   const service = layerOrchestratorService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -5333,17 +5533,21 @@ describe("OrchestratorMcpService thread list", () => {
           listProjectThreads: (input) =>
             Effect.succeed(
               shells.filter(
-                (thread) => input.projectId === undefined || thread.projectId === input.projectId,
+                (thread) =>
+                  (input.projectId === undefined || thread.projectId === input.projectId) &&
+                  (input.includeSubagents !== false ||
+                    thread.lineage.relationshipToParent !== "subagent"),
               ),
             ),
           listActiveShellIndex: () =>
-            Effect.succeed(
-              shells.map((thread) => ({
+            Effect.sync(() => {
+              indexReads++;
+              return shells.map((thread) => ({
                 ...thread,
                 mayBeLive: isLiveSubagentShell(thread),
                 hasRemoteTasks: false,
-              })),
-            ),
+              }));
+            }),
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
             shellRequests.push(threadIds);
@@ -5448,10 +5652,104 @@ describe("OrchestratorMcpService thread list", () => {
     }).pipe(Effect.provide(service)),
   );
 
+  it.effect("tells a linked environment's rollup what each live thread waits on", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:wait") });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => [
+          String(thread.threadId),
+          thread.status,
+          thread.pendingRequestKind,
+        ]),
+        [
+          ["thread:w-checkpoint", "waiting", null],
+          ["thread:w-background", "waiting", null],
+          ["thread:w-command", "running", "approval"],
+          ["thread:w-user_input", "running", "user_input"],
+          ["thread:w-auth_refresh", "running", null],
+        ],
+      );
+
+      const rollupStatuses = (threadPage: unknown) =>
+        MetaProjectService.MetaProjectDataSource.pipe(
+          Effect.flatMap((dataSource) =>
+            dataSource.fetchRemoteEnvironmentSnapshot!(EnvironmentId.make("environment:peer"), []),
+          ),
+          Effect.map((snapshot) => snapshot?.rollupThreads?.map((thread) => thread.status)),
+          Effect.provide(
+            MetaProjectRuntimeWiring.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(PeerMcpClient.PeerMcpClient)({
+                    call: (input) =>
+                      // oxlint-disable-next-line t3code/no-inline-schema-compile -- the mock decodes with whatever schema each call passes in.
+                      Schema.decodeUnknownEffect(input.success)(
+                        input.tool === "t3_thread_list"
+                          ? threadPage
+                          : { projects: [], nextCursor: null },
+                      ).pipe(Effect.orDie),
+                  }),
+                  Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone }),
+                  Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+                  Layer.mock(ProjectStore.ProjectStoreV2)({}),
+                  Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+                  Layer.mock(PullRequestService.PullRequestService)({}),
+                  Layer.mock(IssueService.IssueService)({}),
+                ),
+              ),
+            ),
+          ),
+        );
+      const parents = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:children"),
+        includeSubagents: false,
+      });
+      assert.deepStrictEqual(
+        parents.threads.map((thread) => [thread.threadId, thread.pendingRequestKind]),
+        [
+          ["thread:parent-command", "approval"],
+          ["thread:parent-user_input", "user_input"],
+          ["thread:parent-auth_refresh", null],
+          ["thread:parent-none", null],
+        ],
+      );
+      assert.equal(parents.total, 4);
+      assert.deepStrictEqual(yield* rollupStatuses(yield* encodeThreadList(parents)), [
+        "waiting_approval",
+        "waiting_input",
+        "running",
+        "running",
+      ]);
+      // What a linked environment receives over the wire.
+      const page = yield* encodeThreadList(listed);
+      assert.deepStrictEqual(yield* rollupStatuses(page), [
+        "running",
+        "running",
+        "waiting_approval",
+        "waiting_input",
+        "running",
+      ]);
+      // A peer that predates pendingRequestKind cannot tell its waits apart.
+      const legacyPage = {
+        ...page,
+        threads: page.threads.map(({ pendingRequestKind: _, ...thread }) => thread),
+      };
+      assert.deepStrictEqual(yield* rollupStatuses(legacyPage), [
+        "waiting_input",
+        "waiting_input",
+        "running",
+        "running",
+        "running",
+      ]);
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("skips building shells for settled threads when every status filter is live", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
       shellRequests.length = 0;
+      indexReads = 0;
       const listed = yield* mcp.listThreads(client, {
         projectId: ProjectId.make("project:c"),
         statuses: ["preparing", "queued", "starting", "running", "waiting"],
@@ -5461,6 +5759,8 @@ describe("OrchestratorMcpService thread list", () => {
         ["thread:c-awaiting-command"],
       );
       assert.notInclude(shellRequests.flat(), ThreadId.make("thread:c-settled"));
+      // The live filter's index also serves the descendant walk.
+      assert.equal(indexReads, 1);
     }).pipe(Effect.provide(service)),
   );
 
@@ -5477,6 +5777,26 @@ describe("OrchestratorMcpService thread list", () => {
         [["thread:a-snoozed"], 3, 1],
       );
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
+
+      // Past delegations that cannot be live cost no shell, even under the page's parent.
+      shellRequests.length = 0;
+      const history = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:history"),
+        includeSubagents: false,
+        limit: 1,
+      });
+      assert.deepStrictEqual(
+        history.threads.map((thread) => [thread.threadId, thread.pendingRequestKind]),
+        [["thread:history-parent", "approval"]],
+      );
+      assert.deepStrictEqual(
+        shellRequests.map((threadIds) => threadIds.length),
+        [1, 1],
+      );
+      assert.deepStrictEqual(shellRequests, [
+        [ThreadId.make("thread:history-parent")],
+        [ThreadId.make("thread:history-grandchild")],
+      ]);
     }).pipe(Effect.provide(service)),
   );
 

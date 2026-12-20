@@ -12,7 +12,137 @@ import {
   getChangedBrowserSettingLabels,
   hasChangedBackgroundActivitySettings,
   syncAutoSettleDaysField,
+  type TelemetryTarget,
+  telemetryOverrideNotes,
+  telemetryRecipientNotes,
 } from "./SettingsPanels.logic";
+
+const target = (
+  savedEnabled: boolean,
+  telemetry: NonNullable<TelemetryTarget["config"]>["telemetry"],
+  label = "Laptop",
+): TelemetryTarget => ({
+  environmentId: label,
+  label,
+  savedEnabled,
+  config: {
+    ...(telemetry === undefined ? {} : { telemetry }),
+    managedPolicy: {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { telemetry: false },
+    },
+  },
+});
+
+describe("telemetryRecipientNotes", () => {
+  it.each([
+    {
+      name: "known host",
+      targets: [target(false, { source: "settings", recipientHost: "eu.i.posthog.com" })],
+      notes: [{ text: "Usage data destination: eu.i.posthog.com.", blocked: false }],
+    },
+    {
+      name: "no host configured",
+      targets: [target(false, { source: "unconfigured", recipientHost: null })],
+      notes: [
+        { text: "Usage data can't be turned on until T3CODE_POSTHOG_HOST is set.", blocked: true },
+      ],
+    },
+    {
+      name: "server too old to report the recipient",
+      targets: [target(false, { source: "settings" })],
+      notes: [
+        {
+          text: "This server doesn't report where usage data goes. Update it to turn it on.",
+          blocked: true,
+        },
+      ],
+    },
+    {
+      name: "server too old to report telemetry at all",
+      targets: [target(false, undefined)],
+      notes: [
+        {
+          text: "This server doesn't report where usage data goes. Update it to turn it on.",
+          blocked: true,
+        },
+      ],
+    },
+    {
+      name: "one of several environments without a recipient",
+      targets: [
+        target(false, { source: "settings", recipientHost: "eu.i.posthog.com" }),
+        target(false, { source: "unconfigured", recipientHost: null }, "VPS"),
+      ],
+      notes: [
+        { text: "Laptop: Usage data destination: eu.i.posthog.com.", blocked: false },
+        {
+          text: "VPS: Usage data can't be turned on until T3CODE_POSTHOG_HOST is set.",
+          blocked: true,
+        },
+      ],
+    },
+  ])("$name", ({ targets, notes }) => {
+    expect(
+      telemetryRecipientNotes(targets).map(({ text, blocked }) => ({ text, blocked })),
+    ).toEqual(notes);
+  });
+});
+
+describe("telemetryOverrideNotes", () => {
+  it.each([
+    { name: "no override", targets: [target(true, { source: "settings" })], notes: [] },
+    { name: "older server", targets: [target(true, undefined)], notes: [] },
+    {
+      name: "forced on",
+      targets: [target(false, { source: "environment", enabled: true })],
+      notes: [
+        "T3CODE_TELEMETRY_ENABLED where the server starts turns usage data on. Change it there and restart the server.",
+      ],
+    },
+    {
+      name: "forced off",
+      targets: [target(true, { source: "environment", enabled: false })],
+      notes: [
+        "T3CODE_TELEMETRY_ENABLED where the server starts turns usage data off. Change it there and restart the server.",
+      ],
+    },
+    {
+      name: "forced off matching the saved preference",
+      targets: [target(false, { source: "environment", enabled: false })],
+      notes: [],
+    },
+    {
+      name: "policy",
+      targets: [target(true, { source: "policy" })],
+      notes: [
+        "Example Corp turned off usage telemetry. Contact your organization administrator to change this policy.",
+      ],
+    },
+    {
+      name: "unconfigured",
+      targets: [target(true, { source: "unconfigured" })],
+      notes: [
+        "Usage data stays off until T3CODE_POSTHOG_KEY and T3CODE_POSTHOG_HOST are set where the server starts.",
+      ],
+    },
+    {
+      name: "waiting for the desktop shell",
+      targets: [target(true, { source: "pending" })],
+      notes: ["Usage data stays off until the desktop app reads your shell environment."],
+    },
+    {
+      name: "one of several environments",
+      targets: [target(true, { source: "settings" }), target(true, { source: "policy" }, "VPS")],
+      notes: [
+        "VPS: Example Corp turned off usage telemetry. Contact your organization administrator to change this policy.",
+      ],
+    },
+  ])("$name", ({ targets, notes }) => {
+    expect(telemetryOverrideNotes(targets).map((note) => note.text)).toEqual(notes);
+  });
+});
 
 describe("background activity settings restore", () => {
   it("detects legacy interval values even when the structured setting is at its default", () => {

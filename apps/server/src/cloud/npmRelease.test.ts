@@ -1,20 +1,27 @@
 import { expect, it } from "@effect/vitest";
-import { ServerNpmReleaseError } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ServerNpmReleaseError,
+  type ExecutionEnvironmentCapabilities,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as NpmRelease from "./npmRelease.ts";
 
 const version = "1.2.3";
 const newerCli = "1.2.4";
 const nightly = "1.2.4-nightly.20261030.1";
+const newerNightly = "1.2.4-nightly.20261031.2";
 const desktopLatestUrl = "https://api.github.com/repos/YmSaki/t3codeJP/releases/latest";
 const desktopLatest = {
   tag_name: `v${version}`,
@@ -25,11 +32,30 @@ const desktopLatest = {
 const metadata = (version: string, databaseMigration: number) =>
   Response.json({ version, t3code: { databaseMigration } });
 const notFound = () => new Response(null, { status: 404 });
-const makeService = (client: HttpClient.HttpClient, env: Record<string, string> = {}) =>
+const makeService = (
+  client: HttpClient.HttpClient,
+  env: Record<string, string> = {},
+  capabilities: Omit<ExecutionEnvironmentCapabilities, "repositoryIdentity"> = {},
+) =>
   NpmRelease.make().pipe(
     Effect.provideService(HttpClient.HttpClient, client),
     Effect.provideService(HostProcess.Environment, env),
-    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provide(
+      Layer.mergeAll(
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("npm-release-environment"),
+            label: "Test environment",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: version,
+            capabilities: { repositoryIdentity: true, ...capabilities },
+          }),
+        }),
+      ),
+    ),
   );
 
 it.effect.each([
@@ -50,7 +76,15 @@ it.effect.each([
               ? Response.json(desktopLatest)
               : url.pathname === "/repos/YmSaki/t3codeJP/releases"
                 ? Response.json([
-                    { tag_name: `v${nightly}` },
+                    // Newer, but without this host's archive, as a Windows-only Nightly.
+                    {
+                      tag_name: `v${newerNightly}`,
+                      assets: [{ name: `t3-${newerNightly}-win32-x64.zip` }],
+                    },
+                    {
+                      tag_name: `v${nightly}`,
+                      assets: [{ name: `t3-${nightly}-linux-x64.tar.gz` }],
+                    },
                     { tag_name: `v${newerCli}` },
                     { tag_name: `v${version}` },
                   ])
@@ -81,6 +115,64 @@ it.effect.each([
       expect(yield* service.get({ spec })).toEqual(expectedResult);
       expect(requested).toEqual([...expectedUrls, ...expectedUrls]);
     }),
+);
+
+it.effect("checks a Linux desktop app's own update feed, not the CLI archive or Windows feed", () =>
+  Effect.gen(function* () {
+    // Windows-only releases: Windows feeds and the Linux archives Windows embeds for WSL.
+    const windowsOnly = (version: string, feed: string) => ({
+      tag_name: `v${version}`,
+      draft: false,
+      prerelease: false,
+      assets: [{ name: feed }, { name: `t3-${version}-linux-x64.tar.gz` }],
+    });
+    let latest = windowsOnly(version, "latest.yml");
+    const client = HttpClient.make((request) => {
+      const url = new URL(request.url);
+      const described = [version, nightly].find(
+        (release) =>
+          url.pathname === `/YmSaki/t3codeJP/releases/download/v${release}/t3code-release.json`,
+      );
+      const response =
+        request.url === desktopLatestUrl
+          ? Response.json(latest)
+          : url.pathname === "/repos/YmSaki/t3codeJP/releases"
+            ? Response.json([
+                windowsOnly(newerNightly, "nightly.yml"),
+                { tag_name: `v${nightly}`, assets: [{ name: "nightly-linux.yml" }] },
+              ])
+            : described === undefined
+              ? notFound()
+              : metadata(described, 42);
+      return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+    });
+    const disabled = yield* makeService(
+      client,
+      {},
+      {
+        serverSelfUpdate: "desktop-managed",
+        desktopAppUpdate: false,
+      },
+    );
+    for (const spec of ["latest", "nightly"]) {
+      expect(yield* disabled.get({ spec }).pipe(Effect.flip)).toBeInstanceOf(ServerNpmReleaseError);
+    }
+    const service = yield* makeService(
+      client,
+      {},
+      { serverSelfUpdate: "desktop-managed", desktopAppUpdate: true },
+    );
+    expect(yield* service.get({ spec: "nightly" })).toEqual({
+      version: nightly,
+      databaseMigration: 42,
+    });
+    expect(yield* service.get({ spec: "latest" }).pipe(Effect.flip)).toBeInstanceOf(
+      ServerNpmReleaseError,
+    );
+    yield* TestClock.adjust("1 minute");
+    latest = { ...latest, assets: [...latest.assets, { name: "latest-linux.yml" }] };
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version, databaseMigration: 42 });
+  }),
 );
 
 it.effect.each([

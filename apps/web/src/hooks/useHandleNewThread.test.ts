@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type { ThreadEnvMode, EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   let completeProjectFileRead: (value: null) => void = () => undefined;
@@ -7,7 +7,7 @@ const testState = vi.hoisted(() => {
   let projectRemoved = false;
   let connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
   let targetSettings = {
-    defaultThreadEnvMode: "local" as "local" | "worktree" | null,
+    defaultThreadEnvMode: "local" as ThreadEnvMode | null,
     newWorktreesStartFromOrigin: false,
     defaultModelSelection: null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
@@ -15,11 +15,12 @@ const testState = vi.hoisted(() => {
   let storedDraft: {
     readonly draftId: string;
     readonly environmentId: string;
+    readonly projectId?: string;
     readonly promotedTo: null;
     readonly threadId: string;
   } | null = null;
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
-  let draftsWithUserText = new Set<string>();
+  let draftPrompts = new Map<string, string>();
   const router = {
     state: {
       location: { href: "/" },
@@ -33,8 +34,13 @@ const testState = vi.hoisted(() => {
     }),
   };
   const draftStore = {
-    getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
+    getComposerDraft: vi.fn((draftId: string) => ({ prompt: draftPrompts.get(draftId) ?? "" })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
+    getDraftSessionByProjectRef: vi.fn((ref: { environmentId: string; projectId: string }) =>
+      storedDraft?.environmentId === ref.environmentId && storedDraft.projectId === ref.projectId
+        ? storedDraft
+        : null,
+    ),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
         ? null
@@ -51,6 +57,7 @@ const testState = vi.hoisted(() => {
     applyStickyState: vi.fn(),
     setDraftThreadContext: vi.fn(),
     setLogicalProjectDraftThreadId: vi.fn(),
+    setProjectDraftThreadId: vi.fn(),
     setModelSelection: vi.fn(),
     setPrompt: vi.fn(),
   };
@@ -73,10 +80,8 @@ const testState = vi.hoisted(() => {
     removeProject() {
       projectRemoved = true;
     },
-    hasUserText: (draft: { readonly draftId?: string } | null | undefined) =>
-      draft?.draftId !== undefined && draftsWithUserText.has(draft.draftId),
-    giveUserText(draftId: string) {
-      draftsWithUserText = new Set([...draftsWithUserText, draftId]);
+    giveUserText(draftId: string, prompt = "Existing text") {
+      draftPrompts.set(draftId, prompt);
     },
     get openDraftRoute() {
       return openDraftRoute;
@@ -93,13 +98,13 @@ const testState = vi.hoisted(() => {
     reset(
       nextStoredDraft: typeof storedDraft,
       workspaceDefaults = {
-        envMode: "local" as "local" | "worktree" | null,
+        envMode: "local" as ThreadEnvMode | null,
         startFromOrigin: false,
       },
     ) {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
-      draftsWithUserText = new Set();
+      draftPrompts = new Map();
       projectRemoved = false;
       connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
       targetSettings = {
@@ -112,6 +117,7 @@ const testState = vi.hoisted(() => {
       router.navigate.mockClear();
       draftStore.setDraftThreadContext.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
+      draftStore.setProjectDraftThreadId.mockClear();
       draftStore.setPrompt.mockClear();
       projectFileRead = new Promise<null>((resolve) => {
         completeProjectFileRead = resolve;
@@ -165,7 +171,7 @@ vi.mock("@t3tools/shared/projectSettings", () => ({
     settings: Record<string, unknown>,
     _projectId: unknown,
     _project: unknown,
-    projectFile?: { defaultThreadEnvMode?: "local" | "worktree" } | null,
+    projectFile?: { defaultThreadEnvMode?: ThreadEnvMode } | null,
   ) => ({
     settings:
       projectFile === undefined
@@ -179,7 +185,7 @@ vi.mock("@t3tools/shared/projectSettings", () => ({
     overrides: {},
   }),
   resolveNewThreadEnvMode: (input: {
-    projectSettings: { settings: { defaultThreadEnvMode: "local" | "worktree" } };
+    projectSettings: { settings: { defaultThreadEnvMode: ThreadEnvMode } };
   }) => input.projectSettings.settings.defaultThreadEnvMode,
 }));
 vi.mock("@tanstack/react-router", () => ({
@@ -198,8 +204,10 @@ vi.mock("../composerDraftStore", () => {
     getState: () => testState.draftStore,
   });
   return {
-    composerDraftHasUserContent: (draft: { readonly draftId?: string } | null | undefined) =>
-      testState.hasUserText(draft),
+    composerDraftHasUserContent: (
+      draft: { readonly prompt: string } | null | undefined,
+      options?: { readonly preserveWhitespace?: boolean },
+    ) => ((options?.preserveWhitespace ? draft?.prompt : draft?.prompt.trim())?.length ?? 0) > 0,
     markPromotedDraftThreadByRef: vi.fn(),
     useComposerDraftStore,
   };
@@ -349,6 +357,116 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it.each(["before the request", "at the final commit check"])(
+    "keeps the workspace of a stored draft that gained whitespace %s",
+    async (timing) => {
+      const draft = {
+        draftId: "draft-existing",
+        environmentId: "environment-ssh",
+        promotedTo: null,
+        threadId: "thread-existing",
+        branch: "user-branch",
+        worktreePath: "/user/worktree",
+      };
+      testState.reset(draft);
+      if (timing === "before the request") testState.giveUserText(draft.draftId, " \n");
+      const opened = useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        {
+          beforeCommit: () => {
+            testState.giveUserText(draft.draftId, " \n");
+            return true;
+          },
+        },
+      );
+      testState.completeProjectFileRead(null);
+      await expect(opened).resolves.toBeNull();
+      expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        draft.draftId,
+        expect.anything(),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "keeps a chosen checkout's existing draft and pins it before it shows (content: %s)",
+    async (content) => {
+      const draft = {
+        draftId: "draft-existing",
+        environmentId: "environment-ssh",
+        projectId: "project-remote",
+        promotedTo: null,
+        threadId: "thread-existing",
+      };
+      testState.reset(draft);
+      if (content) testState.giveUserText(draft.draftId);
+      const opened = await useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        { environmentSelection: "manual" },
+      );
+      expect(opened?.draftId).toBe(draft.draftId);
+      const pin = testState.draftStore.setProjectDraftThreadId.mock;
+      expect(pin.calls).toEqual([
+        [
+          { environmentId: "environment-ssh", projectId: "project-remote" },
+          draft.draftId,
+          { environmentSelection: "manual", loadBalancedEnvironmentId: null },
+        ],
+      ]);
+      expect(pin.invocationCallOrder[0]).toBeLessThan(
+        testState.router.navigate.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["new", "other-environment"])(
+    "registers a chosen checkout's %s draft under that checkout",
+    async (existing) => {
+      const other = {
+        draftId: "draft-other",
+        environmentId: "environment-primary",
+        projectId: "project-remote",
+        threadId: "thread-other",
+        promotedTo: null,
+      };
+      testState.reset(existing === "new" ? null : other);
+      const pendingOpen = useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        { environmentSelection: "manual" },
+      );
+      testState.completeProjectFileRead(null);
+      const opened = await pendingOpen;
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenCalledTimes(2);
+      expect(testState.draftStore.setProjectDraftThreadId).toHaveBeenLastCalledWith(
+        { environmentId: "environment-ssh", projectId: "project-remote" },
+        opened?.draftId,
+        { environmentSelection: "manual", loadBalancedEnvironmentId: null },
+      );
+      expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["disconnected", "removed"])(
+    "opens nothing for a chosen checkout that is %s",
+    async (state) => {
+      testState.reset(null);
+      if (state === "disconnected") testState.disconnect("environment-ssh");
+      else testState.removeProject();
+      await expect(
+        useNewThreadHandler()(
+          { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+          { environmentSelection: "manual" },
+        ),
+      ).resolves.toBeNull();
+      expect(testState.router.navigate).not.toHaveBeenCalled();
+      expect(testState.draftStore.setProjectDraftThreadId).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps the text of a draft that gained some while it waited", async () => {
     testState.reset(null);
     const raced = {

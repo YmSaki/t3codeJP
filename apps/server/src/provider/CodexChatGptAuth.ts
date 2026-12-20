@@ -7,11 +7,10 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { codexCallbackUrl } from "@t3tools/shared/codexAuthHandoff";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { hostedAppAuthOrigins } from "@t3tools/shared/hostedApp";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { openAiUserId } from "../telemetry/Identify.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -32,6 +31,7 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { optionalHostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
@@ -286,18 +286,6 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         saved.sessions.find((session) => session.clientId === saved.activeClientId),
       ),
     ),
-    // The OpenAI account is the person, so it marks who owns this install.
-    Effect.tap((credentials) => {
-      const userId = Option.flatMap(credentials, (saved) =>
-        Option.flatMap(Option.fromUndefinedOr(saved.idToken), openAiUserId),
-      );
-      return Option.isSome(userId) && Option.isSome(analytics)
-        ? analytics.value.recordOwners(
-            [{ source: "openai", ownerId: hashTelemetryId(userId.value) }],
-            "server",
-          )
-        : Effect.void;
-    }),
   );
   const writeSessions = (saved: typeof Sessions.Type) =>
     encodeSessions(saved).pipe(
@@ -537,8 +525,21 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     const state = yield* randomToken(32);
     const nonce = yield* randomToken(32);
     const verifier = yield* randomToken(64);
+    const runtimeHostedApp = yield* optionalHostedAppUrlConfig.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Codex sign-in won't return to the invalid T3CODE_HOSTED_APP_URL", {
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    const hostedOrigins =
+      runtimeHostedApp === null
+        ? hostedAppAuthOrigins
+        : [...hostedAppAuthOrigins, runtimeHostedApp];
     const returnUrl =
-      codexAuthReturnUrl(context.returnUrl) ?? codexAuthReturnUrl(options.defaultReturnUrl);
+      codexAuthReturnUrl(context.returnUrl, hostedOrigins) ??
+      codexAuthReturnUrl(options.defaultReturnUrl, hostedOrigins);
     const pageNonce = yield* randomToken(24);
     const callback = Promise.withResolvers<{ url: URL; response?: NodeHttp.ServerResponse }>();
     const clientCallback = context.callbackMode === "client";
@@ -801,7 +802,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
                   "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${pageNonce}'; base-uri 'none'; frame-ancestors 'none'`,
                   "x-content-type-options": "nosniff",
                 })
-                .end(codexAuthCallbackPage(Exit.isSuccess(result), returnUrl, pageNonce), resolve);
+                .end(
+                  codexAuthCallbackPage(
+                    Exit.isSuccess(result),
+                    returnUrl,
+                    pageNonce,
+                    hostedOrigins,
+                  ),
+                  resolve,
+                );
             }),
         ),
       ),

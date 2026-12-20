@@ -2,6 +2,12 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
+  RuntimeRequestId,
+  type OrchestrationV2ThreadShell,
+  RunId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   PmDispatchError,
   type PmWorkerPolicy,
   ProjectId,
@@ -10,14 +16,24 @@ import {
   type WorkerContextBrief,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { runPmWorkerStatusSync } from "./PmRuntimeWiring.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
 import * as PmStore from "./PmStore.ts";
+import { startPmWorkerStatusSync } from "./PmRuntimeWiring.ts";
 
 const envLocal = EnvironmentId.make("env-local");
 const projWeb = ProjectId.make("proj-web");
@@ -67,6 +83,413 @@ it.layer(
       }),
   }),
 )("PmService", (it) => {
+  it.effect.each([
+    { scenario: "completed-running", launchStatus: "running", terminalStatus: "completed" },
+    { scenario: "completed-omitted", launchStatus: undefined, terminalStatus: "completed" },
+    { scenario: "failed-held-queue", launchStatus: "running", terminalStatus: "failed" },
+    { scenario: "cancelled-before-start", launchStatus: "running", terminalStatus: "cancelled" },
+    {
+      scenario: "older-held-queue-before-cancel",
+      launchStatus: "running",
+      terminalStatus: "cancelled",
+    },
+    {
+      scenario: "older-held-queue-before-cancel-withdrawn",
+      launchStatus: "running",
+      terminalStatus: "cancelled",
+    },
+    {
+      scenario: "cancelled-before-start-held-queue",
+      launchStatus: "running",
+      terminalStatus: "cancelled",
+    },
+    {
+      scenario: "completed-then-unstarted-cancel",
+      launchStatus: "running",
+      terminalStatus: "completed",
+    },
+    {
+      scenario: "newer-running-old-terminal",
+      launchStatus: "running",
+      terminalStatus: "completed",
+    },
+  ] as const)(
+    "reconciles worker progress observed before registration: $scenario",
+    ({ scenario, launchStatus, terminalStatus }) =>
+      Effect.gen(function* () {
+        yield* migrate107;
+        yield* migrate112;
+        const service = yield* PmService.make();
+        const pmThreadId = ThreadId.make(`pm-finished-before-registration-${scenario}`);
+        const worker = ThreadId.make(`worker-finished-before-registration-${scenario}`);
+        const runId = RunId.make("run-finished-before-registration");
+        const summary = "Finished before registration.";
+        const laterRunId = RunId.make("run-later");
+        const unstarted = terminalStatus === "cancelled";
+        const olderHeld = scenario.startsWith("older-held-queue-before-cancel");
+        const held = scenario === "cancelled-before-start-held-queue" || olderHeld;
+        const olderRunId = RunId.make("run-older");
+        const hasQuestions =
+          scenario === "failed-held-queue" || scenario === "newer-running-old-terminal";
+        const runs: Array<
+          Pick<
+            OrchestrationV2Run,
+            "id" | "ordinal" | "status" | "startedAt" | "completedAt" | "queueHeld"
+          >
+        > = [
+          {
+            id: runId,
+            ordinal: olderHeld ? 2 : 1,
+            status: terminalStatus,
+            startedAt: unstarted ? null : DateTime.makeUnsafe(0),
+            completedAt: DateTime.makeUnsafe(1),
+          },
+        ];
+        if (hasQuestions) {
+          runs.push({
+            id: olderRunId,
+            ordinal: 0,
+            status: "completed",
+            startedAt: DateTime.makeUnsafe(0),
+            completedAt: DateTime.makeUnsafe(0),
+          });
+        }
+        if (scenario === "failed-held-queue" || held) {
+          runs.push({
+            id: laterRunId,
+            ordinal: olderHeld ? 1 : 2,
+            status: "queued",
+            queueHeld: true,
+            startedAt: null,
+            completedAt: null,
+          });
+        }
+        if (scenario === "completed-then-unstarted-cancel") {
+          runs.push({
+            id: laterRunId,
+            ordinal: 2,
+            status: "cancelled",
+            startedAt: null,
+            completedAt: DateTime.makeUnsafe(2),
+          });
+        }
+        const turnItems = [
+          ...(unstarted ? [] : [{ type: "assistant_message", runId, text: summary }]),
+          ...(hasQuestions
+            ? [runId, olderRunId].map((id, index) => ({
+                type: "user_input_request",
+                runId: id,
+                status: "pending",
+                responseMode: "message",
+                questions: [{ question: index === 0 ? "Which database?" : "Which region?" }],
+              }))
+            : []),
+        ];
+        const event = {
+          type: "run.updated",
+          threadId: worker,
+          payload: { id: runId, status: terminalStatus },
+        } as OrchestrationV2DomainEvent;
+        const reads: Array<string> = [];
+        const layers = Layer.mergeAll(
+          Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(envLocal),
+            getDescriptor: Effect.die("unused"),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadRecords: ((
+              ...[_id, kinds, filter]: Parameters<
+                ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]
+              >
+            ) =>
+              Effect.sync(() => {
+                reads.push(kinds.includes("runs") ? "run" : "questions");
+                const ordered = runs.toSorted((left, right) => left.ordinal - right.ordinal);
+                const latest =
+                  filter?.latestRunLimit === undefined ? [] : ordered.slice(-filter.latestRunLimit);
+                const executed = filter?.includeLatestExecutedRun
+                  ? latestExecutedRun(runs as unknown as ReadonlyArray<OrchestrationV2Run>)
+                  : null;
+                return {
+                  runs: ordered.filter(
+                    (run) =>
+                      (filter?.runIds === undefined || filter.runIds.includes(run.id)) &&
+                      ((filter?.runStatuses === undefined &&
+                        filter?.latestRunLimit === undefined) ||
+                        filter?.runStatuses?.includes(run.status) ||
+                        latest.includes(run) ||
+                        executed?.id === run.id),
+                  ),
+                  turnItems: turnItems.filter(
+                    (item) =>
+                      (filter?.turnItemRunIds === undefined ||
+                        filter.turnItemRunIds.includes(item.runId)) &&
+                      (filter?.turnItemTypes === undefined ||
+                        new Set<string>(filter.turnItemTypes).has(item.type)),
+                  ),
+                };
+              })) as unknown as ThreadManagement.ThreadManagementServiceShape["getThreadRecords"],
+          }),
+        );
+        const sync = (
+          events: Stream.Stream<OrchestrationV2DomainEvent>,
+          registrations: typeof service.workerRegistrations,
+        ) =>
+          runPmWorkerStatusSync().pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layers,
+                Layer.mock(Orchestrator.OrchestratorV2)({
+                  streamDomainEvents: events,
+                  getThreadShell: () => Effect.succeed(null),
+                }),
+                Layer.succeed(PmService.PmService, {
+                  ...service,
+                  workerRegistrations: registrations,
+                }),
+              ),
+            ),
+          );
+        yield* service.setThreadRole({
+          threadId: pmThreadId,
+          role: "pm",
+          policy: { ...policy, maxConcurrentWorkers: 1 },
+        });
+        yield* service.dispatchBatch(
+          {
+            pmThreadId,
+            items: [{ clientKey: "fe", title: "Frontend", targetRepoRole: "frontend", brief }],
+          },
+          {
+            members,
+            launchWorker: (request) =>
+              Effect.gen(function* () {
+                yield* request.initializeWorker!(worker);
+                yield* sync(Stream.make(event), Stream.empty);
+                expect(reads).toContain("run");
+                expect((yield* service.getBoardSnapshot(pmThreadId)).workers).toEqual([]);
+                if (scenario === "newer-running-old-terminal") {
+                  runs.push({
+                    id: laterRunId,
+                    ordinal: 2,
+                    status: "running",
+                    startedAt: DateTime.makeUnsafe(2),
+                    completedAt: null,
+                  });
+                }
+                return {
+                  workerThreadId: worker,
+                  ...(launchStatus === undefined ? {} : { status: launchStatus }),
+                };
+              }).pipe(Effect.orDie),
+          },
+        );
+        yield* sync(Stream.empty, service.workerRegistrations.pipe(Stream.take(1)));
+        const expectedStatus =
+          scenario === "newer-running-old-terminal" || held ? "running" : terminalStatus;
+        const questions = hasQuestions ? ["Which database?", "Which region?"] : [];
+        const registeredBoard = yield* service.getBoardSnapshot(pmThreadId);
+        expect(registeredBoard.workers[0]?.status).toBe(expectedStatus);
+        if (scenario === "newer-running-old-terminal") {
+          yield* service.recordWorkerUpdate({
+            workerThreadId: worker,
+            summary: "Current run progress.",
+          });
+          yield* sync(Stream.make(event), Stream.empty);
+        }
+        if (unstarted || scenario === "completed-then-unstarted-cancel") {
+          yield* sync(
+            Stream.make({
+              ...event,
+              payload: {
+                id: scenario === "completed-then-unstarted-cancel" ? laterRunId : runId,
+                status: "cancelled",
+              },
+            } as OrchestrationV2DomainEvent),
+            Stream.empty,
+          );
+        }
+        const board = yield* service.getBoardSnapshot(pmThreadId);
+        const expectedSummary =
+          scenario === "newer-running-old-terminal"
+            ? "Current run progress."
+            : unstarted
+              ? null
+              : summary;
+        expect(board.workers[0]).toMatchObject({
+          status: expectedStatus,
+          lastMessagePreview: hasQuestions
+            ? `${expectedSummary} (Questions: ${questions.join("; ")})`
+            : expectedSummary,
+        });
+        expect(board.pendingQuestions.flatMap((entry) => entry.questions)).toEqual(questions);
+        expect(board.delegatedTurnCount).toBe(1);
+        if (unstarted || scenario === "completed-then-unstarted-cancel") {
+          const nextBatch = {
+            pmThreadId,
+            items: [{ clientKey: "next", title: "Next worker", targetRepoRole: "frontend", brief }],
+          };
+          const nextOptions = {
+            members,
+            launchWorker: () =>
+              Effect.succeed({
+                workerThreadId: ThreadId.make(`next-${worker}`),
+                status: "running" as const,
+              }),
+          };
+          const next = yield* service.dispatchBatch(nextBatch, nextOptions);
+          expect(next.dispatched).toHaveLength(held ? 0 : 1);
+          expect(next.rejected.map((item) => item.reason)).toEqual(
+            held ? ["concurrency_limit"] : [],
+          );
+          if (held) {
+            const queuedIndex = runs.findIndex((run) => run.id === laterRunId);
+            let queued = runs[queuedIndex]!;
+            if (scenario !== "older-held-queue-before-cancel-withdrawn") {
+              queued = {
+                ...queued,
+                status: "running",
+                queueHeld: false,
+                startedAt: DateTime.makeUnsafe(2),
+              };
+              runs[queuedIndex] = queued;
+              yield* sync(
+                Stream.make({
+                  ...event,
+                  payload: { id: queued.id, status: "running" },
+                } as OrchestrationV2DomainEvent),
+                Stream.empty,
+              );
+              const resumedBoard = yield* service.getBoardSnapshot(pmThreadId);
+              expect(resumedBoard.workers.map((entry) => entry.status)).toEqual(["running"]);
+              const resumed = yield* service.dispatchBatch(nextBatch, nextOptions);
+              expect(resumed.dispatched).toHaveLength(0);
+              expect(resumed.rejected.map((item) => item.reason)).toEqual(["concurrency_limit"]);
+            }
+            queued = { ...queued, status: "cancelled", completedAt: DateTime.makeUnsafe(3) };
+            runs[queuedIndex] = queued;
+            yield* sync(
+              Stream.make({
+                ...event,
+                payload: { id: queued.id, status: "cancelled" },
+              } as OrchestrationV2DomainEvent),
+              Stream.empty,
+            );
+            const releasedBoard = yield* service.getBoardSnapshot(pmThreadId);
+            expect(releasedBoard.workers.map((entry) => entry.status)).toEqual(["cancelled"]);
+            const released = yield* service.dispatchBatch(nextBatch, nextOptions);
+            expect(released.dispatched).toHaveLength(1);
+            expect(released.rejected).toEqual([]);
+          }
+        }
+      }),
+  );
+  it.effect.each([false, true])(
+    "resyncs requests committed before worker registration (concurrent update: %s)",
+    (concurrent) =>
+      Effect.gen(function* () {
+        yield* migrate107;
+        yield* migrate112;
+        const service = yield* PmService.PmService;
+        const pmThreadId = ThreadId.make(`pm-registration-${concurrent}`);
+        const worker = ThreadId.make(`registration-worker-${concurrent}`);
+        const beforeRegistration = yield* Deferred.make<void>();
+        const shellRead = yield* Deferred.make<void>();
+        const releaseShell = yield* Deferred.make<void>();
+        const updates = yield* Queue.unbounded<string>();
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const at = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+        let pending: OrchestrationV2ThreadShell["pendingRuntimeRequest"] = {
+          id: RuntimeRequestId.make("registration-approval"),
+          kind: "dynamic_tool_call",
+          createdAt: at,
+        };
+        let holdFirstRead = true;
+        const event = {
+          id: EventId.make("registration-request"),
+          threadId: worker,
+          occurredAt: at,
+          type: "runtime-request.updated",
+          payload: {},
+        } as OrchestrationV2DomainEvent;
+        yield* startPmWorkerStatusSync().pipe(
+          Effect.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadRecords: () =>
+                Effect.succeed({ runs: [{ status: "running" }], turnItems: [] } as never),
+            }),
+          ),
+          Effect.provideService(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(envLocal),
+            getDescriptor: Effect.die("unused"),
+          }),
+          Effect.provide(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.fromQueue(events),
+              getThreadShell: () =>
+                Effect.gen(function* () {
+                  const shell = {
+                    status: "running",
+                    activityRunStatus: "running",
+                    pendingRuntimeRequest: pending,
+                  } as OrchestrationV2ThreadShell;
+                  if (holdFirstRead) {
+                    holdFirstRead = false;
+                    yield* Deferred.succeed(shellRead, undefined);
+                    yield* Deferred.await(releaseShell);
+                  }
+                  return shell;
+                }),
+            }),
+          ),
+          Effect.provideService(PmService.PmService, {
+            ...service,
+            getConfig: (id) =>
+              service
+                .getConfig(id)
+                .pipe(
+                  Effect.tap((config) =>
+                    config.role === "standard"
+                      ? Deferred.succeed(beforeRegistration, undefined)
+                      : Effect.void,
+                  ),
+                ),
+            recordWorkerUpdate: (input) =>
+              service
+                .recordWorkerUpdate(input)
+                .pipe(Effect.tap((record) => Queue.offer(updates, record.status))),
+          }),
+        );
+        yield* service.setThreadRole({ threadId: pmThreadId, role: "pm", policy });
+        yield* service.dispatchBatch(
+          {
+            pmThreadId,
+            items: [{ clientKey: "fe", title: "Frontend", targetRepoRole: "frontend", brief }],
+          },
+          {
+            members,
+            launchWorker: () =>
+              Effect.gen(function* () {
+                yield* Queue.offer(events, event);
+                yield* Deferred.await(beforeRegistration);
+                return { workerThreadId: worker };
+              }),
+          },
+        );
+        yield* Deferred.await(shellRead);
+        if (concurrent) {
+          // The next committed state arrives while registration reconciliation holds an older shell.
+          pending = null;
+          yield* Queue.offer(events, event);
+        }
+        yield* Deferred.succeed(releaseShell, undefined);
+        expect(yield* Queue.take(updates)).toBe("waiting_approval");
+        if (concurrent) expect(yield* Queue.take(updates)).toBe("running");
+        expect((yield* service.getBoardSnapshot(pmThreadId)).workers[0]?.status).toBe(
+          concurrent ? "running" : "waiting_approval",
+        );
+      }).pipe(Effect.scoped),
+  );
   it.effect(
     "resumes a partially failed batch without launching or counting successful workers again",
     () =>
@@ -85,17 +508,25 @@ it.layer(
           commandId: CommandId.make("batch-retry"),
           pmThreadId: retryPm,
           items: [
-            { clientKey: "fe", title: "Frontend", targetRepoRole: "frontend", brief },
+            {
+              clientKey: "fe",
+              title: "Frontend",
+              targetRepoRole: "frontend",
+              model: "gpt-5-mini",
+              brief,
+            },
             { clientKey: "be", title: "Backend", targetRepoRole: "backend", brief },
           ],
         };
         const attempts: string[] = [];
+        const models: Array<string | null> = [];
         let failBackend = true;
         const options: PmService.PmDispatchBatchOptions = {
           members,
           launchWorker: (request) =>
             Effect.suspend(() => {
               attempts.push(request.clientKey);
+              models.push(request.model);
               if (request.clientKey === "be" && failBackend) {
                 failBackend = false;
                 return Effect.fail(new PmDispatchError({ clientKey: "be", cause: "unavailable" }));
@@ -109,6 +540,7 @@ it.layer(
         expect(yield* service.dispatchBatch(batch, options).pipe(Effect.flip)).toBeInstanceOf(
           PmDispatchError,
         );
+        expect(models).toEqual(["gpt-5-mini", null]);
         const partial = yield* service.getBoardSnapshot(retryPm);
         expect(partial.workers).toHaveLength(1);
         expect(partial.delegatedTurnCount).toBe(1);
@@ -140,6 +572,39 @@ it.layer(
         expect(attempts).toEqual(["fe", "be", "be"]);
         expect((yield* service.getBoardSnapshot(retryPm)).delegatedTurnCount).toBe(2);
       }),
+  );
+
+  it.effect("holds a PM thread's delegate_task isolation to its own policy", () =>
+    Effect.gen(function* () {
+      yield* migrate107;
+      yield* migrate112;
+      const service = yield* PmService.PmService;
+      const isolationPm = ThreadId.make("pm-isolation");
+      const sharedPm = ThreadId.make("pm-isolation-shared");
+      yield* service.setThreadRole({
+        threadId: isolationPm,
+        role: "pm",
+        metaProjectId: "meta-t3",
+        policy,
+      });
+      yield* service.setThreadRole({
+        threadId: sharedPm,
+        role: "pm",
+        metaProjectId: "meta-t3",
+        policy: { ...policy, requireWorktreeIsolation: false },
+      });
+      const resolve = (threadId: ThreadId, isolation: "shared" | "worktree" | undefined) =>
+        service.resolveDelegationIsolation({ threadId, isolation });
+
+      expect(yield* resolve(isolationPm, undefined)).toEqual({ ok: true, value: "worktree" });
+      expect(yield* resolve(isolationPm, "shared")).toMatchObject({
+        ok: false,
+        reason: "worktree_required",
+      });
+      expect(yield* resolve(sharedPm, undefined)).toEqual({ ok: true, value: "shared" });
+      expect(yield* resolve(standardThreadId, undefined)).toEqual({ ok: true, value: undefined });
+      expect(yield* resolve(standardThreadId, "shared")).toEqual({ ok: true, value: "shared" });
+    }),
   );
 
   it.effect(
@@ -212,15 +677,15 @@ it.layer(
       }),
   );
 
-  it.effect(
-    "reuses the launch identity after a failed database commit without retaining partial bookkeeping",
-    () =>
+  it.effect.each([false, true])(
+    "reuses the launch identity after a failed database commit (initialized role: %s)",
+    (initializesRole) =>
       Effect.gen(function* () {
         yield* migrate107;
         yield* migrate112;
         const sql = yield* SqlClient.SqlClient;
         const service = yield* PmService.PmService;
-        const savePm = ThreadId.make("pm-save-retry");
+        const savePm = ThreadId.make(`pm-save-retry-${initializesRole}`);
         yield* service.setThreadRole({
           threadId: savePm,
           role: "pm",
@@ -236,33 +701,46 @@ it.layer(
         const launches = new Map<CommandId, ThreadId>();
         const options: PmService.PmDispatchBatchOptions = {
           launchWorker: (request) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               launchIds.push(request.commandId);
               const workerThreadId =
                 launches.get(request.commandId) ??
-                ThreadId.make(`save-worker-${launches.size + 1}`);
+                ThreadId.make(`save-worker-${initializesRole}-${launches.size + 1}`);
               launches.set(request.commandId, workerThreadId);
+              if (initializesRole) yield* request.initializeWorker!(workerThreadId);
               return { workerThreadId };
             }),
         };
+        yield* Effect.addFinalizer(() =>
+          Effect.gen(function* () {
+            yield* sql`DROP TRIGGER IF EXISTS fail_pm_counter`;
+            yield* sql`DROP TRIGGER IF EXISTS reject_worker_role_update`;
+          }).pipe(Effect.orDie),
+        );
+        yield* sql`CREATE TRIGGER reject_worker_role_update BEFORE UPDATE ON pm_thread_configs
+        WHEN OLD.role = 'worker' BEGIN SELECT RAISE(ABORT, 'worker role rewritten'); END`;
         yield* sql`CREATE TRIGGER fail_pm_counter BEFORE UPDATE OF delegated_turn_count ON pm_thread_configs
-        WHEN NEW.thread_id = 'pm-save-retry' BEGIN SELECT RAISE(ABORT, 'write failure'); END`;
+        WHEN NEW.thread_id LIKE 'pm-save-retry-%' BEGIN SELECT RAISE(ABORT, 'write failure'); END`;
         const failure = yield* service.dispatchBatch(batch, options).pipe(Effect.flip);
         expect(failure._tag).toBe("PmStoreError");
         expect((yield* service.getBoardSnapshot(savePm)).workers).toEqual([]);
         expect((yield* service.getBoardSnapshot(savePm)).delegatedTurnCount).toBe(0);
-        expect(
-          yield* (yield* PmStore.PmStore).getConfig(ThreadId.make("save-worker-1")),
-        ).toBeNull();
+        const savedRole = yield* (yield* PmStore.PmStore).getConfig(
+          ThreadId.make(`save-worker-${initializesRole}-1`),
+        );
+        expect(savedRole?.role ?? null).toBe(initializesRole ? "worker" : null);
         yield* sql`DROP TRIGGER fail_pm_counter`;
 
         const result = yield* service.dispatchBatch(batch, options);
-        expect(result.dispatched[0]?.threadId).toBe("save-worker-1");
+        expect(result.dispatched[0]?.threadId).toBe(`save-worker-${initializesRole}-1`);
         expect(launchIds).toHaveLength(2);
         expect(launchIds[0]).toBe(launchIds[1]);
         expect(launches.size).toBe(1);
-        expect((yield* service.getBoardSnapshot(savePm)).delegatedTurnCount).toBe(1);
-      }),
+        const board = yield* service.getBoardSnapshot(savePm);
+        expect(board.delegatedTurnCount).toBe(1);
+        expect(board.workers).toHaveLength(1);
+        yield* sql`DROP TRIGGER reject_worker_role_update`;
+      }).pipe(Effect.scoped),
   );
 
   it.effect(

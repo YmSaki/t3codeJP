@@ -129,6 +129,26 @@ describe("WorklogStore", () => {
         });
         assert.strictEqual(morningRange.length, 1);
         assert.strictEqual(morningRange[0]?.id, "wl-run-1");
+
+        // A run still running reaches every later range, although its stored end is old.
+        yield* store.upsertEntry({
+          ...updated,
+          id: "wl-run-2",
+          sourceKey: "t3_run:env-local:run-2",
+          runId: RunId.make("run-2"),
+          status: "running",
+          startedAt: "2026-11-22T02:30:00.000Z",
+          endedAt: "2026-11-22T02:30:00.000Z",
+          durationMs: 0,
+        });
+        const afternoonRange = yield* store.queryEntries({
+          since: "2026-11-22T03:00:00.000Z",
+          until: "2026-11-22T05:00:00.000Z",
+        });
+        assert.deepStrictEqual(
+          afternoonRange.map((entry) => entry.id),
+          ["wl-run-2", "wl-cli-1"],
+        );
       }).pipe(Effect.provide(testLayer)),
   );
 

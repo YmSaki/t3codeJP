@@ -11,6 +11,10 @@
       "types": "./src/png.ts",
       "import": "./src/png.ts"
     },
+    "./macUpdateSignature": {
+      "types": "./src/macUpdateSignature.ts",
+      "import": "./src/macUpdateSignature.ts"
+    },
     "./pullRequestAnchor": {
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"
@@ -102,6 +106,10 @@
     "./httpObservability": {
       "types": "./src/httpObservability.ts",
       "import": "./src/httpObservability.ts"
+    },
+    "./environmentHttpApiClient": {
+      "types": "./src/environmentHttpApiClient.ts",
+      "import": "./src/environmentHttpApiClient.ts"
     },
     "./editor": {
       "types": "./src/editor.ts",
@@ -383,6 +391,18 @@
       "types": "./src/HostProcess.ts",
       "import": "./src/HostProcess.ts"
     },
+    "./collectStreamText": {
+      "types": "./src/collectStreamText.ts",
+      "import": "./src/collectStreamText.ts"
+    },
+    "./randomUuid": {
+      "types": "./src/randomUuid.ts",
+      "import": "./src/randomUuid.ts"
+    },
+    "./spawnAndCollect": {
+      "types": "./src/spawnAndCollect.ts",
+      "import": "./src/spawnAndCollect.ts"
+    },
     "./testing/gitRepositoryEnv": {
       "types": "./src/testing/gitRepositoryEnv.ts",
       "import": "./src/testing/gitRepositoryEnv.ts"
@@ -483,6 +503,10 @@
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
     },
+    "./wslRuntimeManifest": {
+      "types": "./src/wslRuntimeManifest.ts",
+      "import": "./src/wslRuntimeManifest.ts"
+    },
     "./diffCutLines": {
       "types": "./src/diffCutLines.ts",
       "import": "./src/diffCutLines.ts"
@@ -494,6 +518,14 @@
     "./providerAuthReturnUrl": {
       "types": "./src/providerAuthReturnUrl.ts",
       "import": "./src/providerAuthReturnUrl.ts"
+    },
+    "./productConfig": {
+      "types": "./src/productConfig.ts",
+      "import": "./src/productConfig.ts"
+    },
+    "./hostedApp": {
+      "types": "./src/hostedApp.ts",
+      "import": "./src/hostedApp.ts"
     },
     "./codexAuthCallback": {
       "types": "./src/codexAuthCallback.ts",
@@ -691,6 +723,10 @@
       "types": "./src/metaProjectContext.core.ts",
       "import": "./src/metaProjectContext.core.ts"
     },
+    "./repositoryThreadPriority.core": {
+      "types": "./src/repositoryThreadPriority.core.ts",
+      "import": "./src/repositoryThreadPriority.core.ts"
+    },
     "./metaProjectRollup.core": {
       "types": "./src/metaProjectRollup.core.ts",
       "import": "./src/metaProjectRollup.core.ts"
@@ -735,9 +771,17 @@
       "types": "./src/repoMonitorPresets.core.ts",
       "import": "./src/repoMonitorPresets.core.ts"
     },
+    "./repoMonitorPresetsCopy": {
+      "types": "./src/repoMonitorPresetsCopy.ts",
+      "import": "./src/repoMonitorPresetsCopy.ts"
+    },
     "./repoMonitorPrompt.core": {
       "types": "./src/repoMonitorPrompt.core.ts",
       "import": "./src/repoMonitorPrompt.core.ts"
+    },
+    "./repoMonitorWebhook.core": {
+      "types": "./src/repoMonitorWebhook.core.ts",
+      "import": "./src/repoMonitorWebhook.core.ts"
     },
     "./selfHostUiPolicy.core": {
       "types": "./src/selfHostUiPolicy.core.ts",

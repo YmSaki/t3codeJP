@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import type { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -85,6 +86,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -172,6 +174,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { sessionMonitorEnvironment, useSessionMonitor } from "../../state/sessionMonitors";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import type {
@@ -181,6 +184,7 @@ import type {
   ThreadFeedLatestRun,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -212,6 +216,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { ThreadWorkChecklist } from "./ThreadWorkChecklist";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -253,6 +258,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
+  readonly activeChecklist?: ReturnType<typeof activeTurnChecklist>;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
   readonly providerSubagentStatus?: ProviderSubagentStatus | null;
@@ -580,6 +586,29 @@ function ThreadDetailBody(
     useAtomValue(orchestrationEnvironment.forceStopThread.permissionAtom(props.environmentId)) &&
     props.serverConfig?.environment.capabilities.threadForceStop === true;
   const [forceStoppingKey, setForceStoppingKey] = useState<string | null>(null);
+  const sessionMonitor = useSessionMonitor(
+    props.environmentId,
+    props.selectedThread.id,
+    props.serverConfig?.environment.capabilities.sessionMonitor === true,
+  );
+  const setSessionMonitor = useAtomCommand(sessionMonitorEnvironment.set, {
+    reportFailure: false,
+  });
+  const canSetSessionMonitor = useAtomValue(
+    sessionMonitorEnvironment.set.permissionAtom(props.environmentId),
+  );
+  const [sessionMonitorStopping, setSessionMonitorStopping] = useState(false);
+  const stopSessionMonitor = async () => {
+    setSessionMonitorStopping(true);
+    const result = await setSessionMonitor({
+      environmentId: props.environmentId,
+      input: { threadId: props.selectedThread.id, active: false },
+    });
+    setSessionMonitorStopping(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(gt("Could not stop the session monitor"));
+    }
+  };
   // The run that ignored Stop, so a confirmation left open cannot hit a newer run.
   const forceStop = async (runId: RunId | undefined) => {
     const threadKey = selectedThreadKey;
@@ -810,7 +839,65 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const sessionMonitorLine = ((): ThreadStatusLineModel | null => {
+    if (sessionMonitor === null || contentPresentationKind !== "ready") return null;
+    const open = sessionMonitor.findings.filter((finding) => finding.status === "open");
+    const label =
+      open.length === 0
+        ? gt("Session monitor is watching this session")
+        : gt(
+            "{count, plural, one {Session monitor: {count} open finding} other {Session monitor: {count} open findings}}",
+            { count: open.length },
+          );
+    return {
+      key: "session-monitor",
+      icon: "eye",
+      label,
+      onOpen: () =>
+        Dialog.alert(
+          label,
+          [
+            ...(sessionMonitor.missedRecords > 0
+              ? [
+                  gt(
+                    "{count, plural, one {{count} record could not be read, so work in it is unverified.} other {{count} records could not be read, so work in them is unverified.}}",
+                    { count: sessionMonitor.missedRecords },
+                  ),
+                ]
+              : []),
+            ...sessionMonitor.findings.map((finding) => {
+              const target = `${finding.target.repository ?? ""}#${finding.target.number}`;
+              return [
+                finding.kind === "review_at_concern_head"
+                  ? gt(
+                      "Review of {target} started at {head} while a concern on that head is open.",
+                      {
+                        target,
+                        head: finding.headSha?.slice(0, 10) ?? "?",
+                      },
+                    )
+                  : gt("Work on {target} started before its check finished.", { target }),
+                ...(finding.verification === "unverified" ? [gt("Unverified")] : []),
+                ...(finding.status === "resolved"
+                  ? [gt("Resolved", { $context: "session monitor finding" })]
+                  : []),
+              ].join(" · ");
+            }),
+          ].join("\n\n"),
+        ),
+      action: {
+        label: sessionMonitorStopping
+          ? gt("Stopping...")
+          : gt("Stop", { $context: "stop the session monitor" }),
+        accessibilityLabel: gt("Stop session monitor"),
+        disabled: !canSetSessionMonitor || sessionMonitorStopping,
+        onPress: () => void stopSessionMonitor(),
+      },
+    };
+  })();
+  const statusLines = [backgroundLine, lifecycleLine, sessionMonitorLine].filter(
+    (line) => line !== null,
+  );
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -990,6 +1077,21 @@ function ThreadDetailBody(
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null || props.creationState?.kind === "failed";
+  const composerChecklist = composerSlotHidden ? null : (props.activeChecklist ?? null);
+  const composerChecklistId = composerChecklist?.id ?? null;
+  const feed = useMemo(
+    () =>
+      composerChecklistId === null
+        ? selectedThreadFeed
+        : selectedThreadFeed.filter((entry) => {
+            const item =
+              entry.type === "activity-group" && entry.activities.length === 1
+                ? entry.activities[0]?.projectedItem.item
+                : undefined;
+            return item?.type !== "todo_list" || item.planId !== composerChecklistId;
+          }),
+    [composerChecklistId, selectedThreadFeed],
+  );
   const pendingMessageEditBlocked =
     queuedRunEditBlockedReason(
       { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
@@ -1095,13 +1197,15 @@ function ThreadDetailBody(
     maxHeight: pendingUserInputMaxHeight.value + questionBottomInset,
     flexGrow: 0,
   }));
+  const composerChecklistHeight = useSharedValue(0);
   // Questions overlay the composer on iOS; an approval sits above it, so it gives up its height.
   const approvalHeightStyle = useAnimatedStyle(() => ({
     maxHeight: derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      composerOverlapHeight,
+      composerOverlapHeight:
+        composerOverlapHeight + (composerChecklistId === null ? 0 : composerChecklistHeight.value),
     }),
     flexGrow: 0,
   }));
@@ -1539,7 +1643,10 @@ function ThreadDetailBody(
                   threadId={props.selectedThread.id}
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
-                  feed={props.selectedThreadFeed}
+                  feed={feed}
+                  activeChecklist={
+                    composerChecklistId === null ? (props.activeChecklist ?? null) : null
+                  }
                   pendingHandoff={props.pendingHandoff}
                   statusLines={statusLines}
                   worktreeSetup={props.worktreeSetup}
@@ -1830,6 +1937,10 @@ function ThreadDetailBody(
                             keyboardShouldPersistTaps="handled"
                             nestedScrollEnabled
                           >
+                            <Text className="px-4 py-1 text-xs text-foreground-secondary">
+                              {props.selectedThread.title} ·{" "}
+                              {props.environmentLabel ?? props.environmentId}
+                            </Text>
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
@@ -1872,6 +1983,22 @@ function ThreadDetailBody(
                 </View>
 
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
+                  {composerChecklist && (
+                    <View
+                      className="w-full self-center px-3"
+                      style={{ maxWidth: contentMaxWidth }}
+                      onLayout={(event) =>
+                        composerChecklistHeight.set(event.nativeEvent.layout.height)
+                      }
+                    >
+                      <ThreadWorkChecklist
+                        key={composerChecklist.id}
+                        steps={composerChecklist.steps}
+                        maxListHeight={Math.max(44, draftViewportHeight / 3)}
+                        live
+                      />
+                    </View>
+                  )}
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"

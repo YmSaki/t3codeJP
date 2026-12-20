@@ -292,7 +292,10 @@ action `list`, `read` (with `requestId`), or `respond`, or ask the user; the tas
 task's own unfinished work also ends the wait. Its identity appears in `pendingApproval`;
 it grants no approval authority. Read the fresh full request in the child thread before
 responding, since the durable record can outlive its provider callback. Async questions
-do not end the wait.
+do not end the wait; a `t3_ask_delegator` question does.
+An agent's `respond` is recorded with the calling thread as its responder and an
+optional `rationale`; only the delegating thread or the user can answer a
+`t3_ask_delegator` question.
 
 ### `task_status`
 
@@ -301,7 +304,8 @@ from another parent thread is rejected. `childRunId` identifies the original
 run. `status: "starting"` means the child's provider has not started its turn
 yet, so a task that stays there has not begun work. A task in a linked
 environment reads its run's status there for this. `workState` distinguishes
-active work, a finished turn waiting for children, and an available result. The
+active work, a finished turn waiting for children, a finished turn waiting for a
+decision on its `t3_ask_delegator` question, and an available result. The
 task remains nonterminal until its known work finishes. Its published `summary`
 and result transfer then remain stable across later follow-ups.
 `hasPendingChildRuns` reports later queued or executing turns; `latestTerminal*`
@@ -343,8 +347,9 @@ without a prompt remain idle. `create_threads` is local-only: `target.environmen
 ### `t3_thread_launch`
 
 Launches one ordinary top-level thread through the app's launch service. Use an
-explicit `workspaceStrategy` to create a new worktree (`worktree` with `baseRef`),
-attach an existing checkout (`existing_worktree` with `worktreePath`), or use the
+explicit `workspaceStrategy` to create a new worktree (`worktree` with `baseRef`;
+without one, the default branch is fetched and fixed to its commit at launch, or
+the launch is refused), attach an existing checkout (`existing_worktree` with `worktreePath`), or use the
 project root (`root`, also the default). The thread is bound to that workspace
 before the agent starts. Creating a worktree in the task prompt does not update
 this binding.
@@ -420,6 +425,13 @@ still waits on after its run completed. A subagent or `background_task` holds
 the thread. A command or monitor holds it only with `awaited: true`, since agents
 often leave a dev server running.
 
+A `waiting` status does not mean the thread needs the user: a run waits after its
+turn for its checkpoint, and awaited background work reports `waiting` too. List
+items say what the user owes in `pendingRequestKind`: `approval`, `user_input`,
+or `null`. It is always sent, so a reader takes its absence as a linked
+environment that predates it and treats that environment's `waiting` as needing
+the user.
+
 ### `t3_thread_update`
 
 Updates metadata for the calling thread or any other thread in the environment.
@@ -469,6 +481,17 @@ that turn was sent with. A turn that was asked for nothing answers for the
 newest turn that was asked and has not answered yet, which is how an agent that
 ended its turn to wait gives its result after it is woken. A rejection names what did not fit, so the agent can
 correct it and call again; a later accepted submission replaces an earlier one.
+
+### `t3_ask_delegator`
+
+Offered only to a delegated child. Records a question from the child's running
+turn that its task must wait on. The child ends its turn; the task stays
+unfinished after that turn ends, and its result is not delivered, until the
+question is answered, dismissed, or the child is stopped or cancelled. The answer
+arrives in the child as a message and continues the same task. A dismissal, stop,
+or cancel ends the wait without restarting the child, and a later answer is
+rejected. A child has at most one open question, because one answer resumes it;
+a second call while one is pending is rejected, so every question goes in one call.
 
 ### `t3_thread_wait`
 
@@ -544,6 +567,11 @@ long-running orchestrator turn that may never end. Otherwise it queues. If the
 question is answered or dismissed before a queued notification starts a turn,
 that queued turn is cancelled. Approvals are not
 routed, because those tools cannot answer them.
+A pending `t3_ask_delegator` question is the durable record that its parent is
+still owed that notification: on startup the server notifies again for each one,
+then follows the event log from before that read so a question asked meanwhile is
+not missed, and the notification's command ID, derived from the question, keeps it
+to one.
 A parent still blocked in a `delegate_task` wait gets the blocking question
 through that wait instead.
 If the provider cuts that wait short, a still-pending live question wakes the

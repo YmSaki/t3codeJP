@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   CommandId,
+  isActiveRunStatus,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
@@ -55,7 +56,7 @@ export class CommandPolicyCapabilityUnsupportedError extends Schema.TaggedError<
 export const CommandPolicyV2Error = Schema.Union([CommandPolicyCapabilityUnsupportedError]);
 export type CommandPolicyV2Error = typeof CommandPolicyV2Error.Type;
 
-type MessageDispatchMode = Extract<
+type ResolvedMessageDispatchMode = Extract<
   OrchestrationV2Command,
   { readonly type: "message.dispatch" }
 >["dispatchMode"];
@@ -108,7 +109,7 @@ export function resolveMessageDispatch(
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     "dispatchMode" | "deliveryIntent" | "text" | "attachments"
   >,
-): MessageDispatchMode {
+): ResolvedMessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
     projection,
     message.dispatchMode,
@@ -123,9 +124,9 @@ export function resolveMessageDispatch(
 /** How a message joins active work when it is free to steer. */
 export function resolveMessageDispatchIntent(
   projection: OrchestrationV2ThreadProjection,
-  requestedMode: MessageDispatchMode,
+  requestedMode: ResolvedMessageDispatchMode,
   deliveryIntent?: "auto" | "steer" | "restart",
-): MessageDispatchMode {
+): ResolvedMessageDispatchMode {
   const mode = resolveDeliveryIntent(projection, requestedMode, deliveryIntent);
   if (mode.type !== "steer_active") return mode;
   // Compaction and sign-out cannot accept steers; queue follow-ups.
@@ -146,12 +147,7 @@ export function resolveMessageDispatchIntent(
 
 /** A run that still owns the thread's provider turn. */
 export function isActiveRun(run: OrchestrationV2Run): boolean {
-  return (
-    run.status === "preparing" ||
-    run.status === "starting" ||
-    run.status === "running" ||
-    run.status === "waiting"
-  );
+  return isActiveRunStatus(run.status);
 }
 
 /**
@@ -205,9 +201,9 @@ export function providerTurnCapabilities(
 
 function resolveDeliveryIntent(
   projection: OrchestrationV2ThreadProjection,
-  requestedMode: MessageDispatchMode,
+  requestedMode: ResolvedMessageDispatchMode,
   deliveryIntent?: "auto" | "steer" | "restart",
-): MessageDispatchMode {
+): ResolvedMessageDispatchMode {
   if (deliveryIntent === undefined) return requestedMode;
 
   const activeRun = projection.runs.findLast(isActiveRun);

@@ -27,7 +27,8 @@ import {
   EnvironmentContextRecord,
   type ServerProvider,
   type ScopedProjectRef,
-  type ScopedThreadRef,
+  ScopedThreadRef,
+  ThreadEnvMode,
   ThreadId,
   SnapShotSource,
 } from "@t3tools/contracts";
@@ -118,8 +119,6 @@ const isResponseContextRecord = Schema.is(ResponseContextRecord);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
 const COMPOSER_DRAFT_STORAGE_VERSION = 9;
-const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
-export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
 
 export const DraftId = Schema.String.pipe(Schema.brand("DraftId"));
 export type DraftId = typeof DraftId.Type;
@@ -408,6 +407,7 @@ const PersistedDraftThreadState = Schema.Struct({
   environmentId: Schema.String,
   projectId: ProjectId,
   logicalProjectKey: Schema.optionalKey(Schema.String),
+  pmSource: Schema.optionalKey(ScopedThreadRef),
   environmentSelection: Schema.optionalKey(Schema.Literals(["auto", "manual"])),
   loadBalancedEnvironmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   createdAt: Schema.String,
@@ -415,7 +415,7 @@ const PersistedDraftThreadState = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
-  envMode: DraftThreadEnvModeSchema,
+  envMode: ThreadEnvMode,
   startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   checkoutPullRequest: Schema.optionalKey(
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
@@ -485,12 +485,13 @@ export interface ComposerThreadDraftState {
 
 export function composerDraftHasUserContent(
   draft: ComposerThreadDraftState | null | undefined,
+  options?: { readonly preserveWhitespace?: boolean },
 ): boolean {
   if (!draft) {
     return false;
   }
   return (
-    draft.prompt.trim().length > 0 ||
+    (options?.preserveWhitespace ? draft.prompt : draft.prompt.trim()).length > 0 ||
     draft.images.length > 0 ||
     draft.files.length > 0 ||
     draft.persistedAttachments.length > 0 ||
@@ -508,6 +509,7 @@ export interface DraftSessionState {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   logicalProjectKey: string;
+  pmSource?: ScopedThreadRef;
   environmentSelection?: "auto" | "manual";
   loadBalancedEnvironmentId?: EnvironmentId | null;
   createdAt: string;
@@ -515,7 +517,7 @@ export interface DraftSessionState {
   interactionMode: ProviderInteractionMode;
   branch: string | null;
   worktreePath: string | null;
-  envMode: DraftThreadEnvMode;
+  envMode: ThreadEnvMode;
   startFromOrigin: boolean;
   /** Linked to the thread when the draft is sent on this branch. */
   checkoutPullRequest?: DraftCheckoutPullRequest;
@@ -590,7 +592,7 @@ interface ComposerDraftStoreState {
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
-      envMode?: DraftThreadEnvMode;
+      envMode?: ThreadEnvMode;
       startFromOrigin?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
@@ -607,7 +609,7 @@ interface ComposerDraftStoreState {
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
-      envMode?: DraftThreadEnvMode;
+      envMode?: ThreadEnvMode;
       startFromOrigin?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
@@ -623,7 +625,7 @@ interface ComposerDraftStoreState {
       worktreePath?: string | null;
       projectRef?: ScopedProjectRef;
       createdAt?: string;
-      envMode?: DraftThreadEnvMode;
+      envMode?: ThreadEnvMode;
       startFromOrigin?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
@@ -1548,7 +1550,7 @@ function normalizePersistedTerminalContextDraft(
 function normalizeDraftThreadEnvMode(
   value: unknown,
   fallbackWorktreePath: string | null,
-): DraftThreadEnvMode {
+): ThreadEnvMode {
   if (value === "local" || value === "worktree") {
     return value;
   }
@@ -1557,6 +1559,72 @@ function normalizeDraftThreadEnvMode(
 
 function projectDraftKey(projectRef: ScopedProjectRef): string {
   return scopedProjectKey(projectRef);
+}
+
+/** A draft opened for one chosen checkout, indexed by that checkout rather than its project group. */
+export function isCheckoutDraft(
+  draft: Pick<DraftThreadState, "environmentId" | "projectId" | "logicalProjectKey">,
+): boolean {
+  return (
+    draft.logicalProjectKey ===
+    projectDraftKey(scopeProjectRef(draft.environmentId, draft.projectId))
+  );
+}
+
+/** Moves a draft to another project; one opened for a chosen checkout stays a checkout draft. */
+export function retargetDraftProject(
+  draftId: DraftId,
+  projectRef: ScopedProjectRef,
+  logicalProjectKey: string,
+): void {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getDraftSession(draftId);
+  if (draft && isCheckoutDraft(draft)) {
+    registerCheckoutDraft(projectRef, draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    return;
+  }
+  store.setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId);
+}
+
+/**
+ * Makes a moved draft the checkout's. A draft already there with a picked branch or worktree
+ * keeps the checkout's slot, so opening the checkout still finds it; the moved one stays a
+ * checkout draft and is reached by its own route and text.
+ */
+function registerCheckoutDraft(
+  projectRef: ScopedProjectRef,
+  draftId: DraftId,
+  options?: Parameters<ComposerDraftStoreState["setProjectDraftThreadId"]>[2],
+): void {
+  const before = useComposerDraftStore.getState();
+  const checkoutKey = projectDraftKey(projectRef);
+  const holderId = before.logicalProjectDraftThreadKeyByLogicalProjectKey[checkoutKey];
+  const holder = holderId === undefined ? undefined : before.draftThreadsByThreadKey[holderId];
+  before.setProjectDraftThreadId(projectRef, draftId, options);
+  if (
+    holderId === undefined ||
+    holderId === draftId ||
+    holder === undefined ||
+    isDraftThreadPromoting(holder) ||
+    (holder.branch === null && holder.worktreePath === null)
+  ) {
+    return;
+  }
+  // Taking the slot drops an otherwise empty holder; put it back as it was.
+  const holderComposer = before.draftsByThreadKey[holderId];
+  useComposerDraftStore.setState((state) => ({
+    draftThreadsByThreadKey: { ...state.draftThreadsByThreadKey, [holderId]: holder },
+    ...(holderComposer
+      ? { draftsByThreadKey: { ...state.draftsByThreadKey, [holderId]: holderComposer } }
+      : {}),
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {
+      ...state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+      [checkoutKey]: holderId,
+    },
+  }));
 }
 
 function logicalProjectDraftKey(logicalProjectKey: string): string {
@@ -1727,7 +1795,7 @@ function createDraftThreadState(
     branch?: string | null;
     worktreePath?: string | null;
     createdAt?: string;
-    envMode?: DraftThreadEnvMode;
+    envMode?: ThreadEnvMode;
     startFromOrigin?: boolean;
     runtimeMode?: RuntimeMode;
     interactionMode?: ProviderInteractionMode;
@@ -1768,6 +1836,7 @@ function createDraftThreadState(
     environmentId: projectRef.environmentId,
     projectId: projectRef.projectId,
     logicalProjectKey,
+    ...(existingThread?.pmSource ? { pmSource: existingThread.pmSource } : {}),
     ...(environmentSelection ? { environmentSelection } : {}),
     ...(options?.loadBalancedEnvironmentId !== undefined
       ? { loadBalancedEnvironmentId: options.loadBalancedEnvironmentId }
@@ -1903,6 +1972,8 @@ function normalizePersistedCheckoutPullRequest(value: unknown): DraftCheckoutPul
     : null;
 }
 
+const isScopedThreadRef = Schema.is(ScopedThreadRef);
+
 function normalizePersistedDraftThreads(
   rawDraftThreadsByThreadId: unknown,
   rawProjectDraftThreadIdByProjectKey: unknown,
@@ -2015,6 +2086,9 @@ function normalizePersistedDraftThreads(
         worktreePath: normalizedWorktreePath,
         envMode: normalizeDraftThreadEnvMode(candidateDraftThread.envMode, normalizedWorktreePath),
         startFromOrigin,
+        ...(isScopedThreadRef(candidateDraftThread.pmSource)
+          ? { pmSource: candidateDraftThread.pmSource }
+          : {}),
         ...(candidateDraftThread.environmentSelection === "manual" ||
         candidateDraftThread.environmentSelection === "auto"
           ? { environmentSelection: candidateDraftThread.environmentSelection }
@@ -2804,6 +2878,7 @@ function toHydratedDraftThreadState(
     worktreePath: persistedDraftThread.worktreePath,
     envMode: persistedDraftThread.envMode,
     startFromOrigin: persistedDraftThread.startFromOrigin,
+    ...(persistedDraftThread.pmSource ? { pmSource: persistedDraftThread.pmSource } : {}),
     ...(persistedDraftThread.environmentSelection
       ? { environmentSelection: persistedDraftThread.environmentSelection }
       : {}),
@@ -3039,6 +3114,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          const before = get().draftThreadsByThreadKey[threadKey];
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
             if (!existing) {
@@ -3094,6 +3170,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               environmentId: nextProjectRef.environmentId,
               projectId: nextProjectRef.projectId,
               logicalProjectKey: existing.logicalProjectKey,
+              ...(existing.pmSource ? { pmSource: existing.pmSource } : {}),
               ...(environmentSelection ? { environmentSelection } : {}),
               loadBalancedEnvironmentId:
                 options.loadBalancedEnvironmentId === undefined
@@ -3148,6 +3225,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             };
           });
+          const after = get().draftThreadsByThreadKey[threadKey];
+          // A chosen checkout's draft moved to another checkout stays chosen, now for that one.
+          if (before && after && isCheckoutDraft(before) && !isCheckoutDraft(after)) {
+            registerCheckoutDraft(
+              scopeProjectRef(after.environmentId, after.projectId),
+              DraftId.make(threadKey),
+            );
+          }
         },
         clearProjectDraftThreadId: (projectRef) => {
           set((state) => {

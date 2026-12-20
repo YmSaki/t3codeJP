@@ -3,13 +3,18 @@ import {
   sessionGrantsScope,
   type AuthSessionState,
   type ExecutionEnvironmentCapabilities,
+  type ExecutionEnvironmentPlatform,
   type ServerProvider,
 } from "@t3tools/contracts";
 import {
   CLI_RELEASES_PAGE_URL,
+  cliArchivePlatformKey,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
+  desktopUpdateChannelOf,
   newestCliReleaseVersion,
+  releaseUpdateInstaller,
+  type ReleaseUpdateTarget,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { msg } from "gt-react-native";
@@ -52,6 +57,7 @@ export function canUpdateEnvironmentProvider(provider: ServerProvider) {
 const Release = Schema.Struct({
   tag_name: Schema.String,
   draft: Schema.optionalKey(Schema.Boolean),
+  assets: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))),
 });
 const decodeRelease = Schema.decodeUnknownSync(Release);
 const decodeReleases = Schema.decodeUnknownSync(Schema.Array(Release));
@@ -66,8 +72,33 @@ async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
   return response;
 }
 
-export async function findEnvironmentUpdate(currentVersion: string, signal: AbortSignal) {
-  const channel = cliReleaseChannelOf(currentVersion);
+/** Only a release listing what the environment installs from counts: a Windows-only release has no
+ * macOS archive and no Linux desktop feed. A platform without archives is refused rather than
+ * offered unfiltered releases. */
+export async function findEnvironmentUpdate(
+  currentVersion: string,
+  { os, arch }: Pick<ExecutionEnvironmentPlatform, "os" | "arch">,
+  capabilities: Pick<ExecutionEnvironmentCapabilities, "serverSelfUpdate" | "desktopAppUpdate">,
+  signal: AbortSignal,
+) {
+  const platform = os === "windows" ? "win32" : os;
+  const archive = platform === "unknown" ? undefined : cliArchivePlatformKey(platform, arch);
+  if (archive === undefined) {
+    throw new Error(m(msg("Updates are not published for this machine's platform.")));
+  }
+  const installer = releaseUpdateInstaller(capabilities);
+  if (installer === "disabled") return null;
+  const target: ReleaseUpdateTarget =
+    installer === "desktop"
+      ? { installer: "desktop", platform, arch }
+      : { installer: "cli", archive };
+  // A desktop app follows its update track, which takes a preview build to Stable.
+  const channel =
+    target.installer === "cli"
+      ? cliReleaseChannelOf(currentVersion)
+      : desktopUpdateChannelOf(currentVersion) === "nightly"
+        ? "nightly"
+        : "stable";
   // Public release pages avoid the anonymous API quota shared by devices on the same network.
   const response = await fetchReleases(
     channel === "stable" ? `${CLI_RELEASES_PAGE_URL}/latest` : `${CLI_RELEASES_PAGE_URL}.atom`,
@@ -83,9 +114,13 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
           ),
           ([, tag_name = ""]) => ({ tag_name }),
         );
-  let version = newestCliReleaseVersion(releases, channel);
-
-  // The feed only includes ten releases, so later nightlies can displace a published preview.
+  const feedVersion = newestCliReleaseVersion(releases, channel);
+  if (feedVersion !== undefined && compareSemverVersions(feedVersion, currentVersion) <= 0) {
+    return null;
+  }
+  // Neither public page lists assets, so the API confirms a newer release has this archive.
+  // Paging also finds a published preview that later nightlies pushed out of the ten-entry feed.
+  let version: string | undefined;
   for (let page = 1; version === undefined; page++) {
     const response = await fetchReleases(
       cliReleaseIndexPageUrl(page),
@@ -93,7 +128,7 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
       signal,
     );
     const releases = decodeReleases(await response.json());
-    version = newestCliReleaseVersion(releases, channel);
+    version = newestCliReleaseVersion(releases, channel, target);
     if (releases.length < 100) break;
   }
 
