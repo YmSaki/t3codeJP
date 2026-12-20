@@ -270,6 +270,7 @@ export const make = Effect.gen(function* () {
       metaProjectAppearance: true,
       threadPullRequests: true,
       sessionMonitor: true,
+      repoMonitorRuleModelSelection: true,
       threadPullRequestWatch: true,
       pullRequestStackActions: true,
       threadPullRequestLinking: true,
