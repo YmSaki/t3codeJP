@@ -535,6 +535,38 @@ it.effect("leaves a task delegated from a linked environment out of the top-leve
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("keeps a profile's snapshot on the thread through later thread changes", () => {
+  const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const agentProfile = {
+      name: "reviewer",
+      scope: "project" as const,
+      version: 1 as const,
+      instructions: "Review the diff for correctness.",
+      modelSelection,
+    };
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "command:profiled", thread: "thread:profiled" }),
+      agentProfile,
+    });
+    const plain = yield* launches.launch(
+      launchInput({ command: "command:plain", thread: "thread:plain" }),
+    );
+    yield* threads.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("command:profiled:switch"),
+      threadId: launched.threadId,
+      modelSelection: claudeModelSelection,
+    });
+    const stored = (yield* threads.getThreadProjection(launched.threadId)).thread;
+    assert.deepEqual(stored.agentProfile, agentProfile);
+    assert.deepEqual(stored.modelSelection, claudeModelSelection);
+    assert.isUndefined((yield* threads.getThreadProjection(plain.threadId)).thread.agentProfile);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(

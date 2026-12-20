@@ -444,7 +444,7 @@ function antigravitySuffixedModel(provider: ServerProvider, model: string) {
 }
 
 /** A folder's own provider config can add models that only its workspace snapshot lists. */
-const withWorkspaceModels = (
+export const withWorkspaceModels = (
   providers: ReadonlyArray<ServerProvider>,
   cwd: string | undefined,
 ): ReadonlyArray<ServerProvider> =>
@@ -511,7 +511,8 @@ export const requireWorkspaceModel = Effect.fn("OrchestratorMcp.requireWorkspace
       );
 });
 
-function providerConstraints(
+/** Why a provider cannot run delegated or profile work here; empty when it can. */
+export function providerConstraints(
   provider: ServerProvider | undefined,
   supportsOrchestrationV2: boolean,
 ): ReadonlyArray<string> {
@@ -581,6 +582,29 @@ function invalidOptionSelections(
   }
   return problems;
 }
+
+/** Rejects options the advertised model does not offer, as a delegation target does. */
+export const requireAdvertisedOptions = (
+  provider: ServerProvider,
+  model: string,
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+) => {
+  const invalid =
+    options === undefined
+      ? []
+      : invalidOptionSelections(
+          options,
+          advertisedModel(provider, model)?.capabilities?.optionDescriptors,
+        );
+  return invalid.length === 0
+    ? Effect.void
+    : Effect.fail(
+        failure(
+          "invalid_request",
+          `Model ${model} on provider ${provider.instanceId} rejected options: ${invalid.join(" ")}`,
+        ),
+      );
+};
 
 function taskStatusForRun(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
