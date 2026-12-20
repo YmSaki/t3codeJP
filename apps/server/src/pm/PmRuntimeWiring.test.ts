@@ -372,13 +372,6 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
     expect(noCaller).toBeInstanceOf(PmDispatchError);
     expect(harness.delegated).toEqual([]);
 
-    const worktree = yield* options.launchWorker!({ ...remoteRequest, useWorktree: true }).pipe(
-      pmScope,
-      Effect.flip,
-    );
-    expect(worktree).toBeInstanceOf(PmDispatchError);
-    expect(harness.delegated).toEqual([]);
-
     const launched = yield* options.launchWorker!({ ...remoteRequest, model: "gpt-5-mini" }).pipe(
       pmScope,
     );
@@ -394,6 +387,7 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
         mode: "async",
       },
     ]);
+    expect(harness.delegated[0]).not.toHaveProperty("isolation");
 
     // A retry returns the recorded task without delegating again, but not for another environment.
     const replayed = yield* options.launchWorker!({ ...remoteRequest, model: "gpt-5-mini" }).pipe(
@@ -408,6 +402,14 @@ it.effect("drives a linked-environment worker through RemoteDelegation as the PM
     }).pipe(pmScope, Effect.flip);
     expect(moved.message).toContain(`was launched in ${there}, not ${third}.`);
     expect(harness.delegated).toHaveLength(1);
+
+    const worktree = yield* options.launchWorker!({
+      ...remoteRequest,
+      commandId: CommandId.make("pm-worker-worktree"),
+      useWorktree: true,
+    }).pipe(pmScope);
+    expect(worktree.workerThreadId).toBe(remoteWorker);
+    expect(harness.delegated[1]).toMatchObject({ isolation: "worktree" });
 
     // Only a refused model is explained; another refusal there stays generic.
     harness.setDelegateFailure(
