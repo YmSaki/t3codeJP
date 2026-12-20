@@ -1,4 +1,4 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -42,7 +42,7 @@ import {
   useMetaProject,
   useMetaProjectRollup,
 } from "../../state/metaProjects";
-import { usePmBoardActions } from "../../state/pmBoard";
+import { pinPmDraftRecord, usePmBoardActions } from "../../state/pmBoard";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { UnifiedImportWizard } from "../import/UnifiedImportWizard";
@@ -59,6 +59,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { MetaProjectDialog, type MetaProjectAppearancePreference } from "./MetaProjectDialog";
+import { metaProjectRoleLabel } from "./metaProjectCopy";
 
 export type MetaProjectDashboardTab =
   | "threads"
@@ -511,6 +512,10 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                   scopeProjectRef(pmLaunchMember.environmentId, pmLaunchMember.projectId),
                 );
                 if (created === null) return;
+                pinPmDraftRecord(
+                  created.draftId,
+                  scopeThreadRef(pmLaunchMember.environmentId, created.threadId),
+                );
                 const result = await pmActions.setRole({
                   environmentId: pmLaunchMember.environmentId,
                   threadId: created.threadId,
@@ -664,7 +669,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
 
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Badge variant="outline" size="sm">
-                          {member.role}
+                          {metaProjectRoleLabel(member.role, gt)}
                         </Badge>
                         <Button
                           size="icon-tiny"

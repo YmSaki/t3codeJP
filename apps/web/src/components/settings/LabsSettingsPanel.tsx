@@ -7,6 +7,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { supportsPullRequestWatchOwnPosts } from "./scopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -20,11 +21,12 @@ export function LabsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
-        <BoringSidebarRow />
+        <BoringSidebarMultilineRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <PromptSuggestionsRow />
+        <PullRequestWatchOwnPostsRows />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
@@ -32,32 +34,53 @@ export function LabsSettingsPanel() {
   );
 }
 
-function BoringSidebarRow() {
+function PullRequestWatchOwnPostsRows() {
+  const { scope, connectedEnvironments } = useSettingsScope();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
-  return (
+  const rows = [
+    {
+      id: "pr-watch-own-posts-owned",
+      setting: "pullRequestWatchOwnPostsInOwnedRepos",
+      title: gt("Detect my posts in repositories I own"),
+      description: gt(
+        "Include posts from the monitoring GitHub account when it directly owns the PR’s merge target.",
+      ),
+    },
+    {
+      id: "pr-watch-own-posts-everywhere",
+      setting: "pullRequestWatchOwnPostsEverywhere",
+      title: gt("Detect my posts in all repositories"),
+      description: gt(
+        "Include posts from the monitoring GitHub account on every watched GitHub PR, regardless of who owns the repository.",
+      ),
+    },
+  ] as const;
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    !supportsPullRequestWatchOwnPosts(connectedEnvironments)
+  )
+    return null;
+  return rows.map(({ id, setting, title, description }) => (
     <SettingsRow
-      {...searchableSetting("boring-sidebar")}
-      description={gt(
-        "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-      )}
+      key={id}
+      serverScoped
+      {...searchableSetting(id)}
+      settingKeys={[setting]}
+      description={description}
       control={
-        <Switch
-          checked={settings.boringSidebarEnabled}
-          onCheckedChange={(checked) => updateSettings({ boringSidebarEnabled: Boolean(checked) })}
-          aria-label={gt("Boring sidebar (group by project)")}
+        <ScopedSwitch
+          settingKeys={[setting]}
+          checked={settings[setting]}
+          onCheckedChange={(checked) => updateSettings({ [setting]: Boolean(checked) })}
+          aria-label={title}
         />
       }
-    >
-      {settings.boringSidebarEnabled ? (
-        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
-          <BoringSidebarMultilineRow />
-        </div>
-      ) : null}
-    </SettingsRow>
-  );
+    />
+  ));
 }
 
 function BoringSidebarMultilineRow() {
@@ -68,7 +91,6 @@ function BoringSidebarMultilineRow() {
   return (
     <SettingsRow
       {...searchableSetting("boring-sidebar-multiline")}
-      className="px-0 py-2 sm:px-0"
       description={gt(
         "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
       )}

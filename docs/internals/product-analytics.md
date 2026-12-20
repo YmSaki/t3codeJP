@@ -7,26 +7,33 @@ count as product use.
 
 ## Installs and owners
 
-`distinct_id` keeps the rule every build has used: the hashed Codex workspace,
-else the Claude machine id, else the install's anonymous id. It can change when
-someone logs in, and a Codex Team shares one, but keeping it means PostHog charts
-and history never break. Do not change it; add a field instead.
+`distinct_id` and `installId` are the same value: the hash of a random id in the
+state directory, which never changes for the install. Older builds derived
+`distinct_id` from the Codex or Claude sign-in files, so count installs with
+`installId`. If the id cannot be saved, the server sends nothing.
 
-Every event also carries `installId` when the server can save its state: the hash
-of a random id in the state directory, which never changes for the install. If
-that file cannot be written, events still go out under `distinct_id`, as before. Count installs
-with it. Who an install belongs to is a separate fact, sent as
-`install.owner_observed`. Owners are resolved at query time in our own store, so
-a rule can change and apply to all history.
+Identity never comes from a provider. Analytics does not read a provider's
+sign-in files or derive an id or owner from an OpenAI, Claude, or other provider
+account, even hashed: users did not sign in to those to be identified by T3 Code.
 
-[Owner sources](../../apps/server/src/telemetry/Identify.ts), strongest first:
-T3 Connect, then the OpenAI and Claude person ids, then the client device. The
-server reports what it can read itself: the linked Connect account and provider
-logins. A connecting client reports its signed-in Connect account and its device,
-which links every environment opened from one phone, browser, or desktop. Use the
-OpenAI `user_id` claim, not the Codex `account_id` (the ChatGPT workspace, which a
-whole Team shares) or the token `sub` (one per login method). Two Connect accounts are never the same person, whatever
-weaker ids they share.
+Nothing identifying is created or read while telemetry is off. The install id is
+created on the first event recorded while telemetry is on, and owners are read
+only then, so an owner observed while it was off is recorded on its next
+observation.
+
+Who an install belongs to is a separate fact, sent as `install.owner_observed`.
+Owners are resolved at query time in our own store, so a rule can change and
+apply to all history. [Owner sources](../../apps/server/src/telemetry/Identify.ts),
+strongest first: T3 Connect, then the client device. The server reports the
+linked Connect account. A connecting client reports its signed-in Connect account
+and its device, which links every environment opened from one phone, browser, or
+desktop. The socket URL is built before the server's config arrives, so the
+client reports them only when its cached copy of that environment's config says
+analytics is sending (`isTelemetrySending`, which accounts for policy and
+`T3CODE_TELEMETRY_ENABLED`). A first connection, a denied environment, a missing
+cache, or an older server that does not report its telemetry status reports
+nothing. Two Connect accounts are never the same person, whatever weaker ids they
+share.
 
 Every id is SHA-256 hashed with [one helper](../../packages/shared/src/telemetryId.ts)
 on both sides, so a Connect account hashes the same on the client and the server.
@@ -134,13 +141,13 @@ repeating the call's outcome and duration, so event counts are not call counts.
 
 ## Delivery
 
-The server sends batches to the ingest endpoint at `ingest.t3.codes`, which archives
-every event and forwards some of them to PostHog. A send can fail after the endpoint
-has stored the batch, so every retry is a copy.
-[Delivery](../../apps/server/src/telemetry/AnalyticsService.ts) gives each event a
-uuid when it is recorded (the endpoint rejects events without one), backs off after
-a failed send, and drops a batch after a few tries. Without these limits, one stuck
-batch was sent every second for days.
+[The analytics service](../../apps/server/src/telemetry/AnalyticsService.ts) sends batches
+to `/batch/` at `T3CODE_POSTHOG_HOST` using `T3CODE_POSTHOG_KEY`. If either value is
+unset or contains only whitespace, delivery is disabled regardless of consent.
+A send can fail after the endpoint has stored the batch, so retries reuse the UUID
+assigned to each event when it was recorded. The server backs off after a failed send
+and drops a batch if the endpoint rejects it with a non-retryable status or failures
+continue through the retry window.
 
 ## Collection boundary
 
@@ -149,6 +156,6 @@ send prompts, authentication material, raw provider payloads, user-assigned devi
 names, or conversation identifiers. Client metadata is best effort; invalid values
 must not reject a connection. PostHog person profiles remain disabled.
 
-Dev-runner servers and the CI archive smoke test turn telemetry off, which also
-stops relay tracing, because each would count as a new install. Set
-`T3CODE_TELEMETRY_ENABLED=true` to test analytics or relay tracing from a dev server.
+Dev-runner servers default telemetry to off, and the CI archive smoke test turns it off.
+To test analytics from a dev server, configure both PostHog values and set
+`T3CODE_TELEMETRY_ENABLED=true`. Relay tracing has a separate exporter configuration.

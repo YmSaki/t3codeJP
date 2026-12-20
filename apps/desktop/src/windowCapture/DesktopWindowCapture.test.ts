@@ -143,7 +143,7 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       yield* service.approve(grant!.id, 7);
       yield* capture("fresh-view", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
-      const draftInput = (requestId: string) =>
+      const draftInput = (requestId: string, text?: string) =>
         Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) =>
             service.command(
@@ -151,7 +151,9 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
                 _tag: "input",
                 requestId,
                 connection,
-                action: { _tag: "openDraft", observationId: "fresh" },
+                action: text
+                  ? { _tag: "fillDraft", observationId: "fresh", text }
+                  : { _tag: "openDraft", observationId: "fresh" },
                 expiresAt: now + 7_000,
               }),
             ),
@@ -191,6 +193,25 @@ const verifyShareRevocation = (support: "supported" | "unsupported" | "unavailab
       expect((yield* Queue.take(responses)).result._tag).toBe("input_result_unknown");
       yield* capture("after-missing-reply", "observe");
       expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+
+      for (const [id, text, expected] of [
+        ["open", undefined, "draft_opened"],
+        ["fill", "hello", "draft_filled"],
+        ["rejected", "again", "draft_unavailable"],
+      ] as const) {
+        yield* draftInput(id, text);
+        expect(yield* Queue.take(dispatched)).toBe(id);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+        expect(yield* service.claimDraftAction(id, 7)).toBeDefined();
+        yield* service.finishDraftAction(
+          id === "rejected" ? { id } : { id, draftId: "new-draft" },
+          7,
+        );
+        expect((yield* Queue.take(responses)).result._tag).toBe(expected);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+        yield* capture("after-" + id, "observe");
+        expect((yield* Queue.take(responses)).result).toEqual(snapshot);
+      }
 
       yield* draftInput("committed-draft");
       expect(yield* Queue.take(dispatched)).toBe("committed-draft");

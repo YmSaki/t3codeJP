@@ -31,6 +31,7 @@ import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/http
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
+import * as DesktopComputerUse from "../computerUse/DesktopComputerUse.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as DesktopWindowCapture from "../windowCapture/DesktopWindowCapture.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -201,6 +202,8 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly desktopTelemetryStream: Stream.Stream<Uint8Array>;
   readonly desktopBrowserStream?: Stream.Stream<Uint8Array>;
   readonly onDesktopBrowserCommand?: (line: string) => Effect.Effect<void>;
+  readonly desktopComputerStream?: Stream.Stream<Uint8Array>;
+  readonly onDesktopComputerCommand?: (line: string) => Effect.Effect<void>;
   readonly desktopWindowCapture?: DesktopWindowCapture.DesktopWindowCapture["Service"];
   readonly onDesktopTelemetryControl?: (
     message: DesktopTelemetryControlMessageValue,
@@ -479,6 +482,18 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     if (options.bootstrap.desktopBrowserControlFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopBrowserControlFd}`] = { type: "output" };
     }
+    if (
+      options.bootstrap.desktopComputerFd !== undefined &&
+      options.desktopComputerStream !== undefined
+    ) {
+      additionalFds[`fd${options.bootstrap.desktopComputerFd}`] = {
+        type: "input",
+        stream: options.desktopComputerStream,
+      };
+    }
+    if (options.bootstrap.desktopComputerControlFd !== undefined) {
+      additionalFds[`fd${options.bootstrap.desktopComputerControlFd}`] = { type: "output" };
+    }
     if (options.bootstrap.desktopWindowCaptureFd !== undefined && options.desktopWindowCapture) {
       additionalFds[`fd${options.bootstrap.desktopWindowCaptureFd}`] = {
         type: "input",
@@ -573,6 +588,26 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       Effect.catchCause((cause) =>
         logBackendProcessWarning("desktop browser command stream stopped", {
           fd: browserFd,
+          cause: Cause.pretty(cause),
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
+  if (
+    options.bootstrap.desktopComputerControlFd !== undefined &&
+    options.onDesktopComputerCommand !== undefined
+  ) {
+    const computerFd = options.bootstrap.desktopComputerControlFd;
+    const handleCommand = options.onDesktopComputerCommand;
+    yield* handle.getOutputFd(computerFd).pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line.length > 0),
+      Stream.runForEach(handleCommand),
+      Effect.catchCause((cause) =>
+        logBackendProcessWarning("desktop computer command stream stopped", {
+          fd: computerFd,
           cause: Cause.pretty(cause),
         }),
       ),
@@ -708,6 +743,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const backendOutputLog = yield* backendOutputLogFactory.forInstance(spec.id);
   const desktopTelemetryPublisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const desktopBrowserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
+  // Optional so hosts and tests without Computer Use still run backends.
+  const desktopComputerUse = yield* Effect.serviceOption(DesktopComputerUse.DesktopComputerUse);
   const desktopWindowCapture = yield* Effect.serviceOption(
     DesktopWindowCapture.DesktopWindowCapture,
   );
@@ -759,8 +796,14 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     });
   });
 
-  const start: Effect.Effect<void> = Effect.suspend(() =>
-    mutex.withPermits(1)(
+  // Resolving can download the WSL runtime for minutes; a stop requested after a start began must
+  // cancel it rather than wait on the mutex. Plain variables keep check-and-set free of yields.
+  let stopRequests = 0;
+  let cancelResolve: Deferred.Deferred<void> | undefined;
+
+  const start: Effect.Effect<void> = Effect.suspend(() => {
+    const stopRequestsAtStart = stopRequests;
+    return mutex.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* SubscriptionRef.get(state);
         if (Option.isSome(current.active)) {
@@ -779,14 +822,31 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             latest.ready ? { ...latest, ready: false } : latest,
           );
         }
-        const config = yield* spec.configResolve.pipe(
-          Effect.tapError((error) =>
-            logInstanceError("failed to generate desktop backend configuration", {
-              cause: error.message,
-            }),
-          ),
-          Effect.option,
-        );
+        const cancelled = yield* Deferred.make<void>();
+        const stoppedSinceStart = yield* Effect.sync(() => {
+          cancelResolve = cancelled;
+          return stopRequests !== stopRequestsAtStart;
+        });
+        const resolved = stoppedSinceStart
+          ? Option.none()
+          : yield* spec.configResolve.pipe(
+              Effect.tapError((error) =>
+                logInstanceError("failed to generate desktop backend configuration", {
+                  cause: error.message,
+                }),
+              ),
+              Effect.option,
+              Effect.asSome,
+              Effect.raceFirst(Deferred.await(cancelled).pipe(Effect.as(Option.none()))),
+            );
+        yield* Effect.sync(() => {
+          if (cancelResolve === cancelled) cancelResolve = undefined;
+        });
+        if (Option.isNone(resolved)) {
+          yield* logInstanceWarning("backend start cancelled by stop before it launched");
+          return;
+        }
+        const config = resolved.value;
         if (Option.isNone(config)) {
           if (current.desiredRunning) {
             yield* scheduleRestart("failed to generate desktop backend configuration");
@@ -981,6 +1041,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             ? { desktopWindowCapture: desktopWindowCapture.value }
             : {}),
           onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
+          ...Option.match(desktopComputerUse, {
+            onNone: () => ({}),
+            onSome: (computerUse) => ({
+              desktopComputerStream: computerUse.events,
+              onDesktopComputerCommand: computerUse.handleCommandLine,
+            }),
+          }),
           onDesktopTelemetryControl: (message) =>
             desktopTelemetryPublisher.handleControlForSource(spec.id, message),
           onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {
@@ -1072,8 +1139,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           fiber: Option.some(fiber),
         }));
       }),
-    ),
-  ).pipe(Effect.withSpan("desktop.backendInstance.start", { attributes: { id: spec.id } }));
+    );
+  }).pipe(Effect.withSpan("desktop.backendInstance.start", { attributes: { id: spec.id } }));
 
   const scheduleRestart = Effect.fn("desktop.backendInstance.scheduleRestart")(function* (
     reason: string,
@@ -1144,6 +1211,11 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const stop = Effect.fn("desktop.backendInstance.stop")(function* (options?: {
     readonly timeout?: Duration.Duration;
   }) {
+    const resolving = yield* Effect.sync(() => {
+      stopRequests += 1;
+      return cancelResolve;
+    });
+    if (resolving !== undefined) yield* Deferred.succeed(resolving, undefined);
     const { active, restartFiber, notifyShutdown } = yield* mutex.withPermits(1)(
       Effect.gen(function* () {
         const result = yield* SubscriptionRef.modify(state, (latest) => {

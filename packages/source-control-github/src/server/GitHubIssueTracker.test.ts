@@ -18,9 +18,11 @@ const DETAIL_RESPONSE = JSON.stringify({
     viewer: { login: "julius" },
     repository: {
       viewerPermission: "TRIAGE",
+      isArchived: false,
       issue: {
         __typename: "Issue",
         number: 42,
+        locked: false,
         title: "Composer loses focus",
         url: "https://github.com/acme/web/issues/42",
         author: {
@@ -166,7 +168,26 @@ function transport(httpClient: HttpClient.HttpClient) {
   );
 }
 
-function tracker(onRequest: (variables: unknown) => void, templateRepository?: unknown) {
+/** The detail fixture with its repository and issue fields overridden. */
+function detailResponse(repository: object, issue: object) {
+  const parsed = JSON.parse(DETAIL_RESPONSE);
+  return JSON.stringify({
+    data: {
+      ...parsed.data,
+      repository: {
+        ...parsed.data.repository,
+        ...repository,
+        issue: { ...parsed.data.repository.issue, ...issue },
+      },
+    },
+  });
+}
+
+function tracker(
+  onRequest: (variables: unknown) => void,
+  templateRepository?: unknown,
+  detail = DETAIL_RESPONSE,
+) {
   return GitHubIssueTracker.make.pipe(
     Effect.provide(
       transport(
@@ -204,7 +225,7 @@ function tracker(onRequest: (variables: unknown) => void, templateRepository?: u
                       },
                     },
                   })
-                : DETAIL_RESPONSE;
+                : detail;
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -656,6 +677,67 @@ Redact secrets before uploading.`);
         ["referenced", "acme/web#50"],
         ["closed", null],
       ]);
+    }),
+  );
+
+  it.effect("withholds comments GitHub would refuse and names the refusal", () =>
+    Effect.gen(function* () {
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      const permissions = (repository: object, issue: object) =>
+        tracker(() => undefined, undefined, detailResponse(repository, issue)).pipe(
+          Effect.flatMap((api) => api.getIssue(target)),
+          Effect.map((issue) => issue.viewerPermissions),
+        );
+      expect(yield* permissions({ viewerPermission: "READ" }, { locked: false })).toMatchObject({
+        comment: true,
+      });
+      expect(yield* permissions({ viewerPermission: "READ" }, { locked: true })).toMatchObject({
+        comment: false,
+        commentRestriction: "locked",
+      });
+      // Collaborators may still comment on a locked conversation.
+      expect(yield* permissions({ viewerPermission: "WRITE" }, { locked: true })).toEqual(
+        expect.objectContaining({ comment: true }),
+      );
+      expect(
+        yield* permissions({ viewerPermission: "ADMIN", isArchived: true }, { locked: false }),
+      ).toMatchObject({ comment: false, commentRestriction: "archived" });
+
+      // What the detail could not tell is refused by GitHub when posting.
+      const refused = yield* GitHubIssueTracker.make.pipe(
+        Effect.provide(
+          transport(
+            HttpClient.make((request) => {
+              const graphQl = request.url === "https://api.github.com/graphql";
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    JSON.stringify(
+                      graphQl
+                        ? {
+                            data: {
+                              repository: {
+                                issue: { id: "I_42", state: "OPEN", stateReason: null },
+                              },
+                            },
+                          }
+                        : { message: "Must have admin rights to Repository." },
+                    ),
+                    {
+                      status: graphQl ? 200 : 403,
+                      headers: { "content-type": "application/json" },
+                    },
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+        Effect.flatMap((api) => Effect.flip(api.comment({ ...target, body: "Hello" }))),
+      );
+      expect(refused).toMatchObject({ reason: "forbidden", operation: "comment" });
+      expect(refused.detail).toContain("Must have admin rights to Repository.");
     }),
   );
 });
