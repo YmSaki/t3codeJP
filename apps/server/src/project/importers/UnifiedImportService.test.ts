@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import { EventId, ThreadId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../../config.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -15,6 +16,7 @@ import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
+import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
@@ -70,6 +72,7 @@ function writeCursorVscdb(dbPath: string) {
 const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
+const eventSinkLayer = EventSink.layer.pipe(Layer.provide(stores));
 
 const orchestratorFromProjections = Layer.unwrap(
   Effect.gen(function* () {
@@ -109,9 +112,10 @@ const projectLayer = RuntimeLayer.layerProjectService.pipe(
 const persisterLayer = UnifiedImportThreadPersister.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      EventSink.layer.pipe(Layer.provide(stores)),
+      eventSinkLayer,
       orchestratorFromProjections,
       projectLayer,
+      ThreadCommandExecutor.layer,
     ),
   ),
   Layer.provideMerge(projectLayer),
@@ -121,6 +125,7 @@ const persisterLayer = UnifiedImportThreadPersister.layer.pipe(
 const testLayer = UnifiedImportService.layer.pipe(
   Layer.provideMerge(ExtendedAgentSessionScanner.layer()),
   Layer.provideMerge(persisterLayer),
+  Layer.provideMerge(eventSinkLayer),
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
@@ -419,9 +424,70 @@ describe("UnifiedImportService (6-source integration)", () => {
         const scanAfterImport = yield* service.scanAll({ roots });
         expect(scanAfterImport.candidates[0]?.alreadyImported).toBe(true);
 
+        const codexThreadId = ThreadId.make("import-unified:codex:codex-ses-1");
+        const recentCodexThreadId = ThreadId.make("import:codex:codex-ses-1");
+        const forcedCopy = yield* service.importSelected(
+          { workspaceRoot, sources: ["codex"], forceReimport: true },
+          { roots },
+        );
+        const copiedCodexThreadId = ThreadId.make("import-unified:codex:codex-ses-1:2");
+        expect(forcedCopy.threads[0]?.threadId).toBe(copiedCodexThreadId);
+        const originalCodex = yield* projections.getThreadRecords(codexThreadId, ["messages"]);
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("recent-codex-import:created"),
+              type: "thread.created",
+              threadId: recentCodexThreadId,
+              occurredAt: originalCodex.thread.createdAt,
+              payload: {
+                ...originalCodex.thread,
+                id: recentCodexThreadId,
+                lineage: { ...originalCodex.thread.lineage, rootThreadId: recentCodexThreadId },
+              },
+            },
+          ],
+        });
+        const desktopTitle = "Codex で付けた名前 📝";
+        {
+          using db = new NodeSqlite.DatabaseSync(path.join(codexDir, "state_5.sqlite"));
+          db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT)");
+          db.prepare("INSERT INTO threads VALUES (?, ?)").run("codex-ses-1", desktopTitle);
+        }
         const secondImport = yield* service.importSelected({ workspaceRoot }, { roots });
         expect(secondImport.importedCount).toBe(0);
         expect(secondImport.duplicateCount).toBe(6);
+        const renamedCodex = yield* projections.getThreadRecords(codexThreadId, ["messages"]);
+        expect(renamedCodex.thread).toEqual({ ...originalCodex.thread, title: desktopTitle });
+        expect(renamedCodex.messages).toEqual(originalCodex.messages);
+        const renamedRecentCodex = yield* projections.getThreadRecords(recentCodexThreadId, []);
+        expect(renamedRecentCodex.thread.title).toBe(desktopTitle);
+        const renamedCopy = yield* projections.getThreadRecords(copiedCodexThreadId, []);
+        expect(renamedCopy.thread.title).toBe(desktopTitle);
+
+        const localTitle = "T3CodeJP で付けた名前";
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("codex-import:manual-rename"),
+              type: "thread.metadata-updated",
+              threadId: codexThreadId,
+              occurredAt: renamedCodex.thread.updatedAt,
+              payload: { ...renamedCodex.thread, title: localTitle, titleRenamed: true },
+            },
+          ],
+        });
+        yield* service.importSelected({ workspaceRoot, sources: ["codex"] }, { roots });
+        const manuallyRenamed = yield* projections.getThreadRecords(codexThreadId, []);
+        expect(manuallyRenamed.thread.title).toBe(localTitle);
+        {
+          using db = new NodeSqlite.DatabaseSync(path.join(codexDir, "state_5.sqlite"));
+          db.prepare("UPDATE threads SET name = NULL WHERE id = ?").run("codex-ses-1");
+        }
+        yield* service.importSelected({ workspaceRoot, sources: ["codex"] }, { roots });
+        const copyWithoutSavedName = yield* projections.getThreadRecords(copiedCodexThreadId, []);
+        expect(copyWithoutSavedName.thread.title).toBe(desktopTitle);
 
         const selectiveReimport = yield* service.importSelected(
           {

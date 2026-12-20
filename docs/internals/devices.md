@@ -26,6 +26,19 @@ operations, so a host whose devices live elsewhere only replaces them.
 SSH hosts forward both endpoints to server loopback. Every proxied request
 also carries the host id; device ids alone are not unique across hosts.
 
+## SSH hosts stop only what they recorded
+
+An SSH host's helpers live under one remote directory per owner, and other T3
+Code installs may share the same remote account. So the server records each
+remote owner it starts in a ledger under its state directory
+(`device/ssh/<host id>.json`) and never enumerates remote directories. Before
+starting, it stops the earlier owners its ledger holds for the same
+destination, and it refuses to start when one of them cannot be matched,
+verified, or stopped; Settings then offers to discard those records. A ledger
+written under another state directory blocks until the user adopts or
+separates it, since the owner hash depends on that directory. The remote stop
+runs only an agent-device CLI from T3's own completed install of it.
+
 ## Expo hosts run billed sessions
 
 An [Expo host](../../apps/server/src/device/EasDeviceHost.ts) has no machine:

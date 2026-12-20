@@ -267,8 +267,6 @@ describe("omitOlderSettledShells", () => {
     expect(result.threads.map((thread) => thread.id)).toEqual([
       ...newest.map((thread) => thread.id),
       "side-chat",
-      "import:codex:recent-import",
-      "import-unified:codex:unified-import",
       "unsettled",
     ]);
     expect(result.olderSettled).toEqual({
@@ -279,6 +277,52 @@ describe("omitOlderSettledShells", () => {
         { projectId: "project-b", count: 1 },
       ],
     });
+  });
+
+  it("keeps at most three recent rows per project below the initial shell cut when requested", () => {
+    const projects = Array.from({ length: 100 }, (_, index) => {
+      const projectId = ProjectId.make(`project-${index}`);
+      return Array.from({ length: 5 }, (_, history) =>
+        row(`project-${index}-settled-${history}`, (index < 25 ? 0 : 10) + history, {
+          projectId,
+        }),
+      );
+    });
+    const result = omitOlderSettledShells({
+      threads: projects.flat(),
+      snapshotSequence: 7,
+      now,
+      keepRecentSettledByProject: true,
+    });
+    expect(omit(projects.flat()).threads).toHaveLength(25);
+    expect(result.threads).toHaveLength(300);
+    expect(result.threads.map((thread) => thread.id)).toEqual(
+      projects.flatMap((history) => history.slice(0, 3).map((thread) => thread.id)),
+    );
+    expect(result.olderSettled.counts).toEqual(omit(projects.flat()).olderSettled.counts);
+  });
+
+  it("keeps three visible recent rows per project when the newest rows have hidden tags", () => {
+    const projects = Array.from({ length: 100 }, (_, index) => {
+      const projectId = ProjectId.make(`project-${index}`);
+      return Array.from({ length: 7 }, (_, history) =>
+        row(`project-${index}-settled-${history}`, 10 + history, {
+          projectId,
+          ...(history < 3 ? { tags: ["private"] } : {}),
+        }),
+      );
+    });
+    const result = omitOlderSettledShells({
+      threads: [...newest, ...projects.flat()],
+      snapshotSequence: 7,
+      now,
+      keepRecentSettledByProject: true,
+      projectRecentHiddenTags: ["private"],
+    });
+    expect(result.threads.map(({ id }) => id)).toEqual([
+      ...newest.map(({ id }) => id),
+      ...projects.flatMap((history) => history.slice(3, 6).map(({ id }) => id)),
+    ]);
   });
 
   it("keeps threads tied with the 25th newest", () => {

@@ -268,6 +268,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         </T>
                       </Text>
                     ) : null}
+                    {managedPolicy?.origin === "shared" ? (
+                      <Text className="text-sm text-foreground-muted">
+                        {gt(
+                          "This policy is inherited from the location shared with upstream T3 Code.",
+                        )}
+                      </Text>
+                    ) : null}
                     {updatesDenial ? (
                       <Text className="text-sm text-foreground-muted">{updatesDenial}</Text>
                     ) : null}

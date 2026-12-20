@@ -235,9 +235,9 @@ export const make = Effect.gen(function* () {
       const alreadyImported =
         persister !== undefined &&
         group.threads.length > 0 &&
-        (yield* Effect.forEach(group.threads, persister.findImportedThreadId)).every(
-          (threadId) => threadId !== null,
-        );
+        (yield* Effect.forEach(group.threads, (thread) =>
+          persister.findImportedThreadIds(thread),
+        )).every((threadIds) => threadIds.length > 0);
       const displayTitle = fileDisplayName(group.workspacePath).trim();
 
       candidates.push({
@@ -321,8 +321,24 @@ export const make = Effect.gen(function* () {
       }
       hasSelectedSession = true;
 
-      const existingId = forceReimport ? null : yield* persister.findImportedThreadId(thread);
+      const codexSavedName = thread.codexSavedName;
+      const importedThreadIds = forceReimport
+        ? []
+        : yield* persister.findImportedThreadIds(thread, {
+            includeCodexCopies: codexSavedName !== undefined,
+          });
+      const existingId = importedThreadIds[0] ?? null;
       if (existingId !== null) {
+        if (thread.source === "codex" && codexSavedName !== undefined) {
+          target ??= yield* resolveTarget;
+          for (const threadId of importedThreadIds) {
+            yield* persister.refreshCodexTitle({
+              projectId: target.projectId,
+              threadId,
+              title: codexSavedName,
+            });
+          }
+        }
         existingThreads.push({ threadId: existingId, title: thread.title });
         continue;
       }

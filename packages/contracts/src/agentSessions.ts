@@ -194,10 +194,6 @@ export const ImportedSessionThreadReference = Schema.Struct({
 });
 export type ImportedSessionThreadReference = typeof ImportedSessionThreadReference.Type;
 
-export function isImportedAgentSessionThread(threadId: ThreadId): boolean {
-  return threadId.startsWith("import:") || threadId.startsWith("import-unified:");
-}
-
 export const UnifiedAgentSessionImportResult = Schema.Struct({
   workspaceRoot: TrimmedNonEmptyString,
   importedCount: NonNegativeInt,

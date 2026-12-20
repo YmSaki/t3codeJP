@@ -1,8 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { NotificationSettings } from "./NotificationSettings";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -34,6 +34,7 @@ import {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { PRIVACY_POLICY_URL, PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -104,9 +105,9 @@ import {
   hasChangedBackgroundActivitySettings,
   isProjectGroupingEnabled,
   projectGroupingModeFromToggle,
-  readLastEnabledProjectGroupingMode,
-  rememberEnabledProjectGroupingMode,
   syncAutoSettleDaysField,
+  telemetryOverrideNotes,
+  telemetryRecipientNotes,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -131,6 +132,25 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+
+const LAST_ENABLED_PROJECT_GROUPING_MODE_KEY = "t3code:last-enabled-project-grouping-mode";
+
+function readLastEnabledProjectGroupingMode(): SidebarProjectGroupingMode {
+  try {
+    return localStorage.getItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY) === "repository_path"
+      ? "repository_path"
+      : "repository";
+  } catch {
+    return "repository";
+  }
+}
+
+function rememberEnabledProjectGroupingMode(mode: SidebarProjectGroupingMode): void {
+  if (mode === "separate") return;
+  try {
+    localStorage.setItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY, mode);
+  } catch {}
+}
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -528,6 +548,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
       ? [gt("Project order")]
       : []),
+    ...(settings.sidebarLayout !== DEFAULT_UNIFIED_SETTINGS.sidebarLayout
+      ? [gt("Sidebar layout")]
+      : []),
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
       : []),
@@ -721,6 +744,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
+      sidebarLayout: DEFAULT_UNIFIED_SETTINGS.sidebarLayout,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
@@ -838,6 +862,26 @@ export function GeneralSettingsPanel() {
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
+  const scope = useSettingsScope();
+  // Project scopes list one target per checkout; telemetry is decided per environment.
+  const telemetryTargets = [
+    ...new Map(scope.targets.map((target) => [target.environmentId, target])).values(),
+  ].map((target) => {
+    const environment = scope.connectedEnvironments.find(
+      (entry) => entry.environmentId === target.environmentId,
+    );
+    return {
+      environmentId: target.environmentId,
+      label: environment
+        ? settingsScopeEnvironmentLabel(environment, scope.connectedEnvironments)
+        : target.label,
+      savedEnabled: target.settings.telemetryEnabled,
+      config: environment?.serverConfig ?? undefined,
+    };
+  });
+  const telemetryNotes = telemetryOverrideNotes(telemetryTargets, m);
+  const telemetryRecipients = telemetryRecipientNotes(telemetryTargets, m);
+  const telemetryEnableBlocked = telemetryRecipients.some((note) => note.blocked);
 
   return (
     <SettingsPageContainer>
@@ -938,11 +982,53 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
+          {...setting("sidebar-layout")}
+          description={
+            <T>
+              By project puts active threads in a folder for each project, with its menu. The list
+              keeps one list you can reorder by dragging, with a Working section.
+            </T>
+          }
+          resetAction={
+            settings.sidebarLayout !== DEFAULT_UNIFIED_SETTINGS.sidebarLayout ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset sidebar layout to default")}
+                onClick={() =>
+                  updateSettings({ sidebarLayout: DEFAULT_UNIFIED_SETTINGS.sidebarLayout })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.sidebarLayout}
+              onValueChange={(value) => {
+                if (value === "projects" || value === "list")
+                  updateSettings({ sidebarLayout: value });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt("Sidebar layout")}>
+                <SelectValue>
+                  {settings.sidebarLayout === "projects" ? gt("By project") : gt("List")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="projects">
+                  {gt("By project")}
+                </SelectItem>
+                <SelectItem hideIndicator value="list">
+                  {gt("List")}
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
           {...setting("working-shelf")}
           description={
             <T>
               Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
+              the inbox when they need you. Applies only to the List sidebar layout.
             </T>
           }
           resetAction={
@@ -1215,9 +1301,37 @@ export function GeneralSettingsPanel() {
           {...setting("product-telemetry")}
           description={
             <T>
-              Share anonymous product usage events (such as provider, model, and feature usage
-              counts) to help improve T3 Code. No prompts, code, or file contents are collected.
+              Share feature and model usage. To count installs per person, events are linked by
+              installation and device IDs and, when signed in, a hashed T3 Connect ID. No prompts or
+              code.{" "}
+              <a
+                className="underline underline-offset-2"
+                href={PRIVACY_POLICY_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                Privacy policy
+              </a>
             </T>
+          }
+          status={
+            telemetryRecipients.length + telemetryNotes.length === 0 ? null : (
+              <>
+                {telemetryRecipients.map((note) => (
+                  <p
+                    key={`recipient-${note.environmentId}`}
+                    className={note.blocked ? "text-warning-foreground" : undefined}
+                  >
+                    {note.text}
+                  </p>
+                ))}
+                {telemetryNotes.map((note) => (
+                  <p key={note.environmentId} className="text-warning-foreground">
+                    {note.text}
+                  </p>
+                ))}
+              </>
+            )
           }
           resetAction={
             settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
@@ -1232,11 +1346,13 @@ export function GeneralSettingsPanel() {
           control={
             <Switch
               checked={settings.telemetryEnabled}
+              // Turning off stays available when the recipient is unknown.
+              disabled={telemetryEnableBlocked && !settings.telemetryEnabled}
               onCheckedChange={(checked) => {
                 const next = Boolean(checked);
                 updateSettings({ telemetryEnabled: next });
               }}
-              aria-label={gt("Share anonymous usage telemetry")}
+              aria-label={gt("Share usage telemetry")}
             />
           }
         />
@@ -2601,8 +2717,13 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt("How we handle your data, including the anonymous usage data T3 Code collects.")
-              : gt("How we handle your data. {telemetryOff}", { telemetryOff })
+              ? gt("How {productName} handles optional usage telemetry.", {
+                  productName: PRODUCT_NAME,
+                })
+              : gt("How {productName} handles optional usage telemetry. {telemetryOff}", {
+                  productName: PRODUCT_NAME,
+                  telemetryOff,
+                })
           }
           control={
             <Button

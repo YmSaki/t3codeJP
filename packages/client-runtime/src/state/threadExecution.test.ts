@@ -31,6 +31,7 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  deriveUsageLimitResumeState,
   formatModelSelectionEffort,
   formatSubagentEffort,
   isBackgroundWorkStopPending,
@@ -897,5 +898,132 @@ describe("presentPendingBackgroundWork", () => {
       },
     ]);
     expect(presentation?.items[0]?.label).toBe("mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF");
+  });
+});
+
+describe("deriveUsageLimitResumeState", () => {
+  const limitedRunId = RunId.make("run-limited");
+  const resetAt = "2026-07-28T11:00:00.000Z";
+  const startedAt = "2026-07-28T11:00:05.000Z";
+  const limited = {
+    latestRun: { runId: limitedRunId, status: "failed" as const, startedAt },
+    runtime: {
+      status: "failed" as const,
+      lastErrorClass: "usage_limit" as const,
+      usageLimitResetAt: resetAt,
+    },
+    limitRecovery: null,
+    snoozedUntil: null,
+  };
+  const armed = { runId: limitedRunId, resetAt, autoResume: true };
+  const continuation = (
+    status: OrchestrationV2RunStatus,
+    started: string | null,
+    lastErrorClass: "provider_error" | null = null,
+  ) => ({
+    latestRun: {
+      runId: RunId.make("run-continuation"),
+      status,
+      startedAt: started,
+      usageLimitContinuation: true,
+    },
+    runtime: { status, lastErrorClass, usageLimitResetAt: null },
+    limitRecovery: armed,
+    snoozedUntil: null,
+  });
+
+  it("separates waiting, scheduled, resumed and failed resumes", () => {
+    for (const [name, thread, expected] of [
+      ["no runs", { ...limited, latestRun: null, runtime: null }, null],
+      ["waiting for the reset", limited, { kind: "waiting" }],
+      [
+        "scheduled at the reset",
+        { ...limited, limitRecovery: armed },
+        { kind: "scheduled", resumesAt: resetAt },
+      ],
+      [
+        "scheduled after a later snooze",
+        { ...limited, limitRecovery: armed, snoozedUntil: "2026-07-28T12:00:00.000Z" },
+        { kind: "scheduled", resumesAt: "2026-07-28T12:00:00.000Z" },
+      ],
+      [
+        "scheduled with a snooze that wakes before the reset",
+        { ...limited, limitRecovery: armed, snoozedUntil: "2026-07-28T10:30:00.000Z" },
+        { kind: "scheduled", resumesAt: resetAt },
+      ],
+      [
+        "cancelled auto-resume",
+        { ...limited, limitRecovery: { ...armed, autoResume: false } },
+        { kind: "waiting" },
+      ],
+      [
+        "auto-resume cancelled by a provider switch",
+        {
+          ...limited,
+          limitRecovery: { ...armed, autoResume: false, cancelledReason: "provider_changed" },
+        },
+        { kind: "cancelled", reason: "provider_changed" },
+      ],
+      [
+        "auto-resume refused by a provider turned off for the project",
+        {
+          ...limited,
+          limitRecovery: { ...armed, autoResume: false, cancelledReason: "provider_disabled" },
+        },
+        { kind: "cancelled", reason: "provider_disabled" },
+      ],
+      [
+        "a provider-switch cancel for an earlier stop",
+        {
+          ...limited,
+          limitRecovery: {
+            ...armed,
+            runId: RunId.make("run-earlier"),
+            autoResume: false,
+            cancelledReason: "provider_changed",
+          },
+        },
+        { kind: "waiting" },
+      ],
+      [
+        "armed for an earlier stop",
+        { ...limited, limitRecovery: { ...armed, runId: RunId.make("run-earlier") } },
+        { kind: "waiting" },
+      ],
+      [
+        "armed for a superseded reset",
+        { ...limited, limitRecovery: { ...armed, resetAt: "2026-07-28T10:30:00.000Z" } },
+        { kind: "waiting" },
+      ],
+      ["continuation accepted, provider not started", continuation("starting", null), null],
+      ["continuation running", continuation("running", startedAt), { kind: "resumed" }],
+      ["continuation finished", continuation("completed", startedAt), { kind: "resumed" }],
+      [
+        "continuation failed after starting",
+        continuation("failed", startedAt, "provider_error"),
+        { kind: "failed" },
+      ],
+      [
+        "continuation failed to start",
+        continuation("failed", null, "provider_error"),
+        { kind: "failed" },
+      ],
+      ["continuation stopped by the user", continuation("interrupted", startedAt), null],
+      [
+        "continuation hit the limit again",
+        { ...limited, latestRun: { ...limited.latestRun, usageLimitContinuation: true } },
+        { kind: "waiting" },
+      ],
+      [
+        "a manual message after the stop",
+        {
+          ...continuation("running", startedAt),
+          latestRun: { runId: RunId.make("run-manual"), status: "running" as const, startedAt },
+        },
+        null,
+      ],
+    ] as const) {
+      expect(deriveUsageLimitResumeState(thread), name).toEqual(expected);
+    }
   });
 });
