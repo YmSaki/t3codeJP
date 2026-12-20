@@ -1422,7 +1422,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("rejects directories in place of packaged executable files", () =>
+  it.effect("rejects missing packaged executables and directories in their place", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1449,6 +1449,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
         yield* fs.remove(nativePath, { recursive: true });
         yield* fs.writeFileString(nativePath, "native-binary");
+        const windowCapturePath = path.join(
+          fixture.packagedAppDir,
+          "resources/window-capture/t3-window-capture.exe",
+        );
+        yield* fs.remove(windowCapturePath);
+
+        const windowCaptureError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(windowCaptureError, WindowsPackagedPayloadValidationError);
+        assert.equal(windowCaptureError.reason, "window-capture-missing");
+        assert.deepStrictEqual(windowCaptureError.missingFiles, [
+          "window-capture/t3-window-capture.exe",
+        ]);
+
+        yield* fs.writeFileString(windowCapturePath, "capture");
         const resourceMonitorPath = path.join(
           fixture.packagedAppDir,
           "resources/resource-monitor/t3-resource-monitor.exe",
