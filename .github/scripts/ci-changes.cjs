@@ -207,9 +207,11 @@ function decide(files, packages, full) {
   let affected = new Set(/** @type {string[]} */ ([]));
   let everything = full || files === null;
   let rust = false;
+  let windowsCapture = false;
 
   for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
+    if (WINDOWS_CAPTURE.test(file)) windowsCapture = true;
     const owners = ownersOf(file, packages);
     if (owners === null) {
       everything = true;
@@ -269,7 +271,7 @@ function decide(files, packages, full) {
       test_web: has("@t3tools/web"),
       test_server: has("t3"),
       rust: everything || rust,
-      windows_capture: everything || files.some((file) => WINDOWS_CAPTURE.test(file)),
+      windows_capture: everything || windowsCapture,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),
     },
