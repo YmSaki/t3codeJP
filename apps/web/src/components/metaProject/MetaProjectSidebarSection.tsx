@@ -21,7 +21,6 @@ import {
   CopyIcon,
   EllipsisIcon,
   FolderGit2Icon,
-  LayersIcon,
   MessageSquareIcon,
   PencilIcon,
   PinIcon,
@@ -60,9 +59,9 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
+import { DEFAULT_META_PROJECT_APPEARANCE, MetaProjectIcon } from "./MetaProjectIcon";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import type { ProjectThreadCount } from "@t3tools/client-runtime/state/threads";
-import type { MetaProjectAppearancePreference } from "./MetaProjectDialog";
 import { metaProjectRoleLabel } from "./metaProjectCopy";
 
 export interface MetaProjectRepositoryRef {
@@ -102,7 +101,6 @@ export interface MetaProjectSidebarSectionProps {
   readonly activeMetaProjectId?: string | null | undefined;
   readonly activeThreadRef?: ScopedThreadRef | null | undefined;
   readonly searchQuery?: string | undefined;
-  readonly appearances?: Readonly<Record<string, MetaProjectAppearancePreference>> | undefined;
   /** Shows the workspace's conversations; its dashboard opens from `onManageMetaProject`. */
   readonly onOpenMetaProject?: (metaProjectId: MetaProjectId) => void;
   readonly onManageMetaProject?: (metaProjectId: MetaProjectId) => void;
@@ -456,7 +454,6 @@ function MetaProjectNodeRow(props: {
   readonly expanded: boolean;
   readonly active: boolean;
   readonly activeThreadRef?: ScopedThreadRef | null | undefined;
-  readonly appearance?: MetaProjectAppearancePreference | undefined;
   readonly onToggle: () => void;
   readonly onOpenMetaProject?: MetaProjectSidebarSectionProps["onOpenMetaProject"];
   readonly onManageMetaProject?: MetaProjectSidebarSectionProps["onManageMetaProject"];
@@ -478,6 +475,7 @@ function MetaProjectNodeRow(props: {
   });
 
   const metaId = props.node.metaProjectId as MetaProjectId;
+  const appearance = props.node.appearance ?? DEFAULT_META_PROJECT_APPEARANCE;
 
   return (
     <Collapsible
@@ -533,8 +531,8 @@ function MetaProjectNodeRow(props: {
           }}
           className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium"
         >
-          <Badge variant={props.appearance?.color ?? "secondary"} size="sm">
-            <LayersIcon className="size-3" />
+          <Badge variant={appearance.color} size="sm">
+            <MetaProjectIcon icon={appearance.icon} className="size-3" />
           </Badge>
           <span className="min-w-0 flex-1 truncate text-foreground">{props.node.title}</span>
           {props.node.pinned ? <PinIcon className="size-3 shrink-0 text-muted-foreground" /> : null}
@@ -674,7 +672,6 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
               expanded={isMetaProjectExpanded(expansion, node.metaProjectId)}
               active={props.activeMetaProjectId === node.metaProjectId}
               activeThreadRef={props.activeThreadRef}
-              appearance={props.appearances?.[node.metaProjectId]}
               onToggle={() =>
                 setExpansion((prev) => toggleMetaProjectExpanded(prev, node.metaProjectId))
               }
