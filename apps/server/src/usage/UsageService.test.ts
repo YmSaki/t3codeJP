@@ -2771,6 +2771,58 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("skips the implicit Antigravity default when only work is allowed", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const prefix = "usage-service-antigravity-implicit-test";
+      const profile = (key: string) =>
+        NodePath.join(
+          home,
+          prefix,
+          "userdata",
+          "providers",
+          "antigravity",
+          key,
+          "antigravity-acp",
+          "conversations",
+        );
+      const implicit = profile("ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32");
+      const work = profile("c93bc5eee45b57efe3acd11d6636a48cc08c0c396ae92b331418d294d6d981e2");
+      yield* Effect.promise(() =>
+        Promise.all([writeAntigravityStep(implicit), writeAntigravityStep(work)]),
+      );
+      const summary = yield* UsageService.make.pipe(
+        Effect.flatMap((service) => service.readSummary(WINDOW)),
+        Effect.provide(
+          layerService({
+            prefix,
+            home,
+            settings: {
+              ...settings,
+              providerInstances: {
+                [ProviderInstanceId.make("antigravity-work")]: {
+                  driver: ProviderDriverKind.make("antigravity"),
+                  usageAccess: "allowed",
+                },
+              },
+            },
+          }),
+        ),
+      );
+      const root = yield* Effect.promise(() => NodeFSP.realpath(work));
+      assert.deepStrictEqual(
+        summary.buckets
+          .filter((bucket) => bucket.provider === "antigravity")
+          .map((bucket) => [bucket.sourcePath, bucket.totals.outputTokens]),
+        [[root, 7]],
+      );
+      assert.notInclude(
+        summary.sources.map((source) => source.fingerprint.resolvedHomePath),
+        yield* Effect.promise(() => NodeFSP.realpath(implicit)),
+      );
+    }),
+  );
+
   it.effect("reads enabled accounts once across shared and aliased homes", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

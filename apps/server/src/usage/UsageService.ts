@@ -659,12 +659,10 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  // Only enabled instances, and only those the user allowed; the rest are never read.
-  const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
+  const usageEntries = <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
-    access: "allowed" | "unasked" = "allowed",
-  ) {
+  ) => {
     const entries = Object.entries(settings.providerInstances).filter(
       ([, instance]) => instance.driver === driver.driverKind,
     );
@@ -675,6 +673,16 @@ export const make = Effect.gen(function* () {
     ) {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
+    return entries;
+  };
+
+  // Only enabled instances, and only those the user allowed; the rest are never read.
+  const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
+    driver: ProviderDriver<Config, unknown, unknown>,
+    settings: ServerSettingsValue,
+    access: "allowed" | "unasked" = "allowed",
+    entries = usageEntries(driver, settings),
+  ) {
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
       entries.filter(
@@ -1422,20 +1430,24 @@ export const make = Effect.gen(function* () {
 
     const scans = Effect.forEach(
       scanReaders,
-      ({ driver, reader }) =>
-        usageInstances(driver, settings).pipe(
-          Effect.flatMap((instances) =>
-            reader.scan({
+      ({ driver, reader }) => {
+        const entries = usageEntries(driver, settings);
+        return usageInstances(driver, settings, "allowed", entries).pipe(
+          Effect.flatMap((instances) => {
+            const allowed = new Set(instances.map(({ instanceId }) => instanceId));
+            return reader.scan({
               instances,
-              settings,
+              unreadInstanceIds: entries
+                .map(([id]) => ProviderInstanceId.make(id))
+                .filter((id) => !allowed.has(id)),
               windowStartMs,
               retentionCutoffMs,
               awaitRefresh,
               fromMemory: scansFromMemory,
               ...(scanReadersCouldReuse && maxStaleMs !== undefined ? { maxStaleMs } : {}),
               stateDir: config.stateDir,
-            }),
-          ),
+            });
+          }),
           Effect.flatMap((sources) =>
             Effect.forEach(sources, ({ volumeId, ...source }) =>
               Effect.map(
@@ -1457,7 +1469,8 @@ export const make = Effect.gen(function* () {
             ),
           ),
           Effect.provideContext(readerContext),
-        ),
+        );
+      },
       { concurrency: "unbounded" },
     );
 

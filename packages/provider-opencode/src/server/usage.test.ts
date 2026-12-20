@@ -1,7 +1,7 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -760,7 +760,7 @@ describe("openCodeUsageReader", () => {
             environment,
             configured,
           })),
-          settings: DEFAULT_SERVER_SETTINGS,
+          unreadInstanceIds: [],
           windowStartMs: 0,
           retentionCutoffMs: 0,
           awaitRefresh: true,
@@ -821,7 +821,7 @@ describe("openCodeUsageReader", () => {
             configured: true,
           },
         ],
-        settings: DEFAULT_SERVER_SETTINGS,
+        unreadInstanceIds: [],
         windowStartMs: 0,
         retentionCutoffMs: 0,
         awaitRefresh: true,
@@ -911,7 +911,7 @@ describe("openCodeUsageReader", () => {
                 configured: true,
               },
             ],
-            settings: DEFAULT_SERVER_SETTINGS,
+            unreadInstanceIds: [],
             windowStartMs: 0,
             retentionCutoffMs: 0,
             awaitRefresh: true,
@@ -988,7 +988,7 @@ describe("openCodeUsageReader", () => {
                   configured: true,
                 },
               ],
-              settings: DEFAULT_SERVER_SETTINGS,
+              unreadInstanceIds: [],
               windowStartMs: options?.windowStartMs ?? 0,
               retentionCutoffMs: 0,
               awaitRefresh: true,

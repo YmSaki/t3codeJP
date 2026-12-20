@@ -1,6 +1,5 @@
 import type {
   ProviderInstanceId,
-  ServerSettings,
   UsageProviderKind,
   UsageReadError,
   UsageSource,
@@ -101,7 +100,7 @@ export interface ProviderUsageScan {
 
 export interface ProviderUsageScanInput<Config> {
   readonly instances: ReadonlyArray<ProviderUsageInstance<Config>>;
-  readonly settings: ServerSettings;
+  readonly unreadInstanceIds: ReadonlyArray<ProviderInstanceId>;
   readonly windowStartMs: number;
   readonly retentionCutoffMs: number;
   readonly awaitRefresh: boolean;

@@ -1,4 +1,8 @@
-import { type AntigravitySettings, ProviderInstanceId, UsageReadError } from "@t3tools/contracts";
+import {
+  type AntigravitySettings,
+  type ProviderInstanceId,
+  UsageReadError,
+} from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type {
@@ -310,14 +314,7 @@ export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, An
   provider: "antigravity",
   rateModel: antigravityRateModel,
   awaitPersisted: () => AntigravityUsage.pipe(Effect.flatMap((usage) => usage.awaitPersisted)),
-  scan: ({ instances, settings, windowStartMs, fromMemory, maxStaleMs }) => {
-    const read = new Set(instances.map(({ instanceId }) => instanceId));
-    const unreadInstanceIds = Object.entries(settings.providerInstances)
-      .filter(
-        ([id, instance]) =>
-          instance.driver === "antigravity" && !read.has(ProviderInstanceId.make(id)),
-      )
-      .map(([id]) => ProviderInstanceId.make(id));
+  scan: ({ instances, unreadInstanceIds, windowStartMs, fromMemory, maxStaleMs }) => {
     return AntigravityUsage.pipe(
       Effect.flatMap((usage) =>
         usage.scan({
