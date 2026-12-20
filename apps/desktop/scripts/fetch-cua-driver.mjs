@@ -9,6 +9,8 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import { cuaDriverExtractionCommand } from "./cua-driver/extract.mjs";
+
 const VERSION = "0.73.1";
 const TAG = `cua-driver-rs-v${VERSION}`;
 const RELEASE_URL = `https://github.com/trycua/cua/releases/download/${TAG}`;
@@ -102,7 +104,8 @@ const { values } = NodeUtil.parseArgs({
   },
 });
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Build script without an Effect runtime; defaults to the host.
-const platform = values.platform ?? (process.platform === "darwin" ? "mac" : "win");
+const host = process.platform;
+const platform = values.platform ?? (host === "darwin" ? "mac" : "win");
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Build script without an Effect runtime; defaults to the host.
 const arch = values.arch ?? process.arch;
 const asset = ASSETS[`${platform}-${arch}`];
@@ -124,13 +127,8 @@ const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cua-driver-")
 try {
   const archive = NodePath.join(work, asset.file);
   NodeFS.writeFileSync(archive, data);
-  // Windows' own bsdtar reads zip; a GNU tar earlier on PATH (Git Bash) does not.
-  const tar =
-    // oxlint-disable-next-line t3code/no-global-process-runtime -- The extractor runs on the build host.
-    process.platform === "win32"
-      ? NodePath.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-      : "tar";
-  NodeChildProcess.execFileSync(tar, ["-xf", asset.file, ...asset.files], {
+  const [command, ...args] = cuaDriverExtractionCommand(asset, host, process.env.SystemRoot);
+  NodeChildProcess.execFileSync(command, args, {
     cwd: work,
     stdio: "inherit",
   });
