@@ -288,8 +288,8 @@ describe("workflow contracts", () => {
     });
 
     const quality = promote([
-      '"8/8"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}',
-      '"8/8"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ github.sha }}',
+      '"4/4"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}',
+      '"4/4"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ github.sha }}',
     ]);
     assert.deepStrictEqual(quality, { ...commits, "quality CHECKOUT_REF": dispatched });
   });
