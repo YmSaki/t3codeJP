@@ -64,7 +64,13 @@ test(
         };
       },
       {
-        board: { ...snapshot, role: "pm", workers: [worker] },
+        board: {
+          ...snapshot,
+          role: "pm",
+          workers: [worker],
+          delegatedTasks: [],
+          delegatedTaskCount: 0,
+        },
         method: WS_METHODS.pmGetBoard,
         now: Date.parse("2026-12-03T13:42:00.000Z"),
       },
