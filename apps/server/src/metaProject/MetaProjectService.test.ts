@@ -220,6 +220,7 @@ it.effect(
 
       const rollup = yield* service.getRollup({ metaProjectId: mpCore });
       expect(localSnapshotCalls.splice(0)).toEqual([
+        { includeForgeItems: false, includeThreads: false },
         {
           includeForgeItems: true,
           requestedMembers: [

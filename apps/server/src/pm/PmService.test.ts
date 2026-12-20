@@ -262,8 +262,9 @@ it.layer(
           },
           {
             members,
-            launchWorker: () =>
+            launchWorker: (request) =>
               Effect.gen(function* () {
+                yield* request.initializeWorker!(worker);
                 yield* sync(Stream.make(event), Stream.empty);
                 expect(reads).toContain("run");
                 expect((yield* service.getBoardSnapshot(pmThreadId)).workers).toEqual([]);

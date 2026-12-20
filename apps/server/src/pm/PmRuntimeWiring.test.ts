@@ -929,7 +929,17 @@ it.effect.each(["during-stop", "after-stop"] as const)(
           getDescriptor: Effect.die("unused"),
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadShell: () => Effect.succeed(null),
+          getThreadShell: () =>
+            Effect.succeed({
+              pendingRuntimeRequest:
+                requestStatus === "pending" && !responseMode && latestRunId === runId
+                  ? {
+                      kind: "user_input",
+                      id: RuntimeRequestId.make("question"),
+                      createdAt: DateTime.makeUnsafe(0),
+                    }
+                  : null,
+            } as OrchestrationV2ThreadShell),
           streamDomainEvents: Stream.suspend(() => Stream.fromIterable(pending.splice(0))),
         }),
         Layer.succeed(PmService.PmService, {
@@ -1006,6 +1016,7 @@ it.effect.each(["during-stop", "after-stop"] as const)(
       expect(updates).toEqual([
         asked,
         asked,
+        { workerThreadId: worker, status: "running", pendingQuestions: [] },
         { workerThreadId: worker, status: "running", pendingQuestions: [] },
         { workerThreadId: worker, status: "completed", pendingQuestions: [], summary },
         { workerThreadId: worker, pendingQuestions: [] },

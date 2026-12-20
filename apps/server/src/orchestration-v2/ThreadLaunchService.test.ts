@@ -65,6 +65,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
@@ -572,9 +573,16 @@ it.effect.each([
         threads,
         metaProjects,
         projects: yield* ProjectService.ProjectService,
-        settings: yield* ServerSettings.ServerSettingsService,
-        remote: { delegate: () => Effect.die("unused"), cancel: () => Effect.die("unused") },
+        serverSettings: yield* ServerSettings.ServerSettingsService,
+        providerRegistry: yield* ProviderRegistry.ProviderRegistry,
+        forwarding: { call: () => Effect.die("unused"), readThread: () => Effect.die("unused") },
+        remote: {
+          acceptedDelegation: () => Effect.die("unused"),
+          delegate: () => Effect.die("unused"),
+          cancel: () => Effect.die("unused"),
+        },
         threadLaunch: {
+          acceptedLaunch: launches.acceptedLaunch,
           launch: (input, options) => {
             workerLaunchInput = input;
             const initialize = options?.beforeInitialMessage;
@@ -1809,7 +1817,7 @@ it.effect.each(["stable", "upstream/release"])(
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-remote-base-" });
       const cwd = `${directory}/repo`;
       const remote = `${directory}/remote.git`;
-      const worktreePath = `${directory}/worktree`;
+      const worktreePath = (yield* Path.Path).join(directory, "worktree");
       yield* fs.makeDirectory(cwd);
       const command = (at: string, args: string[]) =>
         git.execute({ operation: "launch-test", cwd: at, args });

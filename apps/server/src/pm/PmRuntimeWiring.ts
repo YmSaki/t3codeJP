@@ -486,12 +486,6 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
         (item.status === "pending" || item.status === "waiting"),
     );
     const shell = status === "running" ? yield* orchestrator.getThreadShell(threadId) : null;
-    const blocked = open.some(
-      (item) =>
-        item.type === "user_input_request" &&
-        item.runId === run?.id &&
-        item.responseMode !== "message",
-    );
     const resultItems =
       status === "running" || !fromRunEvent || run === null
         ? []
@@ -519,10 +513,8 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
       ...(status === "running"
         ? {
             status: shell
-              ? toPmWorkerStatus("running", blockingRequestKind(shell))!
-              : blocked
-                ? ("waiting_input" as const)
-                : ("running" as const),
+              ? (toPmWorkerStatus("running", blockingRequestKind(shell)) ?? status)
+              : status,
           }
         : fromRunEvent && status !== null
           ? { status }
