@@ -8,12 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import {
-  DEFAULT_MODEL,
-  DEFAULT_MODEL_BY_PROVIDER,
-  ProjectId,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER, ProviderDriverKind } from "@t3tools/contracts";
 import { EventId, ThreadId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../../config.ts";

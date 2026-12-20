@@ -29,6 +29,7 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useUiStateStore } from "../uiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { type CommandHandler, registerCommands } from "./dispatcher";
 

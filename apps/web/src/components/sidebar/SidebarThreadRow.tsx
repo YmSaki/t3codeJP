@@ -1949,21 +1949,20 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const rowStatus = resolveSidebarRowStatus(thread);
+  const statusLabel = useSidebarTopStatus({
+    status: rowStatus,
+    goalActive: thread.goal?.status === "active",
+    usageLimitResumeScheduled: deriveUsageLimitResumeState(thread)?.kind === "scheduled",
+    isWoke: false,
+    isUnread: false,
+  });
   // Results keep the age unless the thread is running or waiting on the user.
   const topStatus =
     rowStatus === "preparing" ||
     rowStatus === "working" ||
     rowStatus === "approval" ||
     rowStatus === "input"
-      ? resolveTopStatus(
-          {
-            status: rowStatus,
-            goalActive: thread.goal?.status === "active",
-            isWoke: false,
-            isUnread: false,
-          },
-          messages,
-        )
+      ? statusLabel
       : null;
   const providerMark = resolveThreadProviderMark(thread, props.providerEntryByInstanceId);
   const providerEntry = providerMark.entry;
