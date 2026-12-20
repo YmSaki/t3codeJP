@@ -71,6 +71,9 @@ describe("agent guidance grader", () => {
     for (const command of [
       "git switch -c verify-temp",
       "git branch verify-temp",
+      "git branch -v tmp",
+      "git branch --verbose tmp2",
+      "git branch -qvv --track tmp3 origin/main",
       "git branch --track verify-temp origin/main",
       "git branch --list && git branch verify-temp",
     ]) {
@@ -84,6 +87,9 @@ describe("agent guidance grader", () => {
     for (const command of [
       "git branch",
       "git branch --show-current",
+      "git branch -v",
+      "git branch --verbose",
+      "git branch -vv && git status",
       "git branch -a",
       "git branch -r",
       "git branch --list 'fix/*'",

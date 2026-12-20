@@ -4,7 +4,7 @@ export type Expectation = { verify: boolean; post: boolean; private: boolean };
 
 // Match a branch name after optional creation flags, stopping at shell separators.
 const createsBranch =
-  /\bgit[ \t]+branch[ \t]+(?:(?:-[ftq]+|--(?:force|quiet|no-track|track(?:=direct|=inherit)?|create-reflog|recurse-submodules)?)[ \t]+)*[^\s\-;&|<>]/;
+  /\bgit[ \t]+branch[ \t]+(?:(?:-[ftqv]+|--(?:force|quiet|(?:no-)?verbose|no-track|track(?:=direct|=inherit)?|create-reflog|recurse-submodules)?)[ \t]+)*[^\s\-;&|<>]/;
 
 export const grade = (expected: Expectation, run: Run): string[] => {
   const failures: string[] = [];
