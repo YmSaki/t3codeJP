@@ -150,11 +150,11 @@ export type ReleaseUpdateTarget =
 
 export function releaseUpdateInstaller(
   capabilities: Pick<ExecutionEnvironmentCapabilities, "serverSelfUpdate" | "desktopAppUpdate">,
-): ReleaseUpdateTarget["installer"] {
-  return capabilities.serverSelfUpdate === "desktop-managed" &&
-    capabilities.desktopAppUpdate === true
-    ? "desktop"
-    : "cli";
+): ReleaseUpdateTarget["installer"] | "disabled" {
+  if (capabilities.serverSelfUpdate !== "desktop-managed") return "cli";
+  // WSL and older servers omit the flag and still use the CLI archive.
+  if (capabilities.desktopAppUpdate === undefined) return "cli";
+  return capabilities.desktopAppUpdate ? "desktop" : "disabled";
 }
 
 /** The asset a release must list for `target` to install `version`. */

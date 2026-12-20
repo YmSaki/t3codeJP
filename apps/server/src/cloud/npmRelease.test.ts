@@ -127,26 +127,38 @@ it.effect("checks a Linux desktop app's own update feed, not the CLI archive or 
       assets: [{ name: feed }, { name: `t3-${version}-linux-x64.tar.gz` }],
     });
     let latest = windowsOnly(version, "latest.yml");
+    const client = HttpClient.make((request) => {
+      const url = new URL(request.url);
+      const described = [version, nightly].find(
+        (release) =>
+          url.pathname === `/YmSaki/t3codeJP/releases/download/v${release}/t3code-release.json`,
+      );
+      const response =
+        request.url === desktopLatestUrl
+          ? Response.json(latest)
+          : url.pathname === "/repos/YmSaki/t3codeJP/releases"
+            ? Response.json([
+                windowsOnly(newerNightly, "nightly.yml"),
+                { tag_name: `v${nightly}`, assets: [{ name: "nightly-linux.yml" }] },
+              ])
+            : described === undefined
+              ? notFound()
+              : metadata(described, 42);
+      return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+    });
+    const disabled = yield* makeService(
+      client,
+      {},
+      {
+        serverSelfUpdate: "desktop-managed",
+        desktopAppUpdate: false,
+      },
+    );
+    for (const spec of ["latest", "nightly"]) {
+      expect(yield* disabled.get({ spec }).pipe(Effect.flip)).toBeInstanceOf(ServerNpmReleaseError);
+    }
     const service = yield* makeService(
-      HttpClient.make((request) => {
-        const url = new URL(request.url);
-        const described = [version, nightly].find(
-          (release) =>
-            url.pathname === `/YmSaki/t3codeJP/releases/download/v${release}/t3code-release.json`,
-        );
-        const response =
-          request.url === desktopLatestUrl
-            ? Response.json(latest)
-            : url.pathname === "/repos/YmSaki/t3codeJP/releases"
-              ? Response.json([
-                  windowsOnly(newerNightly, "nightly.yml"),
-                  { tag_name: `v${nightly}`, assets: [{ name: "nightly-linux.yml" }] },
-                ])
-              : described === undefined
-                ? notFound()
-                : metadata(described, 42);
-        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
-      }),
+      client,
       {},
       { serverSelfUpdate: "desktop-managed", desktopAppUpdate: true },
     );

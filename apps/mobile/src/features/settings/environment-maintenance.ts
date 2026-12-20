@@ -86,8 +86,10 @@ export async function findEnvironmentUpdate(
   if (archive === undefined) {
     throw new Error(m(msg("Updates are not published for this machine's platform.")));
   }
+  const installer = releaseUpdateInstaller(capabilities);
+  if (installer === "disabled") return null;
   const target: ReleaseUpdateTarget =
-    releaseUpdateInstaller(capabilities) === "desktop"
+    installer === "desktop"
       ? { installer: "desktop", platform, arch }
       : { installer: "cli", archive };
   // A desktop app follows its update track, which takes a preview build to Stable.

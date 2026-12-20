@@ -211,6 +211,8 @@ describe("environment release checks", () => {
     expect(await check("1.0.0", "linux", "x64", { serverSelfUpdate: "desktop-managed" })).toBe(
       "1.0.1",
     );
+    const disabled = { ...desktop, desktopAppUpdate: false } as const;
+    expect(await check("1.0.0", "linux", "x64", disabled)).toBeNull();
     // A preview desktop build follows the Stable feed, since preview releases publish none.
     expect(await check("1.0.0-preview.20260929.1", "linux", "x64", desktop)).toBe("1.0.0");
   });

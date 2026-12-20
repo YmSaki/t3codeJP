@@ -69,13 +69,12 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   // The track version this host would update to, so it must list what this host installs from.
   const updateTarget = serverEnvironment.getDescriptor.pipe(
-    Effect.map(({ capabilities }): ReleaseUpdateTarget | undefined =>
-      releaseUpdateInstaller(capabilities) === "desktop"
-        ? { installer: "desktop", platform, arch }
-        : archive === undefined
-          ? undefined
-          : { installer: "cli", archive },
-    ),
+    Effect.map(({ capabilities }): ReleaseUpdateTarget | "disabled" | undefined => {
+      const installer = releaseUpdateInstaller(capabilities);
+      if (installer === "disabled") return installer;
+      if (installer === "desktop") return { installer, platform, arch };
+      return archive === undefined ? undefined : { installer, archive };
+    }),
   );
   const permits = yield* Semaphore.make(2);
   const latestDesktopVersion = Effect.fn("NpmRelease.latestDesktopVersion")(function* (
@@ -104,7 +103,10 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   });
   const lookup = Effect.fn("NpmRelease.lookup")(function* (spec: string) {
     const channel = spec === "latest" ? "stable" : spec === "nightly" ? "nightly" : undefined;
-    const target = yield* updateTarget;
+    const target = channel === undefined ? undefined : yield* updateTarget;
+    if (target === "disabled") {
+      return yield* new ServerNpmReleaseError({ reason: "Desktop updates are disabled." });
+    }
     const version =
       spec === "latest"
         ? yield* latestDesktopVersion(target)

@@ -125,6 +125,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
+    { desktopAppUpdate: undefined, advertised: undefined },
     { desktopAppUpdate: false, advertised: undefined },
     { desktopAppUpdate: true, advertised: true },
   ])(
@@ -152,6 +153,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
               ),
             ),
           ),
+          Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HostProcess.Environment, {}),
         );
         const capabilities = descriptor.capabilities;
@@ -162,7 +164,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           serverSelfUpdateProgress: capabilities.serverSelfUpdateProgress,
         }).toEqual({
           serverSelfUpdate: "desktop-managed",
-          desktopAppUpdate: advertised,
+          desktopAppUpdate,
           desktopAppChannelSwitch: advertised,
           serverSelfUpdateProgress: advertised,
         });
