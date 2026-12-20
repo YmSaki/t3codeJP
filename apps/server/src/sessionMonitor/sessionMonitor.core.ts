@@ -204,6 +204,15 @@ export function evaluateSessionMonitor(input: {
       // Delivery is recorded by key. Keep it even when only the other spelling survives.
       const previous = input.previous.find(matches);
       if (previous && !active.has(previous.key)) {
+        // A retained abbreviation can match a new head after the finding was pinned to another.
+        if (
+          previous.headSha &&
+          previous.headSha.length > sha.length &&
+          candidate.target.type === "pull_request"
+        ) {
+          const current = input.headOf(candidate.target);
+          if (current !== null && !sameHead(previous.headSha, current)) continue;
+        }
         active.set(previous.key, { ...candidate, key: previous.key });
         continue;
       }

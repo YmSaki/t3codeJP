@@ -82,6 +82,15 @@ describe("evaluateSessionMonitor", () => {
     expect(again.opened).toEqual([]);
     expect(evaluate([other], again.findings, other).opened).toHaveLength(1);
     expect(again.findings).toEqual([{ ...first.findings[0], headSha: full }]);
+
+    const retained = evaluate([short, full], first.findings, full);
+    expect(retained.opened).toEqual([]);
+    expect(retained.findings).toEqual(again.findings);
+    const moved = evaluate([short, full], retained.findings, other);
+    expect(moved.opened).toEqual([]);
+    expect(moved.resolved).toMatchObject([
+      { key: first.findings[0]!.key, headSha: full, status: "resolved", resolution: "head_moved" },
+    ]);
   });
 
   it("flags a review launched on the head a known concern was reported at, once, until the head moves", () => {
