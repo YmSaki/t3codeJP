@@ -490,6 +490,7 @@ import {
 } from "./selfHost.ts";
 import {
   MetaProjectAddMemberResult,
+  MetaProjectAppearance,
   MetaProjectCreateResult,
   MetaProjectDeleteResult,
   MetaProjectError,
@@ -2642,6 +2643,7 @@ const MetaProjectTreeNodeRpcSchema = Schema.Struct({
   metaProjectId: Schema.String,
   title: Schema.String,
   description: Schema.NullOr(Schema.String),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   pinned: Schema.Boolean,
   archived: Schema.Boolean,
   pmThreads: Schema.Array(MetaProjectThreadNodeRpcSchema),
