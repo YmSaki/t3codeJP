@@ -54,6 +54,32 @@ const heads =
     target.type === "pull_request" ? (entries[target.number] ?? null) : null;
 
 describe("evaluateSessionMonitor", () => {
+  it("keeps one delivery key across abbreviated and full heads without merging distinct commits", () => {
+    const short = "4a598fab18";
+    const full = short.padEnd(40, "a");
+    const evaluate = (
+      shas: string[],
+      previous: Parameters<typeof evaluateSessionMonitor>[0]["previous"] = [],
+    ) =>
+      evaluateSessionMonitor({
+        observations: [
+          ...shas.map((sha, i) =>
+            report(`m-${i}`, "2026-12-01T10:00:00.000Z", "concern", [pr182], sha),
+          ),
+          action("review", "2026-12-01T10:05:00.000Z", "review_launch", [pr182]),
+        ],
+        headOf: heads({}),
+        previous,
+        now: "2026-12-01T10:06:00.000Z",
+      });
+    expect(evaluate([full, short.padEnd(40, "b")]).opened).toHaveLength(2);
+    expect(evaluate([short, full]).findings).toHaveLength(1);
+    const first = evaluate([short]);
+    const again = evaluate([full], first.findings);
+    expect(again.opened).toEqual([]);
+    expect(again.findings).toEqual(first.findings);
+  });
+
   it("flags a review launched on the head a known concern was reported at, once, until the head moves", () => {
     const observations = [
       report("m-concern", "2026-12-01T10:00:00.000Z", "concern", [pr182, issue160], "4a598fab18"),

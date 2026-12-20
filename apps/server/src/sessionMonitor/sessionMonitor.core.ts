@@ -121,7 +121,8 @@ function reviewAtConcernHead(
       action: review.ref,
     });
   }
-  return candidates;
+  // Match more specific heads first so a short prefix cannot combine distinct full SHAs.
+  return candidates.sort((a, b) => (b.headSha?.length ?? 0) - (a.headSha?.length ?? 0));
 }
 
 /** Work launched on a target while a check on that target, started earlier, is still running. */
@@ -192,6 +193,21 @@ export function evaluateSessionMonitor(input: {
     ...reviewAtConcernHead(input.observations, input.headOf),
     ...workBeforeCheck(input.observations, completed),
   ]) {
+    const sha = candidate.headSha;
+    if (candidate.kind === "review_at_concern_head" && sha !== null) {
+      const matches = (other: Candidate) =>
+        other.kind === candidate.kind &&
+        targetKey(other.target) === targetKey(candidate.target) &&
+        other.headSha !== null &&
+        sameHead(other.headSha, sha);
+      if (Array.from(active.values()).some(matches)) continue;
+      // Delivery is recorded by key. Keep it even when only the other spelling survives.
+      const previous = input.previous.find(matches);
+      if (previous && !active.has(previous.key)) {
+        active.set(previous.key, { ...candidate, key: previous.key });
+        continue;
+      }
+    }
     if (!active.has(candidate.key)) active.set(candidate.key, candidate);
   }
   const opened: Array<SessionMonitorFinding> = [];
