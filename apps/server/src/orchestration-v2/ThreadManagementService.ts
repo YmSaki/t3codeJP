@@ -92,6 +92,7 @@ export function withCreationProvenance(
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
+        agentProfile: _agentProfile,
         initialMessage: _initialMessage,
         ...rest
       } = command;

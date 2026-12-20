@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+import { withEnvironmentRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
@@ -256,6 +256,7 @@ export const make = Effect.gen(function* () {
     }) {
       const descriptor = yield* verifyDirectEndpoint(input);
       const socketUrl = yield* resolveRemoteWebSocketConnectionUrl({
+        environmentId: input.expectedEnvironmentId,
         wsBaseUrl: input.wsBaseUrl,
         httpBaseUrl: input.httpBaseUrl,
         bearerToken: input.bearerToken,
@@ -286,6 +287,7 @@ export const make = Effect.gen(function* () {
       endpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string } = token.endpoint,
     ) {
       return yield* resolveRemoteDpopWebSocketConnectionUrl({
+        environmentId: token.environmentId,
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
         accessToken: token.accessToken,
@@ -628,6 +630,7 @@ export const make = Effect.gen(function* () {
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
+          environmentId: input.expectedEnvironmentId,
           wsBaseUrl: input.wsBaseUrl,
           httpBaseUrl: input.httpBaseUrl,
           accessToken: credential.accessToken,
@@ -778,7 +781,7 @@ export const make = Effect.gen(function* () {
       return yield* getDpopToken(input).pipe(
         Effect.map(({ token }) => httpAuthorization(token)),
         Effect.withSpan("environment.authorization.http"),
-        withRelayClientTracing,
+        withEnvironmentRelayClientTracing(input.expectedEnvironmentId),
       );
     }),
     // Untraced: a span here would stay open for the socket's lifetime. Each renewal has its own.
@@ -803,7 +806,7 @@ export const make = Effect.gen(function* () {
             : directDpopToken(direct).pipe(Effect.map((credential) => credential.expiresAtEpochMs))
         ).pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
-          withRelayClientTracing,
+          withEnvironmentRelayClientTracing(input.expectedEnvironmentId),
           // A relay blip retries until expiry; a blocked credential ends the loop.
           Effect.catchTags({ ConnectionTransientError: () => Effect.succeed(expiresAtEpochMs) }),
         );

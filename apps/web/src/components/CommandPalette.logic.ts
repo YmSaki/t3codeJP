@@ -587,7 +587,7 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
-    now?: number;
+    now: number;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteGroup[] {
@@ -658,11 +658,9 @@ export function filterCommandPaletteGroups(
     }
   }
 
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads the wall clock; take now as an input
-  const now = input.now ?? Date.now();
   const ranked = rankSearchGroups(
     searchableGroups.map((group) => ({ group, items: group.items })),
-    (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
+    (item, options) => rankPaletteItem(item, normalizedQuery, input.now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const groups = ranked.map(({ group, ranked }): CommandPaletteGroup => {
@@ -846,7 +844,10 @@ export function getCommandPaletteInputPlaceholder(
   }
 }
 
-export function getEnvironmentBrowsePlatform(os: string | null | undefined): string {
+export function getEnvironmentBrowsePlatform(
+  os: string | null | undefined,
+  localPlatform: string,
+): string {
   if (os === "windows") {
     return "Win32";
   }
@@ -856,8 +857,7 @@ export function getEnvironmentBrowsePlatform(os: string | null | undefined): str
   if (os === "linux") {
     return "Linux";
   }
-  // oxlint-disable-next-line t3code/no-io-in-functional-core -- legacy: reads navigator; pass the platform as an input
-  return typeof navigator === "undefined" ? "" : navigator.platform;
+  return localPlatform;
 }
 
 export interface AddProjectEnvironmentOption {

@@ -1,5 +1,5 @@
 import * as Console from "effect/Console";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { managedInheritedFeedRefusal, type ManagedPolicyDocument } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,6 +9,7 @@ import * as References from "effect/References";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { listManageableSettings } from "../policy/managedSettings.ts";
@@ -16,8 +17,8 @@ import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplate
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
-const describePolicy = (
-  policy: ManagedPolicy.ManagedPolicy["Service"],
+export const describePolicy = (
+  policy: Pick<ManagedPolicy.ManagedPolicy["Service"], "path" | "origin" | "document">,
   loaded: Effect.Success<ReturnType<typeof ManagedPolicy.loadedPolicy>>,
 ) => {
   const { document } = policy;
@@ -25,8 +26,15 @@ const describePolicy = (
     return "No managed policy on this machine. Every setting belongs to the user.\n";
   }
   const settings = Object.entries(document.settings ?? {});
+  const updatesOff = managedInheritedFeedRefusal(policy);
   const lines = [
     `Managed by ${document.organization} (${policy.path}, fingerprint ${loaded.fingerprint}).`,
+    ...(policy.origin === "shared"
+      ? [
+          `Inherited from the location shared with upstream T3 Code: no policy is at ${PRODUCT_NAME}'s own location. Deploy one there to manage ${PRODUCT_NAME} separately.`,
+        ]
+      : []),
+    ...(updatesOff === undefined ? [] : [updatesOff]),
     ...(document.supportUrl === undefined ? [] : [`Support: ${document.supportUrl}`]),
     "",
     settings.length === 0 ? "No managed settings." : "Settings:",
@@ -55,7 +63,11 @@ export const describeRunningServer = Effect.fn("cli.policy.describeRunningServer
   if (loaded === undefined) {
     return `${server} does not report which policy it loaded. Restart it to apply the installed policy.`;
   }
-  if ((loaded?.fingerprint ?? null) === (installed?.fingerprint ?? null)) {
+  // The same policy from another location can update differently, so the location counts too.
+  if (
+    (loaded?.fingerprint ?? null) === (installed?.fingerprint ?? null) &&
+    loaded?.source === installed?.source
+  ) {
     return loaded === null
       ? `${server} runs without a policy, as installed.`
       : `${server} loaded this policy.`;
@@ -149,10 +161,11 @@ const templatesCommand = Command.make("templates", {
       if (profile._tag === "Invalid") {
         return yield* new CliError.UserError({ cause: document, userMessage: profile.reason });
       }
+      // Named for the product, so they sit beside upstream T3 Code's in one PolicyDefinitions.
       const files = [
-        [path.join(directory, "windows", "t3code.admx"), windowsAdmx()],
-        [path.join(directory, "windows", "en-US", "t3code.adml"), windowsAdml()],
-        [path.join(directory, "macos", "t3code.mobileconfig"), profile.profile],
+        [path.join(directory, "windows", `${PRODUCT_SLUG}.admx`), windowsAdmx()],
+        [path.join(directory, "windows", "en-US", `${PRODUCT_SLUG}.adml`), windowsAdml()],
+        [path.join(directory, "macos", `${PRODUCT_SLUG}.mobileconfig`), profile.profile],
       ] as const;
       for (const [file, contents] of files) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });

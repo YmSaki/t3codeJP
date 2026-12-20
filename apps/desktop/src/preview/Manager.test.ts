@@ -1,3 +1,4 @@
+import * as WindowRendering from "../electron/WindowRendering.ts";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -678,6 +679,7 @@ describe("PreviewManager", () => {
           Effect.provideService(FileSystem.FileSystem, { ...fs, exists }),
           Effect.provide(
             Layer.mergeAll(
+              WindowRendering.layer,
               layerEnvironment,
               layerBrowserSession,
               Layer.mock(DesktopBrowserHost.DesktopBrowserHost)({

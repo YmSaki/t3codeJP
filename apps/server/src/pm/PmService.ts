@@ -28,7 +28,12 @@ import {
   type PmContextDelivery,
   type PmContextMetaProject,
 } from "@t3tools/shared/pmContextBuilder.core";
-import { evaluateDispatchBatch, type PmGuardRepoMember } from "@t3tools/shared/pmGuard.core";
+import {
+  evaluateDispatchBatch,
+  type PmGuardRepoMember,
+  type PmGuardResult,
+  resolvePmWorkerIsolation,
+} from "@t3tools/shared/pmGuard.core";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import {
   buildWorkerBriefPrompt,
@@ -70,6 +75,7 @@ export interface PmWorkerLaunchRequest {
   readonly projectId: ProjectId;
   readonly targetRepoRole: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
   readonly runtimeMode: RuntimeMode | undefined;
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
@@ -104,8 +110,6 @@ export interface PmServiceOptions {
   readonly launchWorker?: PmWorkerLauncher | undefined;
   readonly stopWorker?: PmWorkerStopper | undefined;
   readonly resolveMetaProject?: PmMetaProjectResolver | undefined;
-  /** The environment whose workers can run in a worktree; unset applies no such limit. */
-  readonly localEnvironmentId?: EnvironmentId | undefined;
 }
 
 export interface PmDispatchBatchOptions {
@@ -141,6 +145,11 @@ export class PmService extends Context.Service<
     readonly getConfig: (
       threadId: ThreadId,
     ) => Effect.Effect<PmStore.PmThreadConfigRecord, PmServiceError>;
+    /** Applies the thread's PM isolation policy to a delegation it starts outside `pm_dispatch_batch`. */
+    readonly resolveDelegationIsolation: (input: {
+      readonly threadId: ThreadId;
+      readonly isolation: "shared" | "worktree" | undefined;
+    }) => Effect.Effect<PmGuardResult<"shared" | "worktree" | undefined>, PmServiceError>;
     readonly setKillSwitch: (input: {
       readonly scope: "global" | "thread";
       readonly threadId?: ThreadId | undefined;
@@ -189,6 +198,22 @@ export class PmService extends Context.Service<
     }) => Effect.Effect<PmStore.PmWorkerDispatchRecord, PmServiceError>;
   }
 >()("t3/pm/PmService") {}
+
+/** `delegate_task`'s isolation for a thread with this config, by the rule `pm_dispatch_batch` uses. */
+export const delegationIsolation = (
+  config: Pick<PmStore.PmThreadConfigRecord, "role" | "policy">,
+  isolation: "shared" | "worktree" | undefined,
+): PmGuardResult<"shared" | "worktree" | undefined> => {
+  const decision = resolvePmWorkerIsolation(
+    { role: config.role, requireWorktreeIsolation: config.policy.requireWorktreeIsolation },
+    isolation === undefined ? undefined : isolation === "worktree",
+  );
+  if (!decision.ok) return decision;
+  return {
+    ok: true,
+    value: decision.value === undefined ? undefined : decision.value ? "worktree" : "shared",
+  };
+};
 
 const formatWorkerPreview = (record: PmStore.PmWorkerDispatchRecord): string | null => {
   const questionSuffix =
@@ -263,6 +288,12 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       };
     },
   );
+
+  const resolveDelegationIsolation: PmService["Service"]["resolveDelegationIsolation"] = Effect.fn(
+    "PmService.resolveDelegationIsolation",
+  )(function* (input) {
+    return delegationIsolation(yield* getConfig(input.threadId), input.isolation);
+  });
 
   const setThreadRole: PmService["Service"]["setThreadRole"] = Effect.fn("PmService.setThreadRole")(
     function* (input) {
@@ -417,7 +448,6 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
         activeWorkerCount,
         delegatedTurnCount: config.delegatedTurnCount,
         items: uniqueItems.filter((item) => !replayed.has(item.clientKey)),
-        localEnvironmentId: serviceOptions?.localEnvironmentId,
       });
 
       const itemsByKey = new Map(uniqueItems.map((item) => [item.clientKey, item]));
@@ -472,6 +502,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           projectId: accepted.projectId,
           targetRepoRole: item.targetRepoRole ?? null,
           providerInstanceId: item.providerInstanceId ?? null,
+          model: item.model ?? null,
           runtimeMode: item.runtimeMode,
           useWorktree: accepted.useWorktree,
           brief: item.brief,
@@ -593,6 +624,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     workerRegistrations: Stream.fromQueue(registrations),
     setThreadRole,
     getConfig,
+    resolveDelegationIsolation,
     setKillSwitch,
     getBoardSnapshot,
     buildTurnContextPrefix,

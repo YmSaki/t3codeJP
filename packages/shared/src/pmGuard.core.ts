@@ -96,6 +96,21 @@ const sameTarget = (left: PmGuardTarget, right: PmGuardTarget): boolean =>
 const describeTarget = (target: PmGuardTarget): string =>
   `${target.environmentId}/${target.projectId}`;
 
+/**
+ * Whether a delegated worker runs in a worktree. A PM's policy decides it on every entry point
+ * it delegates through; any other thread keeps what it asked for, undefined meaning its default.
+ */
+export function resolvePmWorkerIsolation(
+  requester: { readonly role: PmThreadRole; readonly requireWorktreeIsolation: boolean },
+  requested: boolean | undefined,
+): PmGuardResult<boolean | undefined> {
+  if (requester.role !== "pm") return ok(requested);
+  if (requester.requireWorktreeIsolation && requested === false) {
+    return reject("worktree_required", "This PM's policy requires each worker in a worktree.");
+  }
+  return ok(requested ?? requester.requireWorktreeIsolation);
+}
+
 export function evaluateKillSwitch(
   state: PmKillSwitchState,
   threadId: ThreadId,
@@ -222,8 +237,6 @@ export function evaluateDispatchBatch(input: {
   readonly delegatedTurnCount: number;
   readonly items: ReadonlyArray<PmGuardBatchItem>;
   readonly maxDelegationDepth?: number;
-  /** Workers elsewhere run in that project's checkout; only this environment can isolate them in a worktree. */
-  readonly localEnvironmentId?: EnvironmentId | undefined;
 }): PmGuardBatchDecision {
   const batchGate = [
     evaluateKillSwitch(input.killSwitch, input.requester.threadId),
@@ -257,30 +270,17 @@ export function evaluateDispatchBatch(input: {
     if (duplicate) {
       return reject("duplicate_client_key", `clientKey "${item.clientKey}" repeats in the batch.`);
     }
-    if (input.policy.requireWorktreeIsolation && item.useWorktree === false) {
-      return reject("worktree_required", "This PM's policy requires each worker in a worktree.");
-    }
+    const isolation = resolvePmWorkerIsolation(
+      { role: "pm", requireWorktreeIsolation: input.policy.requireWorktreeIsolation },
+      item.useWorktree,
+    );
+    if (!isolation.ok) return isolation;
     const target = resolveDispatchTarget({
       request: item,
       members: input.members,
       allowedTargets: input.policy.allowedTargets,
     });
     if (!target.ok) return target;
-    const worktreeCapable =
-      input.localEnvironmentId === undefined ||
-      target.value.environmentId === input.localEnvironmentId;
-    if (!worktreeCapable && input.policy.requireWorktreeIsolation) {
-      return reject(
-        "worktree_required",
-        `Linked environment ${target.value.environmentId} runs workers in that project's checkout, so it cannot meet this PM's worktree requirement. Turn off requireWorktreeIsolation in the PM policy to dispatch there.`,
-      );
-    }
-    if (!worktreeCapable && item.useWorktree === true) {
-      return reject(
-        "target_not_allowed",
-        `Linked environment ${target.value.environmentId} cannot isolate workers in a worktree; omit useWorktree or set it to false.`,
-      );
-    }
     const concurrency = evaluateConcurrency(activeWorkers, input.policy.maxConcurrentWorkers);
     if (!concurrency.ok) return concurrency;
     const turns = evaluateDelegatedTurnBudget(delegatedTurns, input.policy.maxDelegatedTurns);
@@ -289,7 +289,7 @@ export function evaluateDispatchBatch(input: {
       clientKey: item.clientKey,
       environmentId: target.value.environmentId,
       projectId: target.value.projectId,
-      useWorktree: item.useWorktree ?? input.policy.requireWorktreeIsolation,
+      useWorktree: isolation.value === true,
     });
   };
 

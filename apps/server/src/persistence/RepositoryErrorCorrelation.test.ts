@@ -142,12 +142,14 @@ describe("persistence error correlation", () => {
         )
       `;
 
-      const decodeError = yield* Effect.flip(pairingLinks.getByCredential({ credential }));
+      const decodeError = yield* Effect.flip(
+        pairingLinks.getByCredentialDigest({ credentialDigest: credential }),
+      );
       assert.instanceOf(decodeError, PersistenceErrors.PersistenceDecodeError);
       assert.deepStrictEqual(decodeError.correlation, { pairingLinkId: id });
       assert.equal(
         decodeError.message,
-        `Decode error in AuthPairingLinkRepository.getByCredential:decodeRow: ${decodeError.issue}`,
+        `Decode error in AuthPairingLinkRepository.getByCredentialDigest:decodeRow: ${decodeError.issue}`,
       );
       assert.notInclude(decodeError.issue, credential);
       assert.notInclude(decodeError.issue, subject);
@@ -158,7 +160,7 @@ describe("persistence error correlation", () => {
       const createError = yield* Effect.flip(
         pairingLinks.create({
           id,
-          credential,
+          credentialDigest: credential,
           method: "one-time-token",
           scopes,
           subject,

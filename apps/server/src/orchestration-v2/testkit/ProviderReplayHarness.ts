@@ -572,6 +572,7 @@ export function layerWithRegistry<Error>(
         layerRunExecutionServiceProvided,
         layerThreadManagementProvided,
         layerProviderRegistry,
+        layerProvidedRegistry,
         layerRuntime,
         layerServerConfig,
         layerServerSettings,

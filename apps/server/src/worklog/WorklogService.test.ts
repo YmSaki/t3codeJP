@@ -19,8 +19,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
-import { WorklogService, layer as worklogServiceLayer } from "./WorklogService.ts";
-import { layer as worklogStoreLayer } from "./WorklogStore.ts";
+import { WorklogService, layer as worklogServiceLayer, make } from "./WorklogService.ts";
+import { layer as worklogStoreLayer, WorklogStore } from "./WorklogStore.ts";
 
 const testLayer = worklogServiceLayer.pipe(
   Layer.provideMerge(worklogStoreLayer),
@@ -57,9 +57,29 @@ describe("WorklogService", () => {
       `;
 
       const service = yield* WorklogService;
-      const firstBackfill = yield* service.backfillFromOrchestrationV2({
-        environmentId: "env-hub",
+      const localId = EnvironmentId.make("env-local");
+      const recorded = yield* service.recordRuns([RunId.make("run-100")]);
+      const filter = { environmentIds: [localId] };
+      const before = yield* service.queryWorklog({ filter, includePeers: false });
+      assert.strictEqual(before.entries.length, 1);
+      const feed = yield* service.createIcalFeed({
+        name: "Existing local history",
+        rawToken: "local-history-token",
+        filter,
       });
+      const icalBefore = yield* service.renderIcalFeedByToken(feed.rawToken);
+      const firstBackfill = yield* service.backfillFromOrchestrationV2({
+        environmentId: "peer-connection-id",
+      });
+      const after = yield* service.queryWorklog({ filter, includePeers: false });
+      assert.deepStrictEqual(
+        after.entries.map((entry) => entry.id),
+        before.entries.map((entry) => entry.id),
+      );
+      assert.strictEqual(firstBackfill.entries[0]?.environmentId, localId);
+      assert.strictEqual(firstBackfill.entries[0]?.id, recorded.entries[0]?.id);
+      const icalAfter = yield* service.renderIcalFeedByToken(feed.rawToken);
+      assert.strictEqual(icalAfter.icsText, icalBefore.icsText);
       assert.strictEqual(firstBackfill.backfilledCount, 1);
       assert.strictEqual(firstBackfill.entries[0]?.title, "Implement Worklog Service");
       assert.strictEqual(firstBackfill.entries[0]?.threadRole, "pm");
@@ -67,13 +87,48 @@ describe("WorklogService", () => {
       assert.strictEqual(firstBackfill.entries[0]?.stats.changedFilesCount, 4);
 
       // Second backfill must be idempotent (still 1 row total)
-      const secondBackfill = yield* service.backfillFromOrchestrationV2({
-        environmentId: "env-hub",
-      });
+      const secondBackfill = yield* service.backfillFromOrchestrationV2({});
       assert.strictEqual(secondBackfill.backfilledCount, 1);
 
       const queried = yield* service.queryWorklog();
       assert.strictEqual(queried.entries.length, 1);
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status,
+          requested_at, completed_at, payload_json
+        ) VALUES (
+          'run-101', 'thread-100', 2, 'codex', 'pt-1', 'completed',
+          '2026-11-22T09:00:00.000Z', '2026-11-22T09:30:00.000Z', '{}'
+        )
+      `;
+      const configured = yield* make({ defaultEnvironmentId: "env-server-own" });
+      const refreshed = yield* configured.backfillFromOrchestrationV2({
+        environmentId: "peer-connection-id",
+      });
+      assert.strictEqual(refreshed.backfilledCount, 2);
+      assert.strictEqual(
+        refreshed.entries.find((entry) => entry.runId === "run-100")?.environmentId,
+        localId,
+      );
+      assert.strictEqual(
+        refreshed.entries.find((entry) => entry.runId === "run-101")?.environmentId,
+        "env-server-own",
+      );
+      const retained = yield* configured.queryWorklog({ filter, includePeers: false });
+      assert.deepStrictEqual(
+        retained.entries.map((entry) => entry.id),
+        before.entries.map((entry) => entry.id),
+      );
+      const isolated = yield* configured.queryWorklog({
+        filter: { environmentIds: [EnvironmentId.make("peer-connection-id")] },
+        includePeers: false,
+      });
+      assert.strictEqual(isolated.entries.length, 0);
+      assert.strictEqual(
+        (yield* configured.renderIcalFeedByToken(feed.rawToken)).icsText,
+        icalBefore.icsText,
+      );
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -227,6 +282,40 @@ describe("WorklogService", () => {
       const rendered2 = yield* service.renderIcalFeedByToken("feed-token-123");
       assert.strictEqual(rendered1.etag, rendered2.etag);
       assert.include(rendered1.icsText, "SUMMARY:[cx] Prepare release notes\r\n");
+
+      const store = yield* WorklogStore;
+      const storedBefore = yield* store.queryEntries();
+      const local = storedBefore[0]!;
+      const legacyUid = `UID:${String(local.id).replace(/[^a-zA-Z0-9._:-]/g, "-")}@t3.codes`;
+      assert.deepStrictEqual(rendered1.icsText.match(/^UID:.*$/gm), [legacyUid]);
+      const withPeers = yield* make({
+        peerFetcher: () =>
+          Effect.succeed([
+            {
+              ...local,
+              environmentId: EnvironmentId.make("env-a"),
+              title: TrimmedNonEmptyString.make("Peer release notes"),
+            },
+          ]),
+      });
+      const combined = yield* withPeers.renderIcalFeedByToken("feed-token-123");
+      const events = combined.icsText.split("BEGIN:VEVENT\r\n").slice(1);
+      assert.strictEqual(events.length, 2);
+      const uids = combined.icsText.match(/^UID:.*$/gm) ?? [];
+      assert.strictEqual(new Set(uids).size, 2);
+      assert.include(
+        events.find((event) => event.includes("SUMMARY:[cx] Prepare release notes"))!,
+        `${legacyUid}\r\n`,
+      );
+      assert.notInclude(
+        events.find((event) => event.includes("SUMMARY:[cx] Peer release notes"))!,
+        `${legacyUid}\r\n`,
+      );
+      assert.deepStrictEqual(yield* store.queryEntries(), storedBefore);
+      assert.strictEqual(
+        (yield* service.renderIcalFeedByToken("feed-token-123")).icsText,
+        rendered1.icsText,
+      );
 
       // Rotate token invalidates old token
       const rotated = yield* service.rotateIcalFeedToken(created.feed.id, "feed-token-456");

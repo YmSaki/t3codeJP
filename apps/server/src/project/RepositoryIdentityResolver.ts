@@ -1,4 +1,8 @@
-import type { RepositoryIdentity, SourceControlProviderError } from "@t3tools/contracts";
+import type {
+  LocalRepository,
+  RepositoryIdentity,
+  SourceControlProviderError,
+} from "@t3tools/contracts";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { canonicalRepositoryPath, normalizeGitRemoteUrl } from "@t3tools/shared/git";
@@ -30,6 +34,11 @@ export interface RepositoryIdentityResolverOptions {
   ) => Effect.Effect<RepositoryIdentity, SourceControlProviderError>;
 }
 
+export interface ResolvedProjectRepository {
+  readonly repositoryIdentity: RepositoryIdentity | null;
+  readonly localRepository: LocalRepository | null;
+}
+
 export class RepositoryIdentityResolver extends Context.Service<
   RepositoryIdentityResolver,
   {
@@ -37,6 +46,10 @@ export class RepositoryIdentityResolver extends Context.Service<
       cwd: string,
       options?: { readonly refresh?: boolean },
     ) => Effect.Effect<RepositoryIdentity | null>;
+    readonly resolveForProject: (
+      cwd: string,
+      options?: { readonly refresh?: boolean },
+    ) => Effect.Effect<ResolvedProjectRepository>;
   }
 >()("t3/project/RepositoryIdentityResolver") {}
 
@@ -363,6 +376,27 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   });
 });
 
+const resolveLocalRepository = Effect.fn("RepositoryIdentityResolver.resolveLocalRepository")(
+  function* (cacheKey: RepositoryIdentityCacheKey) {
+    const { rootPath, isBare } = cacheKey;
+    if (isBare) return { rootPath, commonDir: rootPath };
+
+    const processRunner = yield* ProcessRunner.ProcessRunner;
+    const env = gitEnv(yield* HostProcess.Platform);
+    const result = yield* processRunner
+      .run({
+        command: "git",
+        args: ["-C", rootPath, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        env,
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(Effect.option);
+    if (result._tag === "None" || result.value.code !== 0 || result.value.timedOut) return null;
+    const commonDir = result.value.stdout.replace(/\n$/, "");
+    return commonDir.length === 0 ? null : { rootPath, commonDir };
+  },
+);
+
 export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   options: RepositoryIdentityResolverOptions = {},
 ) {
@@ -403,6 +437,14 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     { capacity: cacheCapacity, timeToLive },
   );
 
+  const localRepositoryCache = yield* Cache.makeWith(
+    (cacheKey: RepositoryIdentityCacheKey) =>
+      resolveLocalRepository(cacheKey).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+      ),
+    { capacity: cacheCapacity, timeToLive },
+  );
+
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
       if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
@@ -413,7 +455,21 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     },
   );
 
-  return RepositoryIdentityResolver.of({ resolve });
+  const resolveForProject: RepositoryIdentityResolver["Service"]["resolveForProject"] = Effect.fn(
+    "RepositoryIdentityResolver.resolveForProject",
+  )(function* (cwd, options) {
+    const repositoryIdentity = yield* resolve(cwd, options);
+    if (repositoryIdentity !== null) return { repositoryIdentity, localRepository: null };
+    const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
+    if (cacheKey === null) return { repositoryIdentity, localRepository: null };
+    if (options?.refresh) yield* Cache.invalidate(localRepositoryCache, cacheKey);
+    return {
+      repositoryIdentity,
+      localRepository: yield* Cache.get(localRepositoryCache, cacheKey),
+    };
+  });
+
+  return RepositoryIdentityResolver.of({ resolve, resolveForProject });
 });
 
 export const layer = Layer.effect(RepositoryIdentityResolver, make()).pipe(

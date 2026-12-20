@@ -125,6 +125,7 @@ internal suspend fun collectGoogleVoiceTranscript(
 
 internal interface GoogleSpeechClient : Closeable {
   suspend fun checkStatus(): Int
+
   suspend fun download()
 }
 

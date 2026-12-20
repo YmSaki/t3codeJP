@@ -30,7 +30,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { metaProjectEnvironment, useMetaProjectTree } from "../state/metaProjects";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -42,7 +42,7 @@ import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
-import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { sidebarFolderExpansionKeys, THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -708,6 +708,210 @@ describe("sidebar project folder drops", () => {
   });
 });
 
+it("opens grouped and uncategorized workspace repositories at their scoped route", async () => {
+  const local = EnvironmentId.make("local");
+  const mac = EnvironmentId.make("mac");
+  const badge = (environmentId: EnvironmentId) => ({
+    environmentId,
+    label: environmentId,
+    isLocal: environmentId === local,
+    online: true,
+  });
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
+  stack.defer(() => vi.mocked(useMetaProjectTree).mockReset());
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "list" });
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local);
+  vi.mocked(useProjects).mockReturnValue([]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useMetaProjectTree).mockReturnValue({
+    data: {
+      metaProjects: [
+        {
+          metaProjectId: MetaProjectId.make("release"),
+          title: "Release workspace",
+          description: null,
+          pinned: false,
+          archived: false,
+          pmThreads: [],
+          crossCuttingThreads: [],
+          repositories: [
+            {
+              environmentId: mac,
+              projectId: ProjectId.make("atlas"),
+              title: "Atlas",
+              workspaceRoot: "/Users/dev/atlas",
+              role: "other",
+              environmentBadge: badge(mac),
+              threads: [],
+              missing: false,
+            },
+          ],
+        },
+      ],
+      uncategorizedRepositories: [
+        {
+          environmentId: local,
+          projectId: ProjectId.make("beacon"),
+          title: "Beacon",
+          workspaceRoot: "/projects/beacon",
+          environmentBadge: badge(local),
+          threads: [],
+        },
+      ],
+    },
+    dataUpdatedAt: 0,
+    error: null,
+    failure: null,
+    isPending: false,
+    isSuccess: true,
+    refresh: () => {},
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Expand workspace" }));
+  await userEvent.click(screen.getByRole("button", { name: "Atlas", exact: true }));
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.pathname).toBe("/workspaces/mac/atlas"),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Beacon", exact: true }));
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.pathname).toBe("/workspaces/local/beacon"),
+  );
+});
+
+it("opens a workspace's conversations and starts a thread on its only checkout", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  const settings = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarLayout: "projects" as const,
+    sidebarProjectGroupingMode: "repository" as const,
+  };
+  __setClientSettingsForTests(settings);
+  stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
+  stack.defer(() => vi.mocked(useConnectedEnvironmentIds).mockReset());
+  stack.defer(() => vi.mocked(useMetaProjectTree).mockReset());
+  const repositoryIdentity = {
+    canonicalKey: "github.com/example/atlas",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/example/atlas.git",
+    },
+  };
+  const atlas = { ...project("Atlas"), repositoryIdentity };
+  // The same repository on another machine shares Atlas's folder but is not a member.
+  const atlasMac = {
+    ...atlas,
+    id: ProjectId.make("Atlas-mac"),
+    title: "Atlas mac",
+    environmentId: EnvironmentId.make("mac"),
+    workspaceRoot: "/Users/dev/Atlas",
+  };
+  const beacon = project("Beacon");
+  const atlasFolder = buildSidebarProjectSnapshots({
+    projects: [atlas, atlasMac, beacon],
+    settings,
+    primaryEnvironmentId: null,
+    resolveEnvironmentLabel: () => null,
+  }).find((group) => group.id === atlas.id)!;
+  expect(atlasFolder.memberProjectRefs).toHaveLength(2);
+  // A collapsed member folder must still show its conversations once the workspace opens.
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], projectExpandedById: {} });
+  useUiStateStore.getState().setProjectExpanded(sidebarFolderExpansionKeys(atlasFolder), false);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(atlas.environmentId);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([atlas.environmentId]);
+  vi.mocked(useProjects).mockReturnValue([atlas, atlasMac, beacon]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(
+    [atlas, atlasMac, beacon].map((owner) =>
+      makeThreadFixture({
+        environmentId: owner.environmentId,
+        projectId: owner.id,
+        id: ThreadId.make(owner.title),
+        title: `${owner.title} plan`,
+      }),
+    ),
+  );
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useMetaProjectTree).mockReturnValue({
+    data: {
+      metaProjects: [
+        {
+          metaProjectId: MetaProjectId.make("release"),
+          title: "Release workspace",
+          description: null,
+          pinned: false,
+          archived: false,
+          pmThreads: [],
+          crossCuttingThreads: [],
+          repositories: [
+            {
+              environmentId: atlas.environmentId,
+              projectId: atlas.id,
+              title: atlas.title,
+              workspaceRoot: atlas.workspaceRoot,
+              role: "other",
+              environmentBadge: {
+                environmentId: atlas.environmentId,
+                label: "Local",
+                isLocal: true,
+                online: true,
+              },
+              threads: [],
+              missing: false,
+            },
+          ],
+        },
+      ],
+      uncategorizedRepositories: [],
+    },
+    dataUpdatedAt: 0,
+    error: null,
+    failure: null,
+    isPending: false,
+    isSuccess: true,
+    refresh: () => {},
+  });
+  const startThread = vi.fn().mockResolvedValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: startThread,
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  await expect.element(screen.getByText("Beacon plan", { exact: true })).toBeVisible();
+  await userEvent.click(screen.getByText("Release workspace", { exact: true }));
+  await expect.element(screen.getByText("Atlas plan", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Beacon plan", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Atlas mac plan", { exact: true })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "New thread in Release workspace" }));
+  expect(startThread).toHaveBeenCalledExactlyOnceWith(
+    scopeProjectRef(atlas.environmentId, atlas.id),
+    { environmentSelection: "manual" },
+  );
+});
+
 it("shows conversations five at a time and restores the initial project folder view", async () => {
   using stack = new DisposableStack();
   const initialUiState = useUiStateStore.getState();
@@ -926,5 +1130,85 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar ongoing threads", () => {
+  it("opens a thread that needs the user from above closed project folders", async () => {
+    using stack = new DisposableStack();
+    const initialUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(initialUiState, true));
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "projects" });
+    const projects = [project("active"), project("idle")];
+    vi.mocked(useProjects).mockReturnValue(projects);
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      projectExpandedById: Object.fromEntries(
+        buildSidebarProjectSnapshots({
+          projects,
+          settings: DEFAULT_CLIENT_SETTINGS,
+          primaryEnvironmentId: null,
+          resolveEnvironmentLabel: () => null,
+        }).map((group) => [group.projectKey, false]),
+      ),
+    });
+    const asks = threadShell(projects[0]!.id, 0);
+    const waits = threadShell(projects[1]!.id, 1);
+    const runtime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: asks.providerInstanceId,
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...asks, runtime, hasPendingApprovals: true },
+      {
+        ...waits,
+        runtime: { ...runtime, status: "idle" },
+        pendingBackgroundTasks: [
+          { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+        ],
+      },
+      threadShell(projects[1]!.id, 2),
+    ]);
+    const openThreadRef = scopeThreadRef(waits.environmentId, waits.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: openThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: openThreadRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByTestId("sidebar-ongoing-toggle")).toBeInTheDocument();
+    expect(
+      screen
+        .getByTestId("sidebar-ongoing-row")
+        .elements()
+        .map((row) => row.getAttribute("aria-label")),
+    ).toEqual(["Thread 0, Approval, active", "Thread 1, Waiting, idle"]);
+    // Workspace focus goes to the first current row, which must stay the thread's own row.
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-row][aria-current="page"]')
+        ?.getAttribute("data-sidebar-row"),
+    ).toBe("local:thread-1");
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-0"]')).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Thread 0, Approval, active", exact: true }),
+    );
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/thread-0"));
   });
 });
