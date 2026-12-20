@@ -504,20 +504,21 @@ export const make = Effect.gen(function* () {
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
-    const publishAgentActivity = yield* readPublishAgentActivityEnabled;
-    if (!publishAgentActivity) {
-      yield* cancelPublishRetries;
-      yield* resetPublishedConnection;
-      yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
-        threadId,
-      });
-      return;
-    }
+    // Read the destination before consent so an in-flight publish cannot carry old consent to a new relay.
     const relayConfig = yield* readRelayConfig;
     if (!relayConfig) {
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
+        threadId,
+      });
+      return;
+    }
+    const publishAgentActivity = yield* readPublishAgentActivityEnabled;
+    if (!publishAgentActivity) {
+      yield* cancelPublishRetries;
+      yield* resetPublishedConnection;
+      yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
         threadId,
       });
       return;

@@ -31,8 +31,12 @@ import {
   updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
-import { resolveRelayClerkTokenOptions } from "./publicConfig";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState";
+import { resolveCloudPublicConfig, resolveRelayClerkTokenOptions } from "./publicConfig";
+import {
+  cloudChangeReplacesLink,
+  isManagedTunnelActive,
+  resolveCloudPublishPlan,
+} from "./t3ConnectState";
 
 export interface CloudLinkDesiredState {
   readonly managedTunnel: boolean;
@@ -54,7 +58,8 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 }
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isSignedIn, userId } = useAuth();
+  const accountId = userId ?? null;
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -113,9 +118,16 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const needsRelayConfiguration = (desired: CloudLinkDesiredState) =>
     !canConfigureRelay &&
     linkData !== null &&
-    cloudChangeReplacesLink(linkData, relayProviderKind, desired);
+    cloudChangeReplacesLink(linkData, relayProviderKind, desired, accountId);
 
-  const reconcileCloudState = async (desired: CloudLinkDesiredState): Promise<boolean> => {
+  const configuredRelayUrl = resolveCloudPublicConfig().relayUrl;
+  const resolvePublishPlan = (desired: CloudLinkDesiredState) =>
+    resolveCloudPublishPlan(linkData, relayProviderKind, desired, configuredRelayUrl, accountId);
+
+  const reconcileCloudState = async (
+    desired: CloudLinkDesiredState,
+    expectedRelayUrl?: string,
+  ): Promise<boolean> => {
     setOperationError(null);
     setTunnelLimit(null);
     const target = cloudLinkState.target;
@@ -181,6 +193,23 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     } else {
       const currentLinkState = readLinkState();
       if (currentLinkState === null) return false;
+      const plan = resolveCloudPublishPlan(
+        currentLinkState,
+        relayProviderKind,
+        desired,
+        configuredRelayUrl,
+        accountId,
+      );
+      if (plan === null) {
+        reportUpdateFailure(new Error(m(msg("The T3 Connect relay destination is unavailable."))));
+        return false;
+      }
+      if (expectedRelayUrl !== undefined && plan.relayUrl !== expectedRelayUrl) {
+        reportUpdateFailure(
+          new Error(m(msg("The T3 Connect relay destination changed. Review it and try again."))),
+        );
+        return false;
+      }
       if (tokenResult._tag === "Failure") {
         reportUpdateFailure(squashAtomCommandFailure(tokenResult));
         return false;
@@ -190,7 +219,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         reportUpdateFailure(new Error(m(msg("Sign in to T3 Connect before enabling this."))));
         return false;
       }
-      if (cloudChangeReplacesLink(currentLinkState, relayProviderKind, desired)) {
+      if (plan.replacesLink) {
         if (!readEnvironmentCanConfigureRelay(environmentId)) {
           reportUpdateFailure(
             new Error(
@@ -206,6 +235,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         const linkResult = await linkEnvironment({
           target,
           clerkToken,
+          relayUrl: plan.relayUrl,
           mode: desired.managedTunnel ? "managed" : "publish_only",
         });
         // Any link attempt can change the account's tunnel count.
@@ -263,6 +293,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
+    resolvePublishPlan,
     reconcileCloudState,
   };
 }
