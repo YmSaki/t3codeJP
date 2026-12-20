@@ -198,6 +198,8 @@ import * as MetaProjectService from "./metaProject/MetaProjectService.ts";
 import * as MetaProjectRuntimeWiring from "./metaProject/MetaProjectRuntimeWiring.ts";
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmStore from "./pm/PmStore.ts";
+import * as SessionMonitorService from "./sessionMonitor/SessionMonitorService.ts";
+import * as SessionMonitorStore from "./sessionMonitor/SessionMonitorStore.ts";
 import * as PmRuntimeWiring from "./pm/PmRuntimeWiring.ts";
 import * as PmTurnContext from "./pm/PmTurnContext.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
@@ -880,10 +882,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(
     Layer.mergeAll(
-      CloudCliTokenManager.layer.pipe(
-        Layer.provide(ServerSecretStore.layer),
-        Layer.provide(ExternalLauncher.layer),
-      ),
+      Layer.effect(
+        CloudCliTokenManager.CloudCliTokenManager,
+        Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+          CloudCliTokenManager.makeTokenManager(config.officialConnectEnabled === true),
+        ),
+      ).pipe(Layer.provide(ServerSecretStore.layer), Layer.provide(ExternalLauncher.layer)),
       layerCloudManagedEndpointRuntime,
     ),
   ),
@@ -938,6 +942,11 @@ const layerPm = PmRuntimeWiring.layer.pipe(
   Layer.provide(layerMetaProject),
   Layer.provide(layerRemoteDelegation),
   Layer.provide(layerPeerStack),
+);
+const layerSessionMonitor = SessionMonitorService.layer.pipe(
+  Layer.provide(SessionMonitorStore.layer),
+  Layer.provide(layerPullRequestService),
+  Layer.provide(ProjectionStoreV2.layer),
 );
 const layerArtifact = ArtifactRuntimeWiring.layer.pipe(Layer.provide(ArtifactStore.layer));
 const layerRepoMonitorSnapshotSource = RepoMonitorRuntimeWiring.snapshotSourceLayer.pipe(
@@ -1012,6 +1021,9 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(layerWebPush),
   ),
   Layer.effectDiscard(PmRuntimeWiring.startPmWorkerStatusSync()).pipe(Layer.provide(layerPm)),
+  Layer.effectDiscard(
+    SessionMonitorService.SessionMonitorService.pipe(Effect.flatMap((monitor) => monitor.start())),
+  ).pipe(Layer.provide(layerSessionMonitor)),
   Layer.effectDiscard(RepoMonitorRuntimeWiring.startRepoMonitorLoop(Duration.minutes(1))).pipe(
     Layer.provide(RepoMonitorStore.layer),
     Layer.provide(layerRepoMonitor),
@@ -1048,6 +1060,7 @@ const layerMakeRoutes = Layer.mergeAll(
   .pipe(
     Layer.provide(layerMetaProject),
     Layer.provide(layerPm),
+    Layer.provide(layerSessionMonitor),
     Layer.provide(ThreadHandoffService.layer),
     Layer.provide(
       GithiveKanbanService.layer.pipe(

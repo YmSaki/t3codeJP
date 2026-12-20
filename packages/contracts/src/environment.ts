@@ -152,6 +152,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   previewTunnelSetting: Schema.optionalKey(Schema.Boolean),
   metaProjectAppearance: Schema.optionalKey(Schema.Boolean),
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
+  /** Serves `sessionMonitor.set` and `sessionMonitor.subscribe`; hide the monitor where absent. */
+  sessionMonitor: Schema.optionalKey(Schema.Boolean),
   /** Stores a repo monitor rule's `modelSelection`. Older servers drop it, so hide the picker. */
   repoMonitorRuleModelSelection: Schema.optionalKey(Schema.Boolean),
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),

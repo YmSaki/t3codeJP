@@ -6,6 +6,9 @@ provisioning instructions.
 
 ## Public application configuration
 
+Official T3 Connect is an optional [desktop setting](../user/remote-access.md#official-t3-connect-in-t3codejp-desktop).
+Leave all four Connect settings empty to offer that choice. The following instructions are for a private deployment.
+
 T3 Connect is disabled in a fresh clone. Copy the repository-root example to start with a
 T3CodeJP build with Connect and hosted Web disabled.
 

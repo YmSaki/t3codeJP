@@ -43,8 +43,8 @@ import type * as MetaProjectService from "../metaProject/MetaProjectService.ts";
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import Migration0109 from "../persistence/Migrations/109_RepoMonitors.ts";
-import Migration0116 from "../persistence/Migrations/116_RepoMonitorRuleModelSelection.ts";
-import Migration0117 from "../persistence/Migrations/117_RepoMonitorPendingActions.ts";
+import Migration0117 from "../persistence/Migrations/117_RepoMonitorRuleModelSelection.ts";
+import Migration0118 from "../persistence/Migrations/118_RepoMonitorPendingActions.ts";
 import * as PmStore from "../pm/PmStore.ts";
 import * as RepoMonitorRuntimeWiring from "./RepoMonitorRuntimeWiring.ts";
 import type { RepoMonitorActionDispatchInput } from "./RepoMonitorService.ts";
@@ -395,7 +395,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       state.deliveredCount = 0;
       assert.include((yield* Effect.flip(notifyPm(input))).message, "Could not notify");
       yield* Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
+        yield* Migration0109.pipe(Effect.andThen(Migration0117), Effect.andThen(Migration0118));
         yield* TestClock.adjust(Duration.hours(100));
         state.checkPolicy = true;
         state.deliveredCount = 1;
@@ -796,7 +796,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
+        yield* Migration0109.pipe(Effect.andThen(Migration0117), Effect.andThen(Migration0118));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule(pushRule);
@@ -841,7 +841,7 @@ describe("RepoMonitorRuntimeWiring", () => {
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
+        yield* Migration0109.pipe(Effect.andThen(Migration0117), Effect.andThen(Migration0118));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -926,7 +926,7 @@ describe("RepoMonitorRuntimeWiring", () => {
   it.effect("leaves a pull request comment to the watch of the thread it would go to", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
+      yield* Migration0109.pipe(Effect.andThen(Migration0117), Effect.andThen(Migration0118));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService.RepoMonitorService;
       yield* service.upsertRule({
@@ -1018,7 +1018,7 @@ describe("RepoMonitorRuntimeWiring", () => {
         );
       };
       return Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
+        yield* Migration0109.pipe(Effect.andThen(Migration0117), Effect.andThen(Migration0118));
         yield* TestClock.adjust(Duration.hours(100));
         const service = yield* RepoMonitorService.RepoMonitorService;
         yield* service.upsertRule({
@@ -1052,7 +1052,7 @@ describe("RepoMonitorRuntimeWiring", () => {
   it.effect("skips authored webhooks until the forge identity is known", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
+      yield* Migration0109.pipe(Effect.andThen(Migration0117), Effect.andThen(Migration0118));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService.RepoMonitorService;
       yield* service.upsertRule({ ...pushRule, actionKind: "notify_pm" });
@@ -1131,7 +1131,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       );
 
       yield* Effect.gen(function* () {
-        yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
+        yield* Migration0109.pipe(Effect.andThen(Migration0117), Effect.andThen(Migration0118));
         yield* TestClock.adjust(Duration.hours(100));
         const repoService = yield* RepoMonitorService.RepoMonitorService;
         yield* repoService.upsertRule({ ...pushRule, actionKind: "notify_pm" });

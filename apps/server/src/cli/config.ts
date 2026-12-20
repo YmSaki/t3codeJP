@@ -1,3 +1,4 @@
+import { canUseDesktopDeviceAuth } from "../cloud/publicConfig.ts";
 import * as NetService from "@t3tools/shared/Net";
 import {
   OtlpHeadersFromString,
@@ -528,6 +529,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     noBrowser,
     startupPresentation,
     desktopBootstrapToken,
+    ...(bootstrap?.officialConnectEnabled === true && canUseDesktopDeviceAuth
+      ? { officialConnectEnabled: true }
+      : {}),
     ...(desktopBootstrapSecret === undefined ? {} : { desktopBootstrapSecret }),
     ...(shellEnvironmentPrepared === undefined ? {} : { shellEnvironmentPrepared }),
     desktopTelemetryFd,

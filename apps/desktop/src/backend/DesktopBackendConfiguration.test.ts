@@ -120,6 +120,7 @@ const withHarness = <A, E, R>(
     E,
     | R
     | DesktopEnvironment.DesktopEnvironment
+    | DesktopAppSettings.DesktopAppSettings
     | FileSystem.FileSystem
     | DesktopBackendConfiguration.DesktopBackendConfiguration
   >,
@@ -279,7 +280,11 @@ describe("DesktopBackendConfiguration", () => {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
 
         const first = yield* configuration.resolvePrimary;
+        assert.isUndefined(first.bootstrap.officialConnectEnabled);
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setOfficialConnectEnabled(true);
         const second = yield* configuration.resolvePrimary;
+        assert.isTrue(second.bootstrap.officialConnectEnabled);
 
         assert.equal(first.executablePath, process.execPath);
         assert.deepEqual(first.args.slice(0, 3), [

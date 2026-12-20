@@ -237,10 +237,12 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
       "latest.app.t3.codes": 1,
       "nightly.app.t3.codes": 1,
       "pingdotgg/t3code": 1,
-      "t3.codes": 2,
+      "accounts.t3.codes": 1,
+      "clerk.t3.codes": 1,
+      "relay.t3.codes": 1,
+      "t3.codes": 4,
     },
-    reason:
-      "Names upstream targets to reject them in fork configuration and allow pasted upstream links.",
+    reason: "Reject upstream overrides. Allow pasted links and the fixed desktop Connect opt-in.",
     tracking: ["#103", "#125"],
   },
   {

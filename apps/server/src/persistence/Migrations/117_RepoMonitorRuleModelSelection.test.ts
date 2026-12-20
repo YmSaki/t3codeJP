@@ -4,10 +4,10 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import migrate109 from "./109_RepoMonitors.ts";
-import migrate116 from "./116_RepoMonitorRuleModelSelection.ts";
+import migrate117 from "./117_RepoMonitorRuleModelSelection.ts";
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
-  "116_RepoMonitorRuleModelSelection",
+  "117_RepoMonitorRuleModelSelection",
   (it) => {
     it.effect("keeps existing rules on the project default", () =>
       Effect.gen(function* () {
@@ -16,8 +16,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         yield* sql`INSERT INTO repo_monitor_rules (
           id, project_id, name, event_kinds_json, action_kind, prompt_template, created_at, updated_at
         ) VALUES ('rule-1', 'project', 'Rule', '["branch_push"]', 'launch_thread', 'p', 't', 't')`;
-        yield* migrate116;
-        yield* migrate116;
+        yield* migrate117;
+        yield* migrate117;
         expect(yield* sql`SELECT id, model_selection_json FROM repo_monitor_rules`).toEqual([
           { id: "rule-1", model_selection_json: null },
         ]);

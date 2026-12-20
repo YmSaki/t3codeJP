@@ -102,6 +102,16 @@ export const UPSTREAM_LINK_COMPATIBILITY_ORIGINS = [
   "https://nightly.app.t3.codes",
 ] as const;
 
+// Public production identifiers from pingdotgg's source-build .env.example. Desktop opt-in only.
+export const OFFICIAL_CONNECT = {
+  issuer: "https://clerk.t3.codes",
+  verificationOrigin: "https://accounts.t3.codes",
+  cliClientId: "hzxSgY2cH10sDU2r",
+  relayUrl: "https://relay.t3.codes",
+  termsUrl: "https://t3.codes/terms-of-service",
+  privacyUrl: "https://t3.codes/privacy-policy",
+} as const;
+
 /** Upstream mobile release identities, named only to reject them. */
 const UPSTREAM_MOBILE_IDENTITY = {
   owner: "pingdotgg",
@@ -111,6 +121,16 @@ const UPSTREAM_MOBILE_IDENTITY = {
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+export function isOfficialConnectOrigin(value: string): boolean {
+  return URL.parse(value)?.origin === OFFICIAL_CONNECT.relayUrl;
+}
+
+export function allowsConnectOrigin(value: string, official: boolean): boolean {
+  const url = URL.parse(value);
+  if (!url) return false;
+  return official ? url.origin === OFFICIAL_CONNECT.relayUrl : !isUpstreamHost(url.hostname);
+}
 
 function isUpstreamHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");

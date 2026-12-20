@@ -6,6 +6,7 @@ import {
 import { connectionAtomRuntime } from "../connection/runtime";
 import {
   checkCloudReachability,
+  desktopDeviceAccess,
   linkEnvironmentToCloud,
   readCloudLinkState,
   type CloudLinkMode,
@@ -20,6 +21,13 @@ const cloudLinkConcurrency = {
   key: (input: { readonly target: CloudLinkTarget }) => input.target.environmentId,
 };
 
+export const desktopDevice = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:desktop-device",
+  scheduler: cloudLinkScheduler,
+  concurrency: cloudLinkConcurrency,
+  execute: desktopDeviceAccess,
+});
+
 export const linkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:cloud:link-environment",
   scheduler: cloudLinkScheduler,
@@ -27,6 +35,7 @@ export const linkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   execute: (input: {
     readonly target: CloudLinkTarget;
     readonly clerkToken: string;
+    readonly relayUrl: string;
     readonly mode?: CloudLinkMode;
   }) => linkEnvironmentToCloud(input),
 });

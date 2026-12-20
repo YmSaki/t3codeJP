@@ -103,6 +103,9 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }
 
+// This preference takes effect on relaunch. Avoid synchronous IPC on every render.
+let officialConnect: boolean | null | undefined;
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   getAppBranding: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
@@ -156,6 +159,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
+  getOfficialConnectEnabled: () => {
+    if (officialConnect === undefined) {
+      const enabled = ipcRenderer.sendSync(IpcChannels.GET_OFFICIAL_CONNECT_CHANNEL);
+      officialConnect = typeof enabled === "boolean" ? enabled : null;
+    }
+    return officialConnect;
+  },
+  setOfficialConnectEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_OFFICIAL_CONNECT_CHANNEL, enabled),
   getLocalEnvironmentEnabled: () =>
     ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
   setLocalEnvironmentEnabled: (enabled) =>
