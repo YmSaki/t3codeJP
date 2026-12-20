@@ -115,6 +115,14 @@ describe("tool image output parsing", () => {
 });
 
 describe("tool text output formatting", () => {
+  it("shows adjacent text blocks in order", () => {
+    const content = [
+      { type: "text", text: "first" },
+      { type: "text", text: "second" },
+    ];
+    expect(turnItemOutputText(toolItem({ content }))).toBe("first\nsecond");
+  });
+
   it.each([
     '{"id":1234567890123456789,"name":"x"}',
     '{"id":1}\n{"id":-9007199254740993}',

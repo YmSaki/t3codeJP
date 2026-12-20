@@ -1560,6 +1560,72 @@ function projectDraftKey(projectRef: ScopedProjectRef): string {
   return scopedProjectKey(projectRef);
 }
 
+/** A draft opened for one chosen checkout, indexed by that checkout rather than its project group. */
+export function isCheckoutDraft(
+  draft: Pick<DraftThreadState, "environmentId" | "projectId" | "logicalProjectKey">,
+): boolean {
+  return (
+    draft.logicalProjectKey ===
+    projectDraftKey(scopeProjectRef(draft.environmentId, draft.projectId))
+  );
+}
+
+/** Moves a draft to another project; one opened for a chosen checkout stays a checkout draft. */
+export function retargetDraftProject(
+  draftId: DraftId,
+  projectRef: ScopedProjectRef,
+  logicalProjectKey: string,
+): void {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getDraftSession(draftId);
+  if (draft && isCheckoutDraft(draft)) {
+    registerCheckoutDraft(projectRef, draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    return;
+  }
+  store.setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId);
+}
+
+/**
+ * Makes a moved draft the checkout's. A draft already there with a picked branch or worktree
+ * keeps the checkout's slot, so opening the checkout still finds it; the moved one stays a
+ * checkout draft and is reached by its own route and text.
+ */
+function registerCheckoutDraft(
+  projectRef: ScopedProjectRef,
+  draftId: DraftId,
+  options?: Parameters<ComposerDraftStoreState["setProjectDraftThreadId"]>[2],
+): void {
+  const before = useComposerDraftStore.getState();
+  const checkoutKey = projectDraftKey(projectRef);
+  const holderId = before.logicalProjectDraftThreadKeyByLogicalProjectKey[checkoutKey];
+  const holder = holderId === undefined ? undefined : before.draftThreadsByThreadKey[holderId];
+  before.setProjectDraftThreadId(projectRef, draftId, options);
+  if (
+    holderId === undefined ||
+    holderId === draftId ||
+    holder === undefined ||
+    isDraftThreadPromoting(holder) ||
+    (holder.branch === null && holder.worktreePath === null)
+  ) {
+    return;
+  }
+  // Taking the slot drops an otherwise empty holder; put it back as it was.
+  const holderComposer = before.draftsByThreadKey[holderId];
+  useComposerDraftStore.setState((state) => ({
+    draftThreadsByThreadKey: { ...state.draftThreadsByThreadKey, [holderId]: holder },
+    ...(holderComposer
+      ? { draftsByThreadKey: { ...state.draftsByThreadKey, [holderId]: holderComposer } }
+      : {}),
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {
+      ...state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+      [checkoutKey]: holderId,
+    },
+  }));
+}
+
 function logicalProjectDraftKey(logicalProjectKey: string): string {
   return logicalProjectKey.trim();
 }
@@ -3047,6 +3113,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          const before = get().draftThreadsByThreadKey[threadKey];
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
             if (!existing) {
@@ -3157,6 +3224,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             };
           });
+          const after = get().draftThreadsByThreadKey[threadKey];
+          // A chosen checkout's draft moved to another checkout stays chosen, now for that one.
+          if (before && after && isCheckoutDraft(before) && !isCheckoutDraft(after)) {
+            registerCheckoutDraft(
+              scopeProjectRef(after.environmentId, after.projectId),
+              DraftId.make(threadKey),
+            );
+          }
         },
         clearProjectDraftThreadId: (projectRef) => {
           set((state) => {

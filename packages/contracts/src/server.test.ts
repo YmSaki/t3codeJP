@@ -11,11 +11,14 @@ import {
   ServerProvider,
   serverProviderDeltas,
   ServerProviders,
+  ServerTelemetryStatus,
+  telemetryRecipientHost,
 } from "./server.ts";
 import { ServerSettings } from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
+const decodeServerTelemetryStatus = Schema.decodeUnknownSync(ServerTelemetryStatus);
 
 const baseProviderSnapshot = {
   instanceId: "codex",
@@ -120,6 +123,20 @@ describe("server config forward compatibility", () => {
     expect(parsed.usageLimits?.windows).toEqual([
       { id: "primary", kind: "session", label: "Session", usedPercent: 12 },
     ]);
+  });
+});
+
+describe("telemetryRecipientHost", () => {
+  it.each([
+    {
+      name: "configured host",
+      wire: { source: "settings", recipientHost: "eu.i.posthog.com" },
+      host: "eu.i.posthog.com",
+    },
+    { name: "no host", wire: { source: "unconfigured", recipientHost: null }, host: undefined },
+    { name: "older server", wire: { source: "settings" }, host: undefined },
+  ])("$name", ({ wire, host }) => {
+    expect(telemetryRecipientHost(decodeServerTelemetryStatus(wire))).toBe(host);
   });
 });
 

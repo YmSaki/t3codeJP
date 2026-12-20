@@ -656,6 +656,59 @@ describe("DesktopBackendManager", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("stop cancels a start still resolving its config and one queued behind it", () =>
+    Effect.gen(function* () {
+      let resolves = 0;
+      const spawns = yield* Queue.unbounded<void>();
+      const preflightFailures: Array<DesktopBackendManager.PreflightFailure> = [];
+      const resolving = yield* Deferred.make<void>();
+      const resolveInterrupted = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Queue.offer(spawns, undefined).pipe(Effect.as(makeProcess({ exitCode: Effect.never }))),
+          ),
+        ),
+        // The first resolve stands in for a WSL runtime download; a later one would succeed at once.
+        configResolve: Effect.suspend(() => {
+          resolves += 1;
+          if (resolves > 1) return Effect.succeed(baseConfig);
+          return Deferred.succeed(resolving, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(resolveInterrupted, undefined)),
+          );
+        }),
+        onPreflightFailed: (failure) =>
+          Effect.sync(() => {
+            preflightFailures.push(failure);
+            return false;
+          }),
+      });
+
+      const resolvingStart = yield* Effect.forkChild(instance.start);
+      yield* Deferred.await(resolving);
+      const queuedStart = yield* Effect.forkChild(instance.start, { startImmediately: true });
+      yield* instance.stop();
+
+      yield* Deferred.await(resolveInterrupted);
+      yield* Fiber.join(resolvingStart);
+      yield* Fiber.join(queuedStart);
+      yield* TestClock.adjust(Duration.minutes(1));
+      const snapshot = yield* instance.snapshot;
+      assert.equal(resolves, 1);
+      assert.equal(yield* Queue.size(spawns), 0);
+      assert.isFalse(snapshot.desiredRunning);
+      assert.isFalse(snapshot.restartScheduled);
+      assert.deepEqual(preflightFailures, []);
+
+      // A start requested after the stop is not cancelled by it.
+      yield* instance.start;
+      yield* Queue.take(spawns);
+      assert.equal(resolves, 2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("reports state-directory ownership once without scheduling another backend", () =>
     Effect.gen(function* () {
       let startCount = 0;
