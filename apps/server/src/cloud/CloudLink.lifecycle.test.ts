@@ -1508,6 +1508,54 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(provideReleaseHarness({ store: failingStore, applyConfigCalls, requests }));
   });
 
+  it.effect("requires fresh activity consent when a different relay replaces a link", () => {
+    const { store } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://old-relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+      [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+    ]);
+    const cloudMintPublicKey =
+      "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAMY09Vo5CzEA6aEkhB/0h27t4Qs71SHS1fTSI4K0KvZQ=\n-----END PUBLIC KEY-----\n";
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect((yield* link.linkState()).publishAgentActivity).toBe(true);
+
+      const relayUrl = "https://relay.example.test";
+      const cloudUserId = "user-123";
+      yield* link.applyRelayConfig({
+        relayUrl,
+        cloudUserId,
+        environmentCredential: "new-credential",
+        cloudMintPublicKey,
+        endpointRuntime: null,
+      });
+      expect((yield* link.linkState()).publishAgentActivity).toBe(false);
+
+      const state = yield* link.updatePreferences({
+        publishAgentActivity: true,
+        expectedActivityDestination: { relayUrl, cloudUserId },
+      });
+      expect(state.publishAgentActivity).toBe(true);
+    }).pipe(provideReleaseHarness({ store, requests: [], applyConfigCalls: [] }));
+  });
+
+  it.effect("reports an incomplete host configuration as unlinked so setup can be retried", () => {
+    const { store } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+    ]);
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.linkState()).toMatchObject({
+        linked: false,
+        publishAgentActivity: false,
+      });
+    }).pipe(provideReleaseHarness({ store, requests: [], applyConfigCalls: [] }));
+  });
+
   it.effect("does not report a not-linked check once the managed tunnel config is stored", () => {
     const { store } = makeMemorySecretStore(managedLinkSecrets);
     const notLinked = ConnectReachability.classifyReachability(

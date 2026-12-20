@@ -191,6 +191,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       ? []
       : [
           [PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true")],
+          [CLOUD_LINKED_USER_ID, new TextEncoder().encode("account")],
           [RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test")],
           [RELAY_ISSUER_SECRET, new TextEncoder().encode("https://relay.example.test")],
           [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-1")],
@@ -1322,7 +1323,7 @@ it.effect.each(["direct", "after unlink"] as const)(
         assert.equal(publications.length, 1);
         if (mode === "after unlink") {
           yield* link.unlink();
-          yield* link.updatePreferences({ publishAgentActivity: true });
+          yield* Effect.flip(link.updatePreferences({ publishAgentActivity: true }));
         }
         yield* relink("https://other.example.test");
         yield* relay.requestCatchUp();

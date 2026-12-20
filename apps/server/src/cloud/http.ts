@@ -64,6 +64,7 @@ const connectErrorCases = {
   CloudLinkOriginInvalidError: badRequest,
   CloudLinkNotLinkedError: badRequest,
   CloudLinkAccountMismatchError: conflict,
+  CloudLinkActivityDestinationChangedError: conflict,
   CloudLinkAuthorizationMissingError: unauthorized,
   CloudLinkProofRejectedError: unauthorized,
   CloudLinkProofReplayedError: conflict,
