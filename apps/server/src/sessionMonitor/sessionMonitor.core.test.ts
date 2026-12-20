@@ -57,9 +57,11 @@ describe("evaluateSessionMonitor", () => {
   it("keeps one delivery key across abbreviated and full heads without merging distinct commits", () => {
     const short = "4a598fab18";
     const full = short.padEnd(40, "a");
+    const other = short.padEnd(40, "b");
     const evaluate = (
       shas: string[],
       previous: Parameters<typeof evaluateSessionMonitor>[0]["previous"] = [],
+      head?: string,
     ) =>
       evaluateSessionMonitor({
         observations: [
@@ -68,16 +70,18 @@ describe("evaluateSessionMonitor", () => {
           ),
           action("review", "2026-12-01T10:05:00.000Z", "review_launch", [pr182]),
         ],
-        headOf: heads({}),
+        headOf: heads(head ? { 182: head } : {}),
         previous,
         now: "2026-12-01T10:06:00.000Z",
       });
-    expect(evaluate([full, short.padEnd(40, "b")]).opened).toHaveLength(2);
-    expect(evaluate([short, full]).findings).toHaveLength(1);
-    const first = evaluate([short]);
-    const again = evaluate([full], first.findings);
+    expect(evaluate([full, other]).opened).toHaveLength(2);
+    expect(evaluate([short, full]).findings).toMatchObject([{ headSha: full }]);
+    const first = evaluate([short], [], full);
+    expect(first.opened).toHaveLength(1);
+    const again = evaluate([full], first.findings, full);
     expect(again.opened).toEqual([]);
-    expect(again.findings).toEqual(first.findings);
+    expect(evaluate([other], again.findings, other).opened).toHaveLength(1);
+    expect(again.findings).toEqual([{ ...first.findings[0], headSha: full }]);
   });
 
   it("flags a review launched on the head a known concern was reported at, once, until the head moves", () => {

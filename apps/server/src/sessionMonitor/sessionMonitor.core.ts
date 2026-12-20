@@ -213,8 +213,13 @@ export function evaluateSessionMonitor(input: {
   const opened: Array<SessionMonitorFinding> = [];
   const resolved: Array<SessionMonitorFinding> = [];
   const findings = input.previous.map((finding) => {
-    if (finding.status !== "open" || (active.has(finding.key) && !completed.has(finding.key)))
-      return finding;
+    const candidate = active.get(finding.key);
+    if (finding.status !== "open" || (candidate && !completed.has(finding.key))) {
+      const sha = candidate?.headSha;
+      return sha && finding.headSha && sha.length > finding.headSha.length
+        ? { ...finding, headSha: sha }
+        : finding;
+    }
     const next: SessionMonitorFinding = {
       ...finding,
       status: "resolved",
