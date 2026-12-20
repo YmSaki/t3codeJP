@@ -44,6 +44,8 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { ThreadWorkChecklist } from "./ThreadWorkChecklist";
+import type { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
   WorktreePreparingHeader,
@@ -80,6 +82,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2ProjectedTurnItem,
+  type PlanId,
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
@@ -377,6 +380,7 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly activeChecklist?: ReturnType<typeof activeTurnChecklist>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -1995,6 +1999,7 @@ function renderFeedEntry(
     readonly workGroupScrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
     readonly terminalAssistantMessageIds: ReadonlySet<string>;
     readonly unsettledTurnId: RunId | null;
+    readonly activeChecklistId: PlanId | null;
     readonly compactionLabelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>;
     readonly failedRunIds: ReadonlySet<RunId>;
     readonly onCopyWorkRow: (rowId: string, value: string) => void;
@@ -2029,6 +2034,18 @@ function renderFeedEntry(
 ) {
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+  const checklist =
+    entry.type === "activity-group" && entry.activities.length === 1
+      ? entry.activities[0]?.projectedItem.item
+      : undefined;
+  if (checklist?.type === "todo_list" && checklist.steps.length > 0) {
+    return (
+      <ThreadWorkChecklist
+        steps={checklist.steps}
+        live={checklist.planId === props.activeChecklistId}
+      />
+    );
+  }
 
   if (entry.type === "guest-pending") {
     return (
@@ -3805,6 +3822,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const reviewCommentColors = useReviewCommentColors();
   const unsettledTurnId = threadFeedRunIsUnsettled(props.latestRun) ? props.latestRun.runId : null;
+  const activeChecklist = props.activeChecklist;
+  const activeChecklistId = activeChecklist?.id ?? null;
+  const missingChecklist =
+    activeChecklist &&
+    !props.feed.some(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.activities.some(
+          ({ projectedItem: { item } }) =>
+            item.type === "todo_list" && item.planId === activeChecklist.id,
+        ),
+    )
+      ? activeChecklist
+      : null;
   const compactionLabelsByEntryId = useMemo(
     () => threadFeedCompactionLabels(props.feed, m),
     [props.feed, m],
@@ -3827,6 +3858,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
+    activeChecklistId,
     copiedRowId,
     expandedWorkGroups,
     expandedWorkRows,
@@ -4315,6 +4347,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             workGroupScrollPositions,
             terminalAssistantMessageIds,
             unsettledTurnId,
+            activeChecklistId,
             compactionLabelsByEntryId,
             failedRunIds,
             onCopyWorkRow,
@@ -4470,8 +4503,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
-              props.pendingHandoff || props.statusLines?.length ? (
+              missingChecklist || props.pendingHandoff || props.statusLines?.length ? (
                 <>
+                  {missingChecklist ? (
+                    <ThreadWorkChecklist
+                      key={missingChecklist.id}
+                      steps={missingChecklist.steps}
+                      live
+                    />
+                  ) : null}
                   {props.pendingHandoff ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}

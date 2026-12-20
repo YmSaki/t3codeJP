@@ -62,6 +62,12 @@ export function createDeviceEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    resolveRegistrations: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:resolve-registrations",
+      tag: WS_METHODS.deviceResolveRegistrations,
+      scheduler,
+      concurrency,
+    }),
     open: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:open",
       tag: WS_METHODS.deviceOpen,

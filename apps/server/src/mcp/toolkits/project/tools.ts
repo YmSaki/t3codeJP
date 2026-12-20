@@ -73,6 +73,11 @@ const ProjectReadTool = Tool.make("t3_project_read", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
   }),
+  // Optional: environments on older versions omit it, and callers must not read that as "no default".
+  success: Schema.Struct({
+    ...Project.fields,
+    effectiveDefaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);

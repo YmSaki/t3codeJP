@@ -70,6 +70,7 @@ export interface PmWorkerLaunchRequest {
   readonly projectId: ProjectId;
   readonly targetRepoRole: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
   readonly runtimeMode: RuntimeMode | undefined;
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
@@ -463,6 +464,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           projectId: accepted.projectId,
           targetRepoRole: item.targetRepoRole ?? null,
           providerInstanceId: item.providerInstanceId ?? null,
+          model: item.model ?? null,
           runtimeMode: item.runtimeMode,
           useWorktree: accepted.useWorktree,
           brief: item.brief,

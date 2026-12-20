@@ -3,10 +3,12 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 
 import {
   buildTriageContext,
   buildTriageLaunchPrompt,
+  T3CODE_REPOSITORY_URL,
   type TriageContextInput,
   TRIAGE_PLAYBOOK,
 } from "./triagePrompt.ts";
@@ -18,7 +20,13 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     "../../../../.github/triage/PLAYBOOK.md",
   );
   assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
-  assert.notInclude(TRIAGE_PLAYBOOK, "pingdotgg");
+  const repositories = Array.from(
+    TRIAGE_PLAYBOOK.matchAll(
+      /(?:https:\/\/(?:github\.com|raw\.githubusercontent\.com)\/|\brepos\/)([\w.-]+\/[\w.-]+)/gu,
+    ),
+    ([, repository]) => repository,
+  );
+  assert.deepEqual([...new Set(repositories)], [CLI_RELEASE_REPOSITORY]);
 });
 
 it("launch prompt stays a single argv-safe line naming the prompt file", () => {
@@ -27,6 +35,15 @@ it("launch prompt stays a single argv-safe line naming the prompt file", () => {
   assert.notInclude(launch, "\n");
   assert.include(launch, String.raw`C:\Users\a b\.t3\userdata\triage\x\prompt.md`);
   assert.isBelow(launch.length, 1_000);
+});
+
+it("names every owner/t3code* repository, bare or in a URL, as the release repository", () => {
+  const mentions = Array.from(
+    TRIAGE_PLAYBOOK.matchAll(/[\w.-]+\/t3code(?:[\w.-]*\w)?/giu),
+    ([m]) => m,
+  );
+  assert.isNotEmpty(mentions);
+  assert.deepEqual([...new Set(mentions)], [CLI_RELEASE_REPOSITORY]);
 });
 
 it("context file labels the CLI version as the CLI's, not the user's build", () => {
@@ -39,7 +56,7 @@ it("context file labels the CLI version as the CLI's, not the user's build", () 
   assert.notInclude(context, "Release tag");
   assert.include(context, "- Triage CLI version: 0.0.42 (");
   assert.include(context, "version 0.0.43-nightly.20260923.2173");
-  assert.include(context, "- Repo: https://github.com/YmSaki/t3codeJP\n");
+  assert.include(context, `- Repo: ${T3CODE_REPOSITORY_URL}\n`);
   assert.notInclude(context, "runs inside T3 Code");
 });
 
