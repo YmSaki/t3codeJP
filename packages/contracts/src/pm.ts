@@ -4,12 +4,14 @@ import {
   CommandId,
   EnvironmentId,
   IsoDateTime,
+  NodeId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { OrchestrationV2Subagent } from "./orchestrationV2.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
@@ -101,6 +103,23 @@ export const PmBoardSnapshot = Schema.Struct({
   generatedAt: IsoDateTime,
 });
 export type PmBoardSnapshot = typeof PmBoardSnapshot.Type;
+
+/**
+ * An app-owned task the PM thread itself delegated (`delegate_task`), read from orchestration.
+ * `threadId` is null when its target is gone; `stoppable` says whether Stop all reaches it.
+ */
+export const PmBoardDelegatedTask = Schema.Struct({
+  taskId: NodeId,
+  environmentId: EnvironmentId,
+  threadId: Schema.NullOr(ThreadId),
+  label: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  status: OrchestrationV2Subagent.fields.status,
+  stoppable: Schema.Boolean,
+  startedAt: Schema.NullOr(IsoDateTime),
+  updatedAt: IsoDateTime,
+});
+export type PmBoardDelegatedTask = typeof PmBoardDelegatedTask.Type;
 
 export const PmDispatchBatchItem = Schema.Struct({
   clientKey: TrimmedNonEmptyString.annotate({
