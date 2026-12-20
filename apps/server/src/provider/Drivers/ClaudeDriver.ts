@@ -396,7 +396,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<ClaudeSettings>>({
+    const managed = yield* makeManagedServerProvider<ProviderSnapshotSettings<ClaudeSettings>>({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
@@ -438,6 +438,23 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           }),
       ),
     );
+    // A failed probe can retain the last successful limits. Apply consent at read time.
+    const visibleSnapshot = (current: ServerProvider) =>
+      usageAccess.pipe(
+        Effect.map((allowed) => {
+          if (allowed || !current.usageLimits?.resetCredits) return current;
+          const { resetCredits: _, ...usageLimits } = current.usageLimits;
+          return { ...current, usageLimits };
+        }),
+      );
+    const snapshot = {
+      ...managed,
+      getSnapshot: managed.getSnapshot.pipe(Effect.flatMap(visibleSnapshot)),
+      refresh: managed.refresh.pipe(Effect.flatMap(visibleSnapshot)),
+      streamChanges: Stream.suspend(() => managed.streamChanges).pipe(
+        Stream.mapEffect(visibleSnapshot),
+      ),
+    };
     readCurrentSnapshot = snapshot.getSnapshot;
 
     // Same rules as Codex: serialised on the config directory that holds the
@@ -447,7 +464,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       "ClaudeDriver.consumeResetCredit",
     )(
       function* (creditId) {
-        const current = yield* snapshot.getSnapshot;
+        const current = yield* managed.getSnapshot;
+        if (!(yield* usageAccess)) return "noCredit" as const;
         const credits = current.usageLimits?.resetCredits;
         const grantId =
           creditId === undefined
@@ -460,13 +478,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         return yield* resetCreditCoordinator.redeem(
           configDir,
           (requestId) =>
-            ClaudeResetCredits.consumeClaudeResetCredit({
-              configDir,
-              accountConfigPath,
-              version,
-              grantId,
-              requestId,
-            }),
+            usageAccess.pipe(
+              Effect.flatMap((allowed) =>
+                allowed
+                  ? ClaudeResetCredits.consumeClaudeResetCredit({
+                      configDir,
+                      accountConfigPath,
+                      version,
+                      grantId,
+                      requestId,
+                    })
+                  : Effect.succeed("noCredit" as const),
+              ),
+            ),
           ClaudeResetCredits.isSettledClaudeResetCreditFailure,
         );
       },
@@ -486,24 +510,26 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           }),
       ),
       Effect.tap((outcome) =>
-        ResetCreditCoordinator.refreshAfterRedemption({
-          outcome,
-          getSnapshot: snapshot.getSnapshot,
-          refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-            Effect.andThen(snapshot.refresh),
-          ),
-        }).pipe(
-          Effect.filterOrFail(
-            (confirmed) => confirmed,
-            () =>
-              new ProviderDriverError({
-                driver: DRIVER_KIND,
-                instanceId,
-                detail:
-                  "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
-              }),
-          ),
-        ),
+        outcome === "noCredit"
+          ? Effect.void
+          : ResetCreditCoordinator.refreshAfterRedemption({
+              outcome,
+              getSnapshot: snapshot.getSnapshot,
+              refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+                Effect.andThen(snapshot.refresh),
+              ),
+            }).pipe(
+              Effect.filterOrFail(
+                (confirmed) => confirmed,
+                () =>
+                  new ProviderDriverError({
+                    driver: DRIVER_KIND,
+                    instanceId,
+                    detail:
+                      "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
+                  }),
+              ),
+            ),
       ),
     );
 

@@ -353,13 +353,20 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     (presentation) =>
       Effect.gen(function* () {
         let closed = 0;
+        const scans: Array<readonly string[]> = [];
         const driver: typeof CodexDriver = {
           ...CodexDriver,
           create: (input) =>
             Effect.gen(function* () {
               const instance = yield* CodexDriver.create(input);
               yield* Effect.addFinalizer(() => Effect.sync(() => closed++));
-              return instance;
+              return {
+                ...instance,
+                snapshotForCwd: (scan: string, workspace?: string) => {
+                  scans.push([scan, workspace ?? ""]);
+                  return instance.snapshot.getSnapshot;
+                },
+              };
             }),
         };
         const instanceId = ProviderInstanceId.make("account-a");
@@ -380,6 +387,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* registry.getInstance(instanceId)).toBe(instance);
         yield* PubSub.take(changes);
         expect(yield* instance!.snapshot.getSnapshot).toMatchObject(presentation);
+        expect(yield* instance!.snapshotForCwd!("/scan", "/workspace")).toMatchObject(presentation);
+        expect(scans).toEqual([["/scan", "/workspace"]]);
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -745,6 +754,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const fixtures = yield* makeTildeProviderFixtures();
       const marker = path.join(fixtures.claudeHomePath, "redeemed");
       let usageReads = 0;
+      let credentialReads = 0;
+      let resetRequests = 0;
       yield* fs.writeFileString(
         path.join(fixtures.claudeHomePath, ".credentials.json"),
         '{"claudeAiOauth":{"accessToken":"fake-token"}}',
@@ -769,6 +780,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             );
           }
           if (request.url.endsWith("/reset_rate_limits")) {
+            resetRequests++;
             yield* fs.writeFileString(marker, "redeemed").pipe(Effect.orDie);
             return HttpClientResponse.fromWeb(request, Response.json({ result: claim.result }));
           }
@@ -795,9 +807,59 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const { registry, mutator } = yield* makeProviderInstanceRegistry({
         drivers: [ClaudeDriver],
         configMap: { [instanceId]: entry },
-      }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
+      }).pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFileString: (file, encoding) => {
+            if (file.endsWith(".credentials.json") || file.endsWith(".claude.json"))
+              credentialReads++;
+            return fs.readFileString(file, encoding);
+          },
+        }),
+      );
+      return {
+        registry,
+        mutator,
+        instanceId,
+        entry,
+        usageReads: () => usageReads,
+        failUsage: fs.writeFileString(marker, "fail"),
+        counts: () => ({ credentialReads, resetRequests, usageReads }),
+      };
     });
+
+  it.live.skipIf(windowsHost)(
+    "rejects cached Claude credits immediately after revocation and after a failed probe",
+    () =>
+      Effect.gen(function* () {
+        const { registry, mutator, instanceId, entry, counts, failUsage } =
+          yield* makeClaudeResetRegistry(
+            { result: "reset", usageFailsAfterClaim: true },
+            "allowed",
+          );
+        const instance = (yield* registry.getInstance(instanceId))!;
+        expect((yield* instance.snapshot.refresh).usageLimits?.resetCredits?.nextCreditId).toBe(
+          "grant_a",
+        );
+        yield* failUsage;
+        const before = counts();
+        yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "denied" } });
+        const attempt = Effect.gen(function* () {
+          const credits = (yield* instance.snapshot.getSnapshot).usageLimits?.resetCredits;
+          const outcome = yield* instance.consumeResetCredit!(undefined).pipe(Effect.result);
+          return { credits, outcome, counts: counts() };
+        });
+        const immediate = yield* attempt;
+        yield* instance.snapshot.refreshUsage!;
+        const afterFailure = yield* attempt;
+        for (const result of [immediate, afterFailure]) {
+          expect(result.counts).toEqual(before);
+          expect(result.outcome).toMatchObject({ _tag: "Success", success: "noCredit" });
+          expect(result.credits).toBeUndefined();
+        }
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
+  );
 
   const redeemClaudeReset = (claim: { result: string; usageFailsAfterClaim: boolean }) =>
     Effect.gen(function* () {

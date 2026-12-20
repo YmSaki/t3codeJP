@@ -111,7 +111,10 @@ const withLivePresentation = (instance: ProviderInstance, created: ProviderInsta
       streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
     },
     ...(snapshotForCwd
-      ? { snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(restamp)) }
+      ? {
+          snapshotForCwd: (...args: Parameters<typeof snapshotForCwd>) =>
+            snapshotForCwd(...args).pipe(Effect.map(restamp)),
+        }
       : {}),
   };
   const setPresentation = (entry: ProviderInstanceConfig) => {
