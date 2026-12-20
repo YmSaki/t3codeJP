@@ -1,7 +1,14 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  type DesktopWindowCaptureBridge,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
 
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -11,6 +18,7 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
+import { WindowSharingStatusHost } from "./desktop/WindowSharingStatus";
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
@@ -78,6 +86,51 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
+  it("keeps an active window share reachable inside the modal palette", async () => {
+    setup();
+    using cleanup = new DisposableStack();
+    const windowCapture = {
+      list: async () => [
+        {
+          id: "palette-share",
+          approvalCode: "123456",
+          clientLabel: "External MCP client",
+          windowTitle: "T3CodeJP",
+          status: "active",
+          expiresAt: Number.POSITIVE_INFINITY,
+        },
+      ],
+      stop: vi.fn(async () => {}),
+      onChanged: () => () => {},
+    } satisfies Pick<DesktopWindowCaptureBridge, "list" | "stop" | "onChanged">;
+    vi.stubGlobal("desktopBridge", {
+      windowCapture,
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    cleanup.defer(() => vi.unstubAllGlobals());
+    await using _screen = await render(
+      <WindowSharingStatusHost>
+        <CommandPalette>{null}</CommandPalette>
+      </WindowSharingStatusHost>,
+    );
+    await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
+
+    openCommandPalette();
+    const dialog = page.getByRole("dialog", { name: "Command palette" });
+    const stop = dialog.getByRole("button", { name: "Stop sharing" });
+    await expect.element(dialog.getByRole("combobox")).toHaveFocus();
+    await expect.element(stop).toBeVisible();
+    await userEvent.click(stop);
+    expect(windowCapture.stop).toHaveBeenCalledWith("palette-share");
+    await expect.element(dialog).toBeVisible();
+    expect(document.querySelectorAll("[data-window-sharing]")).toHaveLength(1);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
+  });
+
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");

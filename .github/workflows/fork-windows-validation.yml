@@ -33,6 +33,7 @@ jobs:
       T3CODE_DESKTOP_UPDATE_REPOSITORY: YmSaki/t3codeJP
       T3CODE_DESKTOP_SIGNED: "false"
       T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+      T3CODE_DESKTOP_REUSE_WINDOW_CAPTURE: "true"
       T3CODE_CLERK_PUBLISHABLE_KEY: ""
       T3CODE_CLERK_JWT_TEMPLATE: ""
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ""
@@ -86,7 +87,7 @@ jobs:
         with:
           tool: cargo-xwin@0.23.1
 
-      - name: Install Linux build tools and build resource monitors
+      - name: Install Linux build tools and build native helpers
         shell: bash
         run: |
           set -euo pipefail
@@ -95,6 +96,7 @@ jobs:
           manifest=native/resource-monitor/Cargo.toml
           cargo build --locked --release --manifest-path "$manifest" --target x86_64-unknown-linux-gnu
           cargo xwin build --locked --release --manifest-path "$manifest" --target x86_64-pc-windows-msvc
+          cargo xwin build --locked --release --manifest-path native/window-capture/Cargo.toml --target x86_64-pc-windows-msvc
 
       - name: Build and smoke-test candidate Linux CLI and package Windows installer
         id: candidate
