@@ -92,9 +92,9 @@ function WindowSharingStatus({
         <div key={id} className="rounded-lg border bg-background p-3 text-sm shadow-lg">
           <p role="status" className="font-medium">
             {input === "active"
-              ? gt("Window shared for viewing and draft input")
+              ? gt("Window shared for viewing and input")
               : input === "pending"
-                ? gt("Window draft input request")
+                ? gt("Window input request")
                 : status === "active"
                   ? gt("Window shared for viewing")
                   : gt("Window viewing request")}
@@ -105,6 +105,13 @@ function WindowSharingStatus({
           <p className="text-muted-foreground">
             {gt("Connection code {code}", { code: approvalCode })}
           </p>
+          {input !== "idle" && (
+            <p className="mt-1 text-muted-foreground">
+              {gt(
+                "Open and fill drafts, open and close the command palette, and scroll the thread list.",
+              )}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap gap-2">
             {status === "pending" && (
               <Button size="sm" onClick={() => changeShare("approve", id)}>
@@ -113,7 +120,7 @@ function WindowSharingStatus({
             )}
             {input === "pending" && (
               <Button size="sm" onClick={() => changeShare("approveInput", id)}>
-                {gt("Allow draft input")}
+                {gt("Allow window input")}
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={() => changeShare("stop", id)}>

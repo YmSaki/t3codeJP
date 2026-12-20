@@ -333,6 +333,7 @@ mod tests {
         let _apartment = Apartment;
         let automation: IUIAutomation =
             unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let marker = "test-window-input";
         let attempts = Cell::new(0);
         let snapshot = read_with_retry(
             || {
@@ -342,9 +343,9 @@ mod tests {
                         automation.ElementFromHandle(HWND(window.controls[0] as *mut _))?
                     };
                     window.destroy(window.controls[0]);
-                    describe(&menu_item)?;
+                    describe(&menu_item, marker)?;
                 }
-                read_snapshot(&automation, window.root)
+                read_snapshot(&automation, window.root, marker)
             },
             || Ok(()),
         )
