@@ -9,7 +9,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
-  RelayApi,
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
@@ -35,14 +34,13 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { readActivityPublication } from "../cloud/config.ts";
+import { readActivityPublication, type RelayConnection } from "../cloud/config.ts";
+import { relayLinkSuspension } from "../cloud/connectAuthority.core.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
+import { resolveConfiguredRelayOrigin } from "../cloud/publicConfig.ts";
+import { makeRelayEnvironmentClient } from "./relayEnvironmentClient.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -215,10 +213,6 @@ function sanitizeRelayAgentActivityState(
     .slice(0, RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH)
     .trim();
   return detail ? { ...rest, detail } : rest;
-}
-
-function relayEnvironmentClient(token: string) {
-  return HttpClient.mapRequest(HttpClientRequest.setHeader("authorization", `Bearer ${token}`));
 }
 
 function deliveryStats(
@@ -434,19 +428,17 @@ export const make = Effect.gen(function* () {
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
   const subagentRequests = new Map<ThreadId, SubagentRequest>();
 
-  const readRelayConfig = readActivityPublication(secrets);
+  const configuredRelayOrigin = yield* resolveConfiguredRelayOrigin;
+  const readRelayConfig = readActivityPublication(secrets).pipe(
+    Effect.map((publication) =>
+      publication && relayLinkSuspension(publication.url, configuredRelayOrigin) === null
+        ? publication
+        : null,
+    ),
+  );
 
-  const makeRelayClient = (relayConfig: {
-    readonly url: string;
-    readonly environmentCredential: string;
-  }) =>
-    HttpApiClient.make(RelayApi, {
-      baseUrl: relayConfig.url,
-      transformClient: relayEnvironmentClient(relayConfig.environmentCredential),
-    }).pipe(Effect.provide(FetchHttpClient.layer));
-
-  let cachedRelayClient: Effect.Success<ReturnType<typeof makeRelayClient>> | undefined;
-  let publishedRelayConfig: NonNullable<Effect.Success<typeof readRelayConfig>> | undefined;
+  let cachedRelayClient: Effect.Success<ReturnType<typeof makeRelayEnvironmentClient>> | undefined;
+  let publishedRelayConfig: RelayConnection | undefined;
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
@@ -501,7 +493,7 @@ export const make = Effect.gen(function* () {
       readonly reason: string;
     }) {
       if (cachedRelayClient === undefined) {
-        cachedRelayClient = yield* makeRelayClient(relayConfig);
+        cachedRelayClient = yield* makeRelayEnvironmentClient(relayConfig);
       }
       const relayClient = cachedRelayClient;
       const proof = yield* makePublishProof({

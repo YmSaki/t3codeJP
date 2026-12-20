@@ -148,6 +148,8 @@ const decodeStoredCliToken = Schema.decodeUnknownEffect(StoredCliTokenJson);
 const isBoundCliToken = Schema.is(BoundCliToken);
 const encodeBoundCliToken = Schema.encodeEffect(BoundCliTokenJson);
 
+export type CliCredentialStatus = "missing" | "usable" | "unconfigured" | ConnectAuthorityMismatch;
+
 /** A CLI token together with the only relay it may be sent to. */
 export interface AuthorizedCliCredential {
   readonly token: CliOAuthToken;
@@ -329,7 +331,8 @@ export class CloudCliTokenManager extends Context.Service<
     readonly getExistingForRelay: (
       expectedRelayOrigin: string,
     ) => Effect.Effect<Option.Option<AuthorizedCliCredential>, CloudCliTokenManagerError>;
-    readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
+    /** Whether a stored sign-in may be used now, decided without refreshing or sending it. */
+    readonly credentialStatus: Effect.Effect<CliCredentialStatus, CloudCliTokenManagerError>;
     readonly loginHeadless: (
       showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void>,
     ) => Effect.Effect<CliOAuthToken, CloudCliTokenManagerError>;
@@ -686,11 +689,19 @@ export const makeTokenManager = Effect.fn("cloud.cli_token.make")(function* (des
       ),
   );
   const getExisting = getExistingForRelay();
-  const hasCredential = semaphore.withPermits(1)(
-    read().pipe(
-      Effect.map(Option.isSome),
-      Effect.mapError((cause) => new CloudCliCredentialReadError({ cause })),
-    ),
+  const credentialStatus = semaphore.withPermits(1)(
+    Effect.gen(function* () {
+      const stored = yield* read();
+      if (Option.isNone(stored)) return "missing" as const;
+      const current = yield* cloudCliAuthorityConfig.pipe(Effect.option);
+      if (Option.isNone(current)) return "unconfigured" as const;
+      return (
+        connectAuthorityMismatch(
+          isBoundCliToken(stored.value) ? stored.value.binding : undefined,
+          current.value.authority,
+        ) ?? ("usable" as const)
+      );
+    }).pipe(Effect.mapError((cause) => new CloudCliCredentialReadError({ cause }))),
   );
   const get = semaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -736,7 +747,7 @@ export const makeTokenManager = Effect.fn("cloud.cli_token.make")(function* (des
     get,
     getExisting,
     getExistingForRelay,
-    hasCredential,
+    credentialStatus,
     loginHeadless,
     clear,
   });

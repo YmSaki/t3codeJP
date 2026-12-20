@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -32,6 +33,7 @@ import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
   encodeActivityDestination,
+  encodeRelayConnection,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -65,10 +67,12 @@ const withService = <A, E>(
       readonly started: () => void;
       readonly released: Promise<void>;
     };
+    readonly configuredRelayUrl?: string;
   },
   body: (input: {
     readonly link: CloudLink.CloudLink["Service"];
     readonly preferences: { readonly update: CloudLink.CloudLink["Service"]["updatePreferences"] };
+    readonly updateLiveActivityPreference: CloudLink.CloudLink["Service"]["updateLiveActivityPreference"];
     readonly mintCredential: CloudLink.CloudLink["Service"]["mintCredential"];
     readonly stored: Map<string, Uint8Array>;
     readonly relayCalls: Array<boolean>;
@@ -189,6 +193,7 @@ const withService = <A, E>(
       return yield* body({
         link,
         preferences: { update: link.updatePreferences },
+        updateLiveActivityPreference: link.updateLiveActivityPreference,
         mintCredential: link.mintCredential,
         stored,
         relayCalls,
@@ -208,8 +213,34 @@ const withService = <A, E>(
         ),
       ),
       Effect.provideService(FetchHttpClient.Fetch, fetch),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: { T3CODE_RELAY_URL: options.configuredRelayUrl ?? "https://relay.test" },
+          }),
+        ),
+      ),
     );
   });
+
+it.effect("sends no preference to a linked relay that is not the configured one", () =>
+  withService(
+    { configuredRelayUrl: "https://new-relay.test" },
+    ({ preferences, updateLiveActivityPreference, stored, relayCalls }) =>
+      Effect.gen(function* () {
+        const error = yield* preferences
+          .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "CloudLinkRelayMismatchError");
+        assert.deepEqual(yield* updateLiveActivityPreference(true), { ok: false });
+        assert.deepEqual(relayCalls, []);
+        assert.equal(
+          new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
+          "false",
+        );
+      }),
+  ),
+);
 
 it.effect("refuses to enable publication after the environment is unlinked", () =>
   withService({}, ({ preferences, stored }) =>
@@ -494,7 +525,16 @@ it.effect("keeps an opted-in link across restarts and rejects a mixed issuer", (
           endpointRuntime: null,
         });
         assert.isTrue(result.ok);
-        assert.deepEqual(stored.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET), encode("updated"));
+        assert.deepEqual(
+          stored.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          encode(
+            encodeRelayConnection({
+              url: "https://relay.t3.codes",
+              issuer: "https://relay.t3.codes",
+              environmentCredential: "updated",
+            }),
+          ),
+        );
         const error = yield* link
           .applyRelayConfig({
             relayUrl: "https://relay.t3.codes",

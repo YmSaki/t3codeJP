@@ -365,7 +365,7 @@ it.effect.each([
       assert.equal(error.message.includes("OAuth error: invalid_grant"), diagnostic);
       assert.notInclude(error.message, "private");
       assert.equal(error.message.includes("OAuth error:"), diagnostic);
-      assert.isTrue(yield* manager.hasCredential);
+      assert.equal(yield* manager.credentialStatus, "usable");
     }).pipe(
       provideRefreshManager(
         HttpClient.make((request) =>
@@ -427,6 +427,7 @@ it.effect.each(
     // A fresh layer per attempt stands in for a restart or retry.
     const attempt = Effect.gen(function* () {
       const manager = yield* CliTokenManager.CloudCliTokenManager;
+      assert.equal(yield* manager.credentialStatus, mismatch);
       return yield* manager.getExisting.pipe(Effect.flip);
     }).pipe(provideRefreshManager(recordingHttpClient(requests), secrets.layer));
     return Effect.gen(function* () {
@@ -452,6 +453,7 @@ it.effect.each([
   const { T3CODE_RELAY_URL: _relay, ...envWithoutRelay } = TEST_ENV;
   return Effect.gen(function* () {
     const manager = yield* CliTokenManager.CloudCliTokenManager;
+    assert.equal(yield* manager.credentialStatus, "unconfigured");
     const error = yield* manager.getExisting.pipe(Effect.flip);
     assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
     assert.isFalse(error.requiresLogin);
