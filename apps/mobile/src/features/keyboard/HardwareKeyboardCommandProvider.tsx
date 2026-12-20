@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { TriageReportDialog } from "../triage/TriageReportDialog";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -191,10 +193,16 @@ export function HardwareKeyboardCommandProvider({
     [copyTarget, navigation, pathname, showCopyFeedback],
   );
 
+  const [report, setReport] = useState<EnvironmentId | null>(null);
   const palette = useMemo(
     () =>
       paletteOpen ? (
-        <CommandPalette pathname={pathname} onClose={closePalette} onCommand={onCommand} />
+        <CommandPalette
+          onReport={setReport}
+          pathname={pathname}
+          onClose={closePalette}
+          onCommand={onCommand}
+        />
       ) : null,
     [closePalette, onCommand, paletteOpen, pathname],
   );
@@ -204,6 +212,9 @@ export function HardwareKeyboardCommandProvider({
       <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
         {children}
       </T3KeyboardCommands>
+      {report ? (
+        <TriageReportDialog environmentId={report} onClose={() => setReport(null)} />
+      ) : null}
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />
     </CommandPaletteContext>
   );

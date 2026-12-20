@@ -7,6 +7,7 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
+  TriageDraft,
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProviderInstanceId,
@@ -1516,6 +1517,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    triageReport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:triage-report",
+      tag: WS_METHODS.serverTriageReport,
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,
@@ -1985,4 +1990,13 @@ export function createServerEnvironmentAtoms<R, E>(
       },
     }),
   };
+}
+
+const isTriageDraft = Schema.is(TriageDraft);
+
+export function triageDraft(comment: boolean, target: string, body: string): TriageDraft | null {
+  const draft = comment
+    ? { kind: "comment", number: /^[1-9]\d*$/u.test(target) ? Number(target) : 0, body }
+    : { kind: "issue", title: target, body };
+  return isTriageDraft(draft) ? draft : null;
 }

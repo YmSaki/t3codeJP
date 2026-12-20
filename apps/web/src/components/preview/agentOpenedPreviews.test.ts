@@ -1,7 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type DeviceServiceState,
-  type EnvironmentId,
+  EnvironmentId,
   type PreviewSessionSnapshot,
   ThreadId,
 } from "@t3tools/contracts";
@@ -191,6 +191,24 @@ describe("floatDeviceSurface", () => {
   it("does not float a device whose session ended", () => {
     setup();
     floatDeviceSurface(ref, source, deviceState({ sessions: [] }));
+    expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  it("tracks a remote float by the Mac session without opening a synthetic Mac tab", () => {
+    setup();
+    const remote = {
+      environmentId: EnvironmentId.make("mac"),
+      sessionId: ThreadId.make("connect-device-1"),
+      label: "Mac",
+    };
+    const macSession = { ...session, threadId: remote.sessionId };
+    applyDeviceSnapshot(remote.environmentId, deviceState({ sessions: [] }), floating);
+    floatDeviceSurface(ref, { ...source, remote }, deviceState({ sessions: [] }));
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [] }), floating);
+    applyDeviceSnapshot(remote.environmentId, deviceState({ sessions: [macSession] }), floating);
+    expect(miniPlayerSource()).toMatchObject({ remote });
+    expect(Object.keys(usePreviewMiniPlayerStore.getState().byThreadKey)).toEqual([threadKey]);
+    applyDeviceSnapshot(remote.environmentId, deviceState({ sessions: [] }), floating);
     expect(miniPlayerSource()).toBeUndefined();
   });
 });

@@ -364,7 +364,7 @@ export function RightPanelSurfaceContent(props: {
             threadRef={threadRef}
             key={surface.id}
             surface={surface}
-            visible={visible}
+            visible={visible && props.activeSurfaceId === surface.id}
             onDismissSetup={() => {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);

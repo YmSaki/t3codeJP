@@ -10,6 +10,7 @@ import {
   type EnvironmentMachineKind,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import type * as DateTime from "effect/DateTime";
 
 export const FLEET_CLIENT_NODE_ID = "client";
@@ -27,6 +28,7 @@ export type FleetOutgoingLinks =
 export interface FleetRouteInput {
   readonly id: string;
   readonly kind: ConnectionRouteKind;
+  readonly httpBaseUrl?: string | null;
   /** The route's own label when it says more than its kind, such as "Tailscale HTTPS". */
   readonly label?: string;
 }
@@ -52,12 +54,13 @@ export interface FleetEnvironmentInput {
   readonly hasLinkAddress: boolean;
 }
 
-/** A machine on the user's T3 Connect account that this client has not saved. */
+/** A machine on the user's T3 Connect account, possibly already saved over another route. */
 export interface FleetConnectMachineInput {
   readonly environmentId: EnvironmentId;
+  readonly host?: string;
   readonly label: string;
   readonly machine: EnvironmentMachineKind | null;
-  readonly availability: "checking" | "online" | "offline" | "error";
+  readonly availability: "checking" | "online" | "offline" | "error" | "listed";
 }
 
 /**
@@ -101,6 +104,7 @@ export type FleetNode =
   | {
       readonly id: string;
       readonly kind: "connect";
+      readonly host?: string;
       readonly environmentId: EnvironmentId;
       readonly label: string;
       readonly machine: EnvironmentMachineKind | null;
@@ -127,6 +131,7 @@ export type FleetEdge =
       readonly routeId: string;
       readonly routeKind: ConnectionRouteKind;
       readonly routeLabel?: string;
+      readonly offerHost?: string;
       readonly state: FleetRouteState;
     }
   | {
@@ -188,12 +193,17 @@ export function buildFleetGraph(input: {
     [FLEET_CLIENT_NODE_ID, { id: FLEET_CLIENT_NODE_ID, kind: "client", label: input.clientLabel }],
   ]);
   const edges = new Map<string, FleetEdge>();
+  const offers = new Map(
+    (input.connectMachines ?? []).map((machine) => [machine.environmentId, machine]),
+  );
   const environments = input.environments.filter(
     (environment, index, all) =>
       all.findIndex((other) => other.environmentId === environment.environmentId) === index,
   );
   for (const environment of environments) {
     const id = fleetEnvironmentNodeId(environment.environmentId);
+    const host = offers.get(environment.environmentId)?.host;
+    if (!host) offers.delete(environment.environmentId);
     nodes.set(id, {
       id,
       kind: "environment",
@@ -216,35 +226,44 @@ export function buildFleetGraph(input: {
     for (const route of environment.routes) {
       const edgeId = `route:${id}:${route.id}`;
       if (edges.has(edgeId)) continue;
+      // Device-code pairing saves an ordinary HTTPS route. Only the account listing identifies it.
+      const paired =
+        host !== undefined &&
+        !!route.httpBaseUrl &&
+        normalizeSecureRelayUrl(route.httpBaseUrl) === host;
+      if (paired || route.kind === "relay") offers.delete(environment.environmentId);
       edges.set(edgeId, {
         id: edgeId,
         kind: "route",
         from: FLEET_CLIENT_NODE_ID,
         to: id,
         routeId: route.id,
-        routeKind: route.kind,
-        ...(route.label === undefined ? {} : { routeLabel: route.label }),
+        routeKind: paired ? "relay" : route.kind,
+        ...(paired || route.label === undefined ? {} : { routeLabel: route.label }),
         state: routeState(environment, route.id),
       });
     }
   }
-  for (const machine of input.connectMachines ?? []) {
+  for (const machine of offers.values()) {
     const id = fleetEnvironmentNodeId(machine.environmentId);
-    if (nodes.has(id)) continue;
-    nodes.set(id, {
-      id,
-      kind: "connect",
-      environmentId: machine.environmentId,
-      label: machine.label,
-      machine: machine.machine,
-      availability: machine.availability,
-    });
+    if (!nodes.has(id)) {
+      nodes.set(id, {
+        id,
+        kind: "connect",
+        ...(machine.host && { host: machine.host }),
+        environmentId: machine.environmentId,
+        label: machine.label,
+        machine: machine.machine,
+        availability: machine.availability,
+      });
+    }
     edges.set(`route:${id}:offer`, {
       id: `route:${id}:offer`,
       kind: "route",
       from: FLEET_CLIENT_NODE_ID,
       to: id,
       routeId: "offer",
+      ...(machine.host && { offerHost: machine.host }),
       routeKind: "relay",
       state: "offered",
     });

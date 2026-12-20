@@ -275,6 +275,43 @@ describe("buildFleetGraph", () => {
     expect(routeStates(graph, "gpu")).toEqual({ offer: "offered" });
   });
 
+  it("offers a desktop route on the saved machine until its ID and HTTPS origin both match", () => {
+    const host = "https://remote.example";
+    const graph = build(
+      [
+        environment("home", [], {
+          label: "Studio",
+          routes: [{ id: "lan", kind: "lan" }],
+          activeRouteId: "lan",
+        }),
+        environment("office", [], {
+          label: "Studio",
+          routes: [{ id: "https", kind: "public", httpBaseUrl: host + "/" }],
+          activeRouteId: "https",
+        }),
+        environment("other", [], {
+          routes: [{ id: "other", kind: "public", httpBaseUrl: host }],
+          activeRouteId: "other",
+        }),
+      ],
+      [
+        { ...connectMachine("home"), host: "https://home.example", availability: "listed" },
+        { ...connectMachine("office"), host, availability: "listed" },
+        { ...connectMachine("other"), host: "https://other.example", availability: "listed" },
+      ],
+    );
+    expect(graph.nodes).toHaveLength(4);
+    expect(routeStates(graph, "home")).toEqual({ lan: "in-use", offer: "offered" });
+    expect(routeStates(graph, "office")).toEqual({ https: "in-use" });
+    expect(routeStates(graph, "other")).toEqual({ other: "in-use", offer: "offered" });
+    expect(
+      graph.edges
+        .filter(isRouteEdge)
+        .filter((edge) => edge.state === "in-use")
+        .map((edge) => edge.routeKind),
+    ).toEqual(["lan", "relay", "public"]);
+  });
+
   it("keeps one node per machine and one edge per link, whatever names it twice", () => {
     const graph = build(
       [

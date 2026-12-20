@@ -160,6 +160,7 @@ export function shouldRenderPreviewMiniPlayer(
   }
   return !(
     renderedRightPanelSurface?.kind === "device" &&
+    renderedRightPanelSurface.target?.remote?.environmentId === source.remote?.environmentId &&
     renderedRightPanelSurface.target?.hostId === source.hostId &&
     renderedRightPanelSurface.target.deviceId === source.deviceId
   );
