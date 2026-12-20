@@ -15,6 +15,7 @@ const REQUIRED_JOBS = [
   "test_web_browser",
   "test_server",
   "rust",
+  "windows_capture",
   "mobile_native_static_analysis",
   "release_smoke",
 ];

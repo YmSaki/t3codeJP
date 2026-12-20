@@ -467,6 +467,7 @@ const MAIN_CI_EQUIVALENCE_CONTRACT = {
     "Test Server 3",
     "Test Server 4",
     "Rust",
+    "Windows Capture",
     "Release Smoke",
     "Check",
   ],
