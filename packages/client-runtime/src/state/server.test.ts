@@ -62,6 +62,7 @@ import {
   matchesServerUpdateResumeEvent,
   nudgeReconnectDuringUpdateRestart,
   resolveServerConfigValue,
+  resolveLiveServerConfigValue,
   resolveServerWelcomeState,
   resolveServerUpdateProgressResult,
   serverUpdateStateForProgressEvent,
@@ -1245,6 +1246,23 @@ describe("server state projection", () => {
     ).toBe(live);
   });
 
+  it("requires config confirmed by the current session, even on the same server version", () => {
+    const previousSession = {} as RpcSession;
+    const currentSession = {} as RpcSession;
+    const projection = {
+      config: CONFIG,
+      latestEvent: snapshotEvent(CONFIG),
+      source: "live" as const,
+      session: previousSession,
+    };
+    expect(resolveLiveServerConfigValue(projection, null)).toBeNull();
+    expect(resolveLiveServerConfigValue(projection, currentSession)).toBeNull();
+    expect(
+      resolveLiveServerConfigValue({ ...projection, source: "cache" }, previousSession),
+    ).toBeNull();
+    expect(resolveLiveServerConfigValue(projection, previousSession)).toBe(CONFIG);
+  });
+
   it("merges fetched workspace snapshots only from servers that omit them", () => {
     const claude = ProviderInstanceId.make("claudeAgent");
     const codex = ProviderInstanceId.make("codex");
@@ -1410,6 +1428,43 @@ describe("server state projection", () => {
           expect(Option.getOrThrow(Option.getOrThrow(projected)).config.providers).toEqual(
             providers,
           );
+          const currentSession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+          expect(
+            resolveLiveServerConfigValue(
+              Option.getOrThrow(Option.getOrThrow(projected)),
+              currentSession,
+            ),
+          ).toBeNull();
+          yield* Queue.offer(events, snapshotEvent(CONFIG));
+          const confirmed = yield* SubscriptionRef.changes(state).pipe(
+            Stream.filter(Option.isSome),
+            Stream.map((value) => value.value),
+            Stream.filter(
+              (value) => value.latestEvent.type === "snapshot" && value.source === "live",
+            ),
+            Stream.runHead,
+          );
+          const live = Option.getOrThrow(confirmed);
+          expect(resolveLiveServerConfigValue(live, currentSession)).toBe(live.config);
+          yield* SubscriptionRef.set(supervisor.session, Option.none());
+          expect(
+            resolveLiveServerConfigValue(
+              live,
+              Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)),
+            ),
+          ).toBeNull();
+          const reconnected = session(client);
+          yield* SubscriptionRef.set(supervisor.session, Option.some(reconnected));
+          expect(resolveLiveServerConfigValue(live, reconnected)).toBeNull();
+          yield* Queue.offer(events, snapshotEvent(CONFIG));
+          const refreshed = yield* SubscriptionRef.changes(state).pipe(
+            Stream.filter(Option.isSome),
+            Stream.map((value) => value.value),
+            Stream.filter((value) => value.session === reconnected),
+            Stream.runHead,
+          );
+          const next = Option.getOrThrow(refreshed);
+          expect(resolveLiveServerConfigValue(next, reconnected)).toBe(next.config);
         }),
       );
 

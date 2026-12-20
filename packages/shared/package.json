@@ -11,6 +11,10 @@
       "types": "./src/png.ts",
       "import": "./src/png.ts"
     },
+    "./macUpdateSignature": {
+      "types": "./src/macUpdateSignature.ts",
+      "import": "./src/macUpdateSignature.ts"
+    },
     "./pullRequestAnchor": {
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"
@@ -499,6 +503,10 @@
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
     },
+    "./wslRuntimeManifest": {
+      "types": "./src/wslRuntimeManifest.ts",
+      "import": "./src/wslRuntimeManifest.ts"
+    },
     "./diffCutLines": {
       "types": "./src/diffCutLines.ts",
       "import": "./src/diffCutLines.ts"
@@ -714,6 +722,10 @@
     "./metaProjectContext.core": {
       "types": "./src/metaProjectContext.core.ts",
       "import": "./src/metaProjectContext.core.ts"
+    },
+    "./repositoryThreadPriority.core": {
+      "types": "./src/repositoryThreadPriority.core.ts",
+      "import": "./src/repositoryThreadPriority.core.ts"
     },
     "./metaProjectRollup.core": {
       "types": "./src/metaProjectRollup.core.ts",

@@ -1,6 +1,10 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
+  AgentProfileReference,
+  AgentProfileScope,
   clampedPositiveInt,
+  ProviderDriverKind,
+  ProviderInstanceId,
   NonNegativeInt,
   ModelSelection,
   TrimmedNonEmptyString,
@@ -22,11 +26,13 @@ import {
   SourceControlCloneRepositoryResult,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
+import * as AgentProfileService from "../../../agentProfile/AgentProfileService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -72,6 +78,11 @@ const ProjectReadTool = Tool.make("t3_project_read", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
+  }),
+  // Optional: environments on older versions omit it, and callers must not read that as "no default".
+  success: Schema.Struct({
+    ...Project.fields,
+    effectiveDefaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   }),
 })
   .annotate(Tool.Readonly, true)
@@ -127,6 +138,17 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+const [rootStrategy, existingWorktreeStrategy, worktreeStrategy] =
+  OrchestrationV2ThreadLaunchWorkspaceStrategy.members;
+const { pinned: _pinnedByLaunchOnly, ...worktreeFields } = worktreeStrategy.fields;
+// A worktree with no `baseRef` starts at the default branch's commit, fixed at launch. The stored
+// strategy keeps `baseRef` required, so an environment without this refuses rather than ignores it.
+const LaunchWorkspaceStrategy = Schema.Union([
+  rootStrategy,
+  existingWorktreeStrategy,
+  Schema.Struct({ ...worktreeFields, baseRef: Schema.optional(TrimmedNonEmptyString) }),
+]);
+
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -146,7 +168,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(
-      OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
+      LaunchWorkspaceStrategy.annotate({
         description:
           "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
       }),
@@ -190,8 +212,60 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const agentProfileProject = Schema.optional(
+  ProjectId.annotate({
+    description: "Default: yours. Outside a thread, omit for user profiles only.",
+  }),
+);
+const AgentProfileListTool = Tool.make("t3_agent_profile_list", {
+  ...shared,
+  description:
+    "List agent profiles: `<name>.md` in the user and project `directories`, with invalid files. Front matter: `version: 1`, optional `description`, and `model` with `providerInstanceId` or `driverKind`, plus optional `options`. Body: instructions. Edit the files directly.",
+  parameters: Schema.Struct({ projectId: agentProfileProject }),
+  success: Schema.Struct({
+    directories: Schema.Struct({ user: Schema.String, project: Schema.NullOr(Schema.String) }),
+    profiles: Schema.Array(
+      Schema.Struct({
+        name: AgentProfileReference.fields.name,
+        scope: AgentProfileScope,
+        description: Schema.optional(Schema.String),
+        providerInstanceId: Schema.optional(ProviderInstanceId),
+        driverKind: Schema.optional(ProviderDriverKind),
+        model: Schema.optional(Schema.String),
+      }),
+    ),
+    problems: Schema.Array(
+      Schema.Struct({ scope: AgentProfileScope, file: Schema.String, message: Schema.String }),
+    ),
+  }),
+  dependencies: [...shared.dependencies, AgentProfileService.AgentProfileService],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const AgentProfileValidateTool = Tool.make("t3_agent_profile_validate", {
+  ...shared,
+  description:
+    "Check that an agent profile resolves and its provider, model and options are usable here. Null `modelSelection`: the launcher's.",
+  parameters: Schema.Struct({ projectId: agentProfileProject, ...AgentProfileReference.fields }),
+  success: Schema.Struct({
+    name: AgentProfileReference.fields.name,
+    scope: AgentProfileScope,
+    modelSelection: Schema.NullOr(ModelSelection),
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    AgentProfileService.AgentProfileService,
+    ProviderRegistry.ProviderRegistry,
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+  ],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
+  AgentProfileListTool,
+  AgentProfileValidateTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,

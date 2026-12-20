@@ -1,4 +1,9 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
+import {
+  isUnfinishedRunStatus,
+  CommandId,
+  type ModelSelection,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -49,6 +54,7 @@ import {
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
+  reorderProjectThreads,
   setThreadAutoSettle,
   settleThread,
   snoozeThread,
@@ -280,6 +286,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderActive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-active",
       execute: reorderActiveThread,
+      scheduler,
+      concurrency,
+    }),
+    reorderProject: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:reorder-project",
+      execute: reorderProjectThreads,
       scheduler,
       concurrency,
     }),
@@ -533,9 +545,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     settle: optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
-      !accepted &&
-      (thread.pendingRuntimeRequest !== null ||
-        ["preparing", "queued", "starting", "running", "waiting"].includes(thread.status))
+      !accepted && (thread.pendingRuntimeRequest !== null || isUnfinishedRunStatus(thread.status))
         ? thread
         : {
             ...thread,

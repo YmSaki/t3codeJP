@@ -103,6 +103,8 @@ export interface ThreadRunSummary {
     readonly threadId: ThreadId;
     readonly planId: PlanId;
   };
+  /** The server started this run to continue a usage-limit stop after its reset. */
+  readonly usageLimitContinuation?: boolean;
 }
 
 export interface ThreadRuntimeSummary {
@@ -290,6 +292,9 @@ export function presentThreadShell(
                 : null
               : nullableIso(thread.latestRunCompletedAt),
           assistantMessageId: null,
+          ...(thread.latestRunUsageLimitContinuation === true
+            ? { usageLimitContinuation: true }
+            : {}),
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
   return {

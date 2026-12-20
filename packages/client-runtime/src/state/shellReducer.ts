@@ -1,4 +1,5 @@
 import {
+  LocalRepository,
   OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
   RepositoryIdentity,
@@ -13,6 +14,9 @@ const sameProjectShell = Schema.toEquivalence(OrchestrationProjectShell);
 const sameLinks = Schema.toEquivalence(Schema.UndefinedOr(Schema.Array(ThreadPullRequestLink)));
 const sameRepositoryIdentity = Schema.toEquivalence(
   Schema.UndefinedOr(Schema.NullOr(RepositoryIdentity)),
+);
+const sameLocalRepository = Schema.toEquivalence(
+  Schema.UndefinedOr(Schema.NullOr(LocalRepository)),
 );
 
 export function sameThreadPullRequests(
@@ -56,18 +60,17 @@ function upsertById<T extends { readonly id: unknown }>(
   return items.map((candidate, candidateIndex) => (candidateIndex === index ? item : candidate));
 }
 
-function retainRepositoryIdentity(
+function retainRepositoryMetadata(
   previous: OrchestrationProjectShell | undefined,
   next: OrchestrationProjectShell,
 ): OrchestrationProjectShell {
-  if (
-    next.repositoryIdentity == null &&
-    previous?.repositoryIdentity != null &&
-    previous.workspaceRoot === next.workspaceRoot
-  ) {
-    return { ...next, repositoryIdentity: previous.repositoryIdentity };
-  }
-  return next;
+  if (previous?.workspaceRoot !== next.workspaceRoot) return next;
+  const repositoryIdentity =
+    next.repositoryIdentity ?? previous.repositoryIdentity ?? next.repositoryIdentity;
+  const localRepository = next.localRepository ?? previous.localRepository ?? next.localRepository;
+  return repositoryIdentity === next.repositoryIdentity && localRepository === next.localRepository
+    ? next
+    : { ...next, repositoryIdentity, localRepository };
 }
 
 export interface MergeShellSnapshotOptions {
@@ -101,15 +104,19 @@ export function mergeShellSnapshotProjects(
       if (resolvedRootSet?.has(project.workspaceRoot) === true) {
         // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
         // so every subscriber (each pull request row, the sidebar) skips re-rendering.
-        if (sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity)) {
+        if (
+          sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity) &&
+          sameLocalRepository(project.localRepository, candidate.localRepository)
+        ) {
           return project;
         }
-        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+        return {
+          ...project,
+          repositoryIdentity: candidate.repositoryIdentity,
+          localRepository: candidate.localRepository,
+        };
       }
-      if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
-        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
-      }
-      return project;
+      return retainRepositoryMetadata(candidate, project);
     });
     return projects.every((project, index) => project === previous.projects[index])
       ? previous
@@ -120,7 +127,7 @@ export function mergeShellSnapshotProjects(
   // Project atoms and shell persistence compare by reference, so unchanged projects keep their objects.
   const projects = next.projects.map((project) => {
     const prior = previousById.get(project.id);
-    const merged = retainRepositoryIdentity(prior, project);
+    const merged = retainRepositoryMetadata(prior, project);
     return prior !== undefined && sameProjectShell(prior, merged) ? prior : merged;
   });
   const unchanged =
@@ -129,9 +136,22 @@ export function mergeShellSnapshotProjects(
   return { ...next, projects: unchanged ? previous.projects : projects };
 }
 
+type OnThreadChanged = (
+  previous: OrchestrationV2ThreadShell,
+  next?: OrchestrationV2ThreadShell,
+) => void;
+
 export function applyShellStreamEvent(
   snapshot: OrchestrationV2ShellSnapshot,
   event: ShellStreamEvent,
+): OrchestrationV2ShellSnapshot {
+  return applyOneShellStreamEvent(snapshot, event);
+}
+
+function applyOneShellStreamEvent(
+  snapshot: OrchestrationV2ShellSnapshot,
+  event: ShellStreamEvent,
+  onThreadChanged?: OnThreadChanged,
 ): OrchestrationV2ShellSnapshot {
   if (event.sequence <= snapshot.snapshotSequence) return snapshot;
 
@@ -142,7 +162,7 @@ export function applyShellStreamEvent(
       // Keep the prior identity for the same workspace root so multi-env
       // grouping does not split until a full snapshot refresh arrives.
       const previous = snapshot.projects.find((project) => project.id === event.project.id);
-      const project = retainRepositoryIdentity(previous, event.project);
+      const project = retainRepositoryMetadata(previous, event.project);
       return {
         ...snapshot,
         projects: upsertById(snapshot.projects, project),
@@ -157,11 +177,15 @@ export function applyShellStreamEvent(
       };
     case "thread.updated": {
       const existing =
-        event.location === "active"
+        event.location === "active" || onThreadChanged !== undefined
           ? snapshot.threads.find((thread) => thread.id === event.thread.id)
           : undefined;
-      if (existing !== undefined && sameThreadShell(existing, event.thread)) {
-        return { ...snapshot, snapshotSequence: event.sequence };
+      const next = event.location === "active" ? event.thread : undefined;
+      if (existing !== undefined) {
+        if (next !== undefined && sameThreadShell(existing, next)) {
+          return { ...snapshot, snapshotSequence: event.sequence };
+        }
+        onThreadChanged?.(existing, next);
       }
       const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
         threads.filter((thread) => thread.id !== event.thread.id);
@@ -181,7 +205,11 @@ export function applyShellStreamEvent(
     case "thread.removed":
       return {
         ...snapshot,
-        threads: snapshot.threads.filter((thread) => thread.id !== event.threadId),
+        threads: snapshot.threads.filter((thread) => {
+          if (thread.id !== event.threadId) return true;
+          onThreadChanged?.(thread);
+          return false;
+        }),
         archivedThreads: snapshot.archivedThreads.filter((thread) => thread.id !== event.threadId),
         snapshotSequence: event.sequence,
       };
@@ -223,9 +251,10 @@ export type ShellStreamEvent = Extract<
 export function applyShellStreamEvents(
   snapshot: OrchestrationV2ShellSnapshot,
   events: ReadonlyArray<ShellStreamEvent>,
+  onThreadChanged?: OnThreadChanged,
 ): OrchestrationV2ShellSnapshot {
   // Avoid indexing the whole shell for the common single-event delivery.
-  if (events.length === 1) return applyShellStreamEvent(snapshot, events[0]!);
+  if (events.length === 1) return applyOneShellStreamEvent(snapshot, events[0]!, onThreadChanged);
   const projects = batchRows(snapshot.projects);
   const threads = batchRows(snapshot.threads);
   const archivedThreads = batchRows(snapshot.archivedThreads);
@@ -234,28 +263,32 @@ export function applyShellStreamEvents(
     if (event.sequence <= sequence) continue;
     switch (event.kind) {
       case "project.updated":
-        projects.set(retainRepositoryIdentity(projects.get(event.project.id), event.project));
+        projects.set(retainRepositoryMetadata(projects.get(event.project.id), event.project));
         break;
       case "project.removed":
         projects.remove(event.projectId);
         break;
       case "thread.updated": {
         const id = event.thread.id;
-        if (event.location === "active") {
-          const previous = threads.get(id);
-          if (previous !== undefined && sameThreadShell(previous, event.thread)) break;
-          threads.set(event.thread);
-        } else {
-          threads.remove(id);
+        const previous = threads.get(id);
+        const next = event.location === "active" ? event.thread : undefined;
+        if (previous !== undefined) {
+          if (next !== undefined && sameThreadShell(previous, next)) break;
+          onThreadChanged?.(previous, next);
         }
+        if (next === undefined) threads.remove(id);
+        else threads.set(next);
         // Legacy archive deltas remove rows from the shell; the archive is queried separately.
         archivedThreads.remove(id);
         break;
       }
-      case "thread.removed":
+      case "thread.removed": {
+        const previous = onThreadChanged === undefined ? undefined : threads.get(event.threadId);
+        if (previous !== undefined) onThreadChanged?.(previous);
         threads.remove(event.threadId);
         archivedThreads.remove(event.threadId);
         break;
+      }
       default:
         continue;
     }

@@ -1,6 +1,6 @@
 import { PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useState, type SetStateAction } from "react";
+import { useRef, useState, type SetStateAction } from "react";
 import type { ProviderDriverKind, ServerProviderModel } from "@t3tools/contracts";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 
@@ -48,7 +48,9 @@ export function CustomModelEditor({
 }: CustomModelEditorProps) {
   const gt = useGT();
   const m = useMessages();
-  const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
+  const nextKey = useRef(0);
+  const newKey = () => `row-${++nextKey.current}`;
+  const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry, "initial"));
   const [error, setError] = useState<string | null>(null);
   const updateDraft = (next: SetStateAction<CustomModelDraft>) => {
     onDraftChange();
@@ -120,7 +122,7 @@ export function CustomModelEditor({
       id: preset.id,
       label: preset.label,
       type: preset.type,
-      choices: (preset.choices ?? []).map(choiceFromPreset),
+      choices: (preset.choices ?? []).map((choice) => choiceFromPreset(choice, newKey())),
       currentBooleanValue: undefined,
       description: undefined,
     });
@@ -131,10 +133,8 @@ export function CustomModelEditor({
     const model = startFromCandidates.find((candidate) => candidate.slug === slug);
     if (!model) return;
     setError(null);
-    updateDraft((current) => ({
-      ...current,
-      descriptors: descriptorsFromCapabilities(model.capabilities, driverKind),
-    }));
+    const descriptors = descriptorsFromCapabilities(model.capabilities, driverKind, newKey());
+    updateDraft((current) => ({ ...current, descriptors }));
   };
 
   const handleSave = () => {
@@ -292,7 +292,7 @@ export function CustomModelEditor({
             className="-ml-2 self-start"
             onClick={() =>
               updateDescriptor(descriptor.key, {
-                choices: [...descriptor.choices, emptyEditorChoice()],
+                choices: [...descriptor.choices, emptyEditorChoice(newKey())],
               })
             }
           >
@@ -374,7 +374,7 @@ export function CustomModelEditor({
                 size="xs"
                 variant="ghost-muted"
                 className={cn("-ml-2 first:ml-0")}
-                onClick={() => addDescriptor(descriptorFromPreset(preset))}
+                onClick={() => addDescriptor(descriptorFromPreset(preset, newKey()))}
               >
                 <PlusIcon className="size-3" />
                 {preset.label}
@@ -384,7 +384,7 @@ export function CustomModelEditor({
             type="button"
             size="xs"
             variant="ghost-muted"
-            onClick={() => addDescriptor(emptyEditorDescriptor())}
+            onClick={() => addDescriptor(emptyEditorDescriptor(newKey()))}
           >
             <PlusIcon className="size-3" />
             <T>Custom option</T>

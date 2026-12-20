@@ -686,7 +686,11 @@ interface RemarkFields {
 function toComments(raw: {
   readonly comments: ReadonlyArray<RemarkFields & { readonly createdAt: string }>;
   readonly reviews: ReadonlyArray<
-    RemarkFields & { readonly state: string; readonly submittedAt: string | null }
+    RemarkFields & {
+      readonly state: string;
+      readonly submittedAt: string | null;
+      readonly commit?: { readonly oid: string } | null;
+    }
   >;
 }): ReadonlyArray<PullRequestComment> {
   const issueComments = raw.comments
@@ -724,6 +728,7 @@ function toComments(raw: {
         url: trimmed(review.url),
         path: null,
         reviewState,
+        ...(review.commit?.oid ? { commitSha: review.commit.oid } : {}),
       },
     ];
   });
@@ -1028,6 +1033,7 @@ export function toPullRequestWatchFingerprint(
 }
 
 export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
+  readonly baseRepositoryUserOwnerLogin?: string;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
   readonly maintainerCanModify: boolean;
   readonly canEditMaintainerEdits: boolean;
@@ -1051,7 +1057,10 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
   if (repository == null || pr == null) return null;
   const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
+  const baseOwner =
+    repository.owner?.__typename === "User" ? trimmed(repository.owner.login) : null;
   return {
+    ...(baseOwner === null ? {} : { baseRepositoryUserOwnerLogin: baseOwner }),
     ...(removal === undefined || !("id" in removal)
       ? {}
       : {

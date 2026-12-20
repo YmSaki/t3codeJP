@@ -1,4 +1,5 @@
-import { T } from "gt-react";
+import { WINDOW_PALETTE_CLOSE_ID } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, type RefObject } from "react";
 
@@ -42,6 +43,7 @@ function restorePendingSelection(
 type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children"> & {
   readonly children: ReactNode;
   readonly escapeLabel?: ReactNode;
+  readonly onClose?: () => void;
   readonly footerActionLabel?: ReactNode;
   readonly footerTrailing?: ReactNode;
   readonly inputAccessory?: ReactNode;
@@ -55,6 +57,7 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
 export function CommandPaletteContent({
   children,
   escapeLabel,
+  onClose,
   footerActionLabel,
   footerTrailing,
   inputAccessory,
@@ -65,6 +68,7 @@ export function CommandPaletteContent({
   testId,
   ...commandProps
 }: CommandPaletteContentProps) {
+  const gt = useGT();
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
@@ -118,10 +122,25 @@ export function CommandPaletteContent({
                 </span>
               </KbdGroup>
             ) : null}
-            <KbdGroup>
-              <Kbd>Esc</Kbd>
-              <span>{escapeLabel ?? <T>Close</T>}</span>
-            </KbdGroup>
+            {onClose ? (
+              <button
+                type="button"
+                id={WINDOW_PALETTE_CLOSE_ID}
+                aria-label={gt("Close command palette")}
+                className="flex cursor-pointer items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-2"
+                onClick={onClose}
+              >
+                <Kbd aria-hidden="true">Esc</Kbd>
+                <span>
+                  <T>Close</T>
+                </span>
+              </button>
+            ) : (
+              <KbdGroup>
+                <Kbd>Esc</Kbd>
+                <span>{escapeLabel ?? <T>Close</T>}</span>
+              </KbdGroup>
+            )}
           </div>
           {footerTrailing}
         </CommandFooter>

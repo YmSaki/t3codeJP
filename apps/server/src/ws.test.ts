@@ -96,6 +96,7 @@ import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import * as ManagedMcpImport from "./mcp/ManagedMcpImport.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
@@ -137,6 +138,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
+import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
@@ -272,6 +274,32 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
       assert.deepEqual(remote.config.remoteOpenTargets, targets);
       assert.equal(remote.config.shellRevealInFileManagerKind, "file-explorer");
     }
+  }),
+);
+
+it.effect("resends the telemetry status each time desktop shell discovery changes it", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({ telemetry: { source: "pending" } }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.succeed("finder"),
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      // A fallback shell settles first; the user's own shell answers on a retry.
+      Stream.make(
+        { source: "settings" } as const,
+        { source: "settings" } as const,
+        { source: "environment", enabled: false } as const,
+      ),
+    ).pipe(Stream.runCollect);
+
+    assert.deepEqual(
+      Array.from(events, (event) => (event.type === "snapshot" ? event.config.telemetry : event)),
+      [{ source: "settings" }, { source: "environment", enabled: false }],
+    );
   }),
 );
 
@@ -844,7 +872,9 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
-  Layer.mock(AnalyticsService.AnalyticsService)({}),
+  Layer.mock(AnalyticsService.AnalyticsService)({
+    status: Effect.succeed({ source: "environment", enabled: false }),
+  }),
   Layer.mock(AntigravityInstallation.AntigravityInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
   Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
@@ -858,6 +888,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
+  Layer.mock(ManagedMcpImport.ManagedMcpImport)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
@@ -908,6 +939,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(RelayClient.RelayClient)({}),
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
   Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
+  DesktopTelemetryReceiver.layerTest(),
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
@@ -1055,6 +1087,8 @@ it.effect.each([
   "direct-cached",
   "direct-failed",
   "direct-interrupted",
+  "shell-race",
+  "shell-stale",
 ] as const)(
   "%s endpoint discovery preserves initial config and updates through discovery and ACK",
   (discovery) =>
@@ -1084,9 +1118,43 @@ it.effect.each([
       const directStarted = yield* Deferred.make<void>();
       const finishDirect = yield* Deferred.make<void>();
       const directStopped = yield* Deferred.make<void>();
+      const shellChanges = yield* PubSub.unbounded<void>();
+      const shellSubscribed = yield* Deferred.make<void>();
+      const staleBuffered = yield* Deferred.make<void>();
+      const shellRace = discovery === "shell-race" || discovery === "shell-stale";
+      let shellApplied = false;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        DesktopTelemetryReceiver.layerTest({
+          shellEnvironmentChanges: Stream.concat(
+            discovery === "shell-stale"
+              ? Stream.concat(
+                  Stream.make(undefined),
+                  Stream.fromEffect(Deferred.succeed(staleBuffered, undefined)).pipe(Stream.drain),
+                )
+              : Stream.empty,
+            Stream.unwrap(
+              PubSub.subscribe(shellChanges).pipe(
+                Effect.tap(() => Deferred.succeed(shellSubscribed, undefined)),
+                Effect.map(Stream.fromSubscription),
+              ),
+            ),
+          ),
+        }),
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          status: Effect.gen(function* () {
+            if (discovery === "shell-stale")
+              return { source: "environment" as const, enabled: shellApplied };
+            if (discovery !== "shell-race")
+              return { source: "environment" as const, enabled: false };
+            if (shellApplied) return { source: "environment" as const, enabled: true };
+            // Apply the shell environment after reading pending, before the stream is consumed.
+            shellApplied = true;
+            yield* PubSub.publish(shellChanges, undefined);
+            return { source: "pending" as const };
+          }),
+        }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () =>
             Deferred.succeed(discoveryStarted, undefined).pipe(
@@ -1203,7 +1271,14 @@ it.effect.each([
       yield* Deferred.await(discoveryStarted);
       assert.isTrue(yield* Deferred.isDone(remoteDiscoveryStarted));
 
-      const duringDiscovery = yield* settings.updateSettings({ defaultAutoPull: true });
+      if (discovery === "shell-stale") {
+        // The first notification was consumed while status was OFF, before the initial read.
+        yield* Deferred.await(staleBuffered);
+        shellApplied = true;
+      }
+      const duringDiscovery = yield* shellRace
+        ? settings.getSettings
+        : settings.updateSettings({ defaultAutoPull: true });
       yield* Deferred.succeed(finishDiscovery, undefined);
       const snapshot = yield* Queue.take(responses);
       assert.equal(snapshot.type, "snapshot");
@@ -1218,13 +1293,24 @@ it.effect.each([
       );
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
       assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
-      const duringAck = yield* keybindings.upsertKeybindingRule({
-        key: "mod+alt+y",
-        command: "terminal.toggle",
-      });
+      assert.deepEqual(
+        snapshot.config.telemetry,
+        discovery === "shell-stale"
+          ? { source: "environment", enabled: true }
+          : discovery === "shell-race"
+            ? { source: "pending" }
+            : { source: "environment", enabled: false },
+      );
+      const duringAck = yield* shellRace
+        ? keybindings.getSnapshot
+        : keybindings.upsertKeybindingRule({
+            key: "mod+alt+y",
+            command: "terminal.toggle",
+          });
       yield* acknowledge;
       yield* Deferred.await(keybindingsSubscribed);
       yield* Deferred.await(settingsSubscribed);
+      yield* Deferred.await(shellSubscribed);
 
       // Later updates expose a dropped buffered event as a value mismatch, not a timeout.
       const latestSettings = yield* settings.updateSettings({ enableProviderUpdateChecks: false });
@@ -1232,13 +1318,30 @@ it.effect.each([
         key: "mod+alt+z",
         command: "terminal.split",
       });
-      const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
+      if (discovery === "shell-race") {
+        // The settings event is a sentinel: losing the shell notification fails by value,
+        // without waiting for a notification that can no longer arrive.
+        const updated = yield* Queue.take(responses);
+        assert.equal(updated.type, "snapshot");
+        if (updated.type !== "snapshot") return yield* Effect.die("Missing telemetry update");
+        assert.deepEqual(updated.config.telemetry, { source: "environment", enabled: true });
+        yield* acknowledge;
+      }
+      const expectedSettings = (
+        shellRace ? [latestSettings] : [duringDiscovery, latestSettings]
+      ).map((value) =>
         ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
       );
-      const expectedKeybindings = [duringAck.keybindings, latestKeybindings.keybindings];
+      const expectedKeybindings = shellRace
+        ? [latestKeybindings.keybindings]
+        : [duringAck.keybindings, latestKeybindings.keybindings];
       // The two sources can interleave, but each must retain its own publication order.
-      for (let i = 0; i < 4; i++) {
+      // A stale pre-read shell notification must never follow the forced-ON snapshot with OFF.
+      for (let i = 0; i < (shellRace ? 2 : 4); i++) {
         const event = yield* Queue.take(responses);
+        if (discovery === "shell-stale" && event.type === "snapshot") {
+          assert.deepEqual(event.config.telemetry, { source: "environment", enabled: true });
+        }
         if (event.type === "settingsUpdated") {
           assert.deepEqual(event.payload.settings, expectedSettings.shift());
         } else {

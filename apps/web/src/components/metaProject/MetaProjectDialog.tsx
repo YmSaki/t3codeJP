@@ -40,6 +40,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { metaProjectAppearancePatch } from "./MetaProjectDialog.core";
 import { DEFAULT_META_PROJECT_APPEARANCE, MetaProjectIcon } from "./MetaProjectIcon";
+import { metaProjectRoleLabel } from "./metaProjectCopy";
 
 export interface MetaProjectDialogProps {
   readonly open: boolean;
@@ -88,27 +89,6 @@ function buildInitialMemberDrafts(
   }
 
   return [...byKey.values()];
-}
-
-function roleLabel(role: MetaProjectRole, gt: ReturnType<typeof useGT>): string {
-  switch (role) {
-    case "frontend":
-      return gt("Frontend");
-    case "backend":
-      return gt("Backend");
-    case "infra":
-      return gt("Infra");
-    case "docs":
-      return gt("Docs");
-    case "mobile":
-      return gt("Mobile");
-    case "shared":
-      return gt("Shared");
-    case "other":
-      return gt("Other");
-    default:
-      return role;
-  }
 }
 
 function colorLabel(color: MetaProjectColorToken, gt: ReturnType<typeof useGT>): string {
@@ -188,7 +168,14 @@ function MetaProjectDialogForm(props: {
     buildInitialMemberDrafts(visibleProjects, props.initialMetaProject?.members ?? []),
   );
   const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{
+    readonly summary: string;
+    readonly detail?: string;
+  } | null>(null);
+  const showFormFailure = (summary: string, failure: unknown) => {
+    const detail = failure instanceof Error ? failure.message : undefined;
+    setFormError(detail ? { summary, detail } : { summary });
+  };
 
   const envLabelById = new Map<EnvironmentId, string>(
     environments.map((env) => [env.environmentId, env.label] as const),
@@ -226,13 +213,13 @@ function MetaProjectDialogForm(props: {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (props.environmentId === null) {
-      setFormError(gt("No connected hub environment is available."));
+      showFormFailure(gt("No connected hub environment is available."), null);
       return;
     }
 
     const trimmedTitle = title.trim();
     if (trimmedTitle.length === 0) {
-      setFormError(gt("Meta-project name is required."));
+      showFormFailure(gt("Meta-project name is required."), null);
       return;
     }
 
@@ -267,9 +254,9 @@ function MetaProjectDialogForm(props: {
 
       setSubmitting(false);
       if (createResult._tag === "Failure") {
-        const squashed = squashAtomCommandFailure(createResult);
-        setFormError(
-          squashed instanceof Error ? squashed.message : gt("Failed to create meta-project."),
+        showFormFailure(
+          gt("Failed to create meta-project."),
+          squashAtomCommandFailure(createResult),
         );
         return;
       }
@@ -299,10 +286,7 @@ function MetaProjectDialogForm(props: {
 
     if (updateResult._tag === "Failure") {
       setSubmitting(false);
-      const squashed = squashAtomCommandFailure(updateResult);
-      setFormError(
-        squashed instanceof Error ? squashed.message : gt("Failed to update meta-project."),
-      );
+      showFormFailure(gt("Failed to update meta-project."), squashAtomCommandFailure(updateResult));
       return;
     }
 
@@ -332,11 +316,9 @@ function MetaProjectDialogForm(props: {
         });
         if (removeRes._tag === "Failure") {
           setSubmitting(false);
-          const squashed = squashAtomCommandFailure(removeRes);
-          setFormError(
-            squashed instanceof Error
-              ? squashed.message
-              : gt("Failed to update repository memberships."),
+          showFormFailure(
+            gt("Failed to update repository memberships."),
+            squashAtomCommandFailure(removeRes),
           );
           return;
         }
@@ -364,11 +346,9 @@ function MetaProjectDialogForm(props: {
         });
         if (addRes._tag === "Failure") {
           setSubmitting(false);
-          const squashed = squashAtomCommandFailure(addRes);
-          setFormError(
-            squashed instanceof Error
-              ? squashed.message
-              : gt("Failed to add repository membership."),
+          showFormFailure(
+            gt("Failed to add repository membership."),
+            squashAtomCommandFailure(addRes),
           );
           return;
         }
@@ -408,7 +388,10 @@ function MetaProjectDialogForm(props: {
       <DialogPanel>
         {formError !== null ? (
           <Alert variant="error">
-            <AlertDescription>{formError}</AlertDescription>
+            <AlertDescription>
+              <p>{formError.summary}</p>
+              {formError.detail ? <p>{formError.detail}</p> : null}
+            </AlertDescription>
           </Alert>
         ) : null}
 
@@ -560,12 +543,12 @@ function MetaProjectDialogForm(props: {
                       }}
                     >
                       <SelectTrigger size="xs" className="w-28 shrink-0">
-                        <SelectValue>{roleLabel(draft.role, gt)}</SelectValue>
+                        <SelectValue>{metaProjectRoleLabel(draft.role, gt)}</SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
                         {META_PROJECT_STANDARD_ROLES.map((role) => (
                           <SelectItem key={role} value={role}>
-                            {roleLabel(role, gt)}
+                            {metaProjectRoleLabel(role, gt)}
                           </SelectItem>
                         ))}
                       </SelectPopup>
