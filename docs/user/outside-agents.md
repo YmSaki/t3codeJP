@@ -121,6 +121,12 @@ window** and retry. The same approval covers both tools.
 session also revokes it. Otherwise the approval expires five minutes after you
 grant it. Approval is for viewing that window on that connection.
 
+For draft input, call `t3_window_draft` with the observation ID and choose
+**Allow draft input** on the same connection's card. Bring another window to
+the front and get a fresh observation. Use `openDraft`, then observe again
+and use `fillDraft` to add text to the empty draft. Draft input is available
+until the window share ends. Send the message in T3 Code when it is ready.
+
 ## Claude Code
 
 ```sh

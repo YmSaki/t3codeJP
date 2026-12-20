@@ -251,6 +251,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     list: () => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_LIST_CHANNEL),
     approve: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_APPROVE_CHANNEL, id),
     stop: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_STOP_CHANNEL, id),
+    approveInput: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_DRAFT_APPROVE_CHANNEL, id),
+    claimDraftAction: (id) => ipcRenderer.sendSync(IpcChannels.WINDOW_DRAFT_CLAIM_CHANNEL, id),
+    finishDraftAction: (reply) =>
+      ipcRenderer.invoke(IpcChannels.WINDOW_DRAFT_FINISH_CHANNEL, reply),
+    onDraftAction: (listener) => {
+      const handler = (_event: unknown, request: Parameters<typeof listener>[0]) =>
+        listener(request);
+      ipcRenderer.on(IpcChannels.WINDOW_DRAFT_ACTION_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.WINDOW_DRAFT_ACTION_CHANNEL, handler);
+    },
     onChanged: (listener) => {
       const handler = (_event: unknown, shares: Parameters<typeof listener>[0]) => listener(shares);
       ipcRenderer.on(IpcChannels.WINDOW_CAPTURE_CHANGED_CHANNEL, handler);

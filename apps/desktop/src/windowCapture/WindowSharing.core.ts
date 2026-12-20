@@ -32,6 +32,7 @@ export function requestWindowShare(
       ...request,
       approvalCode: formatApprovalCode(code),
       status: "pending",
+      input: "idle",
       expiresAt: now + SHARE_MILLIS,
     },
   ];
@@ -64,6 +65,31 @@ export function canReleaseWindowObservation(
   now: number,
 ): boolean {
   return liveWindowShares(shares, now).some(
-    (share) => share === captured && share.status === "active",
+    (share) =>
+      share.id === captured.id && share.windowId === captured.windowId && share.status === "active",
+  );
+}
+
+export function requestWindowInput(shares: WindowShares, id: string): WindowShares {
+  return shares.map((share) =>
+    share.id === id && share.status === "active" && share.input === "idle"
+      ? { ...share, input: "pending" }
+      : share,
+  );
+}
+
+export function approveWindowInput(
+  shares: WindowShares,
+  id: string,
+  windowId: number,
+  now: number,
+): WindowShares {
+  return liveWindowShares(shares, now).map((share) =>
+    share.id === id &&
+    share.windowId === windowId &&
+    share.status === "active" &&
+    share.input === "pending"
+      ? { ...share, input: "active" }
+      : share,
   );
 }

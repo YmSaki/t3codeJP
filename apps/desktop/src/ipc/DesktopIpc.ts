@@ -23,7 +23,7 @@ export type DesktopIpcHandleListener = (
   raw: unknown,
 ) => unknown | Promise<unknown>;
 
-export type DesktopIpcSyncListener = (event: DesktopIpcSyncEvent) => void;
+export type DesktopIpcSyncListener = (event: DesktopIpcSyncEvent, raw?: unknown) => void;
 
 export interface DesktopIpcMain {
   removeHandler(channel: string): void;
@@ -80,7 +80,7 @@ export interface DesktopIpcMethod<E, R> {
 
 export interface DesktopSyncIpcMethod<E, R> {
   readonly channel: string;
-  readonly handler: () => Effect.Effect<unknown, E, R>;
+  readonly handler: (raw?: unknown, event?: DesktopIpcSyncEvent) => Effect.Effect<unknown, E, R>;
 }
 
 export class DesktopIpc extends Context.Service<
@@ -149,7 +149,7 @@ export const make = (
         Effect.try({
           try: () => {
             ipcMain.removeAllListeners(channel);
-            ipcMain.on(channel, (event) => {
+            ipcMain.on(channel, (event, raw) => {
               event.returnValue = runSync(
                 Effect.gen(function* () {
                   yield* Effect.annotateCurrentSpan({ channel });
@@ -158,7 +158,7 @@ export const make = (
                     yield* Effect.logWarning("Rejected sync IPC from an untrusted sender.");
                     return undefined;
                   }
-                  return yield* handler();
+                  return yield* handler(raw, event);
                 }).pipe(
                   Effect.annotateLogs({ channel }),
                   Effect.withSpan("desktop.ipc.invokeSync"),

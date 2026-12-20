@@ -110,6 +110,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      beforeCommit?: () => boolean;
       /** "manual" keeps the draft on this checkout; automatic routing must not move it. */
       environmentSelection?: "manual";
     },
@@ -133,6 +134,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
+    const draftContentOptions = { preserveWhitespace: options?.beforeCommit !== undefined };
+    const hasDraftContent = (draftId: DraftId) =>
+      composerDraftHasUserContent(getComposerDraft(draftId), draftContentOptions);
     const manual = options?.environmentSelection === "manual";
     // A reused folder draft becomes the chosen checkout's own, keeping its id, text and checkout,
     // so removal and the composer treat it as chosen; load balancing never moves it.
@@ -316,7 +320,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       readThreadShell(storedDraftThreadRef) === null
         ? storedDraftThread
         : null;
-    if (storedDraftThreadRef && reusableStoredDraftThread === null) {
+    if (!options?.beforeCommit && storedDraftThreadRef && reusableStoredDraftThread === null) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     // The checkout's own draft comes back as it was left, branch and worktree included.
@@ -334,8 +338,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         }));
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread &&
-      !composerDraftHasUserContent(getComposerDraft(reusableStoredDraftThread.draftId))
+      reusableStoredDraftThread && !hasDraftContent(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
@@ -368,9 +371,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           const remappedMeanwhile =
             getDraftSessionByLogicalProjectKey(logicalProjectKey)?.draftId !==
             emptyStoredDraftThread.draftId;
-          const investedMeanwhile = composerDraftHasUserContent(
-            getComposerDraft(emptyStoredDraftThread.draftId),
-          );
+          const investedMeanwhile = hasDraftContent(emptyStoredDraftThread.draftId);
           if (openedMeanwhile || promotedMeanwhile || remappedMeanwhile || investedMeanwhile) {
             return null;
           }
@@ -384,6 +385,15 @@ export function createNewThreadHandler(router: AnyRouter) {
             }),
           };
         }
+        if (
+          options?.beforeCommit &&
+          (!options.beforeCommit() ||
+            abandonedSinceRequest() ||
+            getDraftSessionByLogicalProjectKey(logicalProjectKey)?.draftId !==
+              emptyStoredDraftThread.draftId ||
+            hasDraftContent(emptyStoredDraftThread.draftId))
+        )
+          return null;
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
@@ -443,28 +453,37 @@ export function createNewThreadHandler(router: AnyRouter) {
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
       latestActiveDraftThread.promotedTo == null &&
-      !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
+      !hasDraftContent(currentRouteTarget.draftId)
     ) {
+      const keepCurrentDraft = () => {
+        if (
+          hasBranchOption ||
+          hasWorktreePathOption ||
+          hasEnvModeOption ||
+          hasStartFromOriginOption
+        ) {
+          setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
+        }
+        setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
+          threadId: latestActiveDraftThread.threadId,
+          createdAt: latestActiveDraftThread.createdAt,
+          runtimeMode: latestActiveDraftThread.runtimeMode,
+          interactionMode: latestActiveDraftThread.interactionMode,
+          ...pickExplicitWorkspaceOptions(options),
+        });
+        seedPrompt(currentRouteTarget.draftId);
+        return {
+          draftId: currentRouteTarget.draftId,
+          threadId: latestActiveDraftThread.threadId,
+        };
+      };
+      const beforeCommit = options?.beforeCommit;
       if (
-        hasBranchOption ||
-        hasWorktreePathOption ||
-        hasEnvModeOption ||
-        hasStartFromOriginOption
-      ) {
-        setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
-      }
-      setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
-        threadId: latestActiveDraftThread.threadId,
-        createdAt: latestActiveDraftThread.createdAt,
-        runtimeMode: latestActiveDraftThread.runtimeMode,
-        interactionMode: latestActiveDraftThread.interactionMode,
-        ...pickExplicitWorkspaceOptions(options),
-      });
-      seedPrompt(currentRouteTarget.draftId);
-      return Promise.resolve({
-        draftId: currentRouteTarget.draftId,
-        threadId: latestActiveDraftThread.threadId,
-      });
+        beforeCommit &&
+        (!beforeCommit() || abandonedSinceRequest() || hasDraftContent(currentRouteTarget.draftId))
+      )
+        return Promise.resolve(null);
+      return Promise.resolve(keepCurrentDraft());
     }
 
     const draftId = newDraftId();
@@ -475,8 +494,22 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (abandonedSinceRequest()) {
         return resultIfAbandoned();
       }
+      if (options?.beforeCommit && (!options.beforeCommit() || abandonedSinceRequest()))
+        return null;
+      if (options?.beforeCommit && storedDraftThreadRef && reusableStoredDraftThread === null) {
+        markPromotedDraftThreadByRef(storedDraftThreadRef);
+      }
       // Reuse drafts registered while awaiting so their pending navigation cannot lose them.
       const racedDraft = getTargetDraft();
+      if (options?.beforeCommit && racedDraft) {
+        const draft = getComposerDraft(racedDraft.draftId);
+        // Replacing the project's mapping can discard a draft the store treats as empty.
+        if (
+          composerDraftHasUserContent(draft, draftContentOptions) &&
+          !composerDraftHasUserContent(draft)
+        )
+          return null;
+      }
       if (
         racedDraft &&
         racedDraft.draftId !== storedDraftThread?.draftId &&
@@ -564,6 +597,17 @@ export function resolveDefaultProjectRef(
     ? resolveGroupDefaultProject(firstProject, liveProjects, groupingSettings)
     : firstProject;
   return scopeProjectRef(defaultProject.environmentId, defaultProject.id);
+}
+
+export function readDefaultNewThreadProjectRef(): ScopedProjectRef | null {
+  const lastUsedProjectKey = readLastUsedProjectKey();
+  return resolveDefaultProjectRef(
+    readProjects(),
+    useUiStateStore.getState().projectOrder,
+    lastUsedProjectKey,
+    appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
+    selectProjectGroupingSettings(getClientSettings()),
+  );
 }
 
 export function useHandleNewThread() {

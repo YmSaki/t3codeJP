@@ -30,6 +30,7 @@ it.each([
           clientLabel: "External MCP client",
           windowTitle: "T3CodeJP",
           status: "active",
+          input: "idle",
           expiresAt: Number.POSITIVE_INFINITY,
         },
       ],
