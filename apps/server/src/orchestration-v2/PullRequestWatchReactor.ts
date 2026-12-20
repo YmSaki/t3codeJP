@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { commandIndicatesFailure } from "@t3tools/shared/toolOutput";
 import {
+  changeRequestPostBy,
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
 } from "../sourceControl/sourceControlDefinitions.ts";
@@ -43,6 +44,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -52,7 +54,16 @@ import {
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
+  type PullRequestWatchChange,
 } from "./pullRequestWatch.ts";
+
+import {
+  ownPostWindowAt,
+  ownPostWindowOver,
+  postInFlight,
+  remarkActiveAt,
+  requiresOwnPostsSettings,
+} from "./pullRequestWatch.core.ts";
 
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
@@ -74,6 +85,11 @@ const providerFailureReason = (cause: Cause.Cause<PullRequestService.PullRequest
         ? error.cause.reason
         : null,
   });
+/** A rate limit or a transport failure, which a later read can outlast. */
+const transientFailure = (cause: Cause.Cause<PullRequestService.PullRequestError>) => {
+  const reason = providerFailureReason(cause);
+  return reason === "rate-limited" || reason === "failed";
+};
 
 const logFailure =
   (message: string, fields: Record<string, unknown>) =>
@@ -223,6 +239,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.approvalAnnounced ?? false) === (right.approvalAnnounced ?? false) &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    JSON.stringify(left.suppressedRemarks ?? []) ===
+      JSON.stringify(right.suppressedRemarks ?? []) &&
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
@@ -230,7 +248,10 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
-    left.until === right.until
+    left.until === right.until &&
+    left.handoff === right.handoff &&
+    JSON.stringify(left.ownPostWindows ?? []) === JSON.stringify(right.ownPostWindows ?? []) &&
+    left.remarksHeld === right.remarksHeld
   );
 }
 
@@ -247,9 +268,22 @@ export const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
+  const settingsService = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
+  // Reads that came back incomplete for a watch whose remarks were held for a post. An ended pull
+  // request's watch waits for a complete read through transient failures, but only up to the
+  // failure limit through incomplete reads, since some hosts' lists never read complete.
+  const incompleteReads = new Map<string, number>();
+  const owesRemarks = (target: WatchTarget, transient: boolean) => {
+    if (target.watch.remarksHeld !== true) return false;
+    if (transient) return true;
+    const tries = incompleteReads.get(lifeKey(target)) ?? 0;
+    if (tries >= READ_FAILURE_LIMIT) return false;
+    incompleteReads.set(lifeKey(target), tries + 1);
+    return true;
+  };
 
   const lifeOf = (target: WatchTarget): WatchLife => {
     const existing = lives.get(lifeKey(target));
@@ -280,6 +314,7 @@ export const make = Effect.gen(function* () {
     reason: WatchEndReason,
   ) {
     lives.delete(key);
+    incompleteReads.delete(key);
     const now = yield* Clock.currentTimeMillis;
     const quietMs = now - life.pushedAt;
     yield* Effect.logInfo("pull request watch ended", {
@@ -303,6 +338,8 @@ export const make = Effect.gen(function* () {
   // A pass reads watches and records new ones, so passes must not overlap.
   const passes = Semaphore.makeUnsafe(1);
   const lastReads = new Map<string, LastRead>();
+  // Pull requests whose remarks a read held back for a post of the thread still running.
+  const awaitingPosts = new Set<string>();
   /**
    * Each thread's merge and close commands, by item, with the pull requests each names. One counts
    * while it runs and, if it succeeded, until the read at its end is done.
@@ -395,7 +432,7 @@ export const make = Effect.gen(function* () {
       if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
 
       const visibleThrough = activity.comments.reduce(
-        (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
+        (latest, comment) => Math.max(latest, Date.parse(remarkActiveAt(comment))),
         0,
       );
       const paginated = activity.reviewThreads.filter(
@@ -455,11 +492,20 @@ export const make = Effect.gen(function* () {
         visibleThrough,
         tails,
       });
-      return remarks.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      const replies = new Set([
+        ...activity.reviewThreads.flatMap((thread) =>
+          thread.comments.slice(1).map((comment) => comment.id),
+        ),
+        ...[...tails.values()].flatMap((tail) => tail.comments.map((comment) => comment.id)),
+      ]);
+      return remarks
+        .map((remark) => (replies.has(remark.id) ? { ...remark, reply: true } : remark))
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     },
+    // A page a later read can fetch is "unavailable"; null is a list that did not read complete.
     Effect.catch((error) =>
       Effect.logWarning("pull request watch comment pagination failed", { error }).pipe(
-        Effect.as(null),
+        Effect.as(transientFailure(Cause.fail(error)) ? ("unavailable" as const) : null),
       ),
     ),
     (effect, key) =>
@@ -467,7 +513,7 @@ export const make = Effect.gen(function* () {
         Effect.onExit((exit) =>
           Effect.sync(() => {
             // A retry must refresh every tail before advancing the shared remark watermark.
-            if (Exit.isFailure(exit) || exit.value === null) threadTails.delete(key);
+            if (Exit.isFailure(exit) || !Array.isArray(exit.value)) threadTails.delete(key);
           }),
         ),
       ),
@@ -556,25 +602,33 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  /** Ends a watch on a pull request that closed, passing on the remarks its last read found. */
   const finished = (
     groupKey: string,
     target: WatchTarget,
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
+    remarks?: {
+      readonly changes: ReadonlyArray<PullRequestWatchChange>;
+      readonly headSha: string | null;
+    },
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
-    return endedByAgent(target)
-      ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
-      : hold({
-          groupKey,
-          target,
-          next: null,
-          wake: pullRequestWatchEndMessage({
-            number: target.link.number,
-            url: target.link.url,
-            detail,
-          }),
-          reason,
-        });
+    if (remarks === undefined && endedByAgent(target)) {
+      return record(target, null).pipe(Effect.tap(() => ended(target, reason)));
+    }
+    const end = pullRequestWatchEndMessage({
+      number: target.link.number,
+      url: target.link.url,
+      detail,
+      ...(remarks === undefined ? {} : { remarks }),
+    });
+    return hold({
+      groupKey,
+      target,
+      next: null,
+      wake: remarks === undefined ? end : { ...end, includesRemarks: true },
+      reason,
+    });
   };
 
   // A merged snapshot still gets one read, so the wake can name the merge commit.
@@ -602,15 +656,27 @@ export const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.map((landed) => landed.every(Boolean)));
 
-  // A merged PR's watch holds its thread from settling, so it must not wait out the host.
-  const endMergedSnapshots = (group: WatchGroup) => {
-    const merged = group.targets.filter((target) => target.link.snapshot?.state === "merged");
-    return eachTarget({ ...group, targets: merged }, (target) =>
+  // A merged PR's watch holds its thread from settling, so it must not wait out the host, except
+  // for a post of the thread still running or, through a transient failure, the remarks held for
+  // one: a later read passes them on.
+  const endMergedSnapshots = Effect.fn("PullRequestWatchReactor.endMergedSnapshots")(function* (
+    group: WatchGroup,
+    transient: boolean,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const merged = group.targets.filter((target) => {
+      if (target.link.snapshot?.state !== "merged") return false;
+      if (postInFlight(target.watch, now)) {
+        awaitingPosts.add(threadPullRequestKeyOf(target.link));
+        return false;
+      }
+      return !(transient && target.watch.remarksHeld === true);
+    });
+    yield* eachTarget({ ...group, targets: merged }, (target) =>
       target.link.snapshot ? finished(group.key, target, target.link.snapshot) : Effect.void,
-    ).pipe(
-      Effect.as({ ...group, targets: group.targets.filter((target) => !merged.includes(target)) }),
     );
-  };
+    return { ...group, targets: group.targets.filter((target) => !merged.includes(target)) };
+  });
 
   const referenceOf = (group: WatchGroup) => {
     const first = group.targets[0]!;
@@ -666,7 +732,7 @@ export const make = Effect.gen(function* () {
       if (Cause.hasInterruptsOnly(detailRead.cause))
         return yield* Effect.failCause(detailRead.cause);
       lastReads.delete(group.key);
-      const unended = yield* endMergedSnapshots(group);
+      const unended = yield* endMergedSnapshots(group, transientFailure(detailRead.cause));
       if (unended.targets.length === 0) {
         readFailures.delete(group.key);
         return;
@@ -703,11 +769,6 @@ export const make = Effect.gen(function* () {
           : {}),
       });
     }
-    if (detail.state !== "open") {
-      lastReads.delete(group.key);
-      return yield* eachTarget(group, (target) => finished(group.key, target, detail));
-    }
-
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
     // checks, head and conflicts from the detail still reach the evaluator.
     if (Exit.isFailure(activityRead)) {
@@ -721,9 +782,8 @@ export const make = Effect.gen(function* () {
     const activity = Exit.isSuccess(activityRead)
       ? activityRead.value
       : Option.none<PullRequestActivity>();
-
     // Never advance the remark watermark past comments an incomplete read could have missed.
-    const remarks = Option.isSome(activity)
+    const remarksRead = Option.isSome(activity)
       ? yield* readRemarks(
           group.key,
           reference,
@@ -732,6 +792,93 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
+    const remarks = remarksRead === "unavailable" ? null : remarksRead;
+    const commentsFailed =
+      remarksRead === "unavailable" ||
+      (Exit.isFailure(activityRead) && transientFailure(activityRead.cause));
+    // A T3 tool's post can start, or name its remarks, after this pass loaded its watches, so
+    // what the thread's posts say is taken again after the slow reads.
+    const noted = new Map<string, Pick<ThreadPullRequestWatch, "ownRemarkIds" | "postsInFlight">>();
+    if (remarks !== null && remarks.length > 0) {
+      for (const threadId of new Set(group.targets.map((target) => target.thread.id))) {
+        for (const thread of yield* projections.getThreadsWithPullRequests(threadId)) {
+          for (const link of thread.pullRequests ?? []) {
+            if (link.watch === undefined) continue;
+            const { ownRemarkIds, postsInFlight } = link.watch;
+            noted.set(`${thread.id} ${threadPullRequestKeyOf(link)}`, {
+              ...(ownRemarkIds !== undefined && { ownRemarkIds }),
+              ...(postsInFlight !== undefined && { postsInFlight }),
+            });
+          }
+        }
+      }
+    }
+    const watchOf = (target: WatchTarget): ThreadPullRequestWatch => {
+      const now = noted.get(`${target.thread.id} ${threadPullRequestKeyOf(target.link)}`);
+      if (now === undefined) return target.watch;
+      const { ownRemarkIds: _ids, postsInFlight: _posts, ...rest } = target.watch;
+      return { ...rest, ...now };
+    };
+    // Until a post names its remarks, none can be told apart from it, so all wait for it.
+    const posting = group.targets.filter((target) => postInFlight(watchOf(target), now));
+    for (const target of posting) {
+      awaitingPosts.add(threadPullRequestKeyOf(target.link));
+      incompleteReads.delete(lifeKey(target));
+    }
+    const needsSettings = group.targets.some((target) =>
+      requiresOwnPostsSettings(watchOf(target), detail, remarks),
+    );
+    const settings = needsSettings
+      ? yield* settingsService.getTrustedSettings.pipe(Effect.orElseSucceed(() => null))
+      : null;
+    const settingsUnavailable = needsSettings && settings === null;
+    const since = settings?.pullRequestWatchOwnPostsSince;
+    const ownPostsSince = {
+      ...(settings?.pullRequestWatchOwnPostsInOwnedRepos && since?.ownedRepos !== undefined
+        ? { ownedRepos: since.ownedRepos }
+        : {}),
+      ...(settings?.pullRequestWatchOwnPostsEverywhere && since?.everywhere !== undefined
+        ? { everywhere: since.everywhere }
+        : {}),
+    };
+    const remarksFor = (target: WatchTarget) => {
+      const watch = watchOf(target);
+      return posting.includes(target) ||
+        (settingsUnavailable && requiresOwnPostsSettings(watch, detail, remarks))
+        ? null
+        : remarks;
+    };
+    if (detail.state !== "open") {
+      lastReads.delete(group.key);
+      // The remarks a closing read found still arrive, with the end. A post still running keeps
+      // its watch until it names its remarks, and the first complete read after it ends the watch.
+      return yield* eachTarget(group, (target) => {
+        const targetRemarks = remarksFor(target);
+        // Persist the hold if settings blocked evaluation and the next read fails too.
+        if (posting.includes(target) || (targetRemarks === null && remarks !== null)) {
+          return target.watch.remarksHeld === true
+            ? Effect.void
+            : record(target, { ...target.watch, remarksHeld: true });
+        }
+        if (targetRemarks === null && owesRemarks(target, commentsFailed)) {
+          return Effect.void;
+        }
+        const report = evaluatePullRequestWatch(
+          watchOf(target),
+          detail,
+          targetRemarks,
+          now,
+          ownPostsSince,
+        );
+        const changes = report.changes.filter((change) => change.kind === "remarks");
+        return finished(
+          group.key,
+          target,
+          detail,
+          changes.length === 0 ? undefined : { changes, headSha: report.next.headSha },
+        );
+      });
+    }
     lastReads.set(group.key, {
       at:
         plan.activity || last === undefined
@@ -741,13 +888,32 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
+      remarksComplete:
+        settingsUnavailable || posting.length > 0
+          ? false
+          : plan.activity
+            ? remarks !== null
+            : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const targetRemarks = remarksFor(target);
+      if (targetRemarks !== null) incompleteReads.delete(lifeKey(target));
+      const report = evaluatePullRequestWatch(
+        watchOf(target),
+        detail,
+        targetRemarks,
+        now,
+        ownPostsSince,
+      );
+      // Held remarks stay owed, across restarts, until a read passes them on with its watermark.
+      const next =
+        posting.includes(target) ||
+        (targetRemarks === null && (remarks !== null || target.watch.remarksHeld === true))
+          ? { ...report.next, remarksHeld: true as const }
+          : report.next;
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -770,10 +936,10 @@ export const make = Effect.gen(function* () {
                 wake,
                 reason: "comment-limit",
               }
-            : { groupKey: group.key, target, next: report.next, wake },
+            : { groupKey: group.key, target, next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      return watchesEqual(next, target.watch) ? Effect.void : record(target, next);
     });
   });
 
@@ -862,7 +1028,7 @@ export const make = Effect.gen(function* () {
           }),
           Effect.flatMap((fingerprint) =>
             fingerprint === "paused"
-              ? endMergedSnapshots(group).pipe(Effect.asVoid)
+              ? endMergedSnapshots(group, true).pipe(Effect.asVoid)
               : reads.withPermit(
                   readGroup(group, fingerprint).pipe(
                     Effect.catchCause(
@@ -917,6 +1083,42 @@ export const make = Effect.gen(function* () {
     // Reading a thread's watches as its agent's merge or close ends lets them end at once.
     const agentReads = yield* FiberMap.make<string>();
     const finished = new Set<string>();
+    // A post is noted when its command starts, before a read can see it, and again over the
+    // whole command when it ends, which covers one that outlasts the first window.
+    const postsRunning = new Map<string, number>();
+    const notePost = Effect.fn("PullRequestWatchReactor.notePost")(function* (
+      threadId: ThreadId,
+      itemId: string,
+      posted: NonNullable<ReturnType<typeof changeRequestPostBy>>,
+      running: boolean,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const startedAt = postsRunning.get(itemId);
+      if (running && startedAt !== undefined) return;
+      if (running) postsRunning.set(itemId, now);
+      else postsRunning.delete(itemId);
+      const window = {
+        ...(running ? ownPostWindowAt(now) : ownPostWindowOver(startedAt ?? now, now)),
+        ...(posted.kinds === undefined ? {} : { kinds: posted.kinds }),
+      };
+      // Forked like the reads below, so the event stream never waits on its own dispatch.
+      // One key per post, so its closing window lands after its opening one.
+      yield* FiberMap.run(
+        agentReads,
+        `post ${itemId}`,
+      )(
+        Effect.gen(function* () {
+          const uuid = yield* random.uuidV4();
+          yield* engine.dispatch({
+            type: "thread.pull-request-watch.own-post",
+            commandId: CommandId.make(`server:pr-own-post:${threadId}:${uuid}`),
+            threadId,
+            window,
+            ...(posted.pullRequest === undefined ? {} : { pullRequest: posted.pullRequest }),
+          });
+        }).pipe(Effect.catchCause(logFailure("noting a pull request post failed", { threadId }))),
+      );
+    });
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type === "run.updated") {
@@ -931,17 +1133,24 @@ export const make = Effect.gen(function* () {
         }
         if (event.type !== "turn-item.updated") return Effect.void;
         const item = event.payload;
+        // A command can both post and merge, so a post still reaches the close check.
+        const posted =
+          item.type === "command_execution" ? changeRequestPostBy(item.input) : undefined;
+        const posting =
+          posted === undefined
+            ? Effect.void
+            : notePost(event.threadId, item.id, posted, isOrchestrationV2WorkActive(item.status));
         if (
           item.type !== "command_execution" ||
           finished.has(item.id) ||
           !isChangeRequestCloseCommand(item.input)
         ) {
-          return Effect.void;
+          return posting;
         }
         const commands = agentEnds.get(event.threadId) ?? new Map();
         agentEnds.set(event.threadId, commands);
         commands.set(item.id, changeRequestsClosedBy(item.input));
-        if (isOrchestrationV2WorkActive(item.status)) return Effect.void;
+        if (isOrchestrationV2WorkActive(item.status)) return posting;
         finished.add(item.id);
         const done = Effect.sync(() => {
           commands.delete(item.id);
@@ -950,12 +1159,16 @@ export const make = Effect.gen(function* () {
           }
         });
         // Some providers report a command that failed as completed.
-        return Effect.andThen(
-          item.status === "completed" && !commandIndicatesFailure(item) ? Effect.void : done,
-          FiberMap.run(
-            agentReads,
-            item.id,
-          )(readThreadWatches(event.threadId).pipe(Effect.ensuring(done))),
+        return posting.pipe(
+          Effect.andThen(
+            item.status === "completed" && !commandIndicatesFailure(item) ? Effect.void : done,
+          ),
+          Effect.andThen(
+            FiberMap.run(
+              agentReads,
+              item.id,
+            )(readThreadWatches(event.threadId).pipe(Effect.ensuring(done))),
+          ),
         );
       }).pipe(Effect.catchCause(logFailure("pull request watch command stream failed", {}))),
     );
@@ -986,10 +1199,16 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap(
-          (link) =>
-            link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
-              ? []
-              : [threadPullRequestKeyOf(link)],
+          (link) => {
+            if (link.watch === undefined) return [];
+            const pullRequest = threadPullRequestKeyOf(link);
+            if (!lives.has(lifeKeyOf(event.threadId, link, link.watch))) return [pullRequest];
+            // The post remarks waited for has ended, so they are read now, not at the next sweep.
+            if (link.watch.postsInFlight !== undefined || !awaitingPosts.delete(pullRequest)) {
+              return [];
+            }
+            return [pullRequest];
+          },
         );
         return Effect.forEach(new Set(unread), readOnChange, { discard: true });
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),

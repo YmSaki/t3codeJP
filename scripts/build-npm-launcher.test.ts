@@ -113,17 +113,56 @@ exit 7
 });
 
 it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
-  // The launcher is dependency-free, so it repeats these values instead of importing them.
-  it.effect("launcher defaults match the product identity and release repository", () =>
+  it.effect("the built launcher defaults to the product home and release repository", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const source = yield* fs.readFileString(
         path.join(import.meta.dirname, "npm-launcher/t3.mjs"),
       );
-      assert.include(source, `path.join(os.homedir(), "${DEFAULT_HOME_DIRECTORY}")`);
-      assert.include(source, `"https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download"`);
-      assert.notInclude(source, "pingdotgg");
+      for (const owned of [DEFAULT_HOME_DIRECTORY, CLI_RELEASE_REPOSITORY, "pingdotgg"]) {
+        assert.notInclude(source, owned);
+      }
+
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-test-" });
+      const output = yield* buildNpmLauncher({
+        version: VERSION,
+        outputDir: path.join(root, "out"),
+      });
+      const launcher = path.join(output.packageDir, "bin/t3.mjs");
+      const home = path.join(root, "home");
+      const hostEnv = yield* HostProcess.Environment;
+      // os.homedir() reads HOME on POSIX and USERPROFILE on Windows.
+      const env = {
+        PATH: hostEnv.PATH,
+        SystemRoot: hostEnv.SystemRoot,
+        HOME: home,
+        USERPROFILE: home,
+      };
+      const noNetwork = `data:text/javascript,${encodeURIComponent(
+        "globalThis.fetch = async () => new Response(null, { status: 404 });",
+      )}`;
+
+      const missing = yield* run(process.execPath, ["--import", noNetwork, launcher, "--version"], {
+        cwd: root,
+        env,
+      });
+      assert.equal(missing.exitCode, 1, missing.stderr);
+      assert.include(
+        missing.stderr,
+        `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download/v${VERSION}/SHA256SUMS does not exist yet`,
+      );
+
+      const versionDir = path.join(home, DEFAULT_HOME_DIRECTORY, "runtime/versions", VERSION);
+      yield* fs.makeDirectory(versionDir, { recursive: true });
+      yield* fs.writeFileString(path.join(versionDir, ".install-complete"), `${VERSION}\n`);
+      const cached = yield* run(process.execPath, ["--import", noNetwork, launcher, "--version"], {
+        cwd: root,
+        env,
+      });
+      assert.equal(cached.exitCode, 1, cached.stderr);
+      assert.include(cached.stderr, `could not run T3 Code ${VERSION}`);
+      assert.include(cached.stderr, versionDir);
     }),
   );
 

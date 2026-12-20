@@ -145,12 +145,27 @@ your `PATH`. Open a new terminal afterwards. If the folder is not on your
 line to your shell's startup file. **Remove** takes it off, and the app does not
 add it again. If you already have another `t3`, it stays as it is.
 
+The `t3` command installed by a Linux AppImage requires GNU coreutils `env`
+with `--default-signal=INT` support. If the command reports missing support,
+install or update coreutils and ensure its `env` is on your `PATH`.
+
 ### Windows Subsystem for Linux
 
 Choose a WSL distro in **Settings → Sharing & access** to run agents and projects
 there. Install the provider CLIs inside that distro. T3CodeJP installs its own
-server runtime there automatically; the first launch after an app update can
-take longer.
+server runtime there automatically: the first WSL launch after installing or
+updating the app downloads the matching Linux archive (about 180 MB) from
+T3CodeJP's GitHub Releases, so it can take longer. A
+[`T3CODE_RELEASE_BASE_URL` mirror](./updating.md#registries-and-proxies) is used
+when set.
+
+If the download fails (for example offline or behind a proxy), or on a Preview
+build that has no public release, get
+`t3-<version>-linux-<arch>.tar.gz` for your app's version and installer
+architecture (`x64` or `arm64`) from the same release or build, put it in the
+`wsl-runtime` folder of your T3 home (`%USERPROFILE%\.t3codejp\wsl-runtime` by
+default), and retry. The app checks it against the digest built into the
+installer before using it.
 
 ### Open a project from a terminal
 

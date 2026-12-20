@@ -12,6 +12,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "move-up"
+  | "move-down"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -23,6 +25,8 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
+  | "session-monitor:start"
+  | "session-monitor:stop"
   | "share-guest"
   | "copy"
   | "copy-path"
@@ -98,6 +102,8 @@ export interface ThreadActionMenuState {
   readonly canFind?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  readonly canMoveUp?: boolean;
+  readonly canMoveDown?: boolean;
   readonly branch: string | null;
   readonly projectFilter: {
     readonly label: string;
@@ -123,6 +129,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Left out until the server reports whether a monitor runs, so the item never lies. */
+  readonly sessionMonitor?: "on" | "off" | undefined;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -165,6 +173,8 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...(state.canMoveUp ? [{ id: "move-up" as const, label: resolve(msg("Move up")) }] : []),
+    ...(state.canMoveDown ? [{ id: "move-down" as const, label: resolve(msg("Move down")) }] : []),
     ...(state.supports.settlement
       ? [
           state.isSettled
@@ -220,6 +230,21 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     { id: "mark-unread", label: resolve(msg("Mark unread")), icon: "mail-open" },
+    ...(state.sessionMonitor === undefined
+      ? []
+      : [
+          state.sessionMonitor === "on"
+            ? {
+                id: "session-monitor:stop" as const,
+                label: resolve(msg("Stop session monitor")),
+                icon: "eye",
+              }
+            : {
+                id: "session-monitor:start" as const,
+                label: resolve(msg("Monitor this session")),
+                icon: "eye",
+              },
+        ]),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),

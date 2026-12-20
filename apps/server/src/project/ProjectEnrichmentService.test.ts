@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProjectEnrichment from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import { layerRepositoryIdentityResolverStub } from "./RepositoryIdentityResolver.test-support.ts";
 
 const identity = (workspaceRoot: string, version = 1): RepositoryIdentity => ({
   canonicalKey: `example.test/v${version}${workspaceRoot}`,
@@ -55,7 +56,7 @@ it.effect("publishes repository completion while favicon enrichment is still pen
   Effect.gen(function* () {
     const releaseFavicon = yield* Deferred.make<void>();
     const layerMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: (workspaceRoot) => Effect.succeed(identity(workspaceRoot)),
       }),
       Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
@@ -84,7 +85,7 @@ it.effect("keeps repository workers available when every favicon worker is hung"
     const faviconWorkersStarted = yield* Deferred.make<void>();
     const faviconStarts = yield* Ref.make(0);
     const layerMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: (workspaceRoot) => Effect.succeed(identity(workspaceRoot)),
       }),
       Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
@@ -134,7 +135,7 @@ it.effect(
       const repositoryStarted = yield* Deferred.make<void>();
       const releaseRepository = yield* Deferred.make<void>();
       const layerMetadata = Layer.merge(
-        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        layerRepositoryIdentityResolverStub({
           resolve: (workspaceRoot) => {
             if (workspaceRoot === "/no-remote") {
               return Effect.succeed(null);
@@ -197,7 +198,7 @@ it.effect("deduplicates requests, bounds pending work, and reloads invalidated r
     const repositoryCalls = yield* Ref.make<ReadonlyArray<string>>([]);
     const version = yield* Ref.make(1);
     const layerMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: (workspaceRoot) =>
           Effect.gen(function* () {
             yield* Ref.update(repositoryCalls, (calls) => [...calls, workspaceRoot]);
@@ -269,7 +270,7 @@ it.effect(
       const releaseRefresh = yield* Deferred.make<void>();
       const resolveCalls = yield* Ref.make(0);
       const layerMetadata = Layer.merge(
-        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        layerRepositoryIdentityResolverStub({
           resolve: (workspaceRoot) =>
             Effect.gen(function* () {
               if ((yield* Ref.updateAndGet(resolveCalls, (count) => count + 1)) > 1) {
@@ -321,7 +322,7 @@ it.effect("does not let a lookup invalidated mid-flight replace a newer last ide
     const releaseFirst = yield* Deferred.make<void>();
     const resolveCalls = yield* Ref.make(0);
     const layerMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: (workspaceRoot) =>
           Effect.gen(function* () {
             const call = yield* Ref.updateAndGet(resolveCalls, (count) => count + 1);
@@ -361,7 +362,7 @@ it.effect("keeps a lookup's identity when another root is invalidated mid-flight
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const layerMetadata = Layer.merge(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      layerRepositoryIdentityResolverStub({
         resolve: (workspaceRoot) =>
           Deferred.succeed(started, undefined).pipe(
             Effect.andThen(Deferred.await(release)),

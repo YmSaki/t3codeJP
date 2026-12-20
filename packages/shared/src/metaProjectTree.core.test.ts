@@ -75,6 +75,7 @@ describe("metaProjectTree.core", () => {
           id: "mp-core",
           title: "Core Product",
           description: "Full-stack product",
+          appearance: { icon: "globe", color: "success" },
           instructionsMd: "Use strict schemas",
           members: [
             {
@@ -111,6 +112,7 @@ describe("metaProjectTree.core", () => {
     expect(tree.metaProjects).toHaveLength(1);
     const mp = tree.metaProjects[0]!;
     expect(mp.title).toBe("Core Product");
+    expect(mp.appearance).toEqual({ icon: "globe", color: "success" });
     expect(mp.pmThreads.map((t) => t.threadId)).toEqual(["th-pm"]);
     expect(mp.pmThreads[0]?.environmentBadge.label).toBe("MacBook Pro");
     expect(mp.crossCuttingThreads.map((t) => t.threadId)).toEqual(["th-cross"]);
@@ -170,6 +172,7 @@ describe("metaProjectTree.core", () => {
     });
 
     expect(tree.metaProjects.map((m) => m.metaProjectId)).toEqual(["mp-1"]);
+    expect(tree.metaProjects[0]?.appearance).toBeNull();
     expect(tree.metaProjects[0]?.repositories[0]?.missing).toBe(true);
     expect(tree.metaProjects[0]?.repositories[0]?.environmentBadge.online).toBe(false);
     expect(tree.uncategorizedRepositories).toEqual([]);

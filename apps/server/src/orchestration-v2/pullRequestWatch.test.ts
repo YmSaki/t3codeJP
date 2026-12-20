@@ -1,9 +1,12 @@
 import {
   type PullRequestCheck,
   PullRequestComment,
+  SourceControlProviderKind,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -11,13 +14,19 @@ import {
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
+import { watchDeliversRemarkAt } from "./pullRequestWatch.core.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  watch: Parameters<typeof evaluate>[0],
+  detail: Parameters<typeof evaluate>[1],
+  remarks: Parameters<typeof evaluate>[2],
+  ownPostsSince?: Parameters<typeof evaluate>[4],
+) => evaluate(watch, detail, remarks, 0, ownPostsSince);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
+const decodeWatch = Schema.decodeSync(ThreadPullRequestWatch);
+const encodeWatch = Schema.encodeSync(ThreadPullRequestWatch);
 
 const watch = (overrides: Partial<ThreadPullRequestWatch> = {}): ThreadPullRequestWatch => ({
   startedAt: STARTED,
@@ -55,6 +64,7 @@ const capabilities = (checksAlwaysReport: boolean): Detail["capabilities"] => ({
 });
 
 const detail = (overrides: Partial<Detail> = {}): Detail => ({
+  provider: SourceControlProviderKind.make("github"),
   capabilities: capabilities(true),
   headSha: "aaaaaaaaaa",
   checks: [check("lint", "success"), check("test", "pending")],
@@ -80,6 +90,18 @@ const remark = (
 });
 
 const noRemarks: ReadonlyArray<PullRequestComment> = [];
+
+/** A watch whose thread was posting the whole day, so every post from the reading account is its own. */
+const postingWatch = (overrides: Partial<ThreadPullRequestWatch> = {}) =>
+  watch({
+    ownPostWindows: [{ from: "2026-10-02T00:00:00.000Z", to: "2026-10-03T00:00:00.000Z" }],
+    ...overrides,
+  });
+
+const postedAround = (at: string) => ({
+  from: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) - 1000)),
+  to: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 1000)),
+});
 
 describe("evaluatePullRequestWatch", () => {
   it.each(["pending", "success"] as const)(
@@ -861,7 +883,7 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-  it("wakes once per edit of a remark seen at the watermark, never for the agent's own", () => {
+  it("wakes once per edit of a remark seen at the watermark, never for the thread's own", () => {
     const seen = remark("ci-bot", "2026-10-10T19:52:40.000Z");
     const watching = watch({
       headSha: "aaaaaaaaaa",
@@ -880,7 +902,11 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(second.changes, [{ kind: "remarks", remarks: [again] }]);
     assert.deepEqual(evaluatePullRequestWatch(second.next, detail(), [again]).changes, []);
     const own = { ...edited, author: { login: "agent-user", name: null, avatarUrl: null } };
-    assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [own]).changes, []);
+    const posting = { ...watching, ownPostWindows: [postedAround(edited.editedAt)] };
+    assert.deepEqual(evaluatePullRequestWatch(posting, detail(), [own]).changes, []);
+    assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [own]).changes, [
+      { kind: "remarks", remarks: [own] },
+    ]);
   });
 
   it("does not treat a failed check read as a rerun", () => {
@@ -897,20 +923,199 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), contributor, [reply]).changes, [
       { kind: "remarks", remarks: [reply] },
     ]);
+    // Without a viewer the pull request's author is the reading account.
     const noViewer = detail({ viewer: undefined, author: contributor.author });
-    assert.deepEqual(evaluatePullRequestWatch(watch(), noViewer, [reply]).changes, []);
+    const posting = watch({ ownPostWindows: [postedAround(reply.createdAt)] });
+    assert.deepEqual(evaluatePullRequestWatch(posting, noViewer, [reply]).changes, []);
   });
 
-  it("reports remarks from others once and never the agent's own", () => {
+  it("reports remarks from others once and never the thread's own posts", () => {
     const comments = [
       remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),
       remark("macroscope-app[bot]", "2026-10-02T12:06:00Z"),
       remark("reviewer", "2026-10-02T11:00:00Z", "Older than the watch."),
     ];
-    const report = evaluatePullRequestWatch(watch(), detail(), comments);
+    const posting = watch({ ownPostWindows: [postedAround("2026-10-02T12:05:00Z")] });
+    const report = evaluatePullRequestWatch(posting, detail(), comments);
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
+  });
+
+  // A maintainer's COMMENTED review can come from the account the agent reads with.
+  it("delivers a review from the reading account that this thread did not post", () => {
+    const reply = remark("agent-user", "2026-10-02T12:05:00Z", "Done.");
+    // Made while the thread was replying, so only its kind tells it apart.
+    const review: PullRequestComment = {
+      ...remark("agent-user", reply.createdAt, "Fix this before merging."),
+      id: "review-1",
+      kind: "review",
+      reviewState: "CHANGES_REQUESTED",
+      path: null,
+    };
+    const passed = detail({ checks: [check("lint", "success")] });
+    const posting = watch({
+      headSha: "aaaaaaaaaa",
+      passed: true,
+      passedChecks: ["lint"],
+      ownPostWindows: [{ ...postedAround(reply.createdAt), kinds: ["review-comment"] }],
+    });
+    const report = evaluatePullRequestWatch(posting, passed, [reply, review]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [review] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, passed, [reply, review]).changes, []);
+  });
+
+  it("delivers a review made while the thread's CLI command was reviewing the same pull request", () => {
+    // `gh pr review` gives no ID, and another session's request for changes looks just the same.
+    const other: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", "Fix this before merging."),
+      id: "other-review",
+      kind: "review",
+      reviewState: "CHANGES_REQUESTED",
+      path: null,
+    };
+    const reply = remark("agent-user", other.createdAt, "Done.");
+    const reviewing = watch({
+      ownPostWindows: [{ ...postedAround(other.createdAt), kinds: ["review", "review-comment"] }],
+    });
+    const report = evaluatePullRequestWatch(reviewing, detail(), [other, reply]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [other] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [other, reply]).changes, []);
+  });
+
+  it("drops only the review this thread posted when another session reviews in the same second", () => {
+    const review = (id: string, reviewState: string): PullRequestComment => ({
+      ...remark("agent-user", "2026-10-02T12:05:00Z", "Review."),
+      id,
+      kind: "review",
+      reviewState,
+      path: null,
+    });
+    const own = review("own-review", "COMMENTED");
+    const other = review("other-review", "CHANGES_REQUESTED");
+    const posting = watch({ ownRemarkIds: [own.id] });
+    const report = evaluatePullRequestWatch(posting, detail(), [own, other]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [other] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [own, other]).changes, []);
+  });
+
+  it("includes an own post in the initial watch second without older backfill", () => {
+    const startedAt = "2026-10-02T12:04:01.400Z";
+    const post = remark("agent-user", "2026-10-02T12:04:01Z");
+    const older = remark("agent-user", "2026-10-02T12:04:00Z");
+    const settings = { everywhere: Date.parse("2026-10-02T12:04:01.250Z") };
+    const report = evaluatePullRequestWatch(
+      postingWatch({ startedAt, remarksThrough: startedAt }),
+      detail(),
+      [older, post],
+      settings,
+    );
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [post] }]);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        decodeWatch(encodeWatch(report.next)),
+        detail(),
+        [older, post],
+        settings,
+      ).changes,
+      [],
+    );
+  });
+
+  it("keeps other authors retryable after observing suppressed own posts", () => {
+    const own = remark("agent-user", "2026-10-02T12:05:00Z");
+    const other = remark("reviewer", "2026-10-02T12:04:00Z");
+    const first = evaluatePullRequestWatch(postingWatch(), detail(), [own]);
+    assert.equal(first.next.remarksThrough, STARTED);
+    const second = evaluatePullRequestWatch(decodeWatch(encodeWatch(first.next)), detail(), [
+      own,
+      other,
+    ]);
+    assert.deepEqual(second.changes, [{ kind: "remarks", remarks: [other] }]);
+    assert.deepEqual(
+      evaluatePullRequestWatch(second.next, detail(), [own, other], {
+        everywhere: Date.parse(STARTED),
+      }).changes,
+      [],
+    );
+  });
+
+  it("delivers post-enable own remarks of every kind once alongside other authors", () => {
+    const since = Date.parse("2026-10-02T12:04:00Z");
+    const historical = remark("agent-user", "2026-10-02T12:03:00Z");
+    const others = remark("reviewer", "2026-10-02T12:02:00Z");
+    const automated: PullRequestComment = {
+      ...remark("AGENT-USER", "2026-10-02T12:05:00Z", "Automated review"),
+      kind: "review",
+      reviewState: "commented",
+      path: null,
+    };
+    const manual = remark("agent-user", "2026-10-02T12:06:00Z", "Manual inline review");
+    const reply = remark("agent-user", "2026-10-02T12:07:00Z", "Reply from an agent");
+    const plain: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:07:00Z", "PR comment"),
+      id: "plain",
+      kind: "issue-comment",
+      path: null,
+    };
+    const remarks = [historical, others, automated, manual, reply, plain];
+    const watching = postingWatch({ wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1 });
+    const report = evaluatePullRequestWatch(watching, detail(), remarks, { everywhere: since });
+    assert.deepEqual(report.changes, [
+      { kind: "remarks", remarks: [others, automated, manual, reply, plain] },
+    ]);
+    assert.isTrue(report.exhausted);
+    assert.deepEqual(
+      evaluatePullRequestWatch(report.next, detail(), remarks, { everywhere: since }).changes,
+      [],
+    );
+  });
+
+  it("delivers a new own post once in the enable second while skipping seen IDs", () => {
+    const second = "2026-10-02T12:04:01Z";
+    const before = { ...remark("agent-user", second), id: "before" };
+    const after = { ...remark("agent-user", second), id: "after" };
+    const posts = [before, after];
+    const settings = { everywhere: Date.parse("2026-10-02T12:04:01.250Z") };
+    const previous = evaluatePullRequestWatch(postingWatch(), detail(), [before]);
+    assert.deepEqual(previous.changes, []);
+    const report = evaluatePullRequestWatch(previous.next, detail(), posts, settings);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [after] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), posts, settings).changes, []);
+    const restored = decodeWatch(encodeWatch(report.next));
+    assert.deepEqual(evaluatePullRequestWatch(restored, detail(), posts, settings).changes, []);
+  });
+
+  it.each([
+    { repo: "personal base", owner: "Agent-User", owned: true },
+    { repo: "organization base", owner: undefined, owned: false },
+    { repo: "unknown base", owner: undefined, owned: false },
+    { repo: "own fork into someone else's base", owner: "upstream", owned: false },
+  ])("applies both switches independently for $repo", ({ owner, owned }) => {
+    const sameAccount = remark("agent-user", "2026-10-02T12:05:00Z");
+    const otherAccount = remark("reviewer", "2026-10-02T12:06:00Z");
+    const since = Date.parse(STARTED);
+    const target = detail(owner === undefined ? {} : { baseRepositoryUserOwnerLogin: owner });
+    for (const ownedRepos of [false, true]) {
+      for (const everywhere of [false, true]) {
+        const report = evaluatePullRequestWatch(
+          postingWatch(),
+          target,
+          [sameAccount, otherAccount],
+          {
+            ...(ownedRepos ? { ownedRepos: since } : {}),
+            ...(everywhere ? { everywhere: since } : {}),
+          },
+        );
+        assert.deepEqual(report.changes, [
+          {
+            kind: "remarks",
+            remarks:
+              everywhere || (ownedRepos && owned) ? [sameAccount, otherAccount] : [otherAccount],
+          },
+        ]);
+      }
+    }
   });
 
   it("cuts a long remark in the wake message without splitting an emoji", () => {
@@ -927,6 +1132,59 @@ describe("evaluatePullRequestWatch", () => {
     });
     assert.isTrue(text.isWellFormed());
     assert.include(text, `"${"x".repeat(196)}..."`);
+  });
+
+  it("says who posted what, when, where, whether it was edited, and on which commit", () => {
+    const review: PullRequestComment = {
+      ...remark("maintainer", "2026-10-02T12:06:00Z", "Fix this before merging."),
+      kind: "review",
+      reviewState: "COMMENTED",
+      path: null,
+      commitSha: "bbbbbbbbbb",
+    };
+    const inline: PullRequestComment = {
+      ...remark("maintainer", "2026-10-02T12:07:00Z", "Rename this."),
+      editedAt: "2026-10-02T12:08:00Z",
+      commitSha: "aaaaaaaaaa",
+    };
+    const comment: PullRequestComment = {
+      ...remark("bot[bot]", "2026-10-02T12:09:00Z", "Deployed."),
+      kind: "issue-comment",
+      path: null,
+    };
+    const reply: PullRequestComment = {
+      ...remark("author", "2026-10-02T12:10:00Z", "Done."),
+      reply: true,
+    };
+    const report = evaluatePullRequestWatch(watch({ headSha: "aaaaaaaaaa" }), detail(), [
+      review,
+      inline,
+      comment,
+      reply,
+    ]);
+    const lines = pullRequestWatchMessage({
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      baseBranch: "main",
+      headSha: "aaaaaaaaaa",
+      report,
+    }).text.split("\n");
+    assert.include(
+      lines,
+      '  - maintainer, review (COMMENTED) at 2026-10-02T12:06:00Z, on commit bbbbbbb, not the current head aaaaaaa: "Fix this before merging." https://github.com/o/r/pull/1#maintainer',
+    );
+    assert.include(
+      lines,
+      '  - maintainer, line comment on src/index.ts, edited at 2026-10-02T12:08:00Z, on commit aaaaaaa: "Rename this." https://github.com/o/r/pull/1#maintainer',
+    );
+    assert.include(
+      lines,
+      '  - bot[bot], comment at 2026-10-02T12:09:00Z: "Deployed." https://github.com/o/r/pull/1#bot[bot]',
+    );
+    assert.include(
+      lines,
+      '  - author, reply on src/index.ts, at 2026-10-02T12:10:00Z: "Done." https://github.com/o/r/pull/1#author',
+    );
   });
 
   it.each([
@@ -1099,6 +1357,13 @@ describe("evaluatePullRequestWatch", () => {
     const pushed = evaluatePullRequestWatch(tired, detail({ headSha: "cccccccccc" }), comments);
     assert.isFalse(pushed.exhausted);
     assert.equal(pushed.next.wakes, 1);
+    // Only deliveries that start a turn count toward the limit.
+    assert.isTrue(
+      evaluatePullRequestWatch({ ...tired, handoff: "resume" }, detail(), comments).exhausted,
+    );
+    assert.isFalse(
+      evaluatePullRequestWatch({ ...tired, handoff: "notify" }, detail(), comments).exhausted,
+    );
   });
 
   const anHourLater = (
@@ -1201,6 +1466,45 @@ describe("evaluatePullRequestWatch", () => {
     assert.isFalse(unanswered(null));
     assert.isTrue(unanswered(STARTED));
   });
+});
+
+describe("watchDeliversRemarkAt", () => {
+  it.each([
+    ["https://github.com/o/r/pull/7#issuecomment-1", "2026-10-02T12:00:01Z", true],
+    ["https://github.com/o/r/pull/7", "2026-10-02T12:00:01Z", true],
+    ["https://github.com/o/r/pull/7#issuecomment-1", STARTED, true],
+    // The watch reads only what came from its start on, so the sender still owes this.
+    ["https://github.com/o/r/pull/7#issuecomment-1", "2026-10-02T11:59:59Z", false],
+    ["https://github.com/o/r/pull/70#issuecomment-1", "2026-10-02T12:00:01Z", false],
+    ["https://github.com/o/r/pull/8#issuecomment-1", "2026-10-02T12:00:01Z", false],
+  ] as const)("%s at %s → %s", (remarkUrl, postedAt, delivered) => {
+    const links = [
+      { url: "https://github.com/o/r/pull/7", watch: watch() },
+      { url: "https://github.com/o/r/pull/8" },
+    ];
+    assert.equal(watchDeliversRemarkAt(links, remarkUrl, postedAt), delivered);
+  });
+
+  it.each([
+    [STARTED, "2026-10-02T11:59:59Z"],
+    [STARTED, STARTED],
+    [STARTED, "2026-10-02T12:00:01Z"],
+    ["2026-10-02T12:00:00.500Z", "2026-10-02T12:00:00Z"],
+    ["2026-10-02T12:00:00.500Z", "2026-10-02T12:00:01Z"],
+  ] as const)(
+    "a comment made around a watch started at %s, at %s, arrives once",
+    (startedAt, createdAt) => {
+      // As the orchestrator starts a watch.
+      const started = watch({ startedAt, remarksThrough: startedAt });
+      const comment = remark("maintainer", createdAt);
+      const byWatch = evaluatePullRequestWatch(started, detail(), [comment]).changes.some(
+        (change) => change.kind === "remarks" && change.remarks.includes(comment),
+      );
+      const link = { url: "https://github.com/o/r/pull/1", watch: started };
+      const byMonitor = !watchDeliversRemarkAt([link], comment.url!, createdAt);
+      assert.equal(Number(byWatch) + Number(byMonitor), 1);
+    },
+  );
 });
 
 describe("pullRequestWatchEndMessage", () => {

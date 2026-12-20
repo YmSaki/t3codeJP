@@ -4,6 +4,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -18,9 +20,15 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  isTelemetrySending,
+  type ManagedPolicyDocument,
+  type ServerTelemetryStatus,
+} from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -117,7 +125,7 @@ const recordTwentyEvents = Effect.gen(function* () {
 const analyticsLayerWith = (
   client: HttpClient.HttpClient,
   policy?: ManagedPolicyDocument,
-  env?: Readonly<Record<string, string | undefined>>,
+  env?: Readonly<Record<string, string | boolean | undefined>>,
 ) =>
   AnalyticsService.layer.pipe(
     Layer.provideMerge(
@@ -217,15 +225,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
           yield* analytics.recordOwners(
-            Array.from({ length: 1_001 }, (_, index) => ({
-              source: "device" as const,
-              ownerId: index.toString(16).padStart(64, "0"),
-            })),
+            Effect.succeed(
+              Array.from({ length: 1_001 }, (_, index) => ({
+                source: "device" as const,
+                ownerId: index.toString(16).padStart(64, "0"),
+              })),
+            ),
             "client",
           );
           // The event buffer also holds 1,000, so send the client events first.
           yield* analytics.flush;
-          yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
+          yield* analytics.recordOwners(
+            Effect.succeed([{ source: "connect", ownerId: "a".repeat(64) }]),
+            "server",
+          );
         }),
       );
       const owners = batches.flat().map((event) => event.properties.observedBy);
@@ -233,6 +246,111 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.equal(owners.filter((observedBy) => observedBy === "client").length, 1_000);
       assert.equal(owners.filter((observedBy) => observedBy === "server").length, 1);
     }),
+  );
+
+  it.effect.each([
+    { install: "a new install", existingAnonymousId: undefined },
+    { install: "an existing install", existingAnonymousId: "existing-anonymous-id" },
+  ])(
+    "keeps no identity or owners while off and records only later observations in $install",
+    ({ existingAnonymousId }) =>
+      Effect.gen(function* () {
+        const batches: Array<ReadonlyArray<SentEvent>> = [];
+        const client = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            if (request.body._tag === "Uint8Array") {
+              const body = yield* decodeSentBatch(new TextDecoder().decode(request.body.body)).pipe(
+                Effect.orDie,
+              );
+              batches.push(body.batch);
+            }
+            return yield* respondWithStatus(204)(request);
+          }),
+        );
+        let ownerReads = 0;
+        const owners = Effect.sync(() => {
+          ownerReads += 1;
+          return [{ source: "connect", ownerId: "a".repeat(64) }] as const;
+        });
+
+        yield* Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const settings = yield* ServerSettings.ServerSettingsService;
+          if (existingAnonymousId !== undefined) {
+            yield* fileSystem.writeFileString(config.anonymousIdPath, existingAnonymousId);
+          }
+          const analytics = yield* AnalyticsService.make;
+
+          yield* analytics.recordOwners(owners, "server");
+          yield* analytics.record("test.off");
+          yield* analytics.flush;
+          assert.equal(ownerReads, 0);
+          assert.equal(
+            yield* fileSystem.exists(config.anonymousIdPath),
+            existingAnonymousId !== undefined,
+          );
+
+          yield* settings.updateSettings({ telemetryEnabled: true });
+          const acquiring = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const pending = yield* analytics
+            .recordOwners(
+              Effect.gen(function* () {
+                yield* Deferred.succeed(acquiring, undefined);
+                yield* Deferred.await(release);
+                return yield* owners;
+              }),
+              "server",
+            )
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(acquiring);
+          yield* settings.updateSettings({ telemetryEnabled: false });
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(pending);
+          yield* analytics.flush;
+          assert.deepEqual(batches, []);
+
+          yield* settings.updateSettings({ telemetryEnabled: true });
+          yield* Effect.all(
+            [analytics.recordOwners(owners, "server"), analytics.recordOwners(owners, "server")],
+            { concurrency: "unbounded" },
+          );
+          yield* analytics.record("test.on");
+          yield* analytics.flush;
+
+          const anonymousId = yield* fileSystem.readFileString(config.anonymousIdPath);
+          assert.equal(anonymousId, existingAnonymousId ?? anonymousId);
+          const sent = batches.flat();
+          assert.deepEqual(
+            sent.map((event) => event.event),
+            ["install.owner_observed", "test.on"],
+          );
+          assert.isTrue(sent.every((event) => event.distinct_id === hashTelemetryId(anonymousId)));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              ServerConfig.ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-telemetry-toggle-",
+              }),
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  T3CODE_POSTHOG_KEY: "phc_test_key",
+                  T3CODE_POSTHOG_HOST: "http://localhost",
+                }),
+              ),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Architecture, "x64"),
+              Layer.succeed(HttpClient.HttpClient, client),
+              ManagedPolicy.layerTest(),
+              // Defaults stand in for settings saved before the telemetry key existed.
+              ServerSettings.ServerSettingsService.layerTest(),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+      }),
   );
 
   it.effect("keeps a failed batch through a 20-minute outage and sends it once after", () =>
@@ -276,6 +394,102 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       }),
   );
 
+  it.effect("reports the status that decides whether events are sent", () =>
+    Effect.gen(function* () {
+      const deny: ManagedPolicyDocument = {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { telemetry: false },
+      };
+      const cases: ReadonlyArray<{
+        readonly env: Readonly<Record<string, string | boolean | undefined>>;
+        readonly saved: boolean;
+        readonly policy?: ManagedPolicyDocument;
+        readonly status: ServerTelemetryStatus;
+        readonly sent: boolean;
+      }> = [
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          saved: true,
+          status: { source: "settings", recipientHost: "localhost" },
+          sent: true,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          saved: false,
+          status: { source: "settings", recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: false },
+          saved: true,
+          status: { source: "environment", enabled: false, recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: true },
+          saved: false,
+          status: { source: "environment", enabled: true, recipientHost: "localhost" },
+          sent: true,
+        },
+        {
+          env: { T3CODE_POSTHOG_HOST: "https://user:secret@ingest.example.com:8443/proxy" },
+          saved: true,
+          status: {
+            source: "environment",
+            enabled: true,
+            recipientHost: "ingest.example.com:8443",
+          },
+          sent: true,
+        },
+        {
+          env: {},
+          saved: true,
+          policy: deny,
+          status: { source: "policy", recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_POSTHOG_KEY: undefined },
+          saved: true,
+          status: { source: "unconfigured", recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_POSTHOG_HOST: undefined },
+          saved: true,
+          status: { source: "unconfigured", recipientHost: null },
+          sent: false,
+        },
+      ];
+      for (const { env, saved, policy, status, sent } of cases) {
+        let sends = 0;
+        const client = HttpClient.make((request) => {
+          sends += 1;
+          return respondWithStatus(204)(request);
+        });
+        const reported = yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.status");
+          yield* analytics.flush;
+          return yield* analytics.status;
+        }).pipe(
+          Effect.provide(
+            analyticsLayerWith(client, policy, env).pipe(
+              Layer.provide(
+                ServerSettings.ServerSettingsService.layerTest({ telemetryEnabled: saved }),
+              ),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        assert.deepEqual(reported, status);
+        assert.equal(sends > 0, sent, JSON.stringify(status));
+        assert.equal(isTelemetrySending(reported, saved), sent, JSON.stringify(status));
+      }
+    }),
+  );
+
   it.effect("reports WSL as a boolean without the user-defined distro name", () =>
     Effect.gen(function* () {
       const bodies: Array<string> = [];
@@ -300,26 +514,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("sends nothing anywhere when the PostHog key or host is unset or empty", () =>
-    Effect.gen(function* () {
-      for (const env of [
-        { T3CODE_POSTHOG_KEY: undefined },
-        { T3CODE_POSTHOG_HOST: undefined },
-        { T3CODE_POSTHOG_KEY: "" },
-        { T3CODE_POSTHOG_HOST: " " },
-      ]) {
-        const urls: Array<string> = [];
-        const client = HttpClient.make((request) => {
-          urls.push(request.url);
-          return respondWithStatus(204)(request);
-        });
-        yield* Effect.gen(function* () {
-          yield* recordTwentyEvents;
-          yield* (yield* AnalyticsService.AnalyticsService).flush;
-        }).pipe(Effect.provide(analyticsLayerWith(client, undefined, env)));
-        assert.deepEqual(urls, [], JSON.stringify(env));
-      }
-    }),
+  it.effect(
+    "disables analytics before acquiring delivery services for missing PostHog config",
+    () =>
+      Effect.gen(function* () {
+        for (const env of [
+          { T3CODE_POSTHOG_KEY: undefined },
+          { T3CODE_POSTHOG_HOST: undefined },
+          { T3CODE_POSTHOG_KEY: "" },
+          { T3CODE_POSTHOG_HOST: " " },
+        ]) {
+          const make = AnalyticsService.make.pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({
+                T3CODE_TELEMETRY_ENABLED: true,
+                T3CODE_POSTHOG_KEY: "phc_test_key",
+                T3CODE_POSTHOG_HOST: "http://localhost",
+                ...env,
+              }),
+            ),
+            Effect.scoped,
+          );
+          // Required delivery services are absent so a lookup fails before URL validation.
+          const analytics = yield* Effect.updateContext(make, (_context: Context.Context<never>) =>
+            Context.makeUnsafe<Effect.Services<typeof make>>(new Map()),
+          );
+          yield* analytics.record("test.unconfigured");
+          yield* analytics.recordOwners(
+            Effect.succeed([{ source: "connect", ownerId: "a".repeat(64) }]),
+            "server",
+          );
+          yield* analytics.flush;
+        }
+      }),
   );
 
   it.effect("drops a batch the endpoint rejects without sending it again", () =>

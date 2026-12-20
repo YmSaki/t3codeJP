@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig } from "./publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  officialConnectPreference,
+  resolveCloudPublicConfig,
+} from "./publicConfig.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -8,6 +12,22 @@ afterEach(() => {
 });
 
 describe("hasCloudPublicConfig", () => {
+  it("keeps embedded Clerk disabled even on a desktop using device codes", () => {
+    vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "");
+    vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "");
+    vi.stubEnv("VITE_T3CODE_RELAY_URL", "");
+    expect(hasCloudPublicConfig()).toBe(false);
+    vi.stubGlobal("window", { desktopBridge: { getOfficialConnectEnabled: () => false } });
+    expect(hasCloudPublicConfig()).toBe(false);
+    vi.stubGlobal("window", { desktopBridge: { getOfficialConnectEnabled: () => true } });
+    expect(officialConnectPreference()).toBe(true);
+    expect(hasCloudPublicConfig()).toBe(false);
+    expect(resolveCloudPublicConfig().relayUrl).toBeNull();
+    vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.example.test");
+    expect(hasCloudPublicConfig()).toBe(false);
+    expect(resolveCloudPublicConfig().clerkPublishableKey).toBeNull();
+  });
+
   it("rejects an insecure relay URL", () => {
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "pk_test_example");
     vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "t3-relay");

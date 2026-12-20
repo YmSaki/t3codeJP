@@ -64,10 +64,41 @@ export const MetaProjectThreadLink = Schema.Struct({
 });
 export type MetaProjectThreadLink = typeof MetaProjectThreadLink.Type;
 
+export const META_PROJECT_ICON_NAMES = [
+  "layers",
+  "cpu",
+  "globe",
+  "box",
+  "code",
+  "smartphone",
+] as const;
+
+export const MetaProjectIconName = Schema.Literals(META_PROJECT_ICON_NAMES);
+export type MetaProjectIconName = typeof MetaProjectIconName.Type;
+
+export const META_PROJECT_COLOR_TOKENS = [
+  "default",
+  "info",
+  "success",
+  "warning",
+  "error",
+  "secondary",
+] as const;
+
+export const MetaProjectColorToken = Schema.Literals(META_PROJECT_COLOR_TOKENS);
+export type MetaProjectColorToken = typeof MetaProjectColorToken.Type;
+
+export const MetaProjectAppearance = Schema.Struct({
+  icon: MetaProjectIconName,
+  color: MetaProjectColorToken,
+});
+export type MetaProjectAppearance = typeof MetaProjectAppearance.Type;
+
 export const MetaProject = Schema.Struct({
   id: MetaProjectId,
   title: TrimmedNonEmptyString,
   description: Schema.optional(Schema.NullOr(Schema.String)),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   instructionsMd: Schema.String,
   members: Schema.Array(MetaProjectMember),
   threadLinks: Schema.Array(MetaProjectThreadLink),
@@ -111,6 +142,7 @@ export const MetaProjectCreateInput = Schema.Struct({
   commandId: Schema.optional(CommandId),
   title: TrimmedNonEmptyString,
   description: Schema.optional(Schema.NullOr(Schema.String)),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   instructionsMd: Schema.optional(Schema.String),
   members: Schema.optional(Schema.Array(MetaProjectMember)),
   threadLinks: Schema.optional(Schema.Array(MetaProjectThreadLink)),
@@ -127,6 +159,7 @@ export const MetaProjectUpdateInput = Schema.Struct({
   commandId: Schema.optional(CommandId),
   title: Schema.optional(TrimmedNonEmptyString),
   description: Schema.optional(Schema.NullOr(Schema.String)),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   instructionsMd: Schema.optional(Schema.String),
   pinned: Schema.optional(Schema.Boolean),
   archived: Schema.optional(Schema.Boolean),

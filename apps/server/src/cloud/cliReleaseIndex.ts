@@ -2,8 +2,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   cliReleaseIndexPageUrl,
   newestCliReleaseVersion,
-  type CliArchivePlatformKey,
   type CliReleaseChannel,
+  type ReleaseUpdateTarget,
 } from "@t3tools/shared/cliRelease";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -28,7 +28,7 @@ const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
 const RELEASE_INDEX_MAX_PAGES = 10;
 
 export const findNewestCliReleaseVersion = Effect.fn("cloud.cli_release_index.find_newest")(
-  function* (channel: CliReleaseChannel, target?: CliArchivePlatformKey) {
+  function* (channel: CliReleaseChannel, target?: ReleaseUpdateTarget) {
     const httpClient = yield* HttpClient.HttpClient;
     const environment = yield* HostProcess.Environment;
     const githubToken =

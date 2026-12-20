@@ -5,8 +5,10 @@ import {
   AuthTokenExchangeGrantType,
   type ClientConnectionMethod,
   type AuthEnvironmentScope,
+  type EnvironmentId,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
+  isTelemetrySending,
 } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
@@ -16,6 +18,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as Persistence from "../platform/persistence.ts";
 import {
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpApiGroupClient,
@@ -48,19 +51,37 @@ export interface ClientOwnerParams {
   readonly device?: string;
 }
 
+const NO_OWNERS: ClientOwnerParams = {};
+
 /**
  * Tells the environment, for analytics, which T3 Connect account and device
- * are connecting, so it can count the environment as theirs.
+ * are connecting, so it can count the environment as theirs. The socket opens
+ * before the server's config arrives, so consent comes from the cached copy.
  */
-export const readClientOwnerParams = Effect.gen(function* () {
-  const session = yield* Effect.serviceOption(ClientCapabilities.CloudSession);
-  const account = Option.isSome(session) ? yield* session.value.identity : Option.none();
-  const device = yield* (yield* ClientCapabilities.AnalyticsDevice).id;
-  return {
-    ...(Option.isSome(account) ? { connect: hashTelemetryId(account.value.accountId) } : {}),
-    ...(Option.isSome(device) ? { device: hashTelemetryId(device.value) } : {}),
-  } satisfies ClientOwnerParams;
-});
+export const readClientOwnerParams = Effect.fn("clientRuntime.authorization.readClientOwnerParams")(
+  function* (environmentId: EnvironmentId) {
+    const cache = yield* Effect.serviceOption(Persistence.EnvironmentCacheStore);
+    if (Option.isNone(cache)) return NO_OWNERS;
+    const cached = yield* cache.value
+      .loadServerConfig(environmentId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    // An older server sends no status; that is not consent.
+    const sending = Option.exists(
+      cached,
+      (config) =>
+        config.telemetry !== undefined &&
+        isTelemetrySending(config.telemetry, config.settings.telemetryEnabled),
+    );
+    if (!sending) return NO_OWNERS;
+    const session = yield* Effect.serviceOption(ClientCapabilities.CloudSession);
+    const account = Option.isSome(session) ? yield* session.value.identity : Option.none();
+    const device = yield* (yield* ClientCapabilities.AnalyticsDevice).id;
+    return {
+      ...(Option.isSome(account) ? { connect: hashTelemetryId(account.value.accountId) } : {}),
+      ...(Option.isSome(device) ? { device: hashTelemetryId(device.value) } : {}),
+    } satisfies ClientOwnerParams;
+  },
+);
 
 export const appendClientConnectionParams = (
   url: URL,
@@ -279,6 +300,7 @@ function rpcSocketUrl(wsBaseUrl: string): URL {
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",
 )(function* (input: {
+  readonly environmentId: EnvironmentId;
   readonly wsBaseUrl: string;
   readonly httpBaseUrl: string;
   readonly bearerToken: string;
@@ -299,7 +321,7 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
     url,
     input.clientMetadata,
     input.connectionMethod,
-    yield* readClientOwnerParams,
+    yield* readClientOwnerParams(input.environmentId),
   );
   return url.toString();
 });
@@ -312,6 +334,7 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
 export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteDpopWebSocketConnectionUrl",
 )(function* <E>(input: {
+  readonly environmentId: EnvironmentId;
   readonly wsBaseUrl: string;
   readonly httpBaseUrl: string;
   readonly accessToken: string;
@@ -355,7 +378,7 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
     url,
     input.clientMetadata,
     input.connectionMethod,
-    yield* readClientOwnerParams,
+    yield* readClientOwnerParams(input.environmentId),
   );
   return url.toString();
 });
