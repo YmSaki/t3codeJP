@@ -583,8 +583,10 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       desktopAppUpdate: input.desktopAppUpdate,
       desktopBrowserFd: 6,
       desktopBrowserControlFd: 7,
+      desktopComputerFd: 8,
+      desktopComputerControlFd: 9,
       ...(Option.isSome(capture) && capture.value.available
-        ? { desktopWindowCaptureFd: 8, desktopWindowCaptureControlFd: 9 }
+        ? { desktopWindowCaptureFd: 10, desktopWindowCaptureControlFd: 11 }
         : {}),
       ...Option.match(input.resourceMonitorPath, {
         onNone: () => ({}),

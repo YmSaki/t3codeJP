@@ -397,6 +397,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const desktopAppUpdate = bootstrap?.desktopAppUpdate;
   const desktopBrowserFd = bootstrap?.desktopBrowserFd;
   const desktopBrowserControlFd = bootstrap?.desktopBrowserControlFd;
+  const desktopComputerFd = bootstrap?.desktopComputerFd;
+  const desktopComputerControlFd = bootstrap?.desktopComputerControlFd;
   const desktopWindowCaptureFd = bootstrap?.desktopWindowCaptureFd;
   const desktopWindowCaptureControlFd = bootstrap?.desktopWindowCaptureControlFd;
   const resourceMonitorPath = bootstrap?.resourceMonitorPath;
@@ -533,6 +535,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(desktopAppUpdate === undefined ? {} : { desktopAppUpdate }),
     desktopBrowserFd,
     desktopBrowserControlFd,
+    desktopComputerFd,
+    desktopComputerControlFd,
     desktopWindowCaptureFd,
     desktopWindowCaptureControlFd,
     resourceMonitorPath,

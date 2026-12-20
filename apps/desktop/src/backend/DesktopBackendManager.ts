@@ -31,6 +31,7 @@ import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/http
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
+import * as DesktopComputerUse from "../computerUse/DesktopComputerUse.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as DesktopWindowCapture from "../windowCapture/DesktopWindowCapture.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -201,6 +202,8 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly desktopTelemetryStream: Stream.Stream<Uint8Array>;
   readonly desktopBrowserStream?: Stream.Stream<Uint8Array>;
   readonly onDesktopBrowserCommand?: (line: string) => Effect.Effect<void>;
+  readonly desktopComputerStream?: Stream.Stream<Uint8Array>;
+  readonly onDesktopComputerCommand?: (line: string) => Effect.Effect<void>;
   readonly desktopWindowCapture?: DesktopWindowCapture.DesktopWindowCapture["Service"];
   readonly onDesktopTelemetryControl?: (
     message: DesktopTelemetryControlMessageValue,
@@ -479,6 +482,18 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     if (options.bootstrap.desktopBrowserControlFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopBrowserControlFd}`] = { type: "output" };
     }
+    if (
+      options.bootstrap.desktopComputerFd !== undefined &&
+      options.desktopComputerStream !== undefined
+    ) {
+      additionalFds[`fd${options.bootstrap.desktopComputerFd}`] = {
+        type: "input",
+        stream: options.desktopComputerStream,
+      };
+    }
+    if (options.bootstrap.desktopComputerControlFd !== undefined) {
+      additionalFds[`fd${options.bootstrap.desktopComputerControlFd}`] = { type: "output" };
+    }
     if (options.bootstrap.desktopWindowCaptureFd !== undefined && options.desktopWindowCapture) {
       additionalFds[`fd${options.bootstrap.desktopWindowCaptureFd}`] = {
         type: "input",
@@ -573,6 +588,26 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       Effect.catchCause((cause) =>
         logBackendProcessWarning("desktop browser command stream stopped", {
           fd: browserFd,
+          cause: Cause.pretty(cause),
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
+  if (
+    options.bootstrap.desktopComputerControlFd !== undefined &&
+    options.onDesktopComputerCommand !== undefined
+  ) {
+    const computerFd = options.bootstrap.desktopComputerControlFd;
+    const handleCommand = options.onDesktopComputerCommand;
+    yield* handle.getOutputFd(computerFd).pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line.length > 0),
+      Stream.runForEach(handleCommand),
+      Effect.catchCause((cause) =>
+        logBackendProcessWarning("desktop computer command stream stopped", {
+          fd: computerFd,
           cause: Cause.pretty(cause),
         }),
       ),
@@ -708,6 +743,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const backendOutputLog = yield* backendOutputLogFactory.forInstance(spec.id);
   const desktopTelemetryPublisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const desktopBrowserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
+  // Optional so hosts and tests without Computer Use still run backends.
+  const desktopComputerUse = yield* Effect.serviceOption(DesktopComputerUse.DesktopComputerUse);
   const desktopWindowCapture = yield* Effect.serviceOption(
     DesktopWindowCapture.DesktopWindowCapture,
   );
@@ -1004,6 +1041,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             ? { desktopWindowCapture: desktopWindowCapture.value }
             : {}),
           onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
+          ...Option.match(desktopComputerUse, {
+            onNone: () => ({}),
+            onSome: (computerUse) => ({
+              desktopComputerStream: computerUse.events,
+              onDesktopComputerCommand: computerUse.handleCommandLine,
+            }),
+          }),
           onDesktopTelemetryControl: (message) =>
             desktopTelemetryPublisher.handleControlForSource(spec.id, message),
           onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {
