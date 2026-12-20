@@ -68,7 +68,7 @@ it.layer(testLayer)("PmStore", (it) => {
       yield* TestClock.adjust(Duration.seconds(5));
       const newerPm = ThreadId.make("pm-thread-2");
       yield* store.upsertConfig({ threadId: newerPm, metaProjectId: "meta-1", role: "pm" });
-      yield* store.upsertConfig({ threadId: workerThreadId, metaProjectId: "meta-1" });
+      yield* store.upsertConfig({ threadId: ThreadId.make("non-pm"), metaProjectId: "meta-1" });
       yield* store.upsertConfig({
         threadId: ThreadId.make("pm-thread-3"),
         metaProjectId: "meta-2",
