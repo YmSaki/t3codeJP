@@ -939,7 +939,9 @@ const layerRemoteDelegation = RemoteDelegation.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(layerPeerStack),
 );
-const layerWebPush = WebPushService.layer.pipe(Layer.provide(WebPushStore.layer));
+const layerWebPush = WebPushService.layer.pipe(
+  Layer.provide(WebPushStore.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+);
 const layerPm = PmRuntimeWiring.layer.pipe(
   Layer.provide(layerPmStore),
   Layer.provide(layerMetaProject),
