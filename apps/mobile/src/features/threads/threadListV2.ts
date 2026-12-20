@@ -33,7 +33,12 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  isUnfinishedRunStatus,
+  isListedThreadLineage,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -53,7 +58,8 @@ import {
 export const threadListInboxReturns = createInboxReturnTracker();
 
 export function resolveThreadListV2ProviderDrivers(
-  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
+  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime"> &
+    Partial<Pick<EnvironmentThreadShell, "lastExecution">>,
   providers: ReadonlyArray<ThreadListProvider> | undefined,
 ): ReadonlyArray<string> {
   if (providers === undefined) return [];
@@ -295,10 +301,7 @@ export function resolveThreadListV2Status(
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
   }
-  if (
-    thread.runtime !== null &&
-    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.runtime.status)
-  ) {
+  if (thread.runtime !== null && isUnfinishedRunStatus(thread.runtime.status)) {
     return "working";
   }
   if (thread.runtime?.status === "idle") {

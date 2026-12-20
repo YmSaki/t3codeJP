@@ -261,11 +261,13 @@ export const make = Effect.gen(function* () {
       threadPinning: true,
       threadPinReorder: true,
       threadActiveReorder: true,
+      projectThreadReorder: true,
       threadAutoSettleOptOut: true,
       threadProjectFromScratch: true,
       threadTitleRegeneration: true,
       commandOutputStreaming: true,
       threadVisitedTracking: true,
+      metaProjectAppearance: true,
       threadPullRequests: true,
       threadPullRequestWatch: true,
       pullRequestStackActions: true,
@@ -292,9 +294,16 @@ export const make = Effect.gen(function* () {
         ? { serverSelfUpdateProgress: true }
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
-      ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
+      ...(desktopAppUpdate
+        ? { desktopAppUpdate: true, desktopAppChannelSwitch: true }
+        : hostPlatform === "linux" &&
+            serverSelfUpdate === "desktop-managed" &&
+            serverConfig.desktopAppUpdate === false
+          ? { desktopAppUpdate: false }
+          : {}),
       serverBrowser: true,
       peerLinks: true,
+      pullRequestWatchOwnPosts: true,
       mcpModeLimitHeader: true,
       linkFence: true,
       linkThreadStream: true,
@@ -305,17 +314,23 @@ export const make = Effect.gen(function* () {
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
+      shellRecentSettledByProject: true,
+      projectRecentDelegatedThreads: true,
     },
   };
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    // Publishing opt-in and relay links change at runtime; read the capability per request.
+    // Activity settings change at runtime, and discovery must succeed during slow disk reads.
     getDescriptor: readAgentActivityPublishingActive(secrets).pipe(
       Effect.map((agentActivityPublishing) => ({
         ...descriptor,
         capabilities: { ...descriptor.capabilities, agentActivityPublishing },
       })),
+      Effect.timeoutOrElse({
+        duration: "250 millis",
+        orElse: () => Effect.succeed(descriptor),
+      }),
     ),
   });
 });

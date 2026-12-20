@@ -25,7 +25,9 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
+  threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
+import { deriveUsageLimitResumeState } from "@t3tools/client-runtime/state/thread-execution";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -40,6 +42,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  ArchiveIcon,
   ArrowRightLeftIcon,
   CheckIcon,
   CircleAlertIcon,
@@ -51,6 +54,7 @@ import {
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
+  RotateCwIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -81,7 +85,12 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import {
+  formatRelativeTime,
+  formatUpcomingTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
+import { useClientSettings } from "../../hooks/useSettings";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -92,6 +101,7 @@ import {
   hasUnseenCompletion,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
+  type SidebarThreadStatus,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
@@ -99,8 +109,8 @@ import {
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
-  setFileDragActive,
 } from "../Sidebar.logic";
+import { setFileDragActive } from "../Sidebar.drag";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   ThreadPullRequestBadgeControl,
@@ -119,7 +129,7 @@ import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+import { resolveThreadProviderMark } from "./threadProviderMark.core";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
@@ -174,6 +184,9 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
+const ROW_SHORTCUT_BUTTON_CLASS_NAME =
+  "inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:text-muted-foreground";
+
 function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
@@ -207,6 +220,7 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  className?: string;
 }) {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
@@ -229,10 +243,14 @@ function SidebarProviderStack(props: {
     />
   );
   if (stack.length === 1) {
-    return <span className="inline-flex shrink-0 items-center">{current}</span>;
+    return (
+      <span aria-hidden className={cn("inline-flex shrink-0 items-center", props.className)}>
+        {current}
+      </span>
+    );
   }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
+    <span aria-hidden className={cn("inline-flex shrink-0 items-center gap-1.5", props.className)}>
       {stack.slice(0, -1).map((instanceId) => {
         const entry = props.providerEntryByInstanceId.get(instanceId);
         if (entry === undefined) return null;
@@ -262,6 +280,7 @@ function SidebarThreadTooltip({
   providerEntryByInstanceId,
   showInstanceBadge,
   modelInstanceId,
+  providerName,
   modelLabel,
   branchMismatch,
   terminalStatus,
@@ -276,6 +295,7 @@ function SidebarThreadTooltip({
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   showInstanceBadge: boolean;
   modelInstanceId: string;
+  providerName: string;
   modelLabel: string;
   branchMismatch: {
     threadBranch: string;
@@ -291,6 +311,7 @@ function SidebarThreadTooltip({
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
+  const limitResume = deriveUsageLimitResumeState(thread);
   return (
     <ThreadHoverCardPopup side="right" align="start" sideOffset={4}>
       <ThreadHoverCard
@@ -336,9 +357,7 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             <ProviderInstanceIcon
               driverKind={driverKind}
-              displayName={
-                providerEntry?.displayName ?? thread.runtime?.providerName ?? modelInstanceId
-              }
+              displayName={providerName}
               accentColor={providerEntry?.accentColor}
               acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
               acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
@@ -348,9 +367,7 @@ function SidebarThreadTooltip({
               iconClassName="size-3 shrink-0 opacity-60"
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {showInstanceBadge && providerEntry
-                ? `${modelLabel} · ${providerEntry.displayName}`
-                : modelLabel}
+              {modelLabel} · {providerName}
             </div>
           </div>
         ) : null}
@@ -375,6 +392,14 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
+        {limitResume?.kind === "resumed" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <RotateCwIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt("Resumed after usage limit")}
+            </div>
+          </div>
+        ) : null}
         {thread.runtime?.lastError ? (
           <div
             className={cn(
@@ -384,15 +409,44 @@ function SidebarThreadTooltip({
           >
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
-              {thread.runtime.lastErrorClass === "usage_limit"
-                ? gt("Usage limit reached")
-                : gt("Error occurred")}
+              {limitResume?.kind === "scheduled" ? (
+                <UsageLimitResumesAt resumesAt={limitResume.resumesAt} />
+              ) : limitResume?.kind === "cancelled" ? (
+                limitResume.reason === "provider_disabled" ? (
+                  gt("Auto-resume cancelled because the provider is turned off for this project")
+                ) : (
+                  gt("Auto-resume cancelled because the provider changed")
+                )
+              ) : limitResume?.kind === "failed" ? (
+                gt("Auto-resume failed: {reason}", { reason: thread.runtime.lastError })
+              ) : thread.runtime.lastErrorClass === "usage_limit" ? (
+                gt("Usage limit reached")
+              ) : (
+                gt("Error occurred")
+              )}
+            </div>
+          </div>
+        ) : null}
+        {limitResume?.kind === "failed" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <SquarePenIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt("Open the thread and send a message to continue.")}
             </div>
           </div>
         ) : null}
       </ThreadHoverCard>
     </ThreadHoverCardPopup>
   );
+}
+
+function UsageLimitResumesAt(props: { resumesAt: string }) {
+  const gt = useGT();
+  const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return gt("Resumes {time}", {
+    time: formatUpcomingTimestamp(props.resumesAt, timestampFormat, undefined, undefined, m),
+  });
 }
 
 function SnoozeMenuButton(props: {
@@ -567,9 +621,89 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
+export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+}
+
+/** The status a row leads with: its words, icon and colour. Null for a thread with nothing to say. */
+export function useSidebarTopStatus(input: {
+  status: SidebarThreadStatus;
+  goalActive: boolean;
+  usageLimitResumeScheduled: boolean;
+  isWoke: boolean;
+  isUnread: boolean;
+}): { label: string; icon: keyof typeof TOP_STATUS_ICONS; className: string } | null {
+  const gt = useGT();
+  const { status } = input;
+  return status === "preparing" || status === "working"
+    ? {
+        label:
+          status === "preparing"
+            ? gt("Setting up")
+            : input.goalActive
+              ? gt("Goal", { $context: "thread status: working on a goal" })
+              : gt("Working", { $context: "thread status" }),
+        icon: "working",
+        className: "text-info-foreground",
+      }
+    : status === "waiting"
+      ? {
+          label: gt("Waiting", { $context: "thread status" }),
+          icon: "waiting",
+          className: "text-muted-foreground",
+        }
+      : status === "approval"
+        ? {
+            label: gt("Approval", { $context: "thread status: needs approval" }),
+            icon: "approval",
+            className: "text-warning-foreground",
+          }
+        : status === "input"
+          ? {
+              label: gt("Input", { $context: "thread status: needs user input" }),
+              icon: "input",
+              className: "text-indigo-600 dark:text-indigo-300",
+            }
+          : status === "request"
+            ? {
+                label: gt("Request", { $context: "thread status: guest request" }),
+                icon: "request",
+                className: "text-guest-foreground",
+              }
+            : status === "limited"
+              ? input.usageLimitResumeScheduled
+                ? {
+                    label: gt("Scheduled", {
+                      $context: "thread status: resumes automatically after a usage limit",
+                    }),
+                    icon: "waiting",
+                    className: "text-warning-foreground",
+                  }
+                : {
+                    label: gt("Limited", { $context: "thread status: usage limited" }),
+                    icon: "failed",
+                    className: "text-warning-foreground",
+                  }
+              : status === "failed"
+                ? {
+                    label: gt("Failed", { $context: "thread status" }),
+                    icon: "failed",
+                    className: "text-error-foreground",
+                  }
+                : input.isWoke
+                  ? {
+                      label: gt("Woke", { $context: "thread status: woke from snooze" }),
+                      icon: "woke",
+                      className: "text-warning-foreground",
+                    }
+                  : input.isUnread
+                    ? {
+                        label: gt("Done", { $context: "thread status" }),
+                        icon: "done",
+                        className: "text-success-foreground",
+                      }
+                    : null;
 }
 
 type SidebarThreadRowProps = {
@@ -628,7 +762,9 @@ type SidebarThreadRowProps = {
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
+  onPin: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
+  onArchive: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
 };
@@ -694,7 +830,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     onThreadClick,
     onUnsettle,
     onUnsnooze,
+    onPin,
     onUnpin,
+    onArchive,
     readOpensPullRequestsInRightPanel,
     renamingTitle,
     thread,
@@ -780,67 +918,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     isActive: props.isActive,
     isSelected,
   });
-  const topStatus =
-    status === "preparing" || status === "working"
-      ? {
-          label:
-            status === "preparing"
-              ? gt("Setting up")
-              : thread.goal?.status === "active"
-                ? gt("Goal", { $context: "thread status: working on a goal" })
-                : gt("Working", { $context: "thread status" }),
-          icon: "working" as const,
-          className: "text-info-foreground",
-        }
-      : status === "waiting"
-        ? {
-            label: gt("Waiting", { $context: "thread status" }),
-            icon: "waiting" as const,
-            className: "text-muted-foreground",
-          }
-        : status === "approval"
-          ? {
-              label: gt("Approval", { $context: "thread status: needs approval" }),
-              icon: "approval" as const,
-              className: "text-warning-foreground",
-            }
-          : status === "input"
-            ? {
-                label: gt("Input", { $context: "thread status: needs user input" }),
-                icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
-              }
-            : status === "request"
-              ? {
-                  label: gt("Request", { $context: "thread status: guest request" }),
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
-                }
-              : status === "limited"
-                ? {
-                    label: gt("Limited", { $context: "thread status: usage limited" }),
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
-                  }
-                : status === "failed"
-                  ? {
-                      label: gt("Failed", { $context: "thread status" }),
-                      icon: "failed" as const,
-                      className: "text-error-foreground",
-                    }
-                  : isWoke
-                    ? {
-                        label: gt("Woke", { $context: "thread status: woke from snooze" }),
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
-                      }
-                    : isUnread
-                      ? {
-                          label: gt("Done", { $context: "thread status" }),
-                          icon: "done" as const,
-                          className: "text-success-foreground",
-                        }
-                      : null;
+  const topStatus = useSidebarTopStatus({
+    status,
+    goalActive: thread.goal?.status === "active",
+    usageLimitResumeScheduled: deriveUsageLimitResumeState(thread)?.kind === "scheduled",
+    isWoke,
+    isUnread,
+  });
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -851,17 +935,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   });
   const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider, messages);
 
-  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
+  const providerMark = resolveThreadProviderMark(thread, props.providerEntryByInstanceId);
+  const providerEntry = providerMark.entry;
   const showInstanceBadge =
     providerEntry !== null &&
     shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === thread.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
+  const modelLabel = providerMark.modelName ?? gt("Unknown model");
 
   const isRemote = thread.environmentId !== props.currentEnvironmentId;
   const showsScratchMachine = !checkoutThread.branch && props.scratchMachineLabel !== null;
@@ -876,7 +955,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       providerEntry={providerEntry}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
       showInstanceBadge={showInstanceBadge}
-      modelInstanceId={modelInstanceId}
+      modelInstanceId={providerMark.instanceId}
+      providerName={providerMark.providerName}
       modelLabel={modelLabel}
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
@@ -961,6 +1041,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     event.preventDefault();
     event.stopPropagation();
     onUnpin(threadRef);
+  };
+  const handlePinClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onPin(threadRef);
+  };
+  const handleArchiveClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onArchive(threadRef);
+  };
+  // Keeps a press on a row shortcut from starting a drag or a selection sweep.
+  const stopShortcutPointerDown = (event: ReactPointerEvent) => {
+    event.stopPropagation();
   };
   const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
     onSnooze(threadRef, preset);
@@ -1061,10 +1155,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
+  const settledFolderLabel =
+    (variant === "folder" || variant === "folder-multiline") && variantAction === "unsettle"
+      ? gt("Settled", { $context: "thread status" })
+      : null;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: topStatus?.label ?? null,
+    statusLabel: settledFolderLabel ?? topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
+    providerLabel: `${providerMark.providerName}, ${modelLabel}`,
     isActive: props.isActive,
   });
 
@@ -1138,7 +1237,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     thread.environmentId,
     leaseLiveStatus ? thread.issues : undefined,
   );
-  const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
+  const issueStatus =
+    issueState && firstIssue
+      ? issueStatePresentation(issueState, firstIssue.tracker, messages)
+      : null;
   const IssueIcon = issueStatus?.Icon ?? IssueGlyph.issue;
   const issueLabel =
     issueCount === 1 && firstIssue
@@ -1256,6 +1358,53 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     )
   ) : null;
 
+  // A pinned row already shows its unpin control, so the shortcut only offers pinning.
+  const showPinShortcut = props.pinningSupported && !props.isPinned;
+  const rowShortcuts = canOperateThread ? (
+    <>
+      {showPinShortcut ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt("Pin thread")}
+                onClick={handlePinClick}
+                onPointerDown={stopShortcutPointerDown}
+                className={ROW_SHORTCUT_BUTTON_CLASS_NAME}
+              />
+            }
+          >
+            <PinIcon aria-hidden className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipPopup side="top">
+            <T>Pin thread</T>
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt("Archive thread")}
+              // Archive rejects attached providers, as the thread menu does.
+              disabled={!threadRuntimeCanArchive(thread.runtime)}
+              onClick={handleArchiveClick}
+              onPointerDown={stopShortcutPointerDown}
+              className={ROW_SHORTCUT_BUTTON_CLASS_NAME}
+            />
+          }
+        >
+          <ArchiveIcon aria-hidden className="size-3.5" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          <T>Archive thread</T>
+        </TooltipPopup>
+      </Tooltip>
+    </>
+  ) : null;
+
   const remoteMachineIcon =
     isRemote && !showsScratchMachine ? (
       <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
@@ -1301,27 +1450,25 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <span className="text-diff-deletion-foreground">−{formatDiffCount(diff.deletions)}</span>
         </span>
       ) : null}
-      <span
-        aria-hidden
-        className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
-      >
-        {remoteMachineIcon}
-        <SidebarProviderStack
-          thread={thread}
-          providerEntryByInstanceId={props.providerEntryByInstanceId}
-        />
-      </span>
+      {remoteMachineIcon ? (
+        <span aria-hidden className="pointer-events-none ml-auto inline-flex shrink-0">
+          {remoteMachineIcon}
+        </span>
+      ) : null}
     </div>
   );
-  const titleLineIcons = metaLineEmpty ? (
-    <span aria-hidden className="inline-flex shrink-0 items-center gap-1">
-      {remoteMachineIcon}
-      <SidebarProviderStack
-        thread={thread}
-        providerEntryByInstanceId={props.providerEntryByInstanceId}
-      />
-    </span>
-  ) : null;
+  const titleLineIcons =
+    metaLineEmpty && remoteMachineIcon ? (
+      <span aria-hidden className="inline-flex shrink-0 items-center">
+        {remoteMachineIcon}
+      </span>
+    ) : null;
+  const providerStack = (
+    <SidebarProviderStack
+      thread={thread}
+      providerEntryByInstanceId={props.providerEntryByInstanceId}
+    />
+  );
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
@@ -1401,9 +1548,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   )}
                 >
+                  {rowShortcuts ? (
+                    <span className="pointer-events-none absolute inset-y-0 right-full flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:static group-focus-visible/sidebar-row:opacity-100">
+                      {rowShortcuts}
+                    </span>
+                  ) : null}
                   <span
                     className={cn(
-                      "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                      "inline-flex items-center justify-end gap-1.5 tabular-nums text-secondary-label transition-opacity",
                       !isWoke && "group-any-hover/sidebar-row:opacity-0",
                     )}
                   >
@@ -1434,6 +1586,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <T>Dismiss Woke notification</T>
                         </TooltipPopup>
                       </Tooltip>
+                    ) : settledFolderLabel !== null ? (
+                      <CircleCheckIcon aria-hidden className="size-3.5" />
                     ) : inFolder && topStatus ? (
                       // Folder rows have no status line, so the status takes the time slot.
                       <span
@@ -1520,6 +1674,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
+              {sortable?.isDragging || props.sweepAction !== null ? null : providerStack}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
             {multiline ? metaLine : null}
@@ -1601,7 +1756,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     className={cn(
                       isWokeStatus
                         ? "pointer-events-auto"
-                        : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                        : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0 group-focus-visible/sidebar-row:absolute group-focus-visible/sidebar-row:right-0 group-focus-visible/sidebar-row:opacity-0",
                       "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                       snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                     )}
@@ -1662,15 +1817,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                     )}
                   </span>
-                  {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
+                  {props.settlementSupported ||
+                  showSnoozeButton ||
+                  hasUnsentDraft ||
+                  rowShortcuts !== null ? (
                     <span
                       className={cn(
                         // Mouse clicks leave Settle focused; focus-within would pin controls over
-                        // the status label after the pointer leaves. Use focus-visible instead.
-                        "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
+                        // the status label after the pointer leaves. Use focus-visible instead,
+                        // on the row too, so a keyboard user sees what Tab reaches next.
+                        "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:static group-focus-visible/sidebar-row:opacity-100",
                         snoozeMenuOpen && "pointer-events-auto static opacity-100",
                       )}
                     >
+                      {rowShortcuts}
                       {hasUnsentDraft ? (
                         <Tooltip>
                           <TooltipTrigger
@@ -1725,6 +1885,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
+              {sortable?.isDragging || props.sweepAction !== null ? null : providerStack}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
             <div className="mt-1 flex min-w-0 items-center gap-1.5">
@@ -1783,13 +1944,34 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   ) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const rowStatus = resolveSidebarRowStatus(thread);
+  const statusLabel = useSidebarTopStatus({
+    status: rowStatus,
+    goalActive: thread.goal?.status === "active",
+    usageLimitResumeScheduled: deriveUsageLimitResumeState(thread)?.kind === "scheduled",
+    isWoke: false,
+    isUnread: false,
+  });
+  // Results keep the age unless the thread is running or waiting on the user.
+  const topStatus =
+    rowStatus === "preparing" ||
+    rowStatus === "working" ||
+    rowStatus === "approval" ||
+    rowStatus === "input"
+      ? statusLabel
+      : null;
+  const providerMark = resolveThreadProviderMark(thread, props.providerEntryByInstanceId);
+  const providerEntry = providerMark.entry;
+  const modelLabel = providerMark.modelName ?? gt("Unknown model");
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: null,
+    statusLabel: topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
+    providerLabel: `${providerMark.providerName}, ${modelLabel}`,
     isActive: props.isRouteActive,
   });
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
@@ -1830,17 +2012,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     activeThreadBranch: thread.branch,
     currentGitBranch: visibleGitStatus?.refName ?? null,
   });
-  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
   const showInstanceBadge =
     providerEntry !== null &&
     shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === thread.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
@@ -1945,8 +2119,24 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   settled={props.isSettled}
                 />
               </span>
-              <span className="w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
-                <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+              <span className="inline-flex min-w-8 shrink-0 items-center justify-end gap-1.5 text-xs text-muted-foreground/55 tabular-nums">
+                {topStatus ? (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 font-medium",
+                      topStatus.className,
+                    )}
+                  >
+                    <TopStatusIcon icon={topStatus.icon} className="size-3" />
+                    {topStatus.label}
+                  </span>
+                ) : (
+                  <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                )}
+                <SidebarProviderStack
+                  thread={thread}
+                  providerEntryByInstanceId={props.providerEntryByInstanceId}
+                />
               </span>
             </span>
             {props.searchMatch ? (
@@ -1969,7 +2159,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           providerEntry={providerEntry}
           providerEntryByInstanceId={props.providerEntryByInstanceId}
           showInstanceBadge={showInstanceBadge}
-          modelInstanceId={modelInstanceId}
+          modelInstanceId={providerMark.instanceId}
+          providerName={providerMark.providerName}
           modelLabel={modelLabel}
           branchMismatch={branchMismatch}
           terminalStatus={terminalStatus}

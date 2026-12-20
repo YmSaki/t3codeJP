@@ -27,8 +27,8 @@ local server. Saving your sign-in alone does not start a server or make the
 machine reachable.
 
 On your other device, sign in to the same T3 Connect account and choose the
-environment. On the app.t3.codes home page with no computer added yet, signing
-in adds compatible computers linked to your account. Over SSH, the CLI prints a
+environment. On the hosted web home page, signing in adds compatible computers
+linked to your account. Over SSH, the CLI prints a
 browser link and a short code. Open the link on any device, confirm the code
 matches, and approve. The CLI continues on its own, so you do not need to forward
 an OAuth callback port.
@@ -198,15 +198,24 @@ Mobile keeps its manual environment selection.
 
 ### Tailscale HTTPS
 
-Join both devices to the same tailnet. In the desktop app, enable **Tailscale
-HTTPS** in **Settings → Sharing & access**. Turn it off there to remove that route.
+Join both devices to the same tailnet and enable MagicDNS and
+[HTTPS certificates in Tailscale](https://tailscale.com/docs/how-to/set-up-https-certificates).
+On the PC you want to reach, go to **Settings → Environments → Share this PC**,
+open **Tailscale HTTPS**, and choose **Set up Tailscale**. After T3 Code restarts,
+return to **Sharing & access** and choose **Create pairing link** in the
+**Tailscale HTTPS** row. Open that one-time link on the other PC, or paste it
+into **Settings → Environments → Add environment**.
 
-Your tailnet needs MagicDNS and HTTPS certificates enabled; see
-[Tailscale's HTTPS setup](https://tailscale.com/docs/how-to/set-up-https-certificates).
+The link lets the other PC view and operate threads. To choose other permissions,
+create a link under **Authorized clients**. Set up and pair the other PC in the
+same way to operate threads in both directions. To remove the route, select
+**Disable** in the **Tailscale HTTPS** row.
+
 On Linux, T3 Code also needs permission to manage Tailscale; see
 [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)
 for non-root users. If any of these is missing, T3 Code still starts but can't
-add the HTTPS route.
+add the HTTPS route. After correcting the Tailscale setup, choose **Retry setup**
+in the **Tailscale HTTPS** row to restart T3 Code and create the route.
 
 To start a command-line server with Tailscale HTTPS:
 
@@ -231,11 +240,18 @@ tailscale serve --https=443 --set-path=/ off
 If that port is already in use, choose another with
 `--tailscale-serve-port`. See `t3 pair --help` for other pairing options.
 
-### Hosted web app
+### Open T3 Code in a browser
 
-[app.t3.codes](https://app.t3.codes) needs an HTTPS endpoint. It connects directly
-to your server; a hosted pairing link does not make an unreachable backend
-reachable or convert HTTP to HTTPS.
+Each T3CodeJP server includes a web client. Open the direct pairing URL printed
+by the server to use the web client that ships with it. Updating the server also
+updates that client. See [Installation](./install.md) and [Updating T3CodeJP](./updating.md)
+for server setup and updates.
+
+If your maintainer provides a hosted T3CodeJP web address, use it to connect
+from a browser without visiting each server's web address. For a direct
+connection from the hosted app, the server needs an HTTPS endpoint reachable
+from your browser. The Stable or Nightly client updates when that channel is
+deployed.
 
 For a plain HTTP LAN endpoint, use the direct pairing URL in a browser that can
 open it, or pair from the desktop app. On mobile, an IP address entered without a
@@ -522,6 +538,10 @@ An agent can also hand a task to a linked machine with `delegate_task`: it runs
 there as an ordinary thread, in the project with the same repository (or the
 one `target.projectId` names), and this thread wakes with its result when it
 ends, as for any delegated task. It keeps following the task across restarts.
+With `isolation: "worktree"`, or a PM whose policy gives each worker a worktree,
+the task gets its own worktree there, started from that repository's default
+branch as the other machine fetches it. If that machine cannot fetch the default
+branch, the task is refused instead of running in the project's checkout.
 If the other machine revokes the link, or the link is removed here, the task
 fails with that reason.
 

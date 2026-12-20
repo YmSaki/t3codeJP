@@ -14,6 +14,7 @@ packages/*/dist
 build/
 .logs/
 release/
+!/scripts/release/
 release-mock/
 .t3
 .idea/
@@ -52,3 +53,4 @@ node_modules/
 
 /packages/ssh/.ssh-launcher-test-*/
 worktree/
+/apps/desktop/.cua-driver/

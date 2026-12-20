@@ -68,7 +68,12 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         isElectron && "drag-region",
       )}
     >
-      {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
+      {backdropVariant ? (
+        // Wide layouts draw it across the nav rail too, from AppNavRailBackdrop.
+        <div className="md:hidden">
+          <SidebarStageBackdrop variant={backdropVariant} />
+        </div>
+      ) : null}
       <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
         <SidebarTrigger
           variant={backdropVariant ? "media-navigation" : "ghost"}
@@ -210,7 +215,8 @@ function SidebarUtilityItem({
   onClick: () => void;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    // The nav rail carries these on wide layouts.
+    <SidebarMenuItem className="shrink-0 md:hidden">
       <Tooltip>
         <TooltipTrigger
           render={

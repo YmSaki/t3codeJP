@@ -44,6 +44,8 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { ThreadWorkChecklist } from "./ThreadWorkChecklist";
+import type { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import {
   WorktreePreparingHeader,
@@ -80,13 +82,15 @@ import {
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2ProjectedTurnItem,
+  type PlanId,
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import { hasThreadLinks, hostedThreadLink, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { mobileThreadShareUrl, mobileThreadLinkMatcher } from "../../lib/hostedApp";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import {
   parseComposerContextHref,
@@ -376,6 +380,7 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly activeChecklist?: ReturnType<typeof activeTurnChecklist>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -1331,7 +1336,9 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
     props.environmentId,
-    useLinkedEnvironments(hasThreadLinks(props.markdown) ? props.environmentId : null),
+    useLinkedEnvironments(
+      hasThreadLinks(props.markdown, mobileThreadLinkMatcher) ? props.environmentId : null,
+    ),
   );
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
@@ -1992,6 +1999,7 @@ function renderFeedEntry(
     readonly workGroupScrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
     readonly terminalAssistantMessageIds: ReadonlySet<string>;
     readonly unsettledTurnId: RunId | null;
+    readonly activeChecklistId: PlanId | null;
     readonly compactionLabelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>;
     readonly failedRunIds: ReadonlySet<RunId>;
     readonly onCopyWorkRow: (rowId: string, value: string) => void;
@@ -2026,6 +2034,18 @@ function renderFeedEntry(
 ) {
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+  const checklist =
+    entry.type === "activity-group" && entry.activities.length === 1
+      ? entry.activities[0]?.projectedItem.item
+      : undefined;
+  if (checklist?.type === "todo_list" && checklist.steps.length > 0) {
+    return (
+      <ThreadWorkChecklist
+        steps={checklist.steps}
+        live={checklist.planId === props.activeChecklistId}
+      />
+    );
+  }
 
   if (entry.type === "guest-pending") {
     return (
@@ -2830,7 +2850,9 @@ function UserMessageContent(props: UserMessageContentProps) {
   const liveText = useLiveThreadLinkLabels(
     props.text,
     props.environmentId,
-    useLinkedEnvironments(hasThreadLinks(props.text) ? props.environmentId : null),
+    useLinkedEnvironments(
+      hasThreadLinks(props.text, mobileThreadLinkMatcher) ? props.environmentId : null,
+    ),
   );
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const text = replaceComposerContextReferences(liveText, (ref) => {
@@ -3320,7 +3342,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
   const resolveLinkedThread = (href: string) => {
-    const link = parseThreadLinkHref(href);
+    const link = parseThreadLinkHref(href, mobileThreadLinkMatcher);
     if (!link) return null;
     const resolved = resolveThreadLink(
       (atom) => appAtomRegistry.get(atom),
@@ -3464,7 +3486,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       );
       return;
     }
-    if (parseThreadLinkHref(href)) {
+    if (parseThreadLinkHref(href, mobileThreadLinkMatcher)) {
       const target = resolveLinkedThread(href);
       if (target) openThreadLink(target);
       return;
@@ -3612,7 +3634,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const thread = resolveLinkedThread(href);
       if (thread) {
         if (actionId === "open-thread") onMarkdownLinkPress(href);
-        else if (actionId === "copy-thread-link") copyTextWithHaptic(hostedThreadLink(thread));
+        else if (actionId === "copy-thread-link") copyTextWithHaptic(mobileThreadShareUrl(thread));
         return;
       }
       const deviceUrl = deviceLoopbackUrl(href);
@@ -3800,6 +3822,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const reviewCommentColors = useReviewCommentColors();
   const unsettledTurnId = threadFeedRunIsUnsettled(props.latestRun) ? props.latestRun.runId : null;
+  const activeChecklist = props.activeChecklist;
+  const activeChecklistId = activeChecklist?.id ?? null;
+  const missingChecklist =
+    activeChecklist &&
+    !props.feed.some(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.activities.some(
+          ({ projectedItem: { item } }) =>
+            item.type === "todo_list" && item.planId === activeChecklist.id,
+        ),
+    )
+      ? activeChecklist
+      : null;
   const compactionLabelsByEntryId = useMemo(
     () => threadFeedCompactionLabels(props.feed, m),
     [props.feed, m],
@@ -3822,6 +3858,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
+    activeChecklistId,
     copiedRowId,
     expandedWorkGroups,
     expandedWorkRows,
@@ -4310,6 +4347,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             workGroupScrollPositions,
             terminalAssistantMessageIds,
             unsettledTurnId,
+            activeChecklistId,
             compactionLabelsByEntryId,
             failedRunIds,
             onCopyWorkRow,
@@ -4465,8 +4503,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
-              props.pendingHandoff || props.statusLines?.length ? (
+              missingChecklist || props.pendingHandoff || props.statusLines?.length ? (
                 <>
+                  {missingChecklist ? (
+                    <ThreadWorkChecklist
+                      key={missingChecklist.id}
+                      steps={missingChecklist.steps}
+                      live
+                    />
+                  ) : null}
                   {props.pendingHandoff ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}

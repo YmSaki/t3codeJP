@@ -1,4 +1,5 @@
 import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
+import { resolveProductConfig, toPublicProductConfig } from "@t3tools/shared/productConfig";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
@@ -20,9 +21,12 @@ import {
 } from "@t3tools/shared/devProxy";
 
 import { resolveWebIconOverrides } from "../../scripts/lib/brand-assets";
+import { desktopUpdateBuildConfig } from "../../scripts/lib/desktop-update-build";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
+import { WeightedBrowserShardSequencer } from "./src/testUtils/weightedBrowserShardSequencer";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { forkMobileLinks } from "./vite/forkMobileLinks";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -46,25 +50,10 @@ const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || 
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
+const productConfig = resolveProductConfig(repoEnv);
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
-const configuredDesktopUpdateRepository =
-  process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
-  process.env.GITHUB_REPOSITORY?.trim() ||
-  "";
-const configuredHostedAppUrl = (() => {
-  const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
-  if (explicitHostedAppUrl) {
-    return explicitHostedAppUrl;
-  }
-  if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
-  }
-  if (process.env.VERCEL_URL) {
-    return `https://${process.env.VERCEL_URL}`;
-  }
-  return undefined;
-})();
+const desktopUpdate = desktopUpdateBuildConfig(repoEnv);
 const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
@@ -333,9 +322,13 @@ export default defineConfig(({ command }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      desktopUpdate.plugin,
       bootstrapBrandingPlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
+      productConfig.hostedWeb.kind === "enabled"
+        ? forkMobileLinks(productConfig.mobile)
+        : undefined,
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
@@ -381,11 +374,10 @@ export default defineConfig(({ command }) => {
         configuredRelayTracingDataset,
       ),
       "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
-      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
+      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(productConfig.links.generate ?? ""),
+      __T3CODE_BUILD_PRODUCT_CONFIG__: JSON.stringify(toPublicProductConfig(productConfig)),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
-      "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
-        configuredDesktopUpdateRepository,
-      ),
+      ...desktopUpdate.define,
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
     },
@@ -455,6 +447,9 @@ export default defineConfig(({ command }) => {
     },
     worker: { format: "es" },
     test: {
+      sequence: {
+        sequencer: WeightedBrowserShardSequencer,
+      },
       projects: [
         defineProject(unitTestProject),
         defineProject(browserTestProject),

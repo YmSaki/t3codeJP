@@ -1,7 +1,10 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildMetaProjectRollup } from "./metaProjectRollup.core.ts";
+import {
+  buildMetaProjectRollup,
+  rollupThreadStatusFromListedThread,
+} from "./metaProjectRollup.core.ts";
 
 const envId = (id: string) => id as EnvironmentId;
 const projId = (id: string) => id as ProjectId;
@@ -145,7 +148,27 @@ describe("metaProjectRollup.core", () => {
     expect(rollup.issues).toHaveLength(2);
     expect(rollup.issues.map((i) => i.key)).toEqual(["55", "ACME-101"]);
     expect(rollup.issues[1]?.isMentioned).toBe(true);
+    expect(rollup.issues[1]?.isAssignedToViewer).toBeUndefined();
     expect(rollup.issues[1]?.sources).toHaveLength(2);
+    for (const [left, right, expected] of [
+      [undefined, undefined, undefined],
+      [undefined, false, undefined],
+      [false, undefined, undefined],
+      [false, false, false],
+      [undefined, true, true],
+      [true, undefined, true],
+      [false, true, true],
+    ] as const) {
+      const merged = buildMetaProjectRollup({
+        pullRequests: [],
+        threads: [],
+        issues: [
+          { ...rollup.issues[0]!, isAssignedToViewer: left },
+          { ...rollup.issues[0]!, isAssignedToViewer: right },
+        ],
+      });
+      expect(merged.issues[0]?.isAssignedToViewer).toBe(expected);
+    }
 
     expect(rollup.activeThreads.map((t) => t.threadId)).toEqual(["th-pm", "th-1"]);
 
@@ -180,5 +203,25 @@ describe("metaProjectRollup.core", () => {
         settled: 1,
       },
     });
+  });
+
+  it.each([
+    // A current peer names the request, so its `waiting` is checkpoint or background work.
+    [{ status: "waiting", settled: false, pendingRequestKind: null }, "running"],
+    [{ status: "running", settled: false, pendingRequestKind: "approval" }, "waiting_approval"],
+    [{ status: "waiting", settled: false, pendingRequestKind: "user_input" }, "waiting_input"],
+    [{ status: "running", settled: false, pendingRequestKind: "later_kind" }, "waiting_input"],
+    [{ status: "failed", settled: false, pendingRequestKind: null }, "error"],
+    [{ status: "completed", settled: false, pendingRequestKind: null }, "idle"],
+    [{ status: "waiting", settled: true, pendingRequestKind: "approval" }, "settled"],
+    // A peer that predates the field.
+    [{ status: "waiting", settled: false }, "waiting_input"],
+    [{ status: "running", settled: false }, "running"],
+    [{ status: "queued", settled: false }, "running"],
+    [{ status: "failed", settled: false }, "error"],
+    [{ status: "completed", settled: false }, "idle"],
+    [{ status: "idle", settled: true }, "settled"],
+  ] as const)("maps a listed thread %o onto rollup status %s", (thread, status) => {
+    expect(rollupThreadStatusFromListedThread(thread)).toBe(status);
   });
 });

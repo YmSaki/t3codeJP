@@ -4,6 +4,7 @@ import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineToken
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
+import { mobileThreadLinkMatcher } from "../lib/hostedApp";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { TextInputWrapper } from "expo-paste-input";
@@ -80,6 +81,7 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly ref?: Ref<NativeComposerEditorRef>;
   readonly controlledDocumentJson: string;
   readonly clipboardFragment: string;
+  readonly hostedThreadLinkPrefixes: readonly string[];
   readonly themeJson: string;
   readonly placeholder: string;
   readonly fontFamily: string;
@@ -204,7 +206,11 @@ export function ComposerEditor({
         return {
           // Android taps only known token types; a model chip opens like a skill chip.
           type:
-            token.type === "model" ? "skill" : token.type === "citation" ? "context" : token.type,
+            token.type === "model" || token.type === "plugin"
+              ? "skill"
+              : token.type === "citation"
+                ? "context"
+                : token.type,
           source: token.source,
           start: token.start,
           end: token.end,
@@ -220,7 +226,7 @@ export function ComposerEditor({
                 ? model.label
                 : token.type === "context"
                   ? `${token.label}${props.context?.records.some((record) => record.contextId === token.contextId) ? "" : " · unavailable"}`
-                  : token.type === "citation"
+                  : token.type === "citation" || token.type === "plugin"
                     ? token.value
                     : basename(token.value).normalize("NFC"),
           detail: token.type === "context" ? composerChipSizeSuffix(record) : "",
@@ -324,6 +330,7 @@ export function ComposerEditor({
         ref={nativeRef}
         controlledDocumentJson={controlledDocumentJson}
         clipboardFragment={props.clipboardFragment ?? ""}
+        hostedThreadLinkPrefixes={mobileThreadLinkMatcher.prefixes}
         themeJson={themeJson}
         placeholder={props.placeholder ?? ""}
         fontFamily={

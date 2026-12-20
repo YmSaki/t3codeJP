@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -58,6 +59,7 @@ const notLinked: EnvironmentCloudLinkStateResult = {
 const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
   linkState: EnvironmentCloudLinkStateResult,
+  env: Record<string, string>,
 ) =>
   Layer.mergeAll(
     Layer.effectDiscard(
@@ -71,6 +73,9 @@ const makeLayerRoutes = (
           Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
           Layer.provide(
             Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) }),
+          ),
+          Layer.provide(
+            ConfigProvider.layerAdd(ConfigProvider.fromEnv({ env }), { asPrimary: true }),
           ),
         ),
       ),
@@ -110,14 +115,19 @@ type Handler = (request: Request) => Effect.Effect<Response>;
 const withRoutes = <A, E>(
   use: (handler: Handler, auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
   linkState = notLinked,
+  env: Record<string, string> = {},
 ) =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
     const context = Context.make(SecureRandom.SecureRandom, random);
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
-    const layerRoutes = makeLayerRoutes((auth) => {
-      routerAuth = auth;
-    }, linkState);
+    const layerRoutes = makeLayerRoutes(
+      (auth) => {
+        routerAuth = auth;
+      },
+      linkState,
+      env,
+    );
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -711,10 +721,14 @@ it.live("an app approval code approves only an app sign-in, at its own level", (
 );
 
 it.effect(
-  "sends an app sign-in on the linked tunnel to the hosted app, and a link to its own page",
+  "sends an app sign-in on the linked tunnel to the hosted app unless its URL is invalid, and a link to its own page",
   () =>
     Effect.gen(function* () {
-      const handoff = (tunnelHostname: string, peerLink = false) =>
+      const handoff = (
+        tunnelHostname: string,
+        peerLink = false,
+        hostedAppUrl = "https://app.fork.example.test",
+      ) =>
         withRoutes(
           (handler) =>
             Effect.gen(function* () {
@@ -734,14 +748,22 @@ it.effect(
                 authorizeParams(registered.client_id, "http://localhost:51234/callback"),
               );
               const response = yield* handler(at(`/oauth/mcp/authorize?${query}`));
-              return { location: response.headers.get("location")!, query: query.toString() };
+              return {
+                status: response.status,
+                body: yield* Effect.promise(() => response.text()),
+                location: response.headers.get("location")!,
+                query: query.toString(),
+              };
             }),
           { ...notLinked, linked: true, cloudUserId: "user_1", tunnelHostname },
+          { T3CODE_HOSTED_APP_URL: hostedAppUrl },
         );
 
       const onTunnel = yield* handoff("box.example.ts.net");
       const hosted = new URL(onTunnel.location);
-      expect(`${hosted.origin}${hosted.pathname}`).toBe("https://app.t3.codes/approve-agent");
+      expect(`${hosted.origin}${hosted.pathname}`).toBe(
+        "https://app.fork.example.test/approve-agent",
+      );
       expect(hosted.searchParams.get("environment")).toEqual(expect.any(String));
       hosted.searchParams.delete("environment");
       expect(hosted.searchParams.toString()).toBe(onTunnel.query);
@@ -750,6 +772,29 @@ it.effect(
       expect(elsewhere.location).toBe(`/connect-agent?${elsewhere.query}`);
       const peerLink = yield* handoff("box.example.ts.net", true);
       expect(peerLink.location).toBe(`/connect-agent?${peerLink.query}`);
+
+      // An invalid override is a configuration error on the tunnel, never another approval page.
+      const misconfigured = yield* handoff("box.example.ts.net", false, "https://app.t3.codes");
+      expect(misconfigured.status).toBe(503);
+      expect(misconfigured.location).toBeNull();
+      expect(misconfigured.body).toContain("T3CODE_HOSTED_APP_URL setting is invalid");
+      const misconfiguredElsewhere = yield* handoff(
+        "other.t3coderelay.com",
+        false,
+        "https://app.t3.codes",
+      );
+      expect(misconfiguredElsewhere.location).toBe(
+        `/connect-agent?${misconfiguredElsewhere.query}`,
+      );
+      const misconfiguredPeerLink = yield* handoff(
+        "box.example.ts.net",
+        true,
+        "https://app.t3.codes",
+      );
+      expect(misconfiguredPeerLink.location).toBe(`/connect-agent?${misconfiguredPeerLink.query}`);
+      // A blank override is unset, and this unbuilt tree has no hosted Web.
+      const blank = yield* handoff("box.example.ts.net", false, "  ");
+      expect(blank.location).toBe(`/connect-agent?${blank.query}`);
     }),
 );
 

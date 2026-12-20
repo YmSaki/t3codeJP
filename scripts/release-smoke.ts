@@ -222,12 +222,6 @@ function assertMissing(path: string, message: string): void {
 const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-release-smoke-"));
 
 try {
-  NodeChildProcess.execFileSync(
-    process.execPath,
-    ["--test", NodePath.resolve(repoRoot, ".github/scripts/relay-state-output.test.cjs")],
-    { stdio: "inherit" },
-  );
-
   copyWorkspaceManifestFixture(tempRoot);
 
   NodeChildProcess.execFileSync(
@@ -260,40 +254,6 @@ try {
   ]) {
     assertPackageVersion(NodePath.resolve(tempRoot, relativePath), "9.9.9-smoke.0");
   }
-
-  const nightlyReleaseMetadata = NodeChildProcess.execFileSync(
-    process.execPath,
-    [
-      NodePath.resolve(repoRoot, "scripts/resolve-nightly-release.ts"),
-      "--date",
-      "20260413",
-      "--run-number",
-      "321",
-      "--sha",
-      "abcdef1234567890",
-      "--root",
-      tempRoot,
-    ],
-    {
-      cwd: repoRoot,
-      encoding: "utf8",
-    },
-  );
-  assertContains(
-    nightlyReleaseMetadata,
-    "version=9.9.10-nightly.20260413.321",
-    "Expected nightly metadata to contain the derived nightly version.",
-  );
-  assertContains(
-    nightlyReleaseMetadata,
-    "tag=v9.9.10-nightly.20260413.321",
-    "Expected nightly metadata to contain the derived nightly tag.",
-  );
-  assertContains(
-    nightlyReleaseMetadata,
-    "name=T3 Code Nightly 9.9.10-nightly.20260413.321 (abcdef123456)",
-    "Expected nightly metadata to include the short commit SHA in the release name.",
-  );
 
   const { arm64Path, x64Path } = writeMacManifestFixtures(tempRoot);
   const { arm64Path: winArm64Path, x64Path: winX64Path } = writeWindowsManifestFixtures(
@@ -401,6 +361,24 @@ try {
   assertExists(
     winDebugX64Path,
     "Windows release smoke unexpectedly removed the x64 builder debug fixture.",
+  );
+
+  const windowsOnlyRoot = NodePath.resolve(tempRoot, "windows-only");
+  writeWindowsManifestFixtures(windowsOnlyRoot, "latest");
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    [
+      NodePath.resolve(repoRoot, "scripts/merge-release-update-manifests.ts"),
+      "--platform",
+      "win",
+      NodePath.resolve(windowsOnlyRoot, "release-assets"),
+    ],
+    { cwd: repoRoot, stdio: "inherit" },
+  );
+  assertContains(
+    NodeFS.readFileSync(NodePath.resolve(windowsOnlyRoot, "release-assets/latest.yml"), "utf8"),
+    "T3-Code-9.9.9-smoke.0-arm64.exe",
+    "Windows-only merge did not write the merged Windows manifest.",
   );
 
   Effect.runSync(Console.log("Release smoke checks passed."));

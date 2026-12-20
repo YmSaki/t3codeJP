@@ -121,6 +121,12 @@ export class PmStore extends Context.Service<
     readonly upsertConfig: (
       input: PmUpsertThreadConfigInput,
     ) => Effect.Effect<PmThreadConfigRecord, PmStoreError>;
+    readonly initializeWorkerConfig: (
+      input: Pick<
+        PmUpsertThreadConfigInput,
+        "threadId" | "metaProjectId" | "delegationDepth" | "policy"
+      >,
+    ) => Effect.Effect<PmThreadConfigRecord, PmStoreError>;
     readonly setThreadKillSwitch: (
       threadId: ThreadId,
       active: boolean,
@@ -324,6 +330,44 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const initializeWorkerConfig: PmStore["Service"]["initializeWorkerConfig"] = Effect.fn(
+    "PmStore.initializeWorkerConfig",
+  )(function* (input) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const existing = yield* getConfig(input.threadId);
+          if (existing === null) return yield* upsertConfig({ ...input, role: "worker" });
+          const existingPolicy = yield* encodePolicyJson(existing.policy);
+          const requestedPolicy = yield* encodePolicyJson(input.policy ?? existing.policy);
+          if (
+            existing.role !== "worker" ||
+            (input.metaProjectId !== undefined && input.metaProjectId !== existing.metaProjectId) ||
+            (input.delegationDepth !== undefined &&
+              input.delegationDepth !== existing.delegationDepth) ||
+            requestedPolicy !== existingPolicy
+          ) {
+            return yield* new PmStoreError({
+              operation: "write",
+              detail: "Worker configuration no longer matches its launch.",
+            });
+          }
+          return existing;
+        }),
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "PmStoreError"
+            ? cause
+            : new PmStoreError({
+                operation: "write",
+                detail: "Could not initialize PM worker configuration.",
+                cause,
+              }),
+        ),
+      );
+  });
+
   const setThreadKillSwitch: PmStore["Service"]["setThreadKillSwitch"] = Effect.fn(
     "PmStore.setThreadKillSwitch",
   )(function* (threadId, active) {
@@ -457,7 +501,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const existing = yield* getWorkerDispatch(input.workerThreadId);
           if (existing !== null) return existing;
-          yield* upsertConfig({ ...config, threadId: input.workerThreadId, role: "worker" });
+          yield* initializeWorkerConfig({ ...config, threadId: input.workerThreadId });
           const worker = yield* putWorkerDispatch(input);
           yield* incrementDelegatedTurns(input.pmThreadId, 1);
           return worker;
@@ -502,6 +546,7 @@ const make = Effect.gen(function* () {
   return PmStore.of({
     getConfig,
     upsertConfig,
+    initializeWorkerConfig,
     setThreadKillSwitch,
     getGlobalKillSwitch: Ref.get(globalKillSwitchRef),
     setGlobalKillSwitch,

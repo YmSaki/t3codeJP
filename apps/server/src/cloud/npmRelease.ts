@@ -6,9 +6,14 @@ import {
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_METADATA_FILE,
+  cliArchivePlatformKey,
   cliReleaseAssetUrl,
   cliReleaseIndexPageUrl,
+  releaseUpdateAssetName,
+  releaseUpdateInstaller,
+  type ReleaseUpdateTarget,
 } from "@t3tools/shared/cliRelease";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -20,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { findNewestCliReleaseVersion } from "./cliReleaseIndex.ts";
 
 const ReleaseMetadata = Schema.Struct({
@@ -57,8 +63,23 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const releaseBaseUrl = Option.getOrUndefined(
     yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
   );
+  const platform = yield* HostProcess.Platform;
+  const arch = yield* HostProcess.Architecture;
+  const archive = cliArchivePlatformKey(platform, arch);
+  const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+  // The track version this host would update to, so it must list what this host installs from.
+  const updateTarget = serverEnvironment.getDescriptor.pipe(
+    Effect.map(({ capabilities }): ReleaseUpdateTarget | "disabled" | undefined => {
+      const installer = releaseUpdateInstaller(capabilities);
+      if (installer === "disabled") return installer;
+      if (installer === "desktop") return { installer, platform, arch };
+      return archive === undefined ? undefined : { installer, archive };
+    }),
+  );
   const permits = yield* Semaphore.make(2);
-  const latestDesktopVersion = Effect.fn("NpmRelease.latestDesktopVersion")(function* () {
+  const latestDesktopVersion = Effect.fn("NpmRelease.latestDesktopVersion")(function* (
+    target: ReleaseUpdateTarget | undefined,
+  ) {
     const unavailable = new ServerNpmReleaseError({
       reason: "Could not find a published desktop Stable release.",
     });
@@ -73,17 +94,25 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
         Effect.timeout(Duration.seconds(15)),
         Effect.mapError(() => unavailable),
       );
-    if (!release.assets.some((asset) => asset.name === "latest.yml")) return yield* unavailable;
-    return release.tag_name.slice(1);
+    const version = release.tag_name.slice(1);
+    // A host without its own desktop updater reads Desktop Latest from the Windows feed.
+    const feed =
+      target?.installer === "desktop" ? releaseUpdateAssetName(version, target) : "latest.yml";
+    if (!release.assets.some(({ name }) => name === feed)) return yield* unavailable;
+    return version;
   });
   const lookup = Effect.fn("NpmRelease.lookup")(function* (spec: string) {
     const channel = spec === "latest" ? "stable" : spec === "nightly" ? "nightly" : undefined;
+    const target = channel === undefined ? undefined : yield* updateTarget;
+    if (target === "disabled") {
+      return yield* new ServerNpmReleaseError({ reason: "Desktop updates are disabled." });
+    }
     const version =
       spec === "latest"
-        ? yield* latestDesktopVersion()
+        ? yield* latestDesktopVersion(target)
         : channel === undefined
           ? spec
-          : yield* findNewestCliReleaseVersion(channel).pipe(
+          : yield* findNewestCliReleaseVersion(channel, target).pipe(
               Effect.mapError(({ reason }) => new ServerNpmReleaseError({ reason })),
             );
     if (version === undefined) {

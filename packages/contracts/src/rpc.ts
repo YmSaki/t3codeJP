@@ -6,6 +6,11 @@ import {
   KanbanMoveCardInput,
 } from "./kanban.ts";
 import {
+  ManagedMcpImportError,
+  ManagedMcpImportInput,
+  ManagedMcpImportResult,
+} from "./managedMcp.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -359,6 +364,7 @@ import {
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceResolveRegistrationsInput,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -484,6 +490,7 @@ import {
 } from "./selfHost.ts";
 import {
   MetaProjectAddMemberResult,
+  MetaProjectAppearance,
   MetaProjectCreateResult,
   MetaProjectDeleteResult,
   MetaProjectError,
@@ -609,6 +616,7 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  providerImportMcpServers: "provider.importMcpServers",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -670,6 +678,7 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  deviceResolveRegistrations: "device.resolveRegistrations",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -1938,6 +1947,12 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const WsProviderImportMcpServersRpc = Rpc.make(WS_METHODS.providerImportMcpServers, {
+  payload: ManagedMcpImportInput,
+  success: ManagedMcpImportResult,
+  error: Schema.Union([ManagedMcpImportError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -2221,12 +2236,27 @@ const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
+const WsDeviceResolveRegistrationsRpc = Rpc.make(WS_METHODS.deviceResolveRegistrations, {
+  payload: DeviceResolveRegistrationsInput,
+  success: DeviceServiceState,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDeviceStateRpc = Rpc.make(WS_METHODS.subscribeDeviceState, {
   payload: Schema.Struct({}),
   success: DeviceServiceState,
   error: EnvironmentAuthorizationError,
   stream: true,
 });
+
+const WsOrchestrationV2ReorderProjectThreadsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.reorderProjectThreads,
+  {
+    payload: OrchestrationV2RpcSchemas.reorderProjectThreads.input,
+    success: OrchestrationV2RpcSchemas.reorderProjectThreads.output,
+    error: Schema.Union([OrchestrationV2DispatchCommandError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsOrchestrationV2DispatchCommandRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
   payload: OrchestrationV2RpcSchemas.dispatchCommand.input,
@@ -2315,6 +2345,24 @@ const WsOrchestrationV2GetOlderSettledThreadsRpc = Rpc.make(
   {
     payload: OrchestrationV2RpcSchemas.getOlderSettledThreads.input,
     success: OrchestrationV2RpcSchemas.getOlderSettledThreads.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2GetRecentDelegatedParentsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedParents,
+  {
+    payload: OrchestrationV2RpcSchemas.getRecentDelegatedParents.input,
+    success: OrchestrationV2RpcSchemas.getRecentDelegatedParents.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2GetRecentDelegatedThreadsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedThreads,
+  {
+    payload: OrchestrationV2RpcSchemas.getRecentDelegatedThreads.input,
+    success: OrchestrationV2RpcSchemas.getRecentDelegatedThreads.output,
     error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
   },
 );
@@ -2595,6 +2643,7 @@ const MetaProjectTreeNodeRpcSchema = Schema.Struct({
   metaProjectId: Schema.String,
   title: Schema.String,
   description: Schema.NullOr(Schema.String),
+  appearance: Schema.optional(Schema.NullOr(MetaProjectAppearance)),
   pinned: Schema.Boolean,
   archived: Schema.Boolean,
   pmThreads: Schema.Array(MetaProjectThreadNodeRpcSchema),
@@ -3327,6 +3376,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsProviderImportMcpServersRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
@@ -3375,12 +3425,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDeviceResolveRegistrationsRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsSubscribeResourceTelemetryRpc,
   WsOrchestrationV2DispatchCommandRpc,
+  WsOrchestrationV2ReorderProjectThreadsRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,
   WsOrchestrationV2StopWorkflowRpc,
@@ -3397,6 +3449,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetThreadLinkMetadataRpc,
   WsOrchestrationV2GetWorktreeThreadIdsRpc,
   WsOrchestrationV2GetOlderSettledThreadsRpc,
+  WsOrchestrationV2GetRecentDelegatedThreadsRpc,
+  WsOrchestrationV2GetRecentDelegatedParentsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,

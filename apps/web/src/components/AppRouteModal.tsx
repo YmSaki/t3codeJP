@@ -8,6 +8,7 @@ import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
+import { WindowSharingDialogSlot } from "./desktop/WindowSharingStatus";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
@@ -109,6 +110,7 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
             />
             {children}
             <GlobalVoiceInputIndicator />
+            {open ? <WindowSharingDialogSlot dialog="appRoute" /> : null}
           </DialogPrimitive.Popup>
         </DialogPrimitive.Viewport>
       </DialogPrimitive.Portal>

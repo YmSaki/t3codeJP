@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
+  cliArchivePlatformKey,
   cliReleaseChannelOf,
   releaseAssetUrl,
   updateFeedFileName,
@@ -65,9 +66,15 @@ const UPDATE_FEED_TIMEOUT = Duration.seconds(30);
 export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
   channel: CliReleaseChannel,
 ) {
-  const version = yield* findNewestCliReleaseVersion(channel).pipe(
-    Effect.mapError(({ reason }) => new CliUpdateError({ reason })),
+  // Unsupported hosts stay unfiltered; the archive install then rejects them by name.
+  const archive = cliArchivePlatformKey(
+    yield* HostProcess.Platform,
+    yield* HostProcess.Architecture,
   );
+  const version = yield* findNewestCliReleaseVersion(
+    channel,
+    archive === undefined ? undefined : { installer: "cli", archive },
+  ).pipe(Effect.mapError(({ reason }) => new CliUpdateError({ reason })));
   if (version === undefined) {
     return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
   }
@@ -339,12 +346,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const httpClient = yield* HttpClient.HttpClient;
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
-  const mirror = managedUpdateMirror(policy.document);
+  const mirror = managedUpdateMirror(policy);
 
   const currentVersion = packageJson.version;
   const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
   const refusal = managedUpdateRefusal(
-    policy.document,
+    policy,
     input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),
   );
   if (refusal !== undefined) {

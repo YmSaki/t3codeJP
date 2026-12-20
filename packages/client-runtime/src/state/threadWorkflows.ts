@@ -1,8 +1,10 @@
 import {
   type ChatAttachment,
+  isActiveRunStatus,
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  runHoldsQueue,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { mFallback, msg } from "gt-i18n";
@@ -15,7 +17,6 @@ type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
 
-const ACTIVE_RUN_STATUSES = new Set<Run["status"]>(["preparing", "starting", "running", "waiting"]);
 const MERGE_BACK_RUN_STATUSES = new Set<Run["status"]>(["waiting", "completed"]);
 const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "preparing",
@@ -44,7 +45,7 @@ export interface ThreadQueueWorkflowState {
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
-  return projection.runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? null;
+  return projection.runs.findLast((run) => isActiveRunStatus(run.status)) ?? null;
 }
 
 /**
@@ -135,8 +136,11 @@ export function getUserQueuedThreadRuns(
       )
       .map((message) => message.id),
   );
+  // A held notice waits for a person, so it shows like their own queued message.
   return projection.runs.filter(
-    (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
+    (run) =>
+      run.status === "queued" &&
+      (run.notifyOnly === true || !automaticCompletionMessageIds.has(run.userMessageId)),
   );
 }
 
@@ -179,7 +183,7 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: projection.runs.some(runHoldsQueue),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

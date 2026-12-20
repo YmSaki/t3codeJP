@@ -7,8 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
-  shouldCreateNewThreadInCurrentProject,
-  resolveScopedNewThreadProjectRef,
+  resolveNewThreadStart,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
@@ -29,13 +28,15 @@ import {
   sortPinnedThreadsForSidebar,
   sortScopedProjectsForSidebar,
   sortSidebarV2ProjectGroups,
-  shouldNavigateAfterThreadPark,
+  shouldNavigateAfterThreadSnooze,
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  projectRecentHistoryScopes,
   resolveSidebarFolderDot,
+  selectSidebarOngoingThreads,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -62,6 +63,56 @@ import {
 } from "./sidebar/routeReveal";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
+
+describe("project recents with linked parents", () => {
+  const before = "2026-06-20T00:10:00.000Z";
+  const now = "2026-06-21T00:00:00.000Z";
+  const settled = (projectId: ProjectId, name: string, settledAt: string) =>
+    makeThreadFixture({
+      id: ThreadId.make(name),
+      environmentId: localEnvironmentId,
+      projectId,
+      settledOverride: "settled",
+      settledAt,
+    });
+  const environment = (projectIds: readonly ProjectId[], frontier: { settledAt: string } | null) =>
+    new Map([
+      [
+        localEnvironmentId,
+        {
+          older: {
+            before,
+            beforeMs: Date.parse(before),
+            counts: new Map(projectIds.map((id) => [id, 4])),
+          },
+          pages: { status: "ready" as const, frontier, reads: [] },
+        },
+      ],
+    ]);
+
+  it("batches all affected projects in an environment and skips folders without a nested recent", () => {
+    const projects = Array.from({ length: 100 }, (_, i) => ProjectId.make(`project-${i}`));
+    const ordinary = ProjectId.make("ordinary");
+    const nested = projects.map((id) => settled(id, id, "2026-06-20T00:09:00.000Z"));
+    const environments = environment([...projects, ordinary], { settledAt: before });
+    const scopes = projectRecentHistoryScopes({
+      threads: [...nested, settled(ordinary, "ordinary-recent", before)],
+      delegatedUnderParent: new Set(
+        nested.map((thread) =>
+          threadKey({
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          }),
+        ),
+      ),
+      scopedProjectKeys: null,
+      environments,
+      supportsRefill: (id) => id === localEnvironmentId,
+      now,
+    });
+    expect(scopes).toEqual(new Map([[localEnvironmentId, new Set(projects)]]));
+  });
+});
 
 describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
@@ -978,34 +1029,22 @@ describe("resolveSidebarSweepKeys", () => {
   });
 });
 
-describe("navigation after parking a thread", () => {
+describe("navigation after snoozing a thread", () => {
   it.each([
-    ["settle", "settled", null, "thread", true],
-    ["settle", "active", null, "thread", false],
-    ["settle", "settled", null, "other-thread", false],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", true],
-    ["snooze", null, null, "thread", false],
-    ["snooze", null, "2026-09-12T09:00:00.000Z", "thread", false],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", false, true],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "other-thread", false],
+    ["2099-01-01T00:00:00.000Z", "thread", true],
+    [null, "thread", false],
+    ["2026-09-12T09:00:00.000Z", "thread", false],
+    ["2099-01-01T00:00:00.000Z", "thread", false, true],
+    ["2099-01-01T00:00:00.000Z", "other-thread", false],
   ] as const)(
-    "%s with state %s / %s on %s navigates: %s",
-    (
-      action,
-      settledOverride,
-      snoozedUntil,
-      currentThreadKey,
-      expected,
-      hasPendingApprovals: boolean = false,
-    ) => {
+    "snoozed until %s on %s navigates: %s",
+    (snoozedUntil, currentThreadKey, expected, hasPendingApprovals: boolean = false) => {
       expect(
-        shouldNavigateAfterThreadPark({
+        shouldNavigateAfterThreadSnooze({
           threadKey: "thread",
           currentThreadKey,
-          action,
           now: "2026-09-12T10:00:00.000Z",
           thread: {
-            settledOverride,
             snoozedUntil,
             snoozedAt: null,
             session: null,
@@ -1739,17 +1778,93 @@ describe("resolveSidebarFolderDot", () => {
   });
 });
 
-describe("shouldCreateNewThreadInCurrentProject", () => {
-  it("opens the picker when several projects are open, or only archived ones exist", () => {
-    expect(shouldCreateNewThreadInCurrentProject(false, 2, 3)).toBe(false);
-    expect(shouldCreateNewThreadInCurrentProject(false, 0, 2)).toBe(false);
-    expect(shouldCreateNewThreadInCurrentProject(false, 1, 3)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(false, 0, 0)).toBe(true);
-    expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
+describe("selectSidebarOngoingThreads", () => {
+  const runtime = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+  const thread = (id: string, sentAt: string) => ({
+    id: ThreadId.make(id),
+    environmentId: localEnvironmentId,
+    createdAt: "2026-03-09T09:00:00.000Z",
+    latestUserAuthoredMessageAt: sentAt,
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    interactionMode: "default" as const,
+    latestRun: makeLatestRun(),
+    runtime: null,
+    blockedOnThreadWait: false,
   });
+  const backgroundWait = {
+    ...thread("background-wait", "2026-03-09T10:01:00.000Z"),
+    runtime: { ...runtime, status: "idle" as const },
+    pendingBackgroundTasks: [
+      { taskId: "bg-1", description: "Watch build", kind: "monitor" as const, awaited: true },
+    ],
+  };
+  const threadWait = {
+    ...thread("thread-wait", "2026-03-09T10:02:00.000Z"),
+    runtime,
+    blockedOnThreadWait: true,
+  };
+  const checkpointWait = {
+    ...thread("checkpoint-wait", "2026-03-09T10:03:00.000Z"),
+    runtime: { ...runtime, status: "waiting" as const },
+  };
+  const ids = (ongoing: Record<"needsUser" | "working", ReadonlyArray<{ id: ThreadId }>>) => ({
+    needsUser: ongoing.needsUser.map((entry) => entry.id),
+    working: ongoing.working.map((entry) => entry.id),
+  });
+
+  it("lists approvals and questions apart from threads that only wait on work", () => {
+    const listed = [
+      thread("ready", "2026-03-09T10:09:00.000Z"),
+      { ...thread("guest", "2026-03-09T10:08:00.000Z"), pendingGuestMessageCount: 1 },
+      {
+        ...thread("failed", "2026-03-09T10:07:00.000Z"),
+        runtime: { ...runtime, status: "failed" as const, lastError: "boom" },
+      },
+      backgroundWait,
+      threadWait,
+      checkpointWait,
+      { ...thread("running", "2026-03-09T10:04:00.000Z"), runtime },
+      { ...thread("approval", "2026-03-09T10:05:00.000Z"), runtime, hasPendingApprovals: true },
+      { ...thread("question", "2026-03-09T10:06:00.000Z"), runtime, hasPendingUserInput: true },
+      {
+        ...thread("subagent-approval", "2026-03-09T10:00:00.000Z"),
+        runtime,
+        pendingSubagentRequest: "approval" as const,
+      },
+    ];
+    expect(ids(selectSidebarOngoingThreads(listed, isSidebarThreadWorking))).toEqual({
+      needsUser: ["question", "approval", "subagent-approval"],
+      working: ["running", "checkpoint-wait", "thread-wait", "background-wait"],
+    });
+  });
+
+  it.each([backgroundWait, threadWait, checkpointWait])(
+    "moves $id to the user's list once it asks a question",
+    (waiting) => {
+      expect(
+        ids(
+          selectSidebarOngoingThreads(
+            [{ ...waiting, hasPendingUserInput: true }],
+            isSidebarThreadWorking,
+          ),
+        ),
+      ).toEqual({ needsUser: [waiting.id], working: [] });
+    },
+  );
 });
 
-describe("resolveScopedNewThreadProjectRef", () => {
+describe("resolveNewThreadStart", () => {
   const local = { environmentId: "env-local", projectId: "api" };
   const remote = { environmentId: "env-remote", projectId: "api-remote" };
   const api = { environmentId: "env-local", id: "api", memberProjectRefs: [local, remote] };
@@ -1759,55 +1874,57 @@ describe("resolveScopedNewThreadProjectRef", () => {
     memberProjectRefs: [{ environmentId: "env-local", projectId: "web" }],
   };
   const viewedWeb = { environmentId: "env-local", projectId: "web" };
+  const groups = (open: number, archived = 0) => [
+    ...Array.from({ length: open }, () => ({ archived: false })),
+    ...Array.from({ length: archived }, () => ({ archived: true })),
+  ];
+  const start = (input: Partial<Parameters<typeof resolveNewThreadStart<typeof local>>[0]> = {}) =>
+    resolveNewThreadStart({
+      shiftKey: false,
+      boringSidebar: false,
+      projectGroups: groups(2),
+      scopedProjectGroups: [],
+      viewed: null,
+      ...input,
+    });
+
+  it("opens the picker when several projects are open, or only archived ones exist", () => {
+    expect(start({ projectGroups: groups(2, 1) })).toEqual({ kind: "picker" });
+    expect(start({ projectGroups: groups(0, 2) })).toEqual({ kind: "picker" });
+    expect(start({ projectGroups: groups(1, 2) })).toEqual({ kind: "current" });
+    expect(start({ projectGroups: groups(0) })).toEqual({ kind: "current" });
+    expect(start({ shiftKey: true, projectGroups: groups(2) })).toEqual({ kind: "current" });
+    expect(start({ projectGroups: groups(2, 1), viewed: viewedWeb })).toEqual({
+      kind: "current",
+    });
+    expect(start({ projectGroups: groups(0, 2), viewed: viewedWeb })).toEqual({
+      kind: "current",
+    });
+  });
 
   it("starts in the one scoped project even while another project's thread is open", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: viewedWeb,
-      }),
-    ).toBe(local);
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: null,
-      }),
-    ).toBe(local);
+    expect(start({ scopedProjectGroups: [api], viewed: viewedWeb })).toEqual({
+      kind: "project",
+      projectRef: local,
+    });
+    expect(start({ scopedProjectGroups: [api] })).toEqual({ kind: "project", projectRef: local });
   });
 
   it("keeps the viewed thread's environment when that thread is in the scoped project", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: { environmentId: "env-remote", projectId: "api-remote" },
-      }),
-    ).toBe(remote);
+    expect(start({ scopedProjectGroups: [api], viewed: remote })).toEqual({
+      kind: "project",
+      projectRef: remote,
+    });
   });
 
-  it("leaves Shift+click, no scope and several scoped projects to the existing rule", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: true,
-        scopedProjectGroups: [api],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api, web],
-        viewed: viewedWeb,
-      }),
-    ).toBeNull();
+  it("leaves Shift+click, no scope, several scoped projects and the folder sidebar to the existing rule", () => {
+    expect(start({ shiftKey: true, scopedProjectGroups: [api], viewed: viewedWeb })).toEqual({
+      kind: "current",
+    });
+    expect(start({ viewed: viewedWeb })).toEqual({ kind: "current" });
+    expect(start({ scopedProjectGroups: [api, web] })).toEqual({ kind: "picker" });
+    expect(start({ boringSidebar: true, scopedProjectGroups: [api] })).toEqual({
+      kind: "picker",
+    });
   });
 });

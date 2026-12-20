@@ -1,19 +1,27 @@
 import * as NodeSqlite from "node:sqlite";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { ProjectId } from "@t3tools/contracts";
+import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER, ProviderDriverKind } from "@t3tools/contracts";
+import { EventId, ThreadId } from "@t3tools/contracts";
 
+import * as ServerConfig from "../../config.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
+import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import * as ProjectEnrichmentService from "../ProjectEnrichmentService.ts";
 import * as ProjectService from "../ProjectService.ts";
 import * as ExtendedAgentSessionScanner from "./ExtendedAgentSessionScanner.ts";
 import * as UnifiedImportService from "./UnifiedImportService.ts";
@@ -62,11 +70,10 @@ function writeCursorVscdb(dbPath: string) {
   }
 }
 
-const projectId = ProjectId.make("unified-import-project");
-
 const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
+const eventSinkLayer = EventSink.layer.pipe(Layer.provide(stores));
 
 const orchestratorFromProjections = Layer.unwrap(
   Effect.gen(function* () {
@@ -84,34 +91,43 @@ const orchestratorFromProjections = Layer.unwrap(
   }),
 );
 
-const persisterLayer = UnifiedImportThreadPersister.layer.pipe(
+const projectLayer = RuntimeLayer.layerProjectService.pipe(
   Layer.provide(
     Layer.mergeAll(
-      EventSink.layer.pipe(Layer.provide(stores)),
-      orchestratorFromProjections,
-      ServerSettings.layerTest(),
-      Layer.mock(ProjectService.ProjectService)({
-        getByWorkspaceRoot: (workspaceRoot) =>
-          Effect.succeedSome({
-            id: projectId,
-            title: "Project",
-            workspaceRoot,
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: "2025-01-01T00:00:00.000Z",
-            updatedAt: "2025-01-01T00:00:00.000Z",
-            deletedAt: null,
+      WorkspacePaths.layer,
+      ServerConfig.layerTest(process.cwd(), { prefix: "unified-import-project-" }),
+      Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+        getAvailable: () =>
+          Effect.succeed({
+            repositoryIdentity: null,
+            faviconPath: null,
+            repositoryIdentityResolved: true,
           }),
+        invalidate: () => Effect.void,
       }),
     ),
   ),
+  Layer.provideMerge(ServerSettings.layerTest()),
+);
+
+const persisterLayer = UnifiedImportThreadPersister.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      eventSinkLayer,
+      orchestratorFromProjections,
+      projectLayer,
+      ThreadCommandExecutor.layer,
+    ),
+  ),
+  Layer.provideMerge(projectLayer),
   Layer.provideMerge(stores),
 );
 
 const testLayer = UnifiedImportService.layer.pipe(
   Layer.provideMerge(ExtendedAgentSessionScanner.layer()),
   Layer.provideMerge(persisterLayer),
-  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(eventSinkLayer),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
 describe("UnifiedImportService (6-source integration)", () => {
@@ -122,6 +138,7 @@ describe("UnifiedImportService (6-source integration)", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const service = yield* UnifiedImportService.UnifiedImportService;
+        const projects = yield* ProjectService.ProjectService;
 
         const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-unified-import-" });
         const workspaceRoot = path.join(tempRoot, "t3-project");
@@ -181,10 +198,6 @@ describe("UnifiedImportService (6-source integration)", () => {
             JSON.stringify({
               type: "session_meta",
               payload: { id: "codex-ses-1", cwd: `${workspaceRoot}/` },
-            }),
-            JSON.stringify({
-              type: "turn_context",
-              payload: { model: "gpt-5-codex" },
             }),
             JSON.stringify({
               type: "event_msg",
@@ -325,16 +338,40 @@ describe("UnifiedImportService (6-source integration)", () => {
         expect(candidate?.alreadyImported).toBe(false);
         expect(scanResult.diagnosticsSummary.skippedCount).toBeGreaterThanOrEqual(2);
 
-        const importResult = yield* service.importSelected(
-          {
-            workspaceRoot,
-            includeRules: true,
-            generateHandoff: true,
-          },
+        const importSelected = service.importSelected(
+          { workspaceRoot, includeRules: true, generateHandoff: true },
           { roots },
         );
+        const emptyImport = yield* service.importSelected(
+          { workspaceRoot, sessionIds: ["missing-session"] },
+          { roots },
+        );
+        expect(emptyImport.importedCount).toBe(0);
+        expect(emptyImport.instructionsMd).toBeNull();
+        expect(Option.isNone(yield* projects.getByWorkspaceRoot(workspaceRoot))).toBe(true);
 
+        const [firstImport, concurrentImport] = yield* Effect.all(
+          [importSelected, importSelected],
+          {
+            concurrency: 2,
+          },
+        );
+        const [importResult, duplicateResult] =
+          firstImport.importedCount > 0
+            ? [firstImport, concurrentImport]
+            : [concurrentImport, firstImport];
+        const project = Option.getOrThrow(yield* projects.getByWorkspaceRoot(workspaceRoot));
+
+        expect(project.title).toBe("t3-project");
+        expect((yield* projects.listShells()).map((shell) => shell.id)).toEqual([project.id]);
+        expect(duplicateResult.importedCount).toBe(0);
+        expect(duplicateResult.duplicateCount).toBe(6);
+        expect(duplicateResult.skippedCount).toBe(0);
+        expect(duplicateResult.existingThreads).toEqual(
+          importResult.threads.map(({ threadId, title }) => ({ threadId, title })),
+        );
         expect(importResult.importedCount).toBe(6);
+        expect(importResult.skippedCount).toBe(0);
         expect(importResult.duplicateCount).toBe(0);
         expect(importResult.threads).toHaveLength(6);
         expect(importResult.threads.map((t) => t.source)).toEqual([
@@ -354,8 +391,23 @@ describe("UnifiedImportService (6-source integration)", () => {
             "messages",
             "turnItems",
           ]);
-          expect(persisted.thread.projectId).toBe(projectId);
+          expect(persisted.thread.projectId).toBe(project.id);
           expect(persisted.thread.historyOrigin).toBe("v1_import");
+          const shell = yield* projections.getThreadShell(thread.threadId);
+          // What the transcript recorded, not the next-turn default the thread starts with.
+          expect(shell?.lastExecution).toEqual({
+            providerInstanceId: thread.source,
+            driver: thread.source,
+            model: thread.model,
+            source: "import",
+          });
+          if (thread.source === "codex") {
+            expect(thread.model).toBeNull();
+            expect(persisted.thread.modelSelection.model).toBe(
+              DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")] ?? DEFAULT_MODEL,
+            );
+            expect(shell?.latestRunId).toBeNull();
+          }
           expect(persisted.messages.map((m) => `${m.role}:${m.text}`)).toEqual(
             thread.messages.map((m) => `${m.role}:${m.text}`),
           );
@@ -384,9 +436,81 @@ describe("UnifiedImportService (6-source integration)", () => {
         const scanAfterImport = yield* service.scanAll({ roots });
         expect(scanAfterImport.candidates[0]?.alreadyImported).toBe(true);
 
+        const shellsBefore = yield* Effect.forEach(importResult.threads, (thread) =>
+          projections.getThreadShell(thread.threadId),
+        );
+        const duplicateImport = yield* service.importSelected({ workspaceRoot }, { roots });
+        expect(duplicateImport.importedCount).toBe(0);
+        expect(duplicateImport.duplicateCount).toBe(6);
+        expect(
+          (yield* Effect.forEach(importResult.threads, (thread) =>
+            projections.getThreadShell(thread.threadId),
+          )).map((shell) => shell?.lastExecution),
+        ).toEqual(shellsBefore.map((shell) => shell?.lastExecution));
+        const codexThreadId = ThreadId.make("import-unified:codex:codex-ses-1");
+        const recentCodexThreadId = ThreadId.make("import:codex:codex-ses-1");
+        const forcedCopy = yield* service.importSelected(
+          { workspaceRoot, sources: ["codex"], forceReimport: true },
+          { roots },
+        );
+        const copiedCodexThreadId = ThreadId.make("import-unified:codex:codex-ses-1:2");
+        expect(forcedCopy.threads[0]?.threadId).toBe(copiedCodexThreadId);
+        const originalCodex = yield* projections.getThreadRecords(codexThreadId, ["messages"]);
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("recent-codex-import:created"),
+              type: "thread.created",
+              threadId: recentCodexThreadId,
+              occurredAt: originalCodex.thread.createdAt,
+              payload: {
+                ...originalCodex.thread,
+                id: recentCodexThreadId,
+                lineage: { ...originalCodex.thread.lineage, rootThreadId: recentCodexThreadId },
+              },
+            },
+          ],
+        });
+        const desktopTitle = "Codex で付けた名前 📝";
+        {
+          using db = new NodeSqlite.DatabaseSync(path.join(codexDir, "state_5.sqlite"));
+          db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT)");
+          db.prepare("INSERT INTO threads VALUES (?, ?)").run("codex-ses-1", desktopTitle);
+        }
         const secondImport = yield* service.importSelected({ workspaceRoot }, { roots });
         expect(secondImport.importedCount).toBe(0);
         expect(secondImport.duplicateCount).toBe(6);
+        const renamedCodex = yield* projections.getThreadRecords(codexThreadId, ["messages"]);
+        expect(renamedCodex.thread).toEqual({ ...originalCodex.thread, title: desktopTitle });
+        expect(renamedCodex.messages).toEqual(originalCodex.messages);
+        const renamedRecentCodex = yield* projections.getThreadRecords(recentCodexThreadId, []);
+        expect(renamedRecentCodex.thread.title).toBe(desktopTitle);
+        const renamedCopy = yield* projections.getThreadRecords(copiedCodexThreadId, []);
+        expect(renamedCopy.thread.title).toBe(desktopTitle);
+
+        const localTitle = "T3CodeJP で付けた名前";
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("codex-import:manual-rename"),
+              type: "thread.metadata-updated",
+              threadId: codexThreadId,
+              occurredAt: renamedCodex.thread.updatedAt,
+              payload: { ...renamedCodex.thread, title: localTitle, titleRenamed: true },
+            },
+          ],
+        });
+        yield* service.importSelected({ workspaceRoot, sources: ["codex"] }, { roots });
+        const manuallyRenamed = yield* projections.getThreadRecords(codexThreadId, []);
+        expect(manuallyRenamed.thread.title).toBe(localTitle);
+        {
+          using db = new NodeSqlite.DatabaseSync(path.join(codexDir, "state_5.sqlite"));
+          db.prepare("UPDATE threads SET name = NULL WHERE id = ?").run("codex-ses-1");
+        }
+        yield* service.importSelected({ workspaceRoot, sources: ["codex"] }, { roots });
+        const copyWithoutSavedName = yield* projections.getThreadRecords(copiedCodexThreadId, []);
+        expect(copyWithoutSavedName.thread.title).toBe(desktopTitle);
 
         const selectiveReimport = yield* service.importSelected(
           {
@@ -402,6 +526,23 @@ describe("UnifiedImportService (6-source integration)", () => {
         expect(selectiveReimport.threads[0]?.threadId).toBe(
           "import-unified:antigravity:ag-ses-1:2",
         );
+
+        const codexTranscript = yield* fs.readFileString(
+          path.join(codexDir, "rollout-codex-1.jsonl"),
+        );
+        yield* fs.writeFileString(path.join(codexDir, "copied-rollout.jsonl"), codexTranscript);
+        yield* fs.writeFileString(
+          path.join(codexDir, "distinct-rollout.jsonl"),
+          codexTranscript.replace('"codex-ses-1"', '"codex-ses-2"'),
+        );
+        const sameMessages = yield* service.importSelected(
+          { workspaceRoot, sources: ["codex"] },
+          { roots },
+        );
+        expect(sameMessages.threads.map((thread) => thread.sessionId)).toEqual(["codex-ses-2"]);
+        expect(sameMessages.existingThreads).toEqual([
+          { threadId: "import-unified:codex:codex-ses-1", title: "Implement Oxlint no-io rule" },
+        ]);
       }).pipe(Effect.provide(testLayer)),
   );
 

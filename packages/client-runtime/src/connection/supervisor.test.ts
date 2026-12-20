@@ -5,7 +5,7 @@ import {
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import { RelayClientTracer } from "@t3tools/shared/relayTracing";
+import { RelayClientTracer, RelayTraceConsent } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1913,6 +1913,35 @@ describe("EnvironmentSupervisor", () => {
         expect(span.attributes.get("environment.target.kind")).toBe(RELAY_TARGET._tag);
         expect(span.attributes.has("environment.label")).toBe(false);
       }
+    }),
+  );
+
+  it.effect("keeps a refusing environment's connection attempts out of relay traces", () =>
+    Effect.gen(function* () {
+      const relaySpans: Array<string> = [];
+      const relayTracer = Tracer.make({
+        span(options) {
+          relaySpans.push(options.name);
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const harness = yield* makeHarness({
+        prepare: () => Effect.succeed(preparedFor(RELAY_TARGET)),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(
+        Effect.provide(harness.dependencies),
+        Effect.provideService(RelayClientTracer, Option.some(relayTracer)),
+        Effect.provideService(
+          RelayTraceConsent,
+          (environmentId) => environmentId !== RELAY_TARGET.environmentId,
+        ),
+      );
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      expect(relaySpans).toEqual([]);
     }),
   );
 
