@@ -742,5 +742,4 @@ export const makeTokenManager = Effect.fn("cloud.cli_token.make")(function* (des
   });
 });
 
-export const make = makeTokenManager(false);
-export const layer = Layer.effect(CloudCliTokenManager, make);
+export const layer = Layer.effect(CloudCliTokenManager, makeTokenManager(false));
