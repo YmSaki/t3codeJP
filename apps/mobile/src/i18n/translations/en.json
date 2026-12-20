@@ -1336,7 +1336,6 @@
   "ae2263d9d6e71fd8": "Preview",
   "525f2b92a20a9707": "Beta",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
-  "30958cbc5d9ac66a": "T3 Code, Threads",
   "b8d326a59c6b0fa5": "Retry uploading {name}",
   "3db94ecff966e631": "Uploading {name}, {percent}%",
   "1c79d42e902ff431": "Retry",
@@ -4165,6 +4164,10 @@
   "e65437623956945f": "has conflicts",
   "456c34b313b115b5": "{size, plural, one {stack of {size}} other {stack of {size}}}",
   "ccd3b1db51a74008": "watching",
+  "18d9690222b6a606": "handed back, notifying",
+  "fe1cbbeae8d8c62a": "handed back, starting the agent",
+  "e344a0e973801f25": "Only notify on new comments",
+  "afd38d36b3073cbf": "Start the agent on new comments",
   "e506ca0c0bf7ef34": "Touch and hold for actions.",
   "e808278a5130dd89": "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
   "74cadda2c53aaff6": "{term, select, mr {The merge request could not be opened.} cr {The change request could not be opened.} other {The pull request could not be opened.}}",
@@ -5504,6 +5507,7 @@
   "f2d004982f8d8538": "Collapse navigation rail",
   "55d2990daffe13fd": "Expand navigation rail",
   "8e96e844c031d3e0": "Plugin",
+  "0633b53faa378ff5": "This policy is inherited from the location shared with upstream T3 Code.",
   "0363a16da353ce23": "This issue's repository could not be matched to its project, so it is read-only here. Refresh to try again.",
   "16f18b581f4579fb": "This issue is locked, so only collaborators can comment on it.",
   "d5c610566fda774c": "This issue's repository is archived, so nobody can comment on it.",
@@ -5532,5 +5536,8 @@
   "ebf33274ee2bbd52": "Plugins",
   "7a709deb4103b08b": "Reasoning effort",
   "7e7e33152d5176f9": "Advanced settings",
-  "02dafe1ec9a9f053": "Advanced settings"
+  "02dafe1ec9a9f053": "Advanced settings",
+  "ae23b684ff5aa6bd": "Work checklist",
+  "cd9e0573b4527cba": "Not started",
+  "9756b09ffd8a55c6": "In progress"
 }

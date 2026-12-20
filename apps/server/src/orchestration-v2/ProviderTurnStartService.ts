@@ -45,6 +45,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -275,6 +276,7 @@ export const layer: Layer.Layer<
   | ProjectService.ProjectService
   | ProviderAuthService.ProviderAuthService
   | ProviderRegistry.ProviderRegistry
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunExecutionService.RunExecutionServiceV2
@@ -295,6 +297,7 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const skillDelegationContext = yield* Effect.context<
       | ProviderRegistry.ProviderRegistry
+      | ProviderAdapterRegistry.ProviderAdapterRegistryV2
       | ThreadManagementService.ThreadManagementService
       | ProjectService.ProjectService
       | IdAllocator.IdAllocatorV2

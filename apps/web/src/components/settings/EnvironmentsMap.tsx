@@ -51,7 +51,7 @@ import {
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
-import { useNowMinute } from "~/hooks/useNowMinute";
+import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -271,7 +271,7 @@ function useFleetGraph() {
   const m = useMessages();
   const { environments } = useEnvironments();
   const hosts = usePeerLinkHosts();
-  const nowMinute = useNowMinute();
+  const nowMs = useNowMinuteMs();
   const hostsKey = environmentIdsKey(hosts.map((host) => host.environmentId));
   const lists = useAtomValue(peerLinkListsAtom(hostsKey));
   const registry = useContext(RegistryContext);
@@ -347,7 +347,7 @@ function useFleetGraph() {
         machine: machine.machine,
         availability: connect.get(machine.environmentId)?.availability ?? "checking",
       })),
-    now: DateTime.makeUnsafe(nowMinute),
+    now: DateTime.makeUnsafe(nowMs),
   });
   return { graph, environments, connectProblem };
 }
@@ -602,7 +602,7 @@ interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
   readonly onFind: (stackId: string, memberId: string) => void;
 }
 
-function FleetCanvas({
+export function FleetCanvas({
   shapeKey: graphKey,
   onClearTicked,
   onLinkSeveral,
@@ -895,6 +895,7 @@ function FleetCanvas({
               autoComplete="off"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   goToFirstMatch();

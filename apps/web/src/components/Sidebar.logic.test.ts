@@ -37,6 +37,7 @@ import {
   groupSidebarThreadsByProject,
   projectRecentHistoryScopes,
   resolveSidebarFolderDot,
+  selectSidebarOngoingThreads,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -1776,6 +1777,92 @@ describe("resolveSidebarFolderDot", () => {
     expect(resolveSidebarFolderDot([working, unread])).toBe("unread");
     expect(resolveSidebarFolderDot([unread, limited])).toBe("attention");
   });
+});
+
+describe("selectSidebarOngoingThreads", () => {
+  const runtime = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+  const thread = (id: string, sentAt: string) => ({
+    id: ThreadId.make(id),
+    environmentId: localEnvironmentId,
+    createdAt: "2026-03-09T09:00:00.000Z",
+    latestUserAuthoredMessageAt: sentAt,
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    interactionMode: "default" as const,
+    latestRun: makeLatestRun(),
+    runtime: null,
+    blockedOnThreadWait: false,
+  });
+  const backgroundWait = {
+    ...thread("background-wait", "2026-03-09T10:01:00.000Z"),
+    runtime: { ...runtime, status: "idle" as const },
+    pendingBackgroundTasks: [
+      { taskId: "bg-1", description: "Watch build", kind: "monitor" as const, awaited: true },
+    ],
+  };
+  const threadWait = {
+    ...thread("thread-wait", "2026-03-09T10:02:00.000Z"),
+    runtime,
+    blockedOnThreadWait: true,
+  };
+  const checkpointWait = {
+    ...thread("checkpoint-wait", "2026-03-09T10:03:00.000Z"),
+    runtime: { ...runtime, status: "waiting" as const },
+  };
+  const ids = (ongoing: Record<"needsUser" | "working", ReadonlyArray<{ id: ThreadId }>>) => ({
+    needsUser: ongoing.needsUser.map((entry) => entry.id),
+    working: ongoing.working.map((entry) => entry.id),
+  });
+
+  it("lists approvals and questions apart from threads that only wait on work", () => {
+    const listed = [
+      thread("ready", "2026-03-09T10:09:00.000Z"),
+      { ...thread("guest", "2026-03-09T10:08:00.000Z"), pendingGuestMessageCount: 1 },
+      {
+        ...thread("failed", "2026-03-09T10:07:00.000Z"),
+        runtime: { ...runtime, status: "failed" as const, lastError: "boom" },
+      },
+      backgroundWait,
+      threadWait,
+      checkpointWait,
+      { ...thread("running", "2026-03-09T10:04:00.000Z"), runtime },
+      { ...thread("approval", "2026-03-09T10:05:00.000Z"), runtime, hasPendingApprovals: true },
+      { ...thread("question", "2026-03-09T10:06:00.000Z"), runtime, hasPendingUserInput: true },
+      {
+        ...thread("subagent-approval", "2026-03-09T10:00:00.000Z"),
+        runtime,
+        pendingSubagentRequest: "approval" as const,
+      },
+    ];
+    expect(ids(selectSidebarOngoingThreads(listed, isSidebarThreadWorking))).toEqual({
+      needsUser: ["question", "approval", "subagent-approval"],
+      working: ["running", "checkpoint-wait", "thread-wait", "background-wait"],
+    });
+  });
+
+  it.each([backgroundWait, threadWait, checkpointWait])(
+    "moves $id to the user's list once it asks a question",
+    (waiting) => {
+      expect(
+        ids(
+          selectSidebarOngoingThreads(
+            [{ ...waiting, hasPendingUserInput: true }],
+            isSidebarThreadWorking,
+          ),
+        ),
+      ).toEqual({ needsUser: [waiting.id], working: [] });
+    },
+  );
 });
 
 describe("shouldCreateNewThreadInCurrentProject", () => {

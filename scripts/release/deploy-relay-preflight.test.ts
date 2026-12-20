@@ -67,6 +67,18 @@ describe("deploy relay preflight", () => {
     ],
     [{ RELAY_TUNNEL_ZONE_NAME: "" }, "Set both relay DNS zones to fork-owned Cloudflare zones."],
     [
+      { RELAY_TUNNEL_ZONE_NAME: "192.0.2.10" },
+      "Set both relay DNS zones to fork-owned Cloudflare zones.",
+    ],
+    [
+      { RELAY_TUNNEL_ZONE_NAME: "0x7f.0x1" },
+      "Set both relay DNS zones to fork-owned Cloudflare zones.",
+    ],
+    [
+      { RELAY_TUNNEL_ZONE_NAME: `${String.fromCodePoint(0x212a)}unnel.example.test` },
+      "Set both relay DNS zones to fork-owned Cloudflare zones.",
+    ],
+    [
       { RELAY_API_ZONE_NAME: "https://fork.example.test" },
       "Set both relay DNS zones to fork-owned Cloudflare zones.",
     ],

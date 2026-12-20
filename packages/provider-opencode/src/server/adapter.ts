@@ -2043,6 +2043,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           };
         };
 
+        const replyPermission = (requestID: string, reply: "once" | "always" | "reject") =>
+          sdkCall("permission.reply", { requestID, reply }, (signal) =>
+            client.permission.reply({ requestID, reply }, { signal }),
+          ).pipe(Effect.timeout("10 seconds"));
+
         const emitRuntimeRequest = Effect.fnUntraced(function* (
           owner: OpenCodeRequestOwner,
           nativeRequestId: string,
@@ -2052,6 +2057,19 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         ) {
           if (pendingRequestsByNativeId.has(nativeRequestId)) return;
           const { state, turn, subagent } = owner;
+          if (
+            request.type === "permission" &&
+            request.value.permission === "bash" &&
+            subagent === null &&
+            state.nativeSessionId === request.value.sessionID &&
+            ProviderAdapter.canAutoApproveShell(turn.runtimePolicy)
+          ) {
+            const result = yield* replyPermission(nativeRequestId, "once").pipe(Effect.result);
+            if (result._tag === "Success" && result.success.data === true) {
+              rememberSettledRequest(nativeRequestId);
+              return;
+            }
+          }
           const now = yield* DateTime.now;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver: OPENCODE_PROVIDER,
@@ -4278,18 +4296,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
               }
               const reply = OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
-              yield* sdkCall(
-                "permission.reply",
-                { requestID: pending.nativeRequestId, reply },
-                (signal) =>
-                  client.permission.reply(
-                    {
-                      requestID: pending.nativeRequestId,
-                      reply,
-                    },
-                    { signal },
-                  ),
-              ).pipe(Effect.timeout("10 seconds"));
+              yield* replyPermission(pending.nativeRequestId, reply);
             },
             (effect, requestInput) =>
               effect.pipe(
