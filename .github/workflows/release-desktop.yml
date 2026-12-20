@@ -475,10 +475,10 @@ jobs:
         run: |
           sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
-          apt_packages=(libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1)
+          apt_packages=(libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 dbus gnome-keyring)
           # The Linux CLI archive ships libatomic.so.1 and points t3's RUNPATH at it.
           if [[ "$CLI_ARCHIVE" == "true" ]] && ! command -v patchelf >/dev/null 2>&1; then
-            apt_packages+=(patchelf dbus gnome-keyring)
+            apt_packages+=(patchelf)
           fi
           if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
             apt_packages+=(imagemagick)
@@ -818,7 +818,11 @@ jobs:
             appimage=$(ls "$GITHUB_WORKSPACE"/release/*.AppImage)
             chmod +x "$appimage"
             (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null)
-            xvfb-run -a "${check[@]}" --executable "$RUNNER_TEMP/squashfs-root/$LINUX_EXECUTABLE_NAME"
+            dbus-run-session -- sh -c '
+              printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+              gnome-keyring-daemon --start --components=secrets > /dev/null &&
+              exec xvfb-run -a "$@"
+            ' sh "${check[@]}" --executable "$RUNNER_TEMP/squashfs-root/$LINUX_EXECUTABLE_NAME"
           fi
 
       - name: Upload launch check output

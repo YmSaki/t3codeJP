@@ -199,6 +199,19 @@ const native = (
   console.log(`Verifying ${label}`);
   userRun("dbus-run-session", [
     "--",
+    "sh",
+    "-ec",
+    `printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+     gnome-keyring-daemon --start --components=secrets > /dev/null
+     if [ "$1" = official ]; then
+       printf persistent | secret-tool store --label=t3-installer-smoke application t3-installer-smoke
+     else
+       test "$(secret-tool lookup application t3-installer-smoke)" = persistent
+     fi
+     shift
+     exec "$@"`,
+    "sh",
+    label,
     "xvfb-run",
     "-a",
     node,

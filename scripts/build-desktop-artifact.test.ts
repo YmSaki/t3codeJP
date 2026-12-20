@@ -2284,3 +2284,33 @@ it.effect.skipIf(!symlinksSupported)("preserves relative links when replacing di
     assert.equal(yield* fs.readFileString(path.join(output, app, "Current")), "rebuilt-app");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.live(
+  "supplies unlocked Secret Service for Linux launches and checks persistence across installer phases",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const read = (file: string) =>
+        path
+          .fromFileUrl(new URL(file, import.meta.url))
+          .pipe(Effect.flatMap((name) => fs.readFileString(name)));
+      const desktop = yield* read("../.github/workflows/release-desktop.yml");
+      const validation = yield* read("../.github/workflows/fork-linux-validation.yml");
+      const installer = yield* read("./smoke-linux-installer.ts");
+      assert.match(desktop, /apt_packages=\([^)]*dbus gnome-keyring\)/);
+      assert.match(validation, /dbus-x11 gnome-keyring libsecret-tools/);
+      assert.match(
+        desktop,
+        /dbus-run-session -- sh -c '\s+printf ci \| gnome-keyring-daemon --unlock --components=secrets > \/dev\/null &&\s+gnome-keyring-daemon --start --components=secrets > \/dev\/null &&\s+exec xvfb-run -a "\$@"\s+' sh "\$\{check\[@\]\}"/,
+      );
+      assert.include(installer, 'userRun("dbus-run-session"');
+      assert.include(installer, "printf ci | gnome-keyring-daemon --unlock --components=secrets");
+      assert.include(installer, "gnome-keyring-daemon --start --components=secrets");
+      assert.include(installer, "secret-tool store");
+      assert.include(
+        installer,
+        'test "$(secret-tool lookup application t3-installer-smoke)" = persistent',
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
