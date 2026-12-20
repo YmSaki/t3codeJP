@@ -36,12 +36,8 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import {
-  isAgentActivityPublishingEnabledValue,
-  PUBLISH_AGENT_ACTIVITY_SECRET,
-  readRelayConnection,
-  type RelayConnection,
-} from "../cloud/config.ts";
+import { readActivityPublication, type RelayConnection } from "../cloud/config.ts";
+import { relayLinkSuspension } from "../cloud/connectAuthority.core.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import { resolveConfiguredRelayOrigin } from "../cloud/publicConfig.ts";
 import { makeRelayEnvironmentClient } from "./relayEnvironmentClient.ts";
@@ -433,19 +429,13 @@ export const make = Effect.gen(function* () {
   const subagentRequests = new Map<ThreadId, SubagentRequest>();
 
   const configuredRelayOrigin = yield* resolveConfiguredRelayOrigin;
-  const readRelayConfig = readRelayConnection(configuredRelayOrigin).pipe(
-    Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+  const readRelayConfig = readActivityPublication(secrets).pipe(
+    Effect.map((publication) =>
+      publication && relayLinkSuspension(publication.url, configuredRelayOrigin) === null
+        ? publication
+        : null,
+    ),
   );
-
-  const readPublishAgentActivityEnabled = secrets
-    .get(PUBLISH_AGENT_ACTIVITY_SECRET)
-    .pipe(
-      Effect.map((bytes) =>
-        isAgentActivityPublishingEnabledValue(
-          Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : null,
-        ),
-      ),
-    );
 
   let cachedRelayClient: Effect.Success<ReturnType<typeof makeRelayEnvironmentClient>> | undefined;
   let publishedRelayConfig: RelayConnection | undefined;
@@ -478,20 +468,11 @@ export const make = Effect.gen(function* () {
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
-    const publishAgentActivity = yield* readPublishAgentActivityEnabled;
-    if (!publishAgentActivity) {
+    const relayConfig = yield* readRelayConfig;
+    if (!relayConfig?.enabled) {
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
-        threadId,
-      });
-      return;
-    }
-    const relayConfig = yield* readRelayConfig;
-    if (!relayConfig) {
-      yield* cancelPublishRetries;
-      yield* resetPublishedConnection;
-      yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
         threadId,
       });
       return;
@@ -830,14 +811,12 @@ export const make = Effect.gen(function* () {
   });
 
   const publishActiveThreadsUnsafe = Effect.gen(function* () {
-    if ((yield* readRelayConfig) === null) {
+    const relayConfig = yield* readRelayConfig;
+    if (!relayConfig) {
       yield* Effect.logDebug("agent activity snapshot skipped; relay link credentials unavailable");
       return "unlinked" as const;
     }
-    const publishAgentActivity = yield* readPublishAgentActivityEnabled.pipe(
-      Effect.orElseSucceed(() => false),
-    );
-    if (!publishAgentActivity) {
+    if (!relayConfig.enabled) {
       yield* Effect.logDebug("agent activity snapshot skipped; publication disabled");
       return "disabled" as const;
     }
@@ -917,13 +896,10 @@ export const make = Effect.gen(function* () {
 
   const start: AgentAwarenessRelay["Service"]["start"] = Effect.fn("AgentAwarenessRelay.start")(
     function* () {
-      const [relayConfig, publishEnabled] = yield* Effect.all([
-        readRelayConfig.pipe(Effect.orElseSucceed(() => null)),
-        readPublishAgentActivityEnabled.pipe(Effect.orElseSucceed(() => false)),
-      ]);
+      const relayConfig = yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null));
       const startupState = resolveAgentActivityPublishingStartupState({
         relayConfigured: relayConfig !== null,
-        publishEnabled,
+        publishEnabled: relayConfig?.enabled === true,
       });
       switch (startupState) {
         case "waiting-for-link":

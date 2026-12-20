@@ -1,8 +1,10 @@
 import type { EnvironmentCloudLinkSuspension } from "@t3tools/contracts";
+import type { EnvironmentCloudActivityDestination } from "@t3tools/contracts";
 import {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
 } from "@t3tools/contracts/relay";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -42,8 +44,13 @@ export const decodeConfirmedOrigin = Schema.decodeUnknownOption(
   Schema.fromJsonString(ManagedEndpointConfirmedOrigin),
 );
 
-export function isAgentActivityPublishingEnabledValue(value: string | null): boolean {
-  return value === "true";
+export function encodeActivityDestination(
+  destination: EnvironmentCloudActivityDestination,
+): string {
+  return JSON.stringify([
+    normalizeSecureRelayUrl(destination.relayUrl) ?? destination.relayUrl,
+    destination.cloudUserId,
+  ]);
 }
 
 const readNonEmptySecretString = (name: string) =>
@@ -91,23 +98,63 @@ export const readRelayConnection = (configuredRelayOrigin: string | null) =>
     Effect.orElseSucceed(() => null),
   );
 
-/**
- * Mirrors the per-publish gate in AgentAwarenessRelay, so the descriptor
-    capability never advertises publishing that the publisher would skip.
- */
-export const readAgentActivityPublishingActive: (
+export const readActivityPublication = Effect.fn("config.readActivityPublication")(function* (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
-  configuredRelayOrigin: string | null,
-) => Effect.Effect<boolean> = Effect.fn("config.readAgentActivityPublishingActive")(function* (
-  secrets: ServerSecretStore.ServerSecretStore["Service"],
-  configuredRelayOrigin: string | null,
 ) {
-  const [enabled, connection] = yield* Effect.all([
-    readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET),
-    readRelayConnection(configuredRelayOrigin),
-  ]).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets));
-  return isAgentActivityPublishingEnabledValue(enabled) && connection !== null;
+  const read = (name: string) =>
+    secrets.get(name).pipe(
+      Effect.map(
+        Option.match({
+          onNone: () => null,
+          onSome: (bytes) => new TextDecoder().decode(bytes),
+        }),
+      ),
+    );
+  const environmentCredential = yield* read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+  if (!environmentCredential) return null;
+  const [relayUrl, cloudUserId, issuer, revoked, preference, currentCredential] = yield* Effect.all(
+    [
+      read(RELAY_URL_SECRET),
+      read(CLOUD_LINKED_USER_ID),
+      read(RELAY_ISSUER_SECRET),
+      secrets.get(CLOUD_LINK_REVOKED),
+      read(PUBLISH_AGENT_ACTIVITY_SECRET),
+      read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+    ],
+  );
+  if (
+    !relayUrl ||
+    !cloudUserId ||
+    currentCredential !== environmentCredential ||
+    Option.isSome(revoked)
+  ) {
+    return null;
+  }
+  const destination = { relayUrl, cloudUserId };
+  return {
+    destination,
+    url: relayUrl,
+    issuer: issuer ?? relayUrl,
+    environmentCredential,
+    enabled: preference === "true" || preference === encodeActivityDestination(destination),
+  };
 });
+
+export const readAgentActivityPublishingActive = Effect.fn(
+  "config.readAgentActivityPublishingActive",
+)(
+  function* (
+    secrets: ServerSecretStore.ServerSecretStore["Service"],
+    configuredRelayOrigin: string | null,
+  ) {
+    const publication = yield* readActivityPublication(secrets);
+    return (
+      publication?.enabled === true &&
+      relayLinkSuspension(publication.url, configuredRelayOrigin) === null
+    );
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 export const readHoldWebhooksWhileOffline = readSecretString(
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,

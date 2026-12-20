@@ -254,6 +254,7 @@ export const make = Effect.gen(function* () {
       projectProviderInstanceOverrides: true,
       threadSnooze: true,
       threadForceStop: true,
+      pmBoardDelegatedTasks: true,
       environmentThemes: true,
       usageLimitSources: true,
       providerWorkspaceSnapshotsOnDemand: true,
@@ -269,7 +270,10 @@ export const make = Effect.gen(function* () {
       threadTitleRegeneration: true,
       commandOutputStreaming: true,
       threadVisitedTracking: true,
+      metaProjectAppearance: true,
       threadPullRequests: true,
+      sessionMonitor: true,
+      repoMonitorRuleModelSelection: true,
       threadPullRequestWatch: true,
       pullRequestStackActions: true,
       threadPullRequestLinking: true,
@@ -295,7 +299,13 @@ export const make = Effect.gen(function* () {
         ? { serverSelfUpdateProgress: true }
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
-      ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
+      ...(desktopAppUpdate
+        ? { desktopAppUpdate: true, desktopAppChannelSwitch: true }
+        : hostPlatform === "linux" &&
+            serverSelfUpdate === "desktop-managed" &&
+            serverConfig.desktopAppUpdate === false
+          ? { desktopAppUpdate: false }
+          : {}),
       serverBrowser: true,
       peerLinks: true,
       pullRequestWatchOwnPosts: true,
@@ -322,6 +332,10 @@ export const make = Effect.gen(function* () {
         ...descriptor,
         capabilities: { ...descriptor.capabilities, agentActivityPublishing },
       })),
+      Effect.timeoutOrElse({
+        duration: "250 millis",
+        orElse: () => Effect.succeed(descriptor),
+      }),
     ),
   });
 });

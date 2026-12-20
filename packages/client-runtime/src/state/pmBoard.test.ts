@@ -1,10 +1,12 @@
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  NodeId,
   ProjectId,
   ThreadId,
   WS_METHODS,
   type AuthSessionState,
+  type PmBoardDelegatedTask,
   type PmBoardWorkerSummary,
   type PmWorkerPolicy,
 } from "@t3tools/contracts";
@@ -23,8 +25,11 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   buildPmPolicyUpdateInput,
+  buildPmStopAllInput,
   countActivePmWorkers,
   createPmBoardEnvironmentAtoms,
+  pmBoardDelegations,
+  stoppedDelegatedTaskCount,
 } from "./pmBoard.ts";
 import { awaitAtomResult, runAtomCommand } from "./runtime.ts";
 
@@ -234,5 +239,46 @@ describe("createPmBoardEnvironmentAtoms", () => {
         metaProjectId: "meta-1",
       },
     });
+  });
+
+  it("claims delegated tasks only where the environment lists and stops them", () => {
+    const task = (status: PmBoardDelegatedTask["status"]): PmBoardDelegatedTask => ({
+      taskId: NodeId.make(`task-${status}`),
+      environmentId: envId,
+      threadId: ThreadId.make(`thread-${status}`),
+      label: null,
+      title: null,
+      status,
+      stoppable: status === "running",
+      startedAt: null,
+      updatedAt: "2026-11-30T00:00:00.000Z",
+    });
+    const board = { delegatedTasks: [task("running"), task("completed")], delegatedTaskCount: 5 };
+    const supported = { pmBoardDelegatedTasks: true };
+
+    const delegations = pmBoardDelegations(board, supported);
+    expect(delegations?.activeCount).toBe(1);
+    expect(delegations?.omittedCount).toBe(3);
+    expect(buildPmStopAllInput({ pmThreadId, activateKillSwitch: true, delegations })).toEqual({
+      pmThreadId,
+      activateKillSwitch: true,
+      includeDelegatedTasks: true,
+    });
+    expect(stoppedDelegatedTaskCount({ stoppedDelegatedTaskIds: ["task-running"] }, true)).toBe(1);
+    // A server rolled back after the board loaded drops the opt-in and stops none.
+    expect(stoppedDelegatedTaskCount({}, true)).toBeNull();
+
+    // An older server neither lists nor stops them, so the board speaks only for PM workers.
+    for (const [snapshot, capabilities] of [
+      [board, undefined],
+      [board, {}],
+      [{}, supported],
+    ] as const) {
+      const none = pmBoardDelegations(snapshot, capabilities);
+      expect(none).toBeNull();
+      expect(
+        buildPmStopAllInput({ pmThreadId, activateKillSwitch: true, delegations: none }),
+      ).not.toHaveProperty("includeDelegatedTasks");
+    }
   });
 });

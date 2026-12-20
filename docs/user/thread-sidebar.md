@@ -135,6 +135,16 @@ rename a thread, regenerate its title, or link and unlink a pull request. These 
 appear on web, desktop, and mobile without requiring the originating browser to remain
 open.
 
+### Find threads that need you or are working
+
+On web and desktop, **Needs you and working** above the thread list names every thread that
+waits for your approval or answer, then every thread that is working. Each row shows the status
+and the project, so you can tell them apart without opening a project folder; click a row to
+open the thread. A thread that only waits on background work reads **Waiting** and is never
+listed as needing you. Click the heading to fold the working threads; threads that need you stay
+listed. Snoozed and settled threads are left out, and a project filter applies here too. Each
+thread keeps its usual row further down.
+
 ### Fold working threads (beta)
 
 Threads that are working or waiting on work they will resume from move into a collapsed
@@ -154,6 +164,10 @@ cannot drag or move threads within it. Your saved order returns when you turn it
 
 ### Group threads by project
 
+Open imported conversations from the import results or their project folders.
+With repository grouping enabled, folders and linked worktrees from the same local Git
+repository share a group even when the repository has no remote.
+
 On web and desktop, open a project's sidebar folder to find active and recently settled
 conversations. Choose **Show more** to reveal five older conversations at a time in that folder.
 After reaching the end, choose **Show less** to return to the initial view.
@@ -165,6 +179,16 @@ Right-click a folder, or use its **…** button, to see each checkout's thread c
 and path, and to start a thread, copy a path, pin the project, or open its settings. **Remove
 from T3 Code…** removes one checkout's entry and its threads after you confirm; the folder and
 files on disk are kept. When a project is on more than one environment, the menu names each one.
+
+Click a workspace in the sidebar to filter the thread list to its projects and open their
+folders. Only the workspace's own checkouts are listed, even when a folder also groups the same
+repository on another environment. Choose **All projects** in the project filter to see everything
+again. The workspace's pen button starts a thread: a workspace with one project opens that
+project's draft, and otherwise you choose a project by its name and environment. A project whose
+environment is offline, or that is no longer in T3 Code, cannot be chosen. Each chosen project
+keeps its own draft, and the composer names its environment before the first send. If the project
+is removed before you send, the draft keeps its text and asks you to choose a project again. The
+gear button opens the workspace's handbook, members, pull requests, and issues.
 
 To add a project to a workspace, drag its folder heading onto the workspace in the sidebar.
 If the folder groups several checkouts, choose which checkout to add. To add a checkout on another machine,
@@ -243,6 +267,25 @@ On web and desktop, right-click a pull request link in a thread and choose
 same link to return to the branch PR, if one exists.
 The linked pull request participates in automatic settlement.
 
+## Monitor a session
+
+A session monitor watches a thread's instructions, the work it starts, and the
+reports that come back. It points out a review started on a head that still has
+an open concern, and work started before the check for that work finished.
+On web and desktop, open the thread title menu and choose **Monitor this
+session**. Stop it from the same menu, or with **Stop** under the conversation
+on any client.
+
+Findings appear under the conversation and reach the agent as a note, once each.
+The monitor only points things out. It never stops, reverts, or edits work. A
+finding marked **Unverified** depends on something the monitor cannot see, such
+as a pull request head it could not read.
+
+The monitor reads new activity with the text generation model, so a busy thread
+costs requests. Findings reach the agent as a note on its running turn. The
+monitor never starts a turn: while the agent is idle, or on a provider that cannot
+take notes mid-turn, a finding stays under the conversation until a turn can take it.
+
 ## Find and reference work
 
 On web and desktop, open the command palette with `Cmd/Ctrl+K` to search threads
@@ -283,6 +326,15 @@ usage limits** in **Settings → Threads** to schedule limit stops by default.
 The environment must be running when the reset arrives; it resumes overdue
 continuations after a restart. Stopping the thread, sending a new message,
 archiving, or settling it prevents a pending continuation from starting.
+The thread list marks a scheduled thread **Scheduled** and shows when it resumes.
+Once the provider starts the continuation, the thread shows **Resumed after usage
+limit**. If the continuation fails, the thread shows why; open it and send a
+message to continue by hand. A continuation can only run on the provider that
+stopped, so switching the thread to another provider cancels a scheduled resume
+and the thread says so. Switch back and choose **Resume at reset** to schedule it again.
+If the provider is turned off for the project when the reset arrives, the scheduled resume is
+cancelled the same way; turn the provider back on, then resume the thread or send a message.
+If it stops on a usage limit again, the same choices and settings apply to the new stop.
 
 Choose **Snooze until reset** to hide the thread until its allowance returns.
 Snooze and auto-resume are independent: snooze alone wakes the thread without

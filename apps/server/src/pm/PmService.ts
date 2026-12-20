@@ -4,6 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   type EnvironmentId,
+  type NodeId,
+  type PmBoardDelegatedTask,
   type PmBoardSnapshot,
   type PmBoardWorkerSummary,
   type PmDispatchAccepted,
@@ -28,7 +30,12 @@ import {
   type PmContextDelivery,
   type PmContextMetaProject,
 } from "@t3tools/shared/pmContextBuilder.core";
-import { evaluateDispatchBatch, type PmGuardRepoMember } from "@t3tools/shared/pmGuard.core";
+import {
+  evaluateDispatchBatch,
+  type PmGuardRepoMember,
+  type PmGuardResult,
+  resolvePmWorkerIsolation,
+} from "@t3tools/shared/pmGuard.core";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import {
   buildWorkerBriefPrompt,
@@ -43,7 +50,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
+import type { DirectAppOwnedTasks } from "../orchestration-v2/ProjectionStore.ts";
+import { boardDelegatedTasks, stoppableDelegatedTaskIds } from "./pmBoardDelegations.core.ts";
 import * as PmStore from "./PmStore.ts";
 
 export type PmServiceError = PmStore.PmStoreError | PmThreadNotFoundError | PmDispatchError;
@@ -57,6 +68,9 @@ export interface PmPendingQuestionSummary {
 
 export interface PmBoardSnapshotWithQuestions extends PmBoardSnapshot {
   readonly pendingQuestions: ReadonlyArray<PmPendingQuestionSummary>;
+  /** Present only when the caller asked for delegated tasks. */
+  readonly delegatedTasks?: ReadonlyArray<PmBoardDelegatedTask> | undefined;
+  readonly delegatedTaskCount?: number | undefined;
 }
 
 export interface PmWorkerLaunchRequest {
@@ -68,10 +82,12 @@ export interface PmWorkerLaunchRequest {
   readonly projectId: ProjectId;
   readonly targetRepoRole: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
   readonly runtimeMode: RuntimeMode | undefined;
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
   readonly promptPack: WorkerBriefPromptPack;
+  readonly initializeWorker?: (threadId: ThreadId) => Effect.Effect<void, PmDispatchError>;
 }
 
 export interface PmWorkerLaunchResponse {
@@ -97,9 +113,29 @@ export type PmMetaProjectResolver = (
   metaProjectId: string,
 ) => Effect.Effect<PmContextMetaProject | null, PmServiceError>;
 
+export type PmDelegatedTaskLister = (
+  pmThreadId: ThreadId,
+  workers: ReadonlyArray<Pick<PmStore.PmWorkerDispatchRecord, "environmentId" | "workerThreadId">>,
+) => Effect.Effect<DirectAppOwnedTasks, PmDispatchError>;
+
+export type PmDelegatedTaskCanceller = (input: {
+  readonly pmThreadId: ThreadId;
+  readonly taskIds: ReadonlyArray<NodeId>;
+  readonly reason: string;
+}) => Effect.Effect<
+  {
+    readonly cancelled: ReadonlyArray<NodeId>;
+    readonly failed: ReadonlyArray<{ readonly taskId: NodeId; readonly cause: unknown }>;
+  },
+  PmDispatchError
+>;
+
 export interface PmServiceOptions {
+  readonly localEnvironmentId?: EnvironmentId | undefined;
   readonly launchWorker?: PmWorkerLauncher | undefined;
   readonly stopWorker?: PmWorkerStopper | undefined;
+  readonly listDelegatedTasks?: PmDelegatedTaskLister | undefined;
+  readonly cancelDelegatedTasks?: PmDelegatedTaskCanceller | undefined;
   readonly resolveMetaProject?: PmMetaProjectResolver | undefined;
 }
 
@@ -117,11 +153,17 @@ export interface PmStopAllWorkersResult {
   readonly pmThreadId: ThreadId;
   readonly killSwitchActive: boolean;
   readonly stoppedWorkerThreadIds: ReadonlyArray<ThreadId>;
+  /** Present only when the caller asked to stop delegated tasks. */
+  readonly stoppedDelegatedTaskIds?: ReadonlyArray<NodeId> | undefined;
 }
 
 export class PmService extends Context.Service<
   PmService,
   {
+    readonly workerRegistrations: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly environmentId: EnvironmentId;
+    }>;
     readonly setThreadRole: (input: {
       readonly threadId: ThreadId;
       readonly role: ThreadRole;
@@ -132,6 +174,11 @@ export class PmService extends Context.Service<
     readonly getConfig: (
       threadId: ThreadId,
     ) => Effect.Effect<PmStore.PmThreadConfigRecord, PmServiceError>;
+    /** Applies the thread's PM isolation policy to a delegation it starts outside `pm_dispatch_batch`. */
+    readonly resolveDelegationIsolation: (input: {
+      readonly threadId: ThreadId;
+      readonly isolation: "shared" | "worktree" | undefined;
+    }) => Effect.Effect<PmGuardResult<"shared" | "worktree" | undefined>, PmServiceError>;
     readonly setKillSwitch: (input: {
       readonly scope: "global" | "thread";
       readonly threadId?: ThreadId | undefined;
@@ -146,6 +193,7 @@ export class PmService extends Context.Service<
     >;
     readonly getBoardSnapshot: (
       pmThreadId: ThreadId,
+      options?: { readonly includeDelegatedTasks?: boolean | undefined },
     ) => Effect.Effect<PmBoardSnapshotWithQuestions, PmServiceError>;
     readonly buildTurnContextPrefix: (input: {
       readonly threadId: ThreadId;
@@ -166,6 +214,8 @@ export class PmService extends Context.Service<
         readonly pmThreadId: ThreadId;
         readonly activateKillSwitch?: boolean | undefined;
         readonly reason?: string | undefined;
+        /** Off by default, so an older client never stops tasks it does not show. */
+        readonly includeDelegatedTasks?: boolean | undefined;
       },
       options?: {
         readonly stopWorker?: PmWorkerStopper | undefined;
@@ -180,6 +230,22 @@ export class PmService extends Context.Service<
     }) => Effect.Effect<PmStore.PmWorkerDispatchRecord, PmServiceError>;
   }
 >()("t3/pm/PmService") {}
+
+/** `delegate_task`'s isolation for a thread with this config, by the rule `pm_dispatch_batch` uses. */
+export const delegationIsolation = (
+  config: Pick<PmStore.PmThreadConfigRecord, "role" | "policy">,
+  isolation: "shared" | "worktree" | undefined,
+): PmGuardResult<"shared" | "worktree" | undefined> => {
+  const decision = resolvePmWorkerIsolation(
+    { role: config.role, requireWorktreeIsolation: config.policy.requireWorktreeIsolation },
+    isolation === undefined ? undefined : isolation === "worktree",
+  );
+  if (!decision.ok) return decision;
+  return {
+    ok: true,
+    value: decision.value === undefined ? undefined : decision.value ? "worktree" : "shared",
+  };
+};
 
 const formatWorkerPreview = (record: PmStore.PmWorkerDispatchRecord): string | null => {
   const questionSuffix =
@@ -211,9 +277,18 @@ const notConfigured = (what: "launcher" | "stopper") =>
     ),
   });
 
+const delegationsNotConfigured = () =>
+  new PmDispatchError({
+    cause: new Error("Delegated tasks cannot be read or stopped on this server."),
+  });
+
 /** @public */
 export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmServiceOptions) {
   const store = yield* PmStore.PmStore;
+  const registrations = yield* Queue.unbounded<{
+    readonly threadId: ThreadId;
+    readonly environmentId: EnvironmentId;
+  }>();
   const dispatchLocks = new Map<ThreadId, { semaphore: Semaphore.Semaphore; users: number }>();
   const withDispatchLock = Effect.fn("PmService.withDispatchLock")(function* <A, E, R>(
     threadId: ThreadId,
@@ -251,6 +326,12 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     },
   );
 
+  const resolveDelegationIsolation: PmService["Service"]["resolveDelegationIsolation"] = Effect.fn(
+    "PmService.resolveDelegationIsolation",
+  )(function* (input) {
+    return delegationIsolation(yield* getConfig(input.threadId), input.isolation);
+  });
+
   const setThreadRole: PmService["Service"]["setThreadRole"] = Effect.fn("PmService.setThreadRole")(
     function* (input) {
       return yield* store.upsertConfig({
@@ -283,12 +364,30 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     },
   );
 
+  // Board rows and Stop all's targets come from this one read, so the two cannot differ.
+  const readDelegatedTasks = Effect.fn("PmService.readDelegatedTasks")(function* (
+    pmThreadId: ThreadId,
+    workers: ReadonlyArray<PmStore.PmWorkerDispatchRecord>,
+  ) {
+    const lister = serviceOptions?.listDelegatedTasks;
+    const hereEnvironmentId = serviceOptions?.localEnvironmentId;
+    if (lister === undefined || hereEnvironmentId === undefined) {
+      return yield* delegationsNotConfigured();
+    }
+    const { tasks, total } = yield* lister(pmThreadId, workers);
+    return boardDelegatedTasks({ tasks, total, hereEnvironmentId, workers });
+  });
+
   const getBoardSnapshot: PmService["Service"]["getBoardSnapshot"] = Effect.fn(
     "PmService.getBoardSnapshot",
-  )(function* (pmThreadId) {
+  )(function* (pmThreadId, options) {
     const config = yield* getConfig(pmThreadId);
     const globalKillSwitch = yield* store.getGlobalKillSwitch;
     const workerRecords = yield* store.listWorkersByPmThread(pmThreadId);
+    const delegated =
+      options?.includeDelegatedTasks === true
+        ? yield* readDelegatedTasks(pmThreadId, workerRecords)
+        : undefined;
     const generatedAt = DateTime.formatIso(yield* DateTime.now);
     const pendingQuestions: Array<PmPendingQuestionSummary> = [];
     for (const record of workerRecords) {
@@ -311,6 +410,9 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       workers: workerRecords.map(toBoardWorkerSummary),
       pendingQuestions,
       generatedAt,
+      ...(delegated === undefined
+        ? {}
+        : { delegatedTasks: delegated.rows, delegatedTaskCount: delegated.count }),
     };
   });
 
@@ -440,6 +542,11 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           excerpts: options?.excerptsByClientKey?.[item.clientKey],
           budget: options?.budget,
         });
+        const workerConfig = {
+          metaProjectId: config.metaProjectId,
+          delegationDepth: config.delegationDepth + 1,
+          policy: config.policy,
+        };
         const launched = yield* launcher({
           commandId: CommandId.make(
             `command:pm-worker:${NodeCrypto.createHash("sha256")
@@ -453,10 +560,20 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           projectId: accepted.projectId,
           targetRepoRole: item.targetRepoRole ?? null,
           providerInstanceId: item.providerInstanceId ?? null,
+          model: item.model ?? null,
           runtimeMode: item.runtimeMode,
           useWorktree: accepted.useWorktree,
           brief: item.brief,
           promptPack,
+          initializeWorker: Effect.fn("PmService.initializeWorker")(function* (threadId: ThreadId) {
+            yield* store
+              .initializeWorkerConfig({ ...workerConfig, threadId })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new PmDispatchError({ clientKey: item.clientKey, cause }),
+                ),
+              );
+          }),
         });
         yield* store.recordWorkerLaunch(
           {
@@ -474,11 +591,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
             turnCount: 1,
             brief: item.brief,
           },
-          {
-            metaProjectId: config.metaProjectId,
-            delegationDepth: config.delegationDepth + 1,
-            policy: config.policy,
-          },
+          workerConfig,
         );
         dispatched.set(accepted.clientKey, {
           clientKey: accepted.clientKey,
@@ -486,6 +599,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           environmentId: accepted.environmentId,
           projectId: accepted.projectId,
           useWorktree: accepted.useWorktree,
+        });
+        yield* Queue.offer(registrations, {
+          threadId: launched.workerThreadId,
+          environmentId: accepted.environmentId,
         });
       }
 
@@ -535,11 +652,28 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
         summary: reason,
       });
     }
-    if (unstopped.length > 0) {
+    // Selected again on every call, so a retry reaches only the tasks still running.
+    const delegations =
+      input.includeDelegatedTasks === true
+        ? yield* Effect.gen(function* () {
+            const canceller = serviceOptions?.cancelDelegatedTasks;
+            if (canceller === undefined) return yield* delegationsNotConfigured();
+            const { rows } = yield* readDelegatedTasks(input.pmThreadId, existingWorkers);
+            const taskIds = stoppableDelegatedTaskIds(rows);
+            return taskIds.length === 0
+              ? { cancelled: [], failed: [] }
+              : yield* canceller({ pmThreadId: input.pmThreadId, taskIds, reason });
+          })
+        : undefined;
+    const failures: ReadonlyArray<{ readonly id: string; readonly cause: unknown }> = [
+      ...unstopped.map((entry) => ({ id: entry.workerThreadId, cause: entry.cause })),
+      ...(delegations?.failed ?? []).map((entry) => ({ id: entry.taskId, cause: entry.cause })),
+    ];
+    if (failures.length > 0) {
       return yield* new PmDispatchError({
         cause: new AggregateError(
-          unstopped.map((entry) => entry.cause),
-          `Could not stop workers: ${unstopped.map((entry) => entry.workerThreadId).join(", ")}.`,
+          failures.map((entry) => entry.cause),
+          `Could not stop: ${failures.map((entry) => entry.id).join(", ")}.`,
         ),
       });
     }
@@ -548,6 +682,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       pmThreadId: input.pmThreadId,
       killSwitchActive: updatedConfig.killSwitchActive,
       stoppedWorkerThreadIds: activeWorkers.map((worker) => worker.workerThreadId),
+      ...(delegations === undefined ? {} : { stoppedDelegatedTaskIds: delegations.cancelled }),
     };
   });
 
@@ -562,8 +697,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   });
 
   return PmService.of({
+    workerRegistrations: Stream.fromQueue(registrations),
     setThreadRole,
     getConfig,
+    resolveDelegationIsolation,
     setKillSwitch,
     getBoardSnapshot,
     buildTurnContextPrefix,

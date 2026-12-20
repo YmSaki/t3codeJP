@@ -1287,7 +1287,25 @@ describe("composerDraftStore project draft thread mapping", () => {
       environmentSelection: "auto",
       loadBalancedEnvironmentId: OTHER_TEST_ENVIRONMENT_ID,
     });
-    store.setDraftThreadContext(draftId, { branch: "feature/pinned" });
+    store.setDraftThreadContext(draftId, {
+      branch: "feature/pinned",
+      worktreePath: "/worktrees/pinned",
+    });
+    store.addImages(draftId, [makeImage({ id: "pinned-image", previewUrl: "blob:pinned" })]);
+    store.addFiles(draftId, [makeFile("pinned-file")]);
+    const composerBeforeManual = store.getComposerDraft(draftId);
+    store.setDraftThreadContext(draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    expect(store.getDraftThread(draftId)).toMatchObject({
+      branch: "feature/pinned",
+      worktreePath: "/worktrees/pinned",
+      environmentId: OTHER_TEST_ENVIRONMENT_ID,
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    expect(store.getComposerDraft(draftId)).toBe(composerBeforeManual);
     expect(store.getDraftThread(draftId)?.environmentSelection).toBe("manual");
     store.setDraftThreadContext(draftId, {
       branch: null,
@@ -2941,6 +2959,10 @@ describe("composerDraftStore checkout pull request", () => {
             [draftId]: {
               ...persistedDraftThread(threadId),
               checkoutPullRequest: checkout,
+              pmSource: scopeThreadRef(
+                EnvironmentId.make("pm-owner"),
+                ThreadId.make("pm-original"),
+              ),
               worktreeRepositories: ["/work/api"],
             },
             [legacyDraftId]: persistedDraftThread(ThreadId.make("thread-legacy")),
@@ -2955,6 +2977,9 @@ describe("composerDraftStore checkout pull request", () => {
       await useComposerDraftStore.persist.rehydrate();
 
       expect(toLink()).toBe(url);
+      expect(store().getDraftSession(draftId)?.pmSource).toEqual(
+        scopeThreadRef(EnvironmentId.make("pm-owner"), ThreadId.make("pm-original")),
+      );
       const legacy = store().getDraftSession(legacyDraftId);
       expect(legacy).toMatchObject({ branch: checkout.branch });
       expect(checkoutPullRequestUrlToLink(legacy)).toBeNull();

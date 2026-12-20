@@ -1,4 +1,5 @@
 import * as Exit from "effect/Exit";
+import * as PmTurnContext from "../pm/PmTurnContext.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -164,6 +165,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(PmTurnContext.layerEmpty),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
 );

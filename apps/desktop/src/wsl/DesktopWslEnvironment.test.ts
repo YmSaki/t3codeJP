@@ -20,14 +20,17 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   DesktopWslEnvironment,
   layer as layerDesktopWslEnvironment,
+  buildWslRuntimeFindScript,
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
+  parseLinuxArch,
   parseResolvedPath,
   parseT3Home,
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
+  WSL_RUNTIME_MISSING_EXIT_CODE,
 } from "./DesktopWslEnvironment.ts";
 
 // The install script only fails the way this file cares about when a real shell
@@ -231,6 +234,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(probe.status, probe.stderr).toBe(0);
     expect(parseResolvedPath(probe.stdout)).toBe("/fixture/bin:/usr/bin:/bin");
+    expect(parseLinuxArch(probe.stdout)).not.toBeNull();
   });
 
   it("reuses a warm cache without touching the archive", () => {
@@ -242,6 +246,30 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
+  });
+
+  it("reports a ready cache without an archive, and creates nothing for a missing one", () => {
+    const fixture = createFixture();
+    const findScript = () =>
+      [
+        `HOME=${sh(`${fixture.work}/home`)}`,
+        "export HOME",
+        buildWslRuntimeFindScript(fixture.runtimeId, null),
+      ].join("\n");
+
+    const missing = runShell(findScript());
+    expect(missing.status, missing.stderr).toBe(WSL_RUNTIME_MISSING_EXIT_CODE);
+    expect(parseWslRuntimeRoot(missing.stdout)).toBeNull();
+    const leftovers = runShell(
+      `set -eu\nfind ${sh(fixture.runtimeParent)} -mindepth 1 -maxdepth 1 -type d`,
+    );
+    expect(leftovers.stdout.trim()).toBe("");
+
+    expect(fixture.install().status).toBe(0);
+    expect(runShell(`set -eu\nrm ${sh(fixture.archivePath)}`).status).toBe(0);
+    const ready = runShell(findScript());
+    expect(ready.status, ready.stderr).toBe(0);
+    expect(parseWslRuntimeRoot(ready.stdout)).toBe(fixture.runtimeRoot);
   });
 
   it("retains the loader error when a bundled executable needs a missing system library", () => {
@@ -544,6 +572,17 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     );
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+  });
+});
+
+describe("parseLinuxArch", () => {
+  it.each([
+    ["arch:x86_64\n", "x64"],
+    ["arch:aarch64\r\n", "arm64"],
+    ["arch:armv7l\n", null],
+    ["resolvedPath:/usr/bin\n", null],
+  ] as const)("maps %j to %s", (stdout, arch) => {
+    expect(parseLinuxArch(stdout)).toBe(arch);
   });
 });
 

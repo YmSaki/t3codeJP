@@ -86,6 +86,7 @@ import {
   type ThreadId,
   ProviderInteractionMode,
   resolveIdleCompaction,
+  runHoldsQueue,
   RuntimeMode,
 } from "@t3tools/contracts";
 import {
@@ -253,6 +254,7 @@ import {
 } from "../sidebarPendingFileDropStore";
 import {
   composerDraftHasUserContent,
+  isCheckoutDraft,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   composerTargetKey,
@@ -310,6 +312,7 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
+import { TimelineWorkChecklist } from "./chat/TimelineWorkChecklist";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -332,6 +335,7 @@ import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import { usePmDraftSessionBanner } from "./pm/PmDraftSessionBanner";
+import { usePmDraftSession } from "../state/pmBoard";
 import {
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
@@ -356,6 +360,7 @@ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
+import { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
@@ -400,6 +405,9 @@ import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
+import { sessionMonitorRowIndex, type MessagesTimelineRow } from "./chat/MessagesTimeline.logic";
+import { SessionMonitorLine } from "./chat/SessionMonitorLine";
+import { useSessionMonitor } from "../state/sessionMonitors";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
@@ -866,6 +874,7 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
+  const sessionMonitor = useSessionMonitor(environmentId, isServerThread ? threadId : null);
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -882,11 +891,9 @@ export default function ChatView(props: ChatViewProps) {
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
+  const workChecklist = activeTurnChecklist(serverProjection?.plans, activeActivityRun);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
-  const hasHeldQueuedRuns =
-    isServerThread &&
-    serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
-      true;
+  const hasHeldQueuedRuns = isServerThread && serverProjection?.runs.some(runHoldsQueue) === true;
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -1289,6 +1296,12 @@ export default function ChatView(props: ChatViewProps) {
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
     canPickEnvironment: hasMultipleEnvironments,
+    chosenDraft:
+      draftId !== null &&
+      draftThread != null &&
+      isCheckoutDraft(draftThread) &&
+      draftThread.promotedTo == null,
+    knownEnvironmentCount: environments.length,
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
@@ -2505,6 +2518,7 @@ export default function ChatView(props: ChatViewProps) {
     moveRightPanelSurfaceStable,
     onOpenToolDiffStable,
     onOpenTurnDiffStable,
+    onToggleDiffStable,
     onOpenArtifactStable,
     onOpenPmStable,
     openChangesFromThreadPanelStable,
@@ -2732,12 +2746,17 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
-  const pmDraftSessionBanner = usePmDraftSessionBanner({
+  const pmDraft = usePmDraftSession({
+    draftId,
     environmentId,
     draftThreadId: isLocalDraftThread && activeThread ? activeThread.id : null,
+  });
+  const pmDraftSessionBanner = usePmDraftSessionBanner({
+    session: pmDraft.session,
     project: activeProject,
     environmentLabel: activeEnvironment?.label ?? null,
-    sendMayLeaveDraftThread: multipleModelSelections !== null || automaticEnvironment,
+    automaticEnvironment,
+    multipleModels: multipleModelSelections !== null,
     sendBusy: isSendBusy || sendInFlight,
   });
   const composerBannerItems = (() => {
@@ -3105,6 +3124,7 @@ export default function ChatView(props: ChatViewProps) {
     currentRouteThreadKeyRef,
     draftId,
     draftThread,
+    pmDraft,
     activeThread,
     activeThreadKey,
     activeThreadBranch,
@@ -3329,6 +3349,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
+    !sessionMonitor &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns ? null : (
       <>
@@ -3350,6 +3371,26 @@ export default function ChatView(props: ChatViewProps) {
           goal={goalNow}
         />
         {threadStatusLine}
+        {sessionMonitor ? (
+          <SessionMonitorLine
+            onJump={(ref) => {
+              const list = legendListRef.current;
+              if (!list) return false;
+              const index = sessionMonitorRowIndex(
+                list.getState().data as ReadonlyArray<MessagesTimelineRow>,
+                ref,
+                timelineEntries,
+              );
+              if (index < 0) return false;
+              void list.scrollToIndex({ index, animated: false, viewOffset: 96 });
+              return true;
+            }}
+            environmentId={environmentId}
+            threadId={threadId}
+            monitor={sessionMonitor}
+            pullRequests={visiblePullRequests}
+          />
+        ) : null}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
@@ -3570,6 +3611,8 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              diffOpen={diffOpen}
+              onToggleDiff={isServerThread && diffAvailable ? onToggleDiffStable : undefined}
             />
           </header>
         )}
@@ -3670,6 +3713,7 @@ export default function ChatView(props: ChatViewProps) {
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
+                  composerChecklistId={workChecklist?.id ?? null}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
@@ -3783,6 +3827,22 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 px-3 py-1 text-xs text-muted-foreground">
+                      <span className="break-all">{activeWorkspaceRoot}</span>
+                      <span className="break-all">
+                        {autoEnvironmentLabel ?? activeEnvironment?.label ?? environmentId}
+                      </span>
+                      {activePendingApproval ? (
+                        <span className="break-all">{activeThread.title}</span>
+                      ) : null}
+                    </div>
+                    {workChecklist && (
+                      <TimelineWorkChecklist
+                        key={workChecklist.id}
+                        steps={workChecklist.steps}
+                        live
+                      />
+                    )}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

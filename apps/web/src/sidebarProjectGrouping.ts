@@ -8,6 +8,7 @@ import {
   derivePhysicalProjectKey,
   getProjectOrderKey,
   isPickableProjectMember,
+  pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
@@ -145,6 +146,16 @@ export function resolveSidebarProjectScopeKeys(input: {
   return [
     ...new Set(input.keys.flatMap((key) => resolveSidebarProjectScopeKey({ ...input, key }) ?? [])),
   ];
+}
+
+/** The open groups a sidebar filter selects; a key whose project is not loaded selects none. */
+export function resolveSidebarProjectScopeGroups<TGroup extends SidebarProjectSnapshot>(input: {
+  readonly groups: ReadonlyArray<TGroup>;
+  readonly keys: ReadonlyArray<string>;
+  readonly settings?: ProjectGroupingSettings;
+}): TGroup[] {
+  const keys = resolveSidebarProjectScopeKeys(input);
+  return pickableProjectGroups(input.groups).filter((group) => keys.includes(group.projectKey));
 }
 
 export function buildPhysicalToLogicalProjectKeyMap(input: {

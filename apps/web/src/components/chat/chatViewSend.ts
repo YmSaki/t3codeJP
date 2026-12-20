@@ -95,13 +95,17 @@ export function draftSendState(routeKey: string) {
  * again cannot silently create a duplicate thread; its failure toast offers
  * to open that thread or to allow the retry.
  */
-export async function startFanoutThread(input: {
+export interface StartFanoutThreadInput {
   readonly retryKey: string;
   readonly model: string;
   readonly uncertainSubmissions: Map<string, ThreadId>;
+  /** Runs before the thread starts; its failure leaves nothing started, so a retry stays open. */
+  readonly prepare: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
-}): Promise<boolean> {
+}
+
+export async function startFanoutThread(input: StartFanoutThreadInput): Promise<boolean> {
   const { retryKey, uncertainSubmissions } = input;
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
@@ -116,6 +120,8 @@ export async function startFanoutThread(input: {
         ),
       );
     }
+    const prepared = await input.prepare(targetThreadId);
+    if (prepared?._tag === "Failure") throw squashAtomCommandFailure(prepared);
     requestMayHaveStarted = true;
     const result = await input.start(targetThreadId);
     if (result._tag === "Failure") {

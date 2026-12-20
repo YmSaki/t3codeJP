@@ -555,6 +555,35 @@ export const EnvironmentCloudLinkSuspension = Schema.Literals([
   "relay_unconfigured",
 ]);
 export type EnvironmentCloudLinkSuspension = typeof EnvironmentCloudLinkSuspension.Type;
+export const EnvironmentCloudActivityDestination = Schema.Struct({
+  relayUrl: Schema.String,
+  cloudUserId: Schema.String,
+});
+export type EnvironmentCloudActivityDestination = typeof EnvironmentCloudActivityDestination.Type;
+
+export const DesktopConnectAction = Schema.Literals(["start", "status", "cancel", "disconnect"]);
+export type DesktopConnectAction = typeof DesktopConnectAction.Type;
+
+export const DesktopConnectState = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("pending"),
+    verificationUrl: Schema.String,
+    userCode: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literals([
+      "idle",
+      "starting",
+      "linking",
+      "linked",
+      "failed",
+      "unavailable",
+      "unlink-failed",
+      "tunnel-failed",
+    ]),
+  }),
+]);
+export type DesktopConnectState = typeof DesktopConnectState.Type;
 
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linked: Schema.Boolean,
@@ -563,6 +592,7 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   relayIssuer: Schema.NullOr(Schema.String),
   managedTunnelActive: Schema.optional(Schema.Boolean),
   publishAgentActivity: Schema.Boolean,
+  scopedActivityPublishing: Schema.optionalKey(Schema.Literal(true)),
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
   linkRevoked: Schema.optional(Schema.Boolean),
   /** Set while the link sends nothing to T3 Connect; its tunnel stays up. Older servers omit it. */
@@ -578,6 +608,7 @@ export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateRe
 
 export const EnvironmentCloudPreferencesRequest = Schema.Struct({
   publishAgentActivity: Schema.Boolean,
+  expectedActivityDestination: Schema.optionalKey(EnvironmentCloudActivityDestination),
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentCloudPreferencesRequest = typeof EnvironmentCloudPreferencesRequest.Type;
@@ -1015,6 +1046,14 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
       payload: RelayEnvironmentConfigRequest,
       success: EnvironmentCloudRelayConfigResult,
       error: [...EnvironmentHttpCloudErrors, EnvironmentCloudEndpointUnavailableError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("desktopDevice", "/api/connect/desktop-device", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ action: DesktopConnectAction }),
+      success: DesktopConnectState,
+      error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

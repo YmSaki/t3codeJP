@@ -14,12 +14,14 @@ export function releaseComposerDraftUploads(target: ScopedThreadRef | DraftId): 
 export function releaseProjectDraftUploads(
   projectRef: ScopedProjectRef,
   projectThreadRefs: ReadonlyArray<ScopedThreadRef> = [],
+  keptDraftIds: ReadonlySet<string> = new Set(),
 ): void {
   const store = useComposerDraftStore.getState();
   for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
     if (
       session.environmentId === projectRef.environmentId &&
-      session.projectId === projectRef.projectId
+      session.projectId === projectRef.projectId &&
+      !keptDraftIds.has(draftKey)
     ) {
       const draft = store.draftsByThreadKey[draftKey];
       releaseDraftAttachments(draft ? [...draft.images, ...draft.files] : []);
