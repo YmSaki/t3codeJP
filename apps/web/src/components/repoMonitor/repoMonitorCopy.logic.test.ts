@@ -17,11 +17,10 @@ describe("repoMonitorRuleCopy", () => {
         description: preset.description,
       };
 
-      const englishCopy = repoMonitorPresetCopy(preset, english);
-      expect(englishCopy.name).not.toBe(rule.name);
-      expect(englishCopy.description).not.toBe(rule.description);
-      expect(repoMonitorRuleCopy(rule, english)).toEqual(englishCopy);
-      expect(repoMonitorRuleCopy(rule, japanese)).toEqual(repoMonitorPresetCopy(preset, japanese));
+      const localizedCopy = repoMonitorPresetCopy(preset, japanese);
+      expect(localizedCopy.name).not.toBe(rule.name);
+      expect(localizedCopy.description).not.toBe(rule.description);
+      expect(repoMonitorRuleCopy(rule, japanese)).toEqual(localizedCopy);
     },
   );
 
@@ -35,14 +34,14 @@ describe("repoMonitorRuleCopy", () => {
     };
     const name = TrimmedNonEmptyString.make("My review monitor");
     const description = "My custom description";
-    const defaults = repoMonitorPresetCopy(preset, english);
+    const defaults = repoMonitorPresetCopy(preset, japanese);
 
-    expect(repoMonitorRuleCopy({ ...rule, name }, english)).toEqual({ ...defaults, name });
-    expect(repoMonitorRuleCopy({ ...rule, description }, english)).toEqual({
+    expect(repoMonitorRuleCopy({ ...rule, name }, japanese)).toEqual({ ...defaults, name });
+    expect(repoMonitorRuleCopy({ ...rule, description }, japanese)).toEqual({
       ...defaults,
       description,
     });
-    expect(repoMonitorRuleCopy({ presetId: rule.presetId, name: rule.name }, english)).toEqual({
+    expect(repoMonitorRuleCopy({ presetId: rule.presetId, name: rule.name }, japanese)).toEqual({
       name: defaults.name,
       description: undefined,
     });

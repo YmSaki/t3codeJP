@@ -154,6 +154,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
   /** Serves `sessionMonitor.set` and `sessionMonitor.subscribe`; hide the monitor where absent. */
   sessionMonitor: Schema.optionalKey(Schema.Boolean),
+  /** Stores a repo monitor rule's `modelSelection`. Older servers drop it, so hide the picker. */
+  repoMonitorRuleModelSelection: Schema.optionalKey(Schema.Boolean),
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
