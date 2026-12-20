@@ -129,6 +129,17 @@ export const layer = HttpApiBuilder.group(
           return yield* toHttpErrorOrUnavailable(cloudLink.applyRelayConfig(payload));
         }),
       )
+      .handle("desktopDevice", ({ payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* requireEnvironmentScope(AuthRelayConfigureScope);
+          yield* requireEnvironmentScope(AuthRelayWriteScope);
+          if (principal.subject !== "desktop-bootstrap") {
+            return yield* new EnvironmentHttpForbiddenError({ message: "Local desktop required." });
+          }
+          yield* appendCloudCredentialResponseHeaders;
+          return yield* cloudLink.deviceAccess(payload.action);
+        }),
+      )
       .handle("linkState", () =>
         Effect.gen(function* () {
           const principal = yield* requireEnvironmentScope(AuthRelayReadScope);

@@ -13317,5 +13317,22 @@
   "fb49961cfffa5467": "Fermer la palette de commandes",
   "db3b190eb57022ff": "Réduire les fichiers modifiés",
   "39ee0bea04a9d67b": "Développer les fichiers modifiés",
-  "410494e82603cd13": "Options du fil"
+  "410494e82603cd13": "Options du fil",
+  "a493f46669be7ef4": "Partager cet ordinateur",
+  "b85259083ddd6c53": "Saisissez ce code sur le site officiel pour partager cet ordinateur.",
+  "c3f546dfe76c9e9e": "Ouvrir la page de vérification",
+  "5b139d447c8e870c": "Compte associé. Connectez-vous au même compte sur votre téléphone.",
+  "6eacffe1fcb3f9e8": "Connexion refusée, échouée ou expirée. Demandez un nouveau code.",
+  "d1384882014386e1": "Impossible de démarrer le tunnel. Déconnectez-vous et réessayez.",
+  "a379cf97ddae2927": "Impossible de dissocier le compte. Réessayez de vous déconnecter.",
+  "15b03f5d64c2571b": "Validez uniquement les codes que vous avez demandés sur cet ordinateur.",
+  "6154471b11b1ace4": "Obtenir un code d’appareil",
+  "70635b5bfd3f5f3a": "Après le redémarrage, sélectionnez « Partager cet ordinateur » et confirmez le code de l’appareil sur le site de T3 Tools.",
+  "b3d53f63994514c4": "Désactiver T3 Connect officiel ?",
+  "830f909a6a77f919": "Autoriser T3 Connect officiel ?",
+  "5807426427506820": "Le redémarrage arrête les agents et terminaux locaux et déconnecte cet ordinateur du relais officiel.",
+  "29f173ee3c50f97f": "Le redémarrage arrête les agents et terminaux locaux. T3CodeJP est un client non officiel. Les conditions d’utilisation et la politique de confidentialité de T3 Tools s’appliquent au service.",
+  "f3c979f1e51251d0": "Conditions d’utilisation",
+  "19ed295bdbbd37e9": "Politique de confidentialité",
+  "38cac8d4225aa2f1": "T3 Connect officiel"
 }

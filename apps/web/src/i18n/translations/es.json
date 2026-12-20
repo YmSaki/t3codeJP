@@ -13312,5 +13312,22 @@
   "fb49961cfffa5467": "Cerrar la paleta de comandos",
   "db3b190eb57022ff": "Contraer archivos modificados",
   "39ee0bea04a9d67b": "Expandir archivos modificados",
-  "410494e82603cd13": "Opciones del hilo"
+  "410494e82603cd13": "Opciones del hilo",
+  "a493f46669be7ef4": "Compartir este equipo",
+  "b85259083ddd6c53": "Introduce este código en el sitio oficial para compartir este equipo.",
+  "c3f546dfe76c9e9e": "Abrir página de verificación",
+  "5b139d447c8e870c": "Vinculado. Inicia sesión con la misma cuenta en el móvil.",
+  "6eacffe1fcb3f9e8": "El inicio de sesión falló, se denegó o caducó. Solicita otro código.",
+  "d1384882014386e1": "No se pudo iniciar el túnel. Desconecta y vuelve a intentarlo.",
+  "a379cf97ddae2927": "No se pudo desvincular la cuenta. Intenta desconectar de nuevo.",
+  "15b03f5d64c2571b": "Aprueba solo los códigos que hayas solicitado en este equipo.",
+  "6154471b11b1ace4": "Obtener código de dispositivo",
+  "70635b5bfd3f5f3a": "Tras reiniciar, elige «Compartir este equipo» y confirma el código de dispositivo en el sitio web de T3 Tools.",
+  "b3d53f63994514c4": "¿Desactivar T3 Connect oficial?",
+  "830f909a6a77f919": "¿Permitir T3 Connect oficial?",
+  "5807426427506820": "Al reiniciar se detendrán los agentes y terminales locales y este equipo se desconectará del servidor de retransmisión oficial.",
+  "29f173ee3c50f97f": "Al reiniciar se detendrán los agentes y terminales locales. T3CodeJP es un cliente no oficial. Se aplican las condiciones de uso y la política de privacidad de T3 Tools.",
+  "f3c979f1e51251d0": "Condiciones de uso",
+  "19ed295bdbbd37e9": "Política de privacidad",
+  "38cac8d4225aa2f1": "T3 Connect oficial"
 }

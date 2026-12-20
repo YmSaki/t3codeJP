@@ -880,10 +880,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(
     Layer.mergeAll(
-      CloudCliTokenManager.layer.pipe(
-        Layer.provide(ServerSecretStore.layer),
-        Layer.provide(ExternalLauncher.layer),
-      ),
+      Layer.effect(
+        CloudCliTokenManager.CloudCliTokenManager,
+        Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+          CloudCliTokenManager.makeTokenManager(config.officialConnectEnabled === true),
+        ),
+      ).pipe(Layer.provide(ServerSecretStore.layer), Layer.provide(ExternalLauncher.layer)),
       layerCloudManagedEndpointRuntime,
     ),
   ),

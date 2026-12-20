@@ -6,6 +6,7 @@ import {
 import { connectionAtomRuntime } from "../connection/runtime";
 import {
   checkCloudReachability,
+  desktopDeviceAccess,
   linkEnvironmentToCloud,
   readCloudLinkState,
   type CloudLinkMode,
@@ -19,6 +20,13 @@ const cloudLinkConcurrency = {
   mode: "serial" as const,
   key: (input: { readonly target: CloudLinkTarget }) => input.target.environmentId,
 };
+
+export const desktopDevice = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:desktop-device",
+  scheduler: cloudLinkScheduler,
+  concurrency: cloudLinkConcurrency,
+  execute: desktopDeviceAccess,
+});
 
 export const linkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:cloud:link-environment",

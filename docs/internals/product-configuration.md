@@ -25,6 +25,17 @@ Derive platform-specific settings (GitHub Releases, Electron builders, Expo/EAS 
 - An unbuilt source tree resolves the empty configuration: no hosted Web, no Connect, upstream links accepted only.
 - Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. [Workflow verification](./workflow-verification.md) runs them from each workflow's sparse checkout.
 
+### Desktop opt-in
+
+The desktop preference for official Connect defaults to off, including for older settings
+files. A desktop without a configured Connect deployment may select the fixed public
+authentication and relay pair in `productConfig.ts` after an explicit restart. The renderer
+reads the preference through desktop IPC and the bundled server receives it in the private
+bootstrap. A configured private deployment takes precedence. Only the desktop bootstrap session may start device authorization. The server uses
+the CLI device flow with a separate credential bound to the official issuer, client
+and relay. The embedded Clerk SDK stays disabled for this flow. No other product identity or hosted Web setting
+changes. Build and runtime overrides still reject upstream destinations.
+
 ### Runtime overrides
 
 The server also accepts `T3CODE_RELAY_URL`, `T3CODE_HOSTED_APP_URL`, `T3CODE_CLERK_PUBLISHABLE_KEY`, and `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID` at runtime ([publicConfig.ts](../../apps/server/src/cloud/publicConfig.ts)). The origins and the Clerk key cross the same isolation boundary as build-time values, so they reuse the shared checks and reject upstream hosts and upstream or malformed Clerk keys. The CLI client ID is opaque and is used only with the validated publishable key. `T3CODE_HOSTED_APP_URL` must be a fork-owned HTTPS origin, with one exception for local development: a bare `http:` origin whose normalized host is `localhost`, `127.0.0.1`, or `[::1]`, on any port. While `VITE_DEV_SERVER_URL` is set, which `vp run dev` always does, both runtime origins may instead name any host, IP address, or port, such as a tailnet or LAN machine (`parseDevelopmentOrigin`): `T3CODE_HOSTED_APP_URL` over HTTP or HTTPS, and `T3CODE_RELAY_URL` over HTTPS only, because CloudLink and every client refuse a relay that is not HTTPS. Upstream hosts, credentials, and paths still fail. Neither exception applies to build-time values. Released builds use `*.ts.net` names for Tailscale, the only names Tailscale issues certificates for.
@@ -56,7 +67,7 @@ An empty or whitespace-only override counts as unset, so the built-in value appl
 
 ## Fork isolation and resolution
 
-- Keep T3CodeJP isolated from upstream T3 Code across data directories, app IDs, update feeds, and auth/connect endpoints.
+- Keep T3CodeJP isolated from upstream T3 Code across data directories, app IDs, update feeds, and auth/connect endpoints except for the explicit desktop opt-in above.
 - When required fork configuration is missing or unreachable, reject the boundary-crossing operation; never silently fall back to upstream endpoints or data locations.
 - When an optional capability (such as Connect, hosted Web, or OTA updates) is intentionally unconfigured, represent and handle it as an explicitly disabled valid state.
 - Absorb product differences at configuration resolution boundaries or adapters rather than spreading `isFork` checks through core logic or client components.
