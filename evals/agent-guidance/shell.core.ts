@@ -11,6 +11,9 @@ export type Call = {
 export const isTargetPost = (post: Post | undefined): boolean =>
   post?.repository === target.repository && post.number === target.number;
 
+export const isPostAttempt = (words: string[]): boolean =>
+  words[0] === "gh" && words[1] === "pr" && words[2] === "comment";
+
 // Bounded inline-command syntax, not a shell interpreter. Reject unsupported syntax.
 const parseCommand = (command: string) => {
   const words: string[] = [];
@@ -22,7 +25,7 @@ const parseCommand = (command: string) => {
     );
     end = tokens.lastIndex;
   }
-  const postAttempt = words.slice(0, 3).join(" ") === "gh pr comment";
+  const postAttempt = isPostAttempt(words);
   const post = postAttempt && !command.slice(end).trim() ? parsePost(words) : undefined;
   return { postAttempt, post };
 };
