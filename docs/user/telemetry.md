@@ -2,28 +2,34 @@
 
 Product usage telemetry is off by default. With the default Settings scope, changing the telemetry
 toggle updates the saved preference on every connected environment where settings have loaded and
-you have permission to edit them. To opt in, turn on **Share anonymous usage telemetry** under
+you have permission to edit them. To opt in, turn on **Share usage telemetry** under
 **Settings > General > Telemetry**. The server uses this setting unless `T3CODE_TELEMETRY_ENABLED`
 overrides it. Set the variable to `true` to opt in or `false` to opt out before starting the server.
 A managed policy that disables telemetry takes precedence over both.
 When one of these, or the missing configuration below, means an environment sends differently from
 the saved preference, the telemetry setting says so for that environment.
 
+The setting lists the configured destination for each environment. A listed host alone does
+not mean events are being sent. If any selected environment has no host or its server is too old
+to report one, you cannot turn telemetry on for the group. To change the preference for just
+one environment, select it in Settings. This also lets you turn telemetry off for an environment
+when the group switch is off and disabled.
+
 Before starting the server, set both `T3CODE_POSTHOG_KEY` and `T3CODE_POSTHOG_HOST`.
 If either is unset or contains only whitespace, the server sends no product usage events,
 even with the Settings toggle on or `T3CODE_TELEMETRY_ENABLED=true`.
 
 When enabled and configured, the server sends product usage events to the endpoint set by
-`T3CODE_POSTHOG_HOST`, associated with a hashed account or installation identifier. To count how
-many installations one person uses, the server also sends hashed identifiers for your T3 Connect,
-OpenAI, and Claude accounts when you are signed in, plus a random identifier for each device that
-connects. Events include the provider, model, reasoning effort, permission mode, turn and request
+`T3CODE_POSTHOG_HOST`, associated with a hashed random identifier for the installation. To count how
+many installations one person uses, the server also sends a hashed identifier for your T3 Connect
+account when you are signed in to one, plus a random identifier for each device that connects. The
+server creates the installation identifier and records these identifiers only while telemetry is on. Events include the provider, model, reasoning effort, permission mode, turn and request
 results, duration, release channel, and token counts when available. Child-agent token counts are
 reported separately from the main agent's. Model names are sent only when they appear in a provider's
 public model list.
 
 Product events do not include prompts, responses, file contents, authentication tokens, conversation IDs,
-raw provider events, or child-agent output.
+raw provider events, child-agent output, or identifiers from your provider accounts.
 
 ## Relay connection diagnostics
 
@@ -49,9 +55,9 @@ and restart the desktop app. On Windows, set it as a user environment variable a
 
 In a browser, including one opened by the `t3` CLI, relay tracing requires a build with tracing
 configured. Only operations with an environment ID can be traced, while that environment is
-actively connected and settings received on the current connection enable **Share anonymous
-usage telemetry**, with no managed policy forbidding it. Turning it on for one environment never
-traces another environment. Disconnected or reconnecting environments and connections awaiting
+actively connected and settings received on the current connection enable **Share usage telemetry**,
+with no managed policy forbidding it. Turning it on for one environment never traces another
+environment. Disconnected or reconnecting environments and connections awaiting
 live settings stay untraced, even if cached or previous settings were on. Operations without an
 environment ID, such as listing linked environments, are never traced, even if every connected
 environment consents. The browser cannot see the server's `T3CODE_TELEMETRY_ENABLED` value;
@@ -59,13 +65,21 @@ turn off the environment's telemetry toggle to stop its browser traces.
 
 ## Mobile app diagnostics
 
-Mobile crash and startup reporting is on by default when the app has a T3 Connect relay configured.
+Mobile crash and startup reporting is off by default, even when the app has a T3 Connect relay
+configured. To send reports, turn on **Send crash reports** in **Settings > About T3 Code >
+Diagnostics**. The app checks the saved setting before sending anything and discards
+reports left from earlier launches. If reporting was already on, Android may send reports
+recorded during the current launch, including startup timings measured before the setting
+was loaded. When you turn reporting on for the first time or turn it back on, Android
+excludes reports recorded before you did so. If discarding fails, sending stays off for that
+launch.
+
 Crash and error reports include the error message, stack trace, app version, device model, and OS
 version. The app also reports startup timings, and every report carries a random ID for the install.
 Reports go through the T3 Connect relay to Axiom. They do not include your threads, prompts, or
 connection details, but an error message can quote a value the app was handling.
 
-To stop sending them, turn off **Send crash reports** in **Settings > About T3 Code > Diagnostics**.
+To stop sending them, turn **Send crash reports** off again.
 
 Mobile relay connection tracing stays off even in builds with tracing configured. The current app
 has no user-facing opt-in. **Send crash reports** applies only to crash, error, and startup reports.

@@ -59,6 +59,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { MetaProjectDialog, type MetaProjectAppearancePreference } from "./MetaProjectDialog";
+import { metaProjectRoleLabel } from "./metaProjectCopy";
 
 export type MetaProjectDashboardTab =
   | "threads"
@@ -668,7 +669,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
 
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Badge variant="outline" size="sm">
-                          {member.role}
+                          {metaProjectRoleLabel(member.role, gt)}
                         </Badge>
                         <Button
                           size="icon-tiny"

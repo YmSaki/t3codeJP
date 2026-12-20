@@ -31,6 +31,8 @@ const cli = [
   ["win-x64", "win32-x64.zip"],
 ];
 
+const sha256 = (contents) => createHash("sha256").update(contents).digest("hex");
+
 function linuxManifest(version, installers) {
   const sha512 = (name) => createHash("sha512").update(name).digest("base64");
   return [
@@ -107,6 +109,10 @@ function fixture(t, channel = "stable", distribution) {
       put(artifact, prefix + "-" + manifest + ".yml", contents);
     }
     put(artifact, "builder-debug.yml");
+    if (target.startsWith("win-")) {
+      const linuxArchive = "t3-" + options.version + "-linux-" + arch + ".tar.gz";
+      put(artifact, "wsl-runtime.sha256", sha256(linuxArchive) + "\n");
+    }
   }
   const cliTargets = cli.filter(
     ([target]) => distribution !== "windows" || !target.startsWith("mac-"),
@@ -274,6 +280,20 @@ test("refuses a Windows-only release without the Linux WSL archives or with othe
   }
   rmSync(join(options.inputDir, "desktop-win-x64", "latest-win-x64.yml"));
   await assert.rejects(stageForkReleaseAssets(options), /Missing manifest latest-win-x64\.yml/);
+});
+
+test("refuses a Windows installer whose pinned WSL runtime is not the released Linux archive", async (t) => {
+  for (const pin of [undefined, sha256("rebuilt linux archive") + "\n"]) {
+    const { options, put } = fixture(t, "stable", "windows");
+    const pinPath = join(options.inputDir, "desktop-win-arm64", "wsl-runtime.sha256");
+    if (pin === undefined) rmSync(pinPath);
+    else put("desktop-win-arm64", "wsl-runtime.sha256", pin);
+    await assert.rejects(
+      stageForkReleaseAssets(options),
+      pin === undefined ? /must contain wsl-runtime\.sha256/ : /pins a WSL runtime other than/,
+    );
+    assert.equal(existsSync(options.outputDir), false);
+  }
 });
 
 test("rejects an unknown distribution before staging assets", async (t) => {

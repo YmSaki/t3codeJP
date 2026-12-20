@@ -121,6 +121,9 @@ not need ffmpeg.
 The picker identifies devices by host when several hosts are configured.
 Connections recover after interruptions. Removing a host closes its device
 sessions and stops its T3 helpers when reachable; simulators keep running.
+Before starting its helpers, a host stops the ones T3 started there earlier.
+If they cannot be verified or stopped, the host shows why, and **Discard
+earlier devices** in its menu forgets them so it can start.
 
 T3 provides discovery, streaming, and control. Arrange app builds,
 installation, and connectivity to development servers such as Metro separately.

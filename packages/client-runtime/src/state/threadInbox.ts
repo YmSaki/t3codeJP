@@ -142,8 +142,8 @@ const STALE_EXIT_MS = 60_000;
 
 /**
  * Keep one at module scope so placement survives routes that unmount the list. Call
- * `observe` when the shells or the snapshot version change, or with null while the beta
- * is off. Its result stays fixed, so a list built from it can be cached.
+ * `observe` when the shells or the snapshot version change, or with null while nothing
+ * reads it. Its result stays fixed, so a list built from it can be cached.
  */
 export function createInboxReturnTracker() {
   const keyOf = (thread: ThreadKeyInput) => `${thread.environmentId}:${thread.id}`;

@@ -133,10 +133,19 @@ export const ManagedPolicyDocument = Schema.Struct({
 });
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 
+/**
+ * Where the applied policy came from: this product's own location, or the location shared with
+ * upstream T3 Code, inherited because the product's own holds no policy.
+ */
+export const ManagedPolicyOrigin = Schema.Literals(["product", "shared"]);
+export type ManagedPolicyOrigin = typeof ManagedPolicyOrigin.Type;
+
 /** What clients learn about the policy: enough to explain a locked control, no values. */
 export const ManagedPolicySummary = Schema.Struct({
   organization: TrimmedNonEmptyString,
   supportUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Absent from servers that read only one location. */
+  origin: Schema.optionalKey(ManagedPolicyOrigin),
   /** Dot paths into `ServerSettings` that users cannot change. */
   lockedSettings: Schema.Array(Schema.String),
   /** What the server enforces; a missing key means no limit. */
@@ -147,6 +156,26 @@ export type ManagedPolicySummary = typeof ManagedPolicySummary.Type;
 /** The message every surface shows when the policy stops an update. */
 export function managedUpdatesMessage(organization: string): string {
   return `${organization} manages T3 Code updates.`;
+}
+
+/**
+ * Why updates stop under a policy inherited from the location shared with upstream T3 Code that
+ * names an update feed: that mirror may serve upstream's builds. Undefined otherwise.
+ */
+export function managedInheritedFeedRefusal(
+  policy:
+    | {
+        readonly origin: ManagedPolicyOrigin;
+        readonly document: ManagedPolicyDocument | undefined;
+      }
+    | undefined,
+): string | undefined {
+  const document = policy?.document;
+  return policy?.origin === "shared" &&
+    document !== undefined &&
+    document.limits?.updates?.feedUrl !== undefined
+    ? `${managedUpdatesMessage(document.organization)} Its update feed is set only in the policy shared with upstream T3 Code; set the feed in this app's own policy to update.`
+    : undefined;
 }
 
 /** The message when the policy allows only stable releases. */

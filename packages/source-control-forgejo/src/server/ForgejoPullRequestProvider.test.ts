@@ -211,6 +211,85 @@ it.effect("does not offer fast-forward when Forgejo omits the setting", () =>
   }),
 );
 
+it.effect("returns the ids the reader assigns to a posted comment and review", () =>
+  Effect.gen(function* () {
+    let inlineReadFails = false;
+    const reply = (value: unknown) =>
+      Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(value)));
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            switch (input.path) {
+              case "repos/maria/project/issues/3/comments":
+                return reply({ id: 77 });
+              case "repos/maria/project/pulls/3":
+                return reply({
+                  number: 3,
+                  title: "t",
+                  body: "",
+                  html_url: "https://forge.example:3000/maria/project/pulls/3",
+                  user: { login: "maria" },
+                  state: "open",
+                  merged: false,
+                  head: { ref: "feature", sha: "head-sha", repo: null },
+                  base: { ref: "main", sha: "base-sha", repo: null },
+                  created_at: "2026-10-12T00:00:00Z",
+                  updated_at: "2026-10-12T00:00:00Z",
+                  closed_at: null,
+                  merged_at: null,
+                  labels: [],
+                });
+              case "repos/maria/project/pulls/3/reviews":
+                return reply({ id: 8 });
+              case "repos/maria/project/pulls/3/reviews/8/comments":
+                return inlineReadFails
+                  ? Effect.fail(
+                      new ForgejoCli.ForgejoCliError({
+                        command: "fj",
+                        cwd: "/forgejo",
+                        detail: "inline read unavailable",
+                      }),
+                    )
+                  : reply([
+                      {
+                        id: 91,
+                        body: "nit",
+                        user: { login: "maria" },
+                        created_at: "2026-10-12T00:00:00Z",
+                        path: "src/a.ts",
+                        position: 4,
+                        original_position: 4,
+                        commit_id: "head-sha",
+                        original_commit_id: "head-sha",
+                        resolver: null,
+                      },
+                    ]);
+              default:
+                return reply({});
+            }
+          },
+        }),
+      ),
+    );
+    const target = { cwd: "/forgejo", repository: "maria/project", host: "forge.example:3000" };
+    const review = {
+      ...target,
+      number: 3,
+      verdict: "approve" as const,
+      body: "ok",
+      comments: [
+        { path: "src/a.ts", position: { kind: "added" as const, newLine: 4 }, body: "nit" },
+      ],
+    };
+
+    assert.deepStrictEqual(yield* provider.comment({ ...target, number: 3, body: "hi" }), ["77"]);
+    assert.deepStrictEqual(yield* provider.submitReview(review), ["review:8", "91"]);
+    inlineReadFails = true;
+    assert.deepStrictEqual(yield* provider.submitReview(review), ["review:8"]);
+  }),
+);
+
 it.effect("merges with Forgejo's fast-forward-only style", () =>
   Effect.gen(function* () {
     const writes: Array<{ path: string; body: unknown }> = [];

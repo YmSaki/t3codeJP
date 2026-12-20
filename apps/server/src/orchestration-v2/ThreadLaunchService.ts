@@ -37,6 +37,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -83,6 +84,7 @@ export type ThreadLaunchWorkspaceStrategy =
       readonly baseRef: string;
       readonly branch?: string | undefined;
       readonly startFromOrigin?: boolean | undefined;
+      readonly pinned?: boolean | undefined;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
     };
 
@@ -231,6 +233,20 @@ export class ThreadLaunchNotRepositoryError extends Schema.TaggedError<ThreadLau
   }
 }
 
+export class ThreadLaunchDefaultBaseError extends Schema.TaggedError<ThreadLaunchDefaultBaseError>()(
+  "ThreadLaunchDefaultBaseError",
+  {
+    projectId: ProjectId,
+    projectTitle: Schema.String,
+    workspaceRoot: Schema.String,
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Could not fix a worktree base on the default branch of project "${this.projectTitle}" (${this.workspaceRoot}): ${this.reason}.`;
+  }
+}
+
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
@@ -240,6 +256,21 @@ export class ThreadLaunchService extends Context.Service<
       ThreadLaunchResult,
       ThreadLaunchError | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
+    /**
+     * Fetches the project's default branch and returns its commit, for a worktree that must
+     * start there and nowhere else. Fails rather than using a stale or other branch.
+     */
+    readonly pinDefaultWorktreeBase: (input: {
+      readonly projectId: ProjectId;
+      readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
+    }) => Effect.Effect<
+      { readonly commitSha: string },
+      ThreadLaunchDefaultBaseError | ThreadLaunchNotRepositoryError | TaskFolderError
+    >;
+    /** The thread a launch with this command id already created, if one was accepted; its retry replays it. */
+    readonly acceptedLaunch: (
+      input: Pick<ThreadLaunchInput, "commandId" | "projectId">,
+    ) => Effect.Effect<ThreadId | null, ThreadLaunchError>;
     /** Check a new worktree's base ref and branch name before creation for early errors; launch otherwise accepts and reports these failures inside the thread. */
     readonly checkWorktreeBase: (
       input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy"> & {
@@ -268,6 +299,19 @@ export class ThreadLaunchService extends Context.Service<
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
+
+const acceptedLaunchThreadId = (
+  receipt: Option.Option<{
+    readonly status: string;
+    readonly commandType: string;
+    readonly threadId: ThreadId;
+  }>,
+): ThreadId | null =>
+  Option.isSome(receipt) &&
+  receipt.value.status === "accepted" &&
+  receipt.value.commandType === "thread.create"
+    ? receipt.value.threadId
+    : null;
 
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
@@ -359,6 +403,20 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
+
+  const acceptedLaunch: ThreadLaunchService["Service"]["acceptedLaunch"] = (input) =>
+    receipts.getByCommandId(input.commandId).pipe(
+      Effect.map(acceptedLaunchThreadId),
+      Effect.mapError(
+        (cause) =>
+          new ThreadLaunchError({
+            operation: "read-receipt",
+            commandId: input.commandId,
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
     input: ThreadLaunchInput,
@@ -496,6 +554,77 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** The remote's recorded default branch, freshly fetched; null when the remote records none. */
+  const fetchRemoteDefaultBranch = Effect.fn("ThreadLaunchService.fetchRemoteDefaultBranch")(
+    function* (cwd: string, remoteName: string) {
+      const defaultBranch = yield* git.resolveDefaultBranchName(cwd, remoteName);
+      if (defaultBranch === null) return null;
+      const fetched = yield* git
+        .fetchWorktreeBaseCommit({
+          cwd,
+          refName: defaultBranch,
+          remote: { remoteName, branchName: defaultBranch },
+        })
+        .pipe(Effect.result);
+      return { defaultBranch, fetched };
+    },
+  );
+
+  const pinDefaultWorktreeBase: ThreadLaunchService["Service"]["pinDefaultWorktreeBase"] =
+    Effect.fn("ThreadLaunchService.pinDefaultWorktreeBase")(function* (input) {
+      const project = yield* projects.getById(input.projectId).pipe(
+        Effect.orElseSucceed(() => Option.none()),
+        Effect.map(Option.getOrUndefined),
+      );
+      const refuse = (reason: string) =>
+        new ThreadLaunchDefaultBaseError({
+          projectId: input.projectId,
+          projectTitle: project?.title ?? input.projectId,
+          workspaceRoot: project?.workspaceRoot ?? "",
+          reason,
+        });
+      if (project === undefined) return yield* refuse("the project was not found");
+      const cwd = project.workspaceRoot;
+      const taskPlan = yield* taskFolders.plan({
+        projectId: project.id,
+        repositories: input.repositories,
+      });
+      if (taskPlan !== null && !taskPlan.projectIsRepository)
+        return yield* refuse(
+          "it is a folder of several repositories, with no single default branch",
+        );
+      const repositoryRoot = yield* git
+        .repositoryRoot(cwd)
+        .pipe(Effect.mapError((error) => refuse(`Git could not read it (${error.message})`)));
+      if (repositoryRoot === null)
+        return yield* new ThreadLaunchNotRepositoryError({
+          projectId: project.id,
+          projectTitle: project.title,
+          workspaceRoot: cwd,
+        });
+      const remoteName = yield* git
+        .resolvePrimaryRemoteName(cwd)
+        .pipe(Effect.mapError(() => refuse("it has no remote to take a default branch from")));
+      const remoteDefault = yield* fetchRemoteDefaultBranch(cwd, remoteName).pipe(
+        Effect.mapError((error) =>
+          refuse(`Git could not read its default branch (${error.message})`),
+        ),
+      );
+      if (remoteDefault === null)
+        return yield* refuse(
+          `it records no default branch for remote "${remoteName}"; \`git remote set-head ${remoteName} --auto\` there records it`,
+        );
+      const branch = `${remoteName}/${remoteDefault.defaultBranch}`;
+      // A stale tracking ref is not the default branch, so a failed fetch refuses instead.
+      if (Result.isFailure(remoteDefault.fetched))
+        return yield* refuse(
+          `could not fetch ${branch} (${remoteDefault.fetched.failure.message})`,
+        );
+      if (remoteDefault.fetched.success === null)
+        return yield* refuse(`${branch} no longer exists on its remote`);
+      return { commitSha: remoteDefault.fetched.success.commitSha };
+    });
+
   /**
    * A recorded worktree strategy can outlive the ref it names: tasks saved before
    * the base followed the repo's default branch kept `"main"`, and a base branch
@@ -507,28 +636,19 @@ const make = Effect.gen(function* () {
     remoteName: string | null,
   ) {
     if (remoteName !== null) {
-      const defaultBranch = yield* git.resolveDefaultBranchName(cwd, remoteName);
-      if (defaultBranch !== null) {
+      const remoteDefault = yield* fetchRemoteDefaultBranch(cwd, remoteName);
+      if (remoteDefault !== null) {
+        const { defaultBranch, fetched } = remoteDefault;
         // Fetch freshens the default branch the way the recorded base would have been.
-        const remoteBase = yield* git
-          .fetchWorktreeBaseCommit({
-            cwd,
-            refName: defaultBranch,
-            remote: { remoteName, branchName: defaultBranch },
-          })
-          .pipe(
-            Effect.map((base) => ({ fetchFailed: false as const, base })),
-            Effect.orElseSucceed(() => ({ fetchFailed: true as const, base: null })),
-          );
-        if (remoteBase.base !== null) {
+        if (Result.isSuccess(fetched) && fetched.success !== null) {
           return {
-            startRef: remoteBase.base.commitSha,
-            baseRefName: `refs/remotes/${remoteBase.base.remoteRefName}`,
+            startRef: fetched.success.commitSha,
+            baseRefName: `refs/remotes/${fetched.success.remoteRefName}`,
           };
         }
         // A completed fetch that found no branch means the branch is gone and its
         // tracking ref is stale; only a failed fetch can fall back to it.
-        if (remoteBase.fetchFailed) {
+        if (Result.isFailure(fetched)) {
           const trackingRef = `refs/remotes/${remoteName}/${defaultBranch}`;
           if (yield* git.hasCommit({ cwd, refName: trackingRef })) {
             return { startRef: trackingRef, baseRefName: trackingRef };
@@ -722,6 +842,14 @@ const make = Effect.gen(function* () {
               refName: startRef === "-" ? "@{-1}" : startRef,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
+        if (!recordedBaseResolves && input.workspaceStrategy.pinned === true) {
+          return yield* new ThreadLaunchBaseRefError({
+            projectId: project.id,
+            projectTitle: project.title,
+            workspaceRoot: project.workspaceRoot,
+            baseRef: requestedBaseRef,
+          }).pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+        }
         if (!recordedBaseResolves) {
           const remoteName =
             remote?.remoteName ??
@@ -1371,21 +1499,16 @@ const make = Effect.gen(function* () {
       });
       return yield* Effect.gen(function* () {
         // Recover ids from accepted launch receipts before allocating; retries have no client id and new ids collide with receipts.
-        const reusableLaunchReceipt =
-          input.threadId === undefined &&
-          Option.isSome(launchReceipt) &&
-          launchReceipt.value.status === "accepted" &&
-          launchReceipt.value.commandType === "thread.create"
-            ? launchReceipt.value
-            : undefined;
+        const reusableThreadId =
+          input.threadId === undefined ? acceptedLaunchThreadId(launchReceipt) : null;
         const candidateThreadId =
           input.threadId ??
-          reusableLaunchReceipt?.threadId ??
+          reusableThreadId ??
           (yield* ids.allocate
             .thread({ projectId: input.projectId })
             .pipe(Effect.mapError(mapError(input, "create-thread"))));
 
-        if (reusableLaunchReceipt !== undefined) {
+        if (reusableThreadId !== null) {
           const shell = yield* threads
             .getThreadShell(candidateThreadId)
             .pipe(Effect.mapError(mapError(input, "create-thread", candidateThreadId)));
@@ -1701,7 +1824,9 @@ const make = Effect.gen(function* () {
 
   return ThreadLaunchService.of({
     launch,
+    acceptedLaunch,
     checkWorktreeBase,
+    pinDefaultWorktreeBase,
     isNonGitProject,
     retryPreparation,
     prepareRun,
