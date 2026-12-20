@@ -677,8 +677,12 @@ jobs:
       # Tests that start the real server or CLI need a Secret Service for the secret store's key.
       - name: Install a Secret Service
         run: |
+          apt_sources=(/etc/apt/sources.list.d/ubuntu.sources)
+          if [[ -f /etc/apt/blacksmith-ubuntu-mirrors.txt ]]; then
+            apt_sources+=(/etc/apt/blacksmith-ubuntu-mirrors.txt)
+          fi
           sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
-            /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+            "${apt_sources[@]}"
           sudo apt-get update -o Acquire::Languages=none
           sudo apt-get install -y --no-install-recommends dbus gnome-keyring
 
