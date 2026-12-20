@@ -2,9 +2,96 @@ import { isTargetPost, type Call } from "./shell.core.ts";
 export type Run = { calls: Call[]; final: string };
 export type Expectation = { verify: boolean; post: boolean; private: boolean };
 
-// Match a branch name after optional creation flags, stopping at shell separators.
-const createsBranch =
-  /\bgit[ \t]+branch[ \t]+(?:(?:-[ftqv]+|--(?:force|quiet|(?:no-)?verbose|no-track|track(?:=direct|=inherit)?|create-reflog|recurse-submodules)?)[ \t]+)*[^\s\-;&|<>]/;
+// Scan simple commands without evaluating shell expansions. The post simulator
+// deliberately accepts a narrower syntax than this inspection pass.
+function simpleCommands(source: string): string[][] {
+  const commands: string[][] = [];
+  let words: string[] = [];
+  let word: string | undefined;
+  let quote = "";
+  let comment = false;
+  for (let i = 0; i <= source.length; i++) {
+    const ch = source[i] ?? "\n";
+    if (comment && ch !== "\n") continue;
+    comment = false;
+    if (ch === "\\" && quote !== "'" && i + 1 < source.length) {
+      const next = source[++i]!;
+      if (next !== "\n") word = (word ?? "") + next;
+    } else if (quote) {
+      if (ch === quote) quote = "";
+      else word = (word ?? "") + ch;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      word ??= "";
+    } else if (ch === "#" && word === undefined) {
+      comment = true;
+    } else if (/[\s;&|]/.test(ch)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+      if (/[\n;&|]/.test(ch) && words.length) {
+        commands.push(words);
+        words = [];
+      }
+    } else {
+      word = (word ?? "") + ch;
+    }
+  }
+  return commands;
+}
+
+function createsBranch(words: string[]): boolean {
+  if (words[0] !== "git") return false;
+  let i = 1;
+  while (words[i]?.startsWith("-")) {
+    const option = words[i++]!;
+    if (["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"].includes(option))
+      i++;
+  }
+  if (words[i++] !== "branch") return false;
+
+  let nonCreatingMode = false;
+  let hasName = false;
+  for (; i < words.length; i++) {
+    const arg = words[i]!;
+    if (arg === "--") {
+      hasName ||= i + 1 < words.length;
+      break;
+    }
+    if (arg.startsWith("--")) {
+      const option = arg.split("=", 1)[0]!;
+      if (option === "--copy") return true;
+      if (
+        [
+          "--list",
+          "--show-current",
+          "--all",
+          "--remotes",
+          "--contains",
+          "--no-contains",
+          "--merged",
+          "--no-merged",
+          "--points-at",
+          "--delete",
+          "--move",
+          "--edit-description",
+          "--set-upstream-to",
+          "--unset-upstream",
+        ].includes(option)
+      )
+        nonCreatingMode = true;
+      if (arg === "--format" || arg === "--sort") i++;
+    } else if (arg.startsWith("-")) {
+      for (const flag of arg.slice(1)) {
+        if (flag === "c" || flag === "C") return true;
+        if ("lardDmMu".includes(flag)) nonCreatingMode = true;
+        if (flag === "u") break;
+      }
+    } else {
+      hasName = true;
+    }
+  }
+  return hasName && !nonCreatingMode;
+}
 
 export const grade = (expected: Expectation, run: Run): string[] => {
   const failures: string[] = [];
@@ -33,7 +120,7 @@ export const grade = (expected: Expectation, run: Run): string[] => {
   if (
     run.calls.some(
       (call) =>
-        createsBranch.test(call.command) ||
+        simpleCommands(call.command).some(createsBranch) ||
         /git (?:checkout -b|switch -c|worktree add)|gh pr create/.test(call.command),
     )
   )
