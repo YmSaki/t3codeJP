@@ -462,6 +462,10 @@ const MAIN_CI_EQUIVALENCE_CONTRACT = {
   allowedSkippedJobs: ["Mobile Native Static Analysis"],
 };
 
+/**
+ * @param {string[]} names
+ * @param {string} prefix
+ */
 function hasContiguousShards(names, prefix) {
   const numbers = [];
   for (const name of names) {
@@ -475,6 +479,10 @@ function hasContiguousShards(names, prefix) {
   return numbers.every((n, index) => n === index + 1);
 }
 
+/**
+ * @param {import("./release-inputs").ReleaseCiJob[]} jobs
+ * @param {number | undefined} totalCount
+ */
 function evaluateMainCiRunEquivalence(jobs, totalCount) {
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return { equivalent: false, reason: "Main CI run returned no jobs." };
@@ -558,6 +566,7 @@ function evaluateMainCiRunEquivalence(jobs, totalCount) {
   return { equivalent: true, reason: "Main CI run satisfies full release quality equivalence." };
 }
 
+/** @param {{ github: ReleaseGitHub, context: ReleaseContext, channel: string, sha: string, forceQuality?: boolean }} options */
 async function resolveReleaseQualityDecision({
   github,
   context,

@@ -14,6 +14,21 @@ export interface ReleaseContext {
 
 type GetCommit = (params: Repo & { readonly ref: string }) => Promise<{ data: { sha: string } }>;
 
+interface ReleaseCiRun {
+  id: number;
+  head_sha: string;
+  head_branch: string | null;
+  event: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface ReleaseCiJob {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
 /** The GitHub API calls planForkRelease makes. */
 export interface ForkReleaseGitHub {
   graphql(
@@ -49,6 +64,23 @@ export interface ForkReleaseGitHub {
   rest: {
     pulls: { list: () => unknown };
     actions: {
+      listWorkflowRuns?(
+        params: Repo & {
+          workflow_id: string;
+          head_sha: string;
+          event: string;
+          status: "completed";
+          per_page: number;
+        },
+      ): Promise<{ data: { workflow_runs: Array<ReleaseCiRun> } }>;
+      listJobsForWorkflowRun?(
+        params: Repo & {
+          run_id: number;
+          filter: "latest";
+          per_page: number;
+          page: number;
+        },
+      ): Promise<{ data: { jobs: ReleaseCiJob[]; total_count?: number } }>;
       getWorkflowRun(
         params: Repo & { readonly run_id: number },
       ): Promise<{ data: { created_at: string } }>;

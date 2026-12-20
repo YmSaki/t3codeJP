@@ -304,7 +304,7 @@ describe("workflow contracts", () => {
     ["failure", false, "false"],
   ] as const)(
     "collects and publishes a release whose quality result is %s: %s",
-    (quality, releases, runQuality) => {
+    (quality, releases, runQuality = undefined) => {
       const run = verify("fork-release.yml");
       const values = {
         ...Object.fromEntries(

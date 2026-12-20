@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ReleaseCiJob } from "../../.github/scripts/release-inputs.d.ts";
 import { run } from "./fork-release-preflight.ts";
 import { captureCore, specificationRejection } from "./preflightTesting.ts";
 
@@ -235,7 +236,7 @@ describe("fork release preflight", () => {
       { name: "Mobile Native Static Analysis", status: "completed", conclusion: "skipped" },
       { name: "Check", status: "completed", conclusion: "success" },
     ];
-    const makeGithubWithJobs = (jobs: ReadonlyArray<Record<string, string>>) => ({
+    const makeGithubWithJobs = (jobs: ReleaseCiJob[]) => ({
       ...github,
       rest: {
         ...github.rest,
