@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER, ProviderDriverKind } from "@t3tools/contracts";
 import { EventId, ThreadId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../../config.ts";
@@ -197,10 +198,6 @@ describe("UnifiedImportService (6-source integration)", () => {
             JSON.stringify({
               type: "session_meta",
               payload: { id: "codex-ses-1", cwd: `${workspaceRoot}/` },
-            }),
-            JSON.stringify({
-              type: "turn_context",
-              payload: { model: "gpt-5-codex" },
             }),
             JSON.stringify({
               type: "event_msg",
@@ -396,6 +393,21 @@ describe("UnifiedImportService (6-source integration)", () => {
           ]);
           expect(persisted.thread.projectId).toBe(project.id);
           expect(persisted.thread.historyOrigin).toBe("v1_import");
+          const shell = yield* projections.getThreadShell(thread.threadId);
+          // What the transcript recorded, not the next-turn default the thread starts with.
+          expect(shell?.lastExecution).toEqual({
+            providerInstanceId: thread.source,
+            driver: thread.source,
+            model: thread.model,
+            source: "import",
+          });
+          if (thread.source === "codex") {
+            expect(thread.model).toBeNull();
+            expect(persisted.thread.modelSelection.model).toBe(
+              DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")] ?? DEFAULT_MODEL,
+            );
+            expect(shell?.latestRunId).toBeNull();
+          }
           expect(persisted.messages.map((m) => `${m.role}:${m.text}`)).toEqual(
             thread.messages.map((m) => `${m.role}:${m.text}`),
           );
@@ -424,6 +436,17 @@ describe("UnifiedImportService (6-source integration)", () => {
         const scanAfterImport = yield* service.scanAll({ roots });
         expect(scanAfterImport.candidates[0]?.alreadyImported).toBe(true);
 
+        const shellsBefore = yield* Effect.forEach(importResult.threads, (thread) =>
+          projections.getThreadShell(thread.threadId),
+        );
+        const duplicateImport = yield* service.importSelected({ workspaceRoot }, { roots });
+        expect(duplicateImport.importedCount).toBe(0);
+        expect(duplicateImport.duplicateCount).toBe(6);
+        expect(
+          (yield* Effect.forEach(importResult.threads, (thread) =>
+            projections.getThreadShell(thread.threadId),
+          )).map((shell) => shell?.lastExecution),
+        ).toEqual(shellsBefore.map((shell) => shell?.lastExecution));
         const codexThreadId = ThreadId.make("import-unified:codex:codex-ses-1");
         const recentCodexThreadId = ThreadId.make("import:codex:codex-ses-1");
         const forcedCopy = yield* service.importSelected(

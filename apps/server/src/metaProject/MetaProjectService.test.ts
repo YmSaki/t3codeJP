@@ -231,8 +231,17 @@ it.effect(
         { includeForgeItems: false, includeThreads: false },
       ]);
 
+      const localContext = yield* service.getSharedContext({
+        environmentId: envLocal,
+        projectId: projWeb,
+        includeLinkedEnvironments: false,
+      });
+      expect(localContext?.text).toContain("**[frontend] Web App** [current]");
+      expect(localContext?.text).toContain("**[backend] proj-api**");
+
       const rollup = yield* service.getRollup({ metaProjectId: mpCore });
       expect(localSnapshotCalls.splice(0)).toEqual([
+        { includeForgeItems: false, includeThreads: false },
         {
           includeForgeItems: true,
           requestedMembers: [
