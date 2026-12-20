@@ -362,6 +362,20 @@ it.effect("forwards a port over the tunnel on the same local port until stopped"
   }),
 );
 
+it.effect.each([false, true])("rejects an IPv6-shadowed port (retry: %s)", (retry) =>
+  Effect.gen(function* () {
+    const remotePort = 43210;
+    let attempts = 0;
+    const bind = Effect.suspend(() =>
+      retry && attempts++ === 0
+        ? Effect.fail("InitialBindFailed" as const)
+        : Effect.succeed({ localPort: remotePort }),
+    );
+    const result = yield* Effect.result(LoopbackTunnel.bindAwayFromRemotePort(remotePort, bind));
+    expect(result).toEqual(Result.fail("PortAlreadyServedOverIpv6"));
+  }),
+);
+
 const hasIpv6Loopback = await new Promise<boolean>((resolve) => {
   const probe = NodeNet.createServer();
   probe.once("error", () => resolve(false));

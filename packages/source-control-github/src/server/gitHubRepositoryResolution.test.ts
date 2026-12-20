@@ -49,6 +49,30 @@ describe("selectGitHubBaseRepository", () => {
     );
   });
 
+  it("defaults product checkouts to origin while preserving explicit marks", () => {
+    for (const origin of ["YmSaki/t3codeJP", "YmSaki/t3code"]) {
+      const input = {
+        remotes: remotes(
+          ["origin", `git@github.com:${origin}.git`],
+          ["upstream", "https://github.com/pingdotgg/t3code.git"],
+        ),
+      };
+      const [owner, name] = origin.toLowerCase().split("/");
+      assert.deepStrictEqual(select(input), { owner, name });
+      assert.deepStrictEqual(select({ ...input, resolved: "remote.upstream.gh-resolved base" }), {
+        owner: "pingdotgg",
+        name: "t3code",
+      });
+      assert.deepStrictEqual(
+        select({ ...input, resolved: "remote.origin.gh-resolved other/repo" }),
+        {
+          owner: "other",
+          name: "repo",
+        },
+      );
+    }
+  });
+
   it("honors a marked SSH alias origin over upstream", () => {
     for (const url of [
       "git@github.com-scale:me/web.git",

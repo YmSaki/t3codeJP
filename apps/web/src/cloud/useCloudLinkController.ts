@@ -36,7 +36,11 @@ import {
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
 import { resolveCloudPublicConfig, resolveRelayClerkTokenOptions } from "./publicConfig";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState";
+import {
+  cloudChangeReplacesLink,
+  isManagedTunnelActive,
+  resolveCloudPublishPlan,
+} from "./t3ConnectState";
 
 export interface CloudLinkDesiredState {
   readonly managedTunnel: boolean;
@@ -59,6 +63,7 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const { getToken, isSignedIn, userId } = useAuth();
+  const accountId = userId ?? null;
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -114,19 +119,15 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const needsRelayConfiguration = (desired: CloudLinkDesiredState) =>
     !canConfigureRelay &&
     linkData !== null &&
-    cloudChangeReplacesLink(linkData, relayProviderKind, desired);
+    cloudChangeReplacesLink(linkData, relayProviderKind, desired, accountId);
 
   const configuredRelayUrl = resolveCloudPublicConfig().relayUrl;
-  const publicationRelayUrl = (desired: CloudLinkDesiredState) => {
-    if (!linkData) return null;
-    return cloudChangeReplacesLink(linkData, relayProviderKind, desired)
-      ? configuredRelayUrl
-      : (activeCloudLinkDestination(linkData)?.relayUrl ?? null);
-  };
+  const resolvePublishPlan = (desired: CloudLinkDesiredState) =>
+    resolveCloudPublishPlan(linkData, relayProviderKind, desired, configuredRelayUrl, accountId);
 
   const reconcileCloudState = async (
     desired: CloudLinkDesiredState,
-    expectedPublishRelayUrl?: string,
+    expectedRelayUrl?: string,
   ): Promise<boolean> => {
     setOperationError(null);
     setTunnelLimit(null);
@@ -193,6 +194,23 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     } else {
       const currentLinkState = readLinkState();
       if (currentLinkState === null) return false;
+      const publishPlan = resolveCloudPublishPlan(
+        currentLinkState,
+        relayProviderKind,
+        desired,
+        configuredRelayUrl,
+        accountId,
+      );
+      if (publishPlan === null) {
+        reportUpdateFailure(new Error(m(msg("The T3 Connect relay destination is unavailable."))));
+        return false;
+      }
+      if (expectedRelayUrl !== undefined && publishPlan.relayUrl !== expectedRelayUrl) {
+        reportUpdateFailure(
+          new Error(m(msg("The T3 Connect relay destination changed. Review it and try again."))),
+        );
+        return false;
+      }
       if (tokenResult._tag === "Failure") {
         reportUpdateFailure(squashAtomCommandFailure(tokenResult));
         return false;
@@ -202,18 +220,9 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         reportUpdateFailure(new Error(m(msg("Sign in to T3 Connect before enabling this."))));
         return false;
       }
-      const replacesLink = cloudChangeReplacesLink(currentLinkState, relayProviderKind, desired);
+      const { replacesLink, relayUrl } = publishPlan;
       const currentDestination = activeCloudLinkDestination(currentLinkState);
-      const relayUrl = replacesLink ? configuredRelayUrl : currentDestination?.relayUrl;
-      if (!relayUrl) {
-        reportUpdateFailure(new Error(m(msg("Relay URL is not configured."))));
-        return false;
-      }
-      if (
-        desired.publish &&
-        ((expectedPublishRelayUrl ?? currentDestination?.relayUrl) !== relayUrl ||
-          (!replacesLink && currentDestination?.cloudUserId !== userId))
-      ) {
+      if (desired.publish && (expectedRelayUrl ?? currentDestination?.relayUrl) !== relayUrl) {
         reportUpdateFailure(
           new Error(m(msg("The T3 Connect relay destination changed. Review it and try again."))),
         );
@@ -290,7 +299,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
-    publicationRelayUrl,
+    resolvePublishPlan,
     reconcileCloudState,
   };
 }

@@ -3,6 +3,7 @@ import {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
 } from "@t3tools/contracts/relay";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -44,7 +45,10 @@ export const decodeConfirmedOrigin = Schema.decodeUnknownOption(
 export function encodeActivityDestination(
   destination: EnvironmentCloudActivityDestination,
 ): string {
-  return JSON.stringify([destination.relayUrl, destination.cloudUserId]);
+  return JSON.stringify([
+    normalizeSecureRelayUrl(destination.relayUrl) ?? destination.relayUrl,
+    destination.cloudUserId,
+  ]);
 }
 
 export const readActivityPublication = Effect.fn("config.readActivityPublication")(function* (

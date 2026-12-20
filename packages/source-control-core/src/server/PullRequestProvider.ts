@@ -258,6 +258,7 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  readonly baseRepositoryUserOwnerLogin?: string;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;
@@ -347,6 +348,12 @@ export interface ProviderRepositoryRef {
   readonly repository: string;
   readonly host: string;
 }
+
+/**
+ * The IDs of the remarks a post made, as this host reads them back. Undefined where the host
+ * cannot say, so a watch cannot tell the thread's post from someone else's and delivers it.
+ */
+export type PostedRemarkIds = ReadonlyArray<string> | undefined;
 
 export interface PullRequestProviderApi {
   readonly withVerifiedCredential?: <A, E, R>(
@@ -595,7 +602,7 @@ export interface PullRequestProviderApi {
 
   readonly comment: (
     input: ProviderRepositoryRef & { readonly number: number; readonly body: string },
-  ) => Effect.Effect<void, PullRequestProviderError>;
+  ) => Effect.Effect<PostedRemarkIds, PullRequestProviderError>;
 
   readonly updateComment?: (
     input: ProviderRepositoryRef & {
@@ -613,7 +620,7 @@ export interface PullRequestProviderApi {
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
     },
-  ) => Effect.Effect<void, PullRequestProviderError>;
+  ) => Effect.Effect<PostedRemarkIds, PullRequestProviderError>;
 
   /** Exclude the author using host-specific account identities. */
   readonly listReviewerCandidates: (
@@ -683,7 +690,7 @@ export interface PullRequestProviderApi {
       readonly threadId: string;
       readonly body: string;
     },
-  ) => Effect.Effect<void, PullRequestProviderError>;
+  ) => Effect.Effect<PostedRemarkIds, PullRequestProviderError>;
 
   /** `subjectId` is the conversation's remark ID; absent targets the change request description. */
   readonly setReaction: (

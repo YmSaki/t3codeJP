@@ -851,6 +851,7 @@ function IssueSurfaceIcon({
   surface: Extract<RightPanelSurface, { kind: "issue" }>;
   environmentId: EnvironmentId | null;
 }) {
+  const messages = useMessages();
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
   const detail = useEnvironmentQuery(
@@ -868,7 +869,7 @@ function IssueSurfaceIcon({
         }),
   ).data;
   if (detail === null) return <CircleDotIcon className="size-3 shrink-0" />;
-  const presentation = issueStatePresentation(detail.state);
+  const presentation = issueStatePresentation(detail.state, detail.tracker, messages);
   return (
     <presentation.Icon
       role="img"

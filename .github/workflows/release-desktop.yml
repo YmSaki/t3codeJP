@@ -1,6 +1,6 @@
 name: Release desktop build
 
-# One desktop platform/arch build, called once per target from release.yml so
+# One desktop platform/arch build, called once per target from fork-release.yml so
 # each target is its own job with its own `needs`. The JS bundle (server, web
 # client, Electron main) comes from the `js-bundle` artifact that build_bundle
 # produced; this job only packages it, builds the native helpers, and, where
@@ -186,22 +186,11 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
-      # pnpm checks the lockfile and policy before reusing this result. A missing
-      # artifact leaves the cache empty, so installation runs the checks again.
-      - name: Download dependency verification
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-dependency-verification
-          path: ${{ runner.temp }}/pnpm-metadata
-
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
           save-pnpm-store: ${{ inputs.save_pnpm_store }}
-        env:
-          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
       # The CLI archive and the staged app install without a lockfile, so they
       # ask the registry about every package and fetch platform packages the
@@ -232,6 +221,14 @@ jobs:
         with:
           path: native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor${{ inputs.platform == 'win' && '.exe' || '' }}
           key: resource-monitor-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/src/**') }}
+
+      - name: Cache Windows window capture helper
+        if: inputs.platform == 'win'
+        id: window_capture_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/window-capture/target/${{ inputs.rust_target }}/release/t3-window-capture.exe
+          key: windows-window-capture-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/window-capture/Cargo.lock', 'native/window-capture/Cargo.toml', 'native/window-capture/src/**') }}
 
       - name: Cache Linux capture helpers
         if: inputs.platform == 'linux'
@@ -266,7 +263,10 @@ jobs:
           fi
 
       - name: Setup Rust
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
+        if: >-
+          steps.resource_monitor_cache.outputs.cache-hit != 'true' ||
+          (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true') ||
+          (inputs.platform == 'win' && steps.window_capture_cache.outputs.cache-hit != 'true')
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -301,7 +301,10 @@ jobs:
           path: apps
 
       - name: Install cargo-xwin
-        if: inputs.platform == 'win' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        if: >-
+          inputs.platform == 'win' &&
+          (steps.resource_monitor_cache.outputs.cache-hit != 'true' ||
+           steps.window_capture_cache.outputs.cache-hit != 'true')
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-xwin@0.23.1
@@ -312,6 +315,11 @@ jobs:
         if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ inputs.rust_target }}"
+
+      - name: Build Windows window capture helper
+        if: inputs.platform == 'win' && steps.window_capture_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo xwin build --locked --release --manifest-path native/window-capture/Cargo.toml --target "${{ inputs.rust_target }}"
 
       # Off Windows, scripts/lib/windows-jsign.ts signs through jsign instead of
       # the TrustedSigning PowerShell module.
@@ -404,7 +412,7 @@ jobs:
         shell: bash
         env:
           # The executable bundles the server again, so it needs the same stamp
-          # as release.yml's JS bundle.
+          # as fork-release.yml's JS bundle.
           T3CODE_TELEMETRY_CHANNEL: ${{ github.repository == 'pingdotgg/t3code' && inputs.release_channel || 'dev' }}
           T3CODE_WEB_ROUTER_URL: ${{ github.repository == 'YmSaki/t3codeJP' && vars.T3CODE_WEB_ROUTER_URL || '' }}
           T3CODE_WEB_LATEST_DOMAIN: ${{ github.repository == 'YmSaki/t3codeJP' && vars.T3CODE_WEB_LATEST_DOMAIN || '' }}
@@ -458,11 +466,39 @@ jobs:
       - uses: ./.github/actions/setup-apt-mirrors
         if: inputs.platform == 'linux'
 
-      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it.
-      - name: Install patchelf
-        if: inputs.cli_archive && inputs.platform == 'linux'
+      - name: Install Linux build and verification tools
+        if: inputs.platform == 'linux'
         shell: bash
-        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+        env:
+          CLI_ARCHIVE: ${{ inputs.cli_archive }}
+          LAUNCH_CHECK: ${{ inputs.launch_check }}
+        run: |
+          sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
+            /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          apt_packages=(libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1)
+          # The Linux CLI archive ships libatomic.so.1 and points t3's RUNPATH at it.
+          if [[ "$CLI_ARCHIVE" == "true" ]] && ! command -v patchelf >/dev/null 2>&1; then
+            apt_packages+=(patchelf)
+          fi
+          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
+            apt_packages+=(imagemagick)
+          fi
+          if [[ "$LAUNCH_CHECK" == "true" ]]; then
+            apt_packages+=(xvfb)
+          fi
+          apt_source_args=()
+          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            apt_source_args=(-o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-")
+          fi
+          sudo apt-get update "${apt_source_args[@]}" -o Acquire::Languages=none \
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+          sudo apt-get install -y "${apt_packages[@]}"
+          if command -v magick >/dev/null 2>&1; then
+            magick -version
+          else
+            convert -version
+          fi
 
       - name: Build CLI archive
         id: build_cli
@@ -523,24 +559,8 @@ jobs:
           # The archive is already gzip or zip; deflating it again saves under 2%.
           compression-level: 0
 
-      - name: Install Linux desktop build libraries
-        if: inputs.platform == 'linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1
-          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
-              sudo apt-get install -y imagemagick
-          fi
-
-          if command -v magick >/dev/null 2>&1; then
-              magick -version
-          else
-              convert -version
-          fi
-
-      # The WSL backend runs the Linux CLI archive inside the distro, so the
-      # Windows desktop embeds the same-arch archive the release attaches.
+      # The WSL backend downloads the Linux CLI archive the release attaches, so
+      # the Windows desktop pins the digest of the same-arch archive.
       # This job starts alongside that Linux job instead of after it, and the
       # Linux job uploads the archive partway through, so the wait is placed
       # after all other setup. It stops early if the Linux job ended without
@@ -608,6 +628,7 @@ jobs:
           pnpm_config_store_dir: ${{ steps.stage_pnpm.outputs.dir }}/store
           pnpm_config_prefer_offline: "true"
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
+          T3CODE_DESKTOP_REUSE_WINDOW_CAPTURE: ${{ inputs.platform == 'win' }}
           T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
           T3CODE_DESKTOP_UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -679,8 +700,8 @@ jobs:
               echo "macOS signing disabled (missing one or more Apple signing secrets)."
             fi
           elif [[ "${{ inputs.platform }}" == "win" ]]; then
-            # Embed the Linux CLI archive built by the same-arch Linux job as
-            # the WSL runtime. Required for a working WSL backend on Windows.
+            # Pin the Linux CLI archive built by the same-arch Linux job as the
+            # WSL runtime, which the app downloads on first WSL use.
             args+=(--wsl-runtime "$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz)
             if has_all \
               "$AZURE_TENANT_ID" \
@@ -784,7 +805,6 @@ jobs:
               "${check[@]}" --executable "$app/Contents/MacOS/$executable"
             fi
           else
-            sudo apt-get install -y xvfb
             appimage=$(ls "$GITHUB_WORKSPACE"/release/*.AppImage)
             chmod +x "$appimage"
             (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null)
@@ -872,6 +892,9 @@ jobs:
               [[ "$manifest" == */builder-debug.yml ]] && continue
               mv "$manifest" "${manifest%.yml}-win-${{ inputs.arch }}.yml"
             done
+            # The digest the installer pins; the release refuses a Linux archive that differs.
+            sha256sum wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz | cut -d ' ' -f 1 \
+              > release-publish/wsl-runtime.sha256
           fi
 
       - name: Collect resource monitor

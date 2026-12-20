@@ -6,13 +6,21 @@ import type {
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  getProjectOrderKey,
   isPickableProjectMember,
+  pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { msg } from "gt-react";
 
+import { orderItemsByPreferredIds } from "./components/Sidebar.logic";
+import {
+  legacyProjectCwdPreferenceKey,
+  projectCheckoutOrder,
+  type ProjectOrderEntry,
+} from "./uiStateStore";
 import { m, type MessageResolver } from "./i18n/messages";
 import type { Project } from "./types";
 
@@ -140,6 +148,16 @@ export function resolveSidebarProjectScopeKeys(input: {
   ];
 }
 
+/** The open groups a sidebar filter selects; a key whose project is not loaded selects none. */
+export function resolveSidebarProjectScopeGroups<TGroup extends SidebarProjectSnapshot>(input: {
+  readonly groups: ReadonlyArray<TGroup>;
+  readonly keys: ReadonlyArray<string>;
+  readonly settings?: ProjectGroupingSettings;
+}): TGroup[] {
+  const keys = resolveSidebarProjectScopeKeys(input);
+  return pickableProjectGroups(input.groups).filter((group) => keys.includes(group.projectKey));
+}
+
 export function buildPhysicalToLogicalProjectKeyMap(input: {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;
@@ -159,11 +177,32 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
   return mapping;
 }
 
+export function orderSidebarProjectCheckouts(
+  projects: readonly Project[],
+  projectOrder: readonly ProjectOrderEntry[],
+): readonly Project[] {
+  if (projectOrder.length === 0) return projects;
+  return orderItemsByPreferredIds({
+    items: projects,
+    preferredIds: projectCheckoutOrder(projectOrder),
+    getId: getProjectOrderKey,
+    getPreferenceIds: (project) => [
+      getProjectOrderKey(project),
+      legacyProjectCwdPreferenceKey(project.workspaceRoot),
+    ],
+  });
+}
+
+function projectGroupOrderKey(groupKey: string): string {
+  return `\0project-group:${groupKey}`;
+}
+
 export function buildSidebarProjectSnapshots(
   input: {
     projects: ReadonlyArray<Project>;
     settings: ProjectGroupingSettings;
     groupScratchProjects?: boolean;
+    projectOrder?: readonly ProjectOrderEntry[];
     primaryEnvironmentId: EnvironmentId | null;
     resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
     isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
@@ -171,9 +210,11 @@ export function buildSidebarProjectSnapshots(
   },
   resolve: MessageResolver = m,
 ): SidebarProjectSnapshot[] {
-  return buildProjectGroups(
+  const projectOrder = input.projectOrder ?? [];
+  const projects = orderSidebarProjectCheckouts(input.projects, projectOrder);
+  const snapshots = buildProjectGroups(
     {
-      projects: input.projects,
+      projects,
       groupScratchProjects: input.groupScratchProjects ?? false,
       settings: input.settings,
       preferredEnvironmentId: input.primaryEnvironmentId,
@@ -231,6 +272,29 @@ export function buildSidebarProjectSnapshots(
       pinned: group.pinned,
       archived: group.archived,
     };
+  });
+
+  if (projectOrder.length === 0) return snapshots;
+  const savedGroupKeys = new Set(
+    projectOrder.flatMap((entry) => (typeof entry === "string" ? [] : [entry.groupKey])),
+  );
+  if (savedGroupKeys.size === 0) return snapshots;
+
+  return orderItemsByPreferredIds({
+    items: snapshots,
+    preferredIds: projectOrder.flatMap((entry) =>
+      typeof entry === "string"
+        ? [entry]
+        : [projectGroupOrderKey(entry.groupKey), ...entry.checkoutKeys],
+    ),
+    getId: (group) => group.projectKey,
+    getPreferenceIds: (group) => {
+      if (savedGroupKeys.has(group.projectKey)) return [projectGroupOrderKey(group.projectKey)];
+      return group.memberProjects.flatMap((member) => [
+        member.physicalProjectKey,
+        legacyProjectCwdPreferenceKey(member.workspaceRoot),
+      ]);
+    },
   });
 }
 

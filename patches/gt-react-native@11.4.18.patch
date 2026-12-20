@@ -1,0 +1,47 @@
+diff --git a/src/provider/NativeGTProvider.tsx b/src/provider/NativeGTProvider.tsx
+--- a/src/provider/NativeGTProvider.tsx
++++ b/src/provider/NativeGTProvider.tsx
+@@ -8,4 +8,5 @@
+ import type { NativeConditionStoreParams } from '../condition-store/NativeConditionStore';
+ import { NativeConditionStore } from '../condition-store/NativeConditionStore';
++import { resolveLocale } from '../utils/resolveLocale';
+ 
+ export type NativeGTProviderProps = Omit<
+@@ -30,5 +31,5 @@
+     <InternalGTProvider
+       {...props}
+-      locale={conditionStore.getLocale()}
++      locale={resolveLocale(props.locale)}
+       region={conditionStore.getRegion()}
+       enableI18n={conditionStore.getEnableI18n()}
+diff --git a/dist/module/provider/NativeGTProvider.js b/dist/module/provider/NativeGTProvider.js
+--- a/dist/module/provider/NativeGTProvider.js
++++ b/dist/module/provider/NativeGTProvider.js
+@@ -1,3 +1,4 @@
+ import { NativeConditionStore } from "../condition-store/NativeConditionStore.js";
++import { resolveLocale } from "../utils/resolveLocale.js";
+ import { I18nStore, InternalGTProvider } from "@generaltranslation/react-core/components";
+ import { useMemo, useRef } from "react";
+@@ -17,5 +18,5 @@
+ 	return /* @__PURE__ */ jsx(InternalGTProvider, {
+ 		...props,
+-		locale: conditionStore.getLocale(),
++		locale: resolveLocale(props.locale),
+ 		region: conditionStore.getRegion(),
+ 		enableI18n: conditionStore.getEnableI18n(),
+diff --git a/dist/commonjs/provider/NativeGTProvider.js b/dist/commonjs/provider/NativeGTProvider.js
+--- a/dist/commonjs/provider/NativeGTProvider.js
++++ b/dist/commonjs/provider/NativeGTProvider.js
+@@ -2,4 +2,5 @@
+ require("../_virtual/_rolldown/runtime.js");
+ const require_condition_store_NativeConditionStore = require("../condition-store/NativeConditionStore.js");
++const { resolveLocale } = require("../utils/resolveLocale.js");
+ let _generaltranslation_react_core_components = require("@generaltranslation/react-core/components");
+ let react = require("react");
+@@ -19,5 +20,5 @@
+ 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_generaltranslation_react_core_components.InternalGTProvider, {
+ 		...props,
+-		locale: conditionStore.getLocale(),
++		locale: resolveLocale(props.locale),
+ 		region: conditionStore.getRegion(),
+ 		enableI18n: conditionStore.getEnableI18n(),

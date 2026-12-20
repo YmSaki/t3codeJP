@@ -3,10 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as Schema from "effect/Schema";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
+  IssueOperationError,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
   SourceControlProviderKind,
@@ -33,6 +35,16 @@ import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
+
+/** `IssueOperationError` as clients released before its `forbidden` field decode it. */
+const LegacyIssueOperationError = Schema.TaggedStruct("IssueOperationError", {
+  operation: Schema.String,
+  detail: Schema.String,
+  reason: Schema.optional(Schema.Literals(["not-found", "read-only", "rate-limited"])),
+  retryAt: Schema.optional(Schema.Number),
+});
+const encodeOperationError = Schema.encodeEffect(IssueOperationError);
+const decodeLegacyOperationError = Schema.decodeEffect(LegacyIssueOperationError);
 const LINEAR = IssueTrackerKind.make("linear");
 
 /** A standalone tracker shaped like Linear: its own host, team keys for scopes, `ENG-1` keys. */
@@ -205,9 +217,12 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
-  it.effect("reconciles a renamed GitHub repository in detail and comment RPCs", () =>
+  it.effect("reconciles a renamed GitHub repository in list, detail and comment RPCs", () =>
     Effect.gen(function* () {
+      const searched: string[] = [];
       const writes: string[] = [];
+      let lookupDown = false;
+      let searchDown = false;
       const originUrl = "https://github.com/YmSaki/t3code.git";
       const checkout = project({ id: "checkout", repository: "pingdotgg/t3code" });
       const lookupError = new IssueTrackerError({
@@ -218,9 +233,30 @@ describe("IssueService", () => {
       });
       const github = {
         ...fakeTracker({
+          // Search matches only the current name, as GitHub's does.
+          listIssues: ({ scope, cursor }) =>
+            Effect.suspend(() => {
+              if (searchDown) {
+                return Effect.fail(
+                  new IssueTrackerError({
+                    tracker: GITHUB,
+                    operation: "listIssues",
+                    reason: "failed",
+                    detail: "Search failed.",
+                  }),
+                );
+              }
+              searched.push(cursor === undefined ? scope : `${scope} after ${cursor}`);
+              return Effect.succeed(
+                scope === "YmSaki/t3codeJP" && cursor === undefined
+                  ? { items: [issue("156")], nextCursor: "page-2" }
+                  : { items: [], nextCursor: null },
+              );
+            }),
           comment: ({ scope }) => Effect.sync(() => void writes.push(scope)),
         }),
         getRepositoryIdentity: ({ scope }: { readonly scope: string }) => {
+          if (lookupDown) return Effect.fail(lookupError);
           switch (scope.toLowerCase()) {
             case "pingdotgg/t3code":
               return Effect.succeed({ id: "R_upstream", scope: "pingdotgg/t3code" });
@@ -247,9 +283,50 @@ describe("IssueService", () => {
               },
             },
           },
+          project({ id: "current", repository: "YmSaki/t3codeJP" }),
         ],
         trackers: [github],
       });
+      const listed = yield* service.list({ state: "open" });
+      expect(searched.sort()).toEqual(["YmSaki/t3codeJP", "pingdotgg/t3code"]);
+      expect(listed.entries.map((entry) => [entry.projectId, entry.scope, entry.key])).toEqual([
+        ["checkout", "YmSaki/t3codeJP", "156"],
+      ]);
+      expect(listed.errors).toEqual([]);
+      // Only the old name is registered, so the cursor's scope is known only from the lookup.
+      const legacy = yield* makeService({
+        projects: [project({ id: "legacy", repository: "YmSaki/t3code" })],
+        trackers: [github],
+      });
+      const first = yield* legacy.list({ state: "open" });
+      expect(first.nextCursors).toEqual({ "github.com ymsaki/t3codejp": "page-2" });
+      lookupDown = true;
+      searched.length = 0;
+      yield* legacy.list({ state: "open", cursors: first.nextCursors });
+      expect(searched).toEqual(["YmSaki/t3codeJP after page-2"]);
+      const restarted = yield* makeService({
+        projects: [project({ id: "legacy", repository: "YmSaki/t3code" })],
+        trackers: [github],
+      });
+      searched.length = 0;
+      const failed = yield* restarted
+        .list({ state: "open", cursors: first.nextCursors })
+        .pipe(Effect.result);
+      expect(failed).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "IssueOperationError", detail: "Repository lookup failed." },
+      });
+      expect(searched).toEqual([]);
+      lookupDown = false;
+      const retried = yield* restarted.list({ state: "open", cursors: first.nextCursors });
+      expect(searched).toEqual(["YmSaki/t3codeJP after page-2"]);
+      expect(retried.errors).toEqual([]);
+      expect(retried.nextCursors).toEqual({});
+      searchDown = true;
+      expect((yield* legacy.list({ state: "open" })).errors).toEqual([
+        { projectId: "legacy", projectTitle: "legacy", message: "Search failed." },
+      ]);
+
       const tested = [WS_METHODS.issuesDetail, WS_METHODS.issuesComment] as const;
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
@@ -295,19 +372,69 @@ describe("IssueService", () => {
       });
       expect(writes).toEqual([]);
 
-      for (const scope of ["YmSaki/other", "YmSaki/unavailable"]) {
+      for (const [scope, readOnlyReason, detail] of [
+        ["YmSaki/other", "outside-scope", /outside the selected project/],
+        ["YmSaki/unavailable", "scope-unverified", /could not be matched/],
+      ] as const) {
         const reference = { ...current, scope };
         expect(yield* writer[WS_METHODS.issuesDetail](reference)).toMatchObject({
           writable: false,
+          readOnlyReason,
+          body: "",
         });
-        expect(
-          yield* writer[WS_METHODS.issuesComment]({ ...reference, body: "Denied" }).pipe(
-            Effect.flip,
-          ),
-        ).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+        const refused = yield* writer[WS_METHODS.issuesComment]({
+          ...reference,
+          body: "Denied",
+        }).pipe(Effect.flip);
+        expect(refused).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+        expect(refused).toHaveProperty("detail", expect.stringMatching(detail));
       }
+      expect(yield* writer[WS_METHODS.issuesDetail](current)).not.toHaveProperty("readOnlyReason");
+      // The issue's repository resolves, but the project's own could not be read to compare.
+      const unreadable = yield* makeService({
+        projects: [project({ id: "unreadable", repository: "YmSaki/unavailable" })],
+        trackers: [github],
+      });
+      expect(
+        yield* unreadable.detail({
+          ...current,
+          projectId: ProjectId.make("unreadable"),
+          scope: "YmSaki/other",
+        }),
+      ).toMatchObject({ writable: false, readOnlyReason: "scope-unverified" });
+      // One of the project's scopes cannot be read, but another one matches.
+      const partial = project({ id: "partial", repository: "YmSaki/unavailable" });
+      const partlyReadable = yield* makeService({
+        projects: [
+          {
+            ...partial,
+            repositoryIdentity: {
+              ...partial.repositoryIdentity!,
+              origin: {
+                canonicalKey: normalizeGitRemoteUrl(originUrl),
+                remoteUrl: originUrl,
+                displayName: "YmSaki/t3code",
+              },
+            },
+          },
+        ],
+        trackers: [github],
+      });
+      expect(
+        yield* partlyReadable.detail({ ...current, projectId: ProjectId.make("partial") }),
+      ).toMatchObject({ writable: true, scope: "YmSaki/t3codeJP" });
       yield* writer[WS_METHODS.issuesComment]({ ...current, body: "Allowed" });
       expect(writes).toEqual(["YmSaki/t3codeJP"]);
+
+      expect(yield* service.projectScope(current.projectId, { scope: current.scope })).toEqual({
+        projectId: current.projectId,
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "YmSaki/t3codeJP",
+      });
+      expect(
+        yield* service.projectScope(current.projectId, { scope: "YmSaki/other" }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
     }).pipe(Effect.scoped),
   );
 
@@ -354,7 +481,12 @@ describe("IssueService", () => {
       expect((yield* service.detail(own)).writable).toBe(true);
       // The external issue is served by the project's checkout and credentials, read-only.
       const detail = yield* service.detail(external);
-      expect(detail).toMatchObject({ writable: false, scope: "other/backend", key: "7" });
+      expect(detail).toMatchObject({
+        writable: false,
+        readOnlyReason: "outside-scope",
+        scope: "other/backend",
+        key: "7",
+      });
 
       yield* service.comment({ ...own, body: "ok" });
       const refused = yield* service.comment({ ...external, body: "no" }).pipe(Effect.result);
@@ -363,6 +495,41 @@ describe("IssueService", () => {
         failure: { _tag: "IssueOperationError", reason: "read-only" },
       });
       expect(writes).toEqual(["acme/web#1"]);
+
+      // A refusal only the tracker could know arrives as one the client can tell apart.
+      const refusing = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            comment: () =>
+              Effect.fail(
+                new IssueTrackerError({
+                  tracker: GITHUB,
+                  operation: "comment",
+                  reason: "forbidden",
+                  detail: "GitHub refused this for the signed-in account.",
+                }),
+              ),
+          }),
+        ],
+      });
+      const forbidden = yield* refusing.comment({ ...own, body: "no" }).pipe(
+        Effect.flip,
+        Effect.filterOrFail(Schema.is(IssueOperationError), (error) => error),
+      );
+      expect(forbidden).toMatchObject({
+        _tag: "IssueOperationError",
+        forbidden: true,
+        detail: "GitHub refused this for the signed-in account.",
+      });
+      // A client released before `forbidden` still reads it as the failed post it always was.
+      expect(
+        yield* encodeOperationError(forbidden).pipe(Effect.flatMap(decodeLegacyOperationError)),
+      ).toEqual({
+        _tag: "IssueOperationError",
+        operation: "comment",
+        detail: "GitHub refused this for the signed-in account.",
+      });
 
       // A link's port picks the server: the project bound with it, not a default-port namesake.
       const ported = yield* makeService({
@@ -672,6 +839,60 @@ describe("IssueService", () => {
       expect(through.entries.map((entry) => entry.key)).toEqual(["4"]);
     }),
   );
+
+  it.effect("reads the named projects' shared scopes once, at most four at a time", () =>
+    Effect.gen(function* () {
+      const listed: string[] = [];
+      let inFlight = 0;
+      let peak = 0;
+      const scopes = ["a", "b", "c", "d", "e", "f"];
+      const service = yield* makeService({
+        projects: [
+          ...scopes.map((scope) => project({ id: scope, repository: `acme/${scope}` })),
+          project({ id: "a-worktree", repository: "acme/a" }),
+          project({ id: "b-worktree", repository: "acme/b" }),
+          project({ id: "unnamed", repository: "acme/unnamed" }),
+        ],
+        trackers: [
+          fakeTracker({
+            listIssues: (input) =>
+              Effect.gen(function* () {
+                listed.push(input.scope);
+                inFlight += 1;
+                peak = Math.max(peak, inFlight);
+                // Lets the other scope reads start before this one ends.
+                yield* Effect.yieldNow;
+                inFlight -= 1;
+                return { items: [issue(input.scope)], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+      const result = yield* service.list(
+        { state: "open" },
+        { projectIds: [...scopes, "a-worktree", "b-worktree"].map((id) => id as ProjectId) },
+      );
+      expect(listed.toSorted()).toEqual(scopes.map((scope) => `acme/${scope}`));
+      expect(peak).toBe(4);
+      expect(result.entries.map((entry) => entry.projectId).toSorted()).toEqual(scopes);
+      for (const [projectIds, excludeProjectIds, expected] of [
+        [["a-worktree"], [], ["a-worktree"]],
+        [["a"], [], []],
+        [["a-worktree"], ["a-worktree"], []],
+        [[], [], []],
+      ] as const) {
+        const selected = yield* service.list(
+          {
+            state: "open",
+            projectId: ProjectId.make("a-worktree"),
+            excludeProjectIds: excludeProjectIds.map(ProjectId.make),
+          },
+          { projectIds: projectIds.map(ProjectId.make) },
+        );
+        expect(selected.entries.map((entry) => entry.projectId)).toEqual(expected);
+      }
+    }),
+  );
 });
 
 describe("IssueService with a standalone tracker", () => {
@@ -730,10 +951,127 @@ describe("IssueService with a standalone tracker", () => {
     }),
   );
 
+  it.effect("keeps unfiltered issues when an optional viewer cannot be resolved", () =>
+    Effect.gen(function* () {
+      let viewerCalls = 0;
+      const service = yield* makeService({
+        projects: [project({ id: "web" })],
+        trackers: [
+          fakeStandaloneTracker({
+            getViewer: () =>
+              Effect.suspend(() => {
+                viewerCalls += 1;
+                return Effect.fail(
+                  new IssueTrackerError({
+                    tracker: LINEAR,
+                    operation: "getViewer",
+                    reason: "failed",
+                    detail: "Viewer unavailable",
+                  }),
+                );
+              }),
+            listIssues: () => Effect.succeed({ items: [issue("ENG-1")], nextCursor: null }),
+          }),
+        ],
+        bindings: { web: { tracker: LINEAR, scope: "ENG", additionalScopes: ["OPS"] } },
+      });
+      const result = yield* service.list({ state: "open" }, { includeViewers: true });
+      expect(viewerCalls).toBe(1);
+      expect(result.viewers).toEqual({});
+      expect(result.entries).toHaveLength(2);
+      expect(result.errors).toEqual([
+        { projectId: "web", projectTitle: "web", message: "Viewer unavailable" },
+      ]);
+      const narrowed = yield* service.list(
+        { state: "open", involvement: "assigned" },
+        { includeViewers: false },
+      );
+      expect(viewerCalls).toBe(2);
+      expect(narrowed.entries).toEqual([]);
+      expect(narrowed.errors).toHaveLength(2);
+
+      // A continuation resolves viewers only on the hosts of the scopes its cursors name.
+      const githubViewers: string[] = [];
+      const paged = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getViewer: (input) =>
+              Effect.sync(() => {
+                githubViewers.push(input.host);
+                return "julius";
+              }),
+            listIssues: () => Effect.succeed({ items: [issue("1")], nextCursor: "github-next" }),
+          }),
+          fakeStandaloneTracker({
+            getViewer: () =>
+              Effect.suspend(() => {
+                viewerCalls += 1;
+                return Effect.fail(
+                  new IssueTrackerError({
+                    tracker: LINEAR,
+                    operation: "getViewer",
+                    reason: "failed",
+                    detail: "Viewer unavailable",
+                  }),
+                );
+              }),
+            listIssues: (input) =>
+              Effect.succeed({ items: [issue(`${input.scope}-1`)], nextCursor: "linear-next" }),
+          }),
+        ],
+        bindings: { web: { tracker: LINEAR, scope: "ENG" } },
+      });
+      const first = yield* paged.list({ state: "open" });
+      const githubKey = Object.keys(first.nextCursors).find((key) => key.startsWith("github.com"))!;
+      const linearKey = Object.keys(first.nextCursors).find((key) => key.startsWith("linear.app"))!;
+      expect([githubKey, linearKey]).toEqual(["github.com acme/web", "linear.app eng"]);
+      const page = (cursors: Record<string, string>) =>
+        paged.list({ state: "open", cursors }, { includeViewers: true }).pipe(
+          Effect.map((result) => ({
+            githubViewers: githubViewers.splice(0),
+            linearViewerCalls: viewerCalls,
+            viewers: result.viewers,
+            keys: result.entries.map((entry) => entry.key).sort(),
+            errors: result.errors.map((error) => error.message),
+          })),
+        );
+      expect(
+        yield* page({ [githubKey]: first.nextCursors[githubKey]!, [linearKey]: "linear-next" }),
+      ).toEqual({
+        githubViewers: ["github.com"],
+        linearViewerCalls: 3,
+        viewers: { "github.com": "julius" },
+        keys: ["1", "ENG-1"],
+        errors: ["Viewer unavailable"],
+      });
+      expect(yield* page({ [githubKey]: "github-next" })).toEqual({
+        githubViewers: ["github.com"],
+        linearViewerCalls: 3,
+        viewers: { "github.com": "julius" },
+        keys: ["1"],
+        errors: [],
+      });
+      expect(yield* page({ [linearKey]: "linear-next" })).toEqual({
+        githubViewers: [],
+        linearViewerCalls: 4,
+        viewers: {},
+        keys: ["ENG-1"],
+        errors: ["Viewer unavailable"],
+      });
+    }),
+  );
+
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
     Effect.gen(function* () {
       const listed: string[] = [];
+      const viewers: string[] = [];
       const record = (tracker: IssueTrackerKind): Partial<IssueTrackerApi> => ({
+        getViewer: (input) =>
+          Effect.sync(() => {
+            viewers.push(input.host);
+            return tracker === LINEAR ? "usr_julius" : "julius";
+          }),
         listIssues: (input) =>
           Effect.sync(() => {
             listed.push(`${tracker} ${input.host} ${input.scope}`);
@@ -776,6 +1114,16 @@ describe("IssueService with a standalone tracker", () => {
         ["github", "github.com", 2],
         ["linear", "linear.app", 1],
       ]);
+      expect(viewers).toEqual([]);
+      const withViewers = yield* bound.list({ state: "open" }, { includeViewers: true });
+      expect(withViewers.viewers).toEqual({ "github.com": "julius", "linear.app": "usr_julius" });
+      expect(viewers.sort()).toEqual(["github.com", "linear.app"]);
+      expect(withViewers.entries).toEqual(result.entries);
+      viewers.length = 0;
+      yield* bound.list({ state: "open" }, { includeViewers: false });
+      expect(viewers).toEqual([]);
+      yield* bound.list({ state: "open", host: "linear.app" }, { includeViewers: true });
+      expect(viewers).toEqual(["linear.app"]);
       expect(result.scopes).toContainEqual({
         projectId: "web",
         tracker: "linear",

@@ -23,7 +23,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
-import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -34,6 +33,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import { withoutCredentialRedirects } from "../cloud/credentialHttp.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
@@ -46,7 +46,6 @@ import {
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
-import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -65,8 +64,6 @@ const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
   Flag.withDefault(false),
 );
-
-const isCloudCliTokenManagerError = Schema.is(CliTokenManager.CloudCliTokenManagerError);
 
 export const headlessFlag = Flag.Boolean("headless").pipe(
   Flag.withDescription(
@@ -102,7 +99,7 @@ function formatDeviceAuthorizationPrompt(
   ].join("\n");
 }
 
-const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
+export const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
@@ -121,22 +118,17 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     Effect.catchTags({
       CloudCliCredentialRefreshError: () =>
         Console.log("T3 Connect sign-in expired. Sign in again.").pipe(Effect.as(Option.none())),
+      CloudCliCredentialBindingError: () =>
+        Console.log(
+          "The stored T3 Connect sign-in does not match this T3 Connect configuration. Sign in again.",
+        ).pipe(Effect.as(Option.none())),
     }),
   );
   if (Option.isSome(existing)) {
-    return existing.value.identity ?? null;
+    return existing.value.token.identity ?? null;
   }
-  const { token, identity } = yield* CliTokenManager.deviceAuthorizationLogin(
-    showDeviceAuthorizationPrompt,
-  ).pipe(
-    Effect.mapError((cause) =>
-      isCloudCliTokenManagerError(cause)
-        ? cause
-        : new CliTokenManager.CloudCliAuthorizationError({ cause }),
-    ),
-  );
-  yield* tokens.store(token);
-  return identity;
+  const token = yield* tokens.loginHeadless(showDeviceAuthorizationPrompt);
+  return token.identity ?? null;
 });
 
 function bytesToString(value: Uint8Array): string {
@@ -412,22 +404,24 @@ const logCloudDisconnectFailure = (
     }),
   );
 
-const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* () {
+export const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* () {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
-  const token = yield* tokens.getExisting;
-  if (Option.isNone(token)) {
+  const credential = yield* tokens.getExisting.pipe(
+    Effect.catchTags({ CloudCliCredentialBindingError: () => Effect.succeedNone }),
+  );
+  if (Option.isNone(credential)) {
     return { status: "not-authenticated" } satisfies RelayUnlinkResult;
   }
 
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environment.getEnvironmentId;
-  const relayUrl = yield* relayUrlConfig;
   const httpClient = yield* HttpClient.HttpClient;
   const response = yield* HttpClientRequest.delete(
-    `${relayUrl}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
+    `${credential.value.relayOrigin}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
   ).pipe(
-    HttpClientRequest.bearerToken(token.value.accessToken),
+    HttpClientRequest.bearerToken(credential.value.token.accessToken),
     httpClient.execute,
+    withoutCredentialRedirects,
     Effect.flatMap(filterRelayResponse),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
     withRelayClientTracing,
@@ -578,14 +572,19 @@ const stageCliActivityPublication = Effect.fn("cloud.cli.stage_activity_publicat
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
   const token = yield* tokens.getExisting;
   const claims = Option.isSome(token)
-    ? yield* decodeRelayJwt(token.value.accessToken).pipe(Effect.option)
+    ? yield* decodeRelayJwt(token.value.token.accessToken).pipe(Effect.option)
     : Option.none();
-  if (Option.isNone(claims) || typeof claims.value.sub !== "string" || !claims.value.sub) {
+  if (
+    Option.isNone(token) ||
+    Option.isNone(claims) ||
+    typeof claims.value.sub !== "string" ||
+    !claims.value.sub
+  ) {
     return yield* new CliTokenManager.CloudCliAuthorizationError({
       cause: "T3 Connect authorization has no account ID.",
     });
   }
-  const relayUrl = yield* relayUrlConfig;
+  const relayUrl = token.value.relayOrigin;
   yield* secrets.set(
     CliState.CLOUD_CLI_PENDING_ACTIVITY_DESTINATION,
     stringToBytes(encodeActivityDestination({ relayUrl, cloudUserId: claims.value.sub })),

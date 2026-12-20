@@ -4,6 +4,9 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as DesktopDeviceAccess from "./DesktopDeviceAccess.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -50,6 +53,8 @@ const cloudMintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
 
 const withService = <A, E>(
   options: {
+    readonly officialConnectEnabled?: boolean;
+    readonly storedRelay?: string;
     readonly failHoldWrite?: boolean;
     readonly failActivityWrite?: boolean;
     readonly relayFails?: boolean;
@@ -61,6 +66,7 @@ const withService = <A, E>(
     };
   },
   body: (input: {
+    readonly link: CloudLink.CloudLink["Service"];
     readonly preferences: { readonly update: CloudLink.CloudLink["Service"]["updatePreferences"] };
     readonly mintCredential: CloudLink.CloudLink["Service"]["mintCredential"];
     readonly stored: Map<string, Uint8Array>;
@@ -72,7 +78,9 @@ const withService = <A, E>(
 ) =>
   Effect.gen(function* () {
     const stored = new Map<string, Uint8Array>([
-      [RELAY_URL_SECRET, encode("https://relay.test")],
+      [CliTokenManager.DESKTOP_DEVICE_TOKEN_SECRET, encode("desktop")],
+      ["cloud-cli-oauth-token", encode("private")],
+      [RELAY_URL_SECRET, encode(options.storedRelay ?? "https://relay.test")],
       [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential")],
       [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, encode("false")],
       [PUBLISH_AGENT_ACTIVITY_SECRET, encode("false")],
@@ -121,6 +129,7 @@ const withService = <A, E>(
                 }),
               )
             : Effect.sync(() => void stored.set(name, value)),
+        remove: (name) => Effect.sync(() => void stored.delete(name)),
         create: (name, value) => Effect.sync(() => void stored.set(name, value)),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
@@ -129,6 +138,7 @@ const withService = <A, E>(
       Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
       Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
         withLinkStateLock: linkStateLock.withPermits(1),
+        applyConfig: () => Effect.succeed({ status: "disabled" as const }),
       }),
       ManagedPolicy.layerTest(),
       Layer.mock(ConnectReachability.ConnectReachability)({
@@ -145,7 +155,9 @@ const withService = <A, E>(
       Layer.mock(HttpServer.HttpServer)({
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
-      Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
+      Layer.mock(ServerConfig.ServerConfig)({
+        officialConnectEnabled: options.officialConnectEnabled === true,
+      } as ServerConfig.ServerConfig["Service"]),
       Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.die("unused")),
@@ -156,6 +168,7 @@ const withService = <A, E>(
     return yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       return yield* body({
+        link,
         preferences: { update: link.updatePreferences },
         mintCredential: link.mintCredential,
         stored,
@@ -374,6 +387,58 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
   ),
 );
 
+it.effect("drops stored official credentials on opt-out and rejects relinking", () =>
+  withService({ storedRelay: "https://relay.t3.codes" }, ({ link, stored }) =>
+    Effect.gen(function* () {
+      assert.isFalse(stored.has(RELAY_URL_SECRET));
+      assert.isFalse(stored.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+      assert.isFalse(stored.has(CliTokenManager.DESKTOP_DEVICE_TOKEN_SECRET));
+      assert.deepEqual(stored.get("cloud-cli-oauth-token"), encode("private"));
+      assert.deepEqual(yield* link.deviceAccess("start"), { status: "unavailable" });
+      const error = yield* link
+        .applyRelayConfig({
+          relayUrl: "https://relay.t3.codes",
+          environmentCredential: "credential",
+          cloudUserId: "user",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: null,
+        })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "CloudLinkOriginInvalidError");
+    }),
+  ),
+);
+
+it.effect("keeps an opted-in link across restarts and rejects a mixed issuer", () =>
+  withService(
+    { officialConnectEnabled: true, storedRelay: "https://relay.t3.codes" },
+    ({ link, stored }) =>
+      Effect.gen(function* () {
+        assert.isTrue(stored.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+        const result = yield* link.applyRelayConfig({
+          relayUrl: "https://relay.t3.codes",
+          environmentCredential: "updated",
+          cloudUserId: "cloud-user-1",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: null,
+        });
+        assert.isTrue(result.ok);
+        assert.deepEqual(stored.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET), encode("updated"));
+        const error = yield* link
+          .applyRelayConfig({
+            relayUrl: "https://relay.t3.codes",
+            relayIssuer: "https://relay.test",
+            environmentCredential: "credential",
+            cloudUserId: "user",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+            endpointRuntime: null,
+          })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "CloudLinkOriginInvalidError");
+      }),
+  ),
+);
+
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>
   Effect.gen(function* () {
     const stored = new Map<string, Uint8Array>([
@@ -436,4 +501,68 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       ),
     );
   }),
+);
+
+it.effect("requires device approval, cancels a pending grant and retries failed removal", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const prompted = yield* Deferred.make<void>();
+      const approved = yield* Deferred.make<void>();
+      const linked = yield* Deferred.make<void>();
+      let shared = false;
+      let cleared = false;
+      let attempts = 0;
+      let offline = true;
+      const access = yield* DesktopDeviceAccess.make({
+        tokens: {
+          loginHeadless: (prompt) =>
+            Effect.gen(function* () {
+              attempts++;
+              yield* prompt({
+                verificationUri: "https://accounts.t3.codes/device",
+                verificationUriComplete: undefined,
+                userCode: "TEST-CODE",
+                expiresIn: Duration.minutes(10),
+              });
+              yield* Deferred.succeed(prompted, undefined);
+              yield* Deferred.await(approved);
+              return { accessToken: "access", refreshToken: "refresh", expiresAtEpochMs: 300000 };
+            }),
+          clear: Effect.sync(() => {
+            cleared = true;
+          }),
+        },
+        read: Effect.sync(() => ({ status: shared ? ("linked" as const) : ("idle" as const) })),
+        link: Effect.gen(function* () {
+          shared = true;
+          yield* Deferred.succeed(linked, undefined);
+        }),
+        disconnect: Effect.gen(function* () {
+          shared = false;
+          if (offline) return yield* Effect.fail("offline");
+        }),
+      });
+      yield* access("start");
+      yield* Deferred.await(prompted);
+      assert.deepEqual(yield* access("start"), {
+        status: "pending",
+        verificationUrl: "https://accounts.t3.codes/device",
+        userCode: "TEST-CODE",
+      });
+      assert.equal(attempts, 1);
+      assert.deepEqual(yield* access("cancel"), { status: "idle" });
+      assert.isFalse(shared);
+      yield* access("start");
+      yield* Deferred.succeed(approved, undefined);
+      yield* Deferred.await(linked);
+      assert.equal(attempts, 2);
+      assert.isTrue(shared);
+      assert.deepEqual(yield* access("disconnect"), { status: "unlink-failed" });
+      assert.isFalse(shared);
+      assert.isFalse(cleared);
+      offline = false;
+      assert.deepEqual(yield* access("disconnect"), { status: "idle" });
+      assert.isTrue(cleared);
+    }),
+  ),
 );

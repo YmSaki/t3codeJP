@@ -6,11 +6,9 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import { registerModelPickerContent } from "../modelPickerVisibility";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import {
-  THREAD_JUMP_HINT_SHOW_DELAY_MS,
-  useSnoozeWakeClock,
-  useThreadJumpHintsVisible,
-} from "./Sidebar.logic";
+import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { useSnoozeWakeClock } from "./Sidebar.snooze";
+import { useThreadJumpHintsVisible } from "./Sidebar.threadJumpHints";
 
 const MOUNTED_AT_MS = Date.parse("2026-10-24T08:00:00.000Z");
 

@@ -1,6 +1,11 @@
-import { planForkRelease } from "../../.github/scripts/fork-release-policy.cjs";
+import {
+  planForkRelease,
+  resolveReleaseQualityDecision,
+} from "../../.github/scripts/fork-release-policy.cjs";
 import { resolveProductConfig } from "../../packages/shared/src/productConfig.ts";
 import type { ActionsCore, Environment } from "./githubScript.ts";
+
+type PlanOptions = Parameters<typeof planForkRelease>[0];
 
 /** Plans a fork release; hosted Web is required only when this release deploys it. */
 export async function run({
@@ -9,8 +14,8 @@ export async function run({
   core,
   env,
 }: {
-  readonly github: unknown;
-  readonly context: unknown;
+  readonly github: PlanOptions["github"];
+  readonly context: PlanOptions["context"];
   readonly core: ActionsCore;
   readonly env: Environment;
 }): Promise<void> {
@@ -48,8 +53,17 @@ export async function run({
     );
   }
 
+  const qualityDecision = await resolveReleaseQualityDecision({
+    github,
+    context,
+    channel: plan.channel,
+    sha: plan.ref,
+    forceQuality: env.FORCE_QUALITY === "true",
+  });
+
   for (const [name, value] of Object.entries({
     should_build: true,
+    run_quality: qualityDecision.runQuality,
     release_channel: plan.channel,
     ref: plan.ref,
     version: plan.version,
@@ -59,14 +73,17 @@ export async function run({
     is_prerelease: plan.isPrerelease,
     make_latest: plan.makeLatest,
     has_update_feed: plan.hasUpdateFeed,
+    manifest_platforms: plan.manifestPlatforms,
     publish: plan.publish,
-    require_signing: plan.requireSigning,
+    signing_platforms: plan.signingPlatforms.join(","),
+    mac_update_feed: plan.macUpdateFeed,
     distribution: plan.distribution,
     desktop_matrix: JSON.stringify({ include: plan.desktopTargets }),
     cli_matrix: JSON.stringify({ include: plan.cliTargets }),
+    has_cli_jobs: plan.cliTargets.length > 0,
     deploy_web: deployWeb,
   })) {
     core.setOutput(name, value);
   }
-  core.notice(`Planned ${plan.name} at ${plan.ref}.`);
+  core.notice(`${qualityDecision.reason} Planned ${plan.name} at ${plan.ref}.`);
 }

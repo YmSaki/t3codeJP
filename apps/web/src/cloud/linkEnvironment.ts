@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import type { HttpClient } from "effect/http";
 import {
   EnvironmentCloudEndpointUnavailableError,
+  type DesktopConnectAction,
   type EnvironmentCloudLinkStateResult,
   type EnvironmentConnectReachability,
   EnvironmentHttpBadRequestError,
@@ -204,6 +205,25 @@ const connectRequest = <A, E, R>(
 
 type CloudLinkServices = EnvironmentRegistry.EnvironmentRegistry | HttpClient.HttpClient;
 
+export const desktopDeviceAccess = Effect.fn("linkEnvironment.desktopDeviceAccess")(
+  function* (input: { readonly target: CloudLinkTarget; readonly action: DesktopConnectAction }) {
+    if (input.action === "start") yield* ensureRelayClientAvailable(input.target.environmentId);
+    return yield* connectRequest(
+      input.target,
+      {
+        method: "POST",
+        url: (urls) => urls.desktopDevice(),
+        request: ({ client, headers }) =>
+          client.desktopDevice({ headers, payload: { action: input.action } }),
+      },
+      {
+        message: msg("Could not read environment cloud link state."),
+        withDetail: msg("Could not read environment cloud link state: {detail}"),
+      },
+    );
+  },
+);
+
 export const readCloudLinkState: (input: {
   readonly target: CloudLinkTarget;
 }) => Effect.Effect<CloudLinkState | null, CloudEnvironmentLinkError, CloudLinkServices> =
@@ -300,6 +320,11 @@ export const applyCloudLink = Effect.fn("linkEnvironment.applyCloudLink")(functi
   const { target, plan, ...preferences } = input;
   if ("link" in plan && plan.previous.scopedActivityPublishing !== true) {
     return yield* new CloudLinkWorkflowError({ stage: "unsupported-host" });
+  }
+  if ("link" in plan && relayUrl() !== plan.link.relayUrl) {
+    return yield* new CloudEnvironmentLinkError({
+      message: m(msg("The T3 Connect relay destination changed. Review it and try again.")),
+    });
   }
   if ("link" in plan && plan.link.mode === "managed") {
     yield* ensureRelayClientAvailable(target.environmentId);

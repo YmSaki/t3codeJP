@@ -93,11 +93,17 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
     refresh: testState.refreshLink,
   })) as never,
 }));
-vi.mock(import("./publicConfig"), async (original) => ({
-  ...(await original()),
-  resolveRelayClerkTokenOptions: () => ({}) as never,
-  resolveCloudPublicConfig: () => ({ relayUrl: "https://relay.example.com" }) as never,
-}));
+vi.mock(import("./publicConfig"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    resolveCloudPublicConfig: () => ({
+      ...actual.resolveCloudPublicConfig(),
+      relayUrl: "https://relay.example.com",
+    }),
+    resolveRelayClerkTokenOptions: () => ({}) as never,
+  };
+});
 
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 

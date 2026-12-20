@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryCancelledReason,
+  limitRecoveryOwnsSnooze,
+  limitRecoveryResumesAt,
+} from "@t3tools/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
@@ -57,19 +61,15 @@ function limitRecoveryScheduleState(
     !props.requestPending &&
     props.resetAt !== null &&
     Date.parse(props.resetAt) > Date.parse(props.stoppedAt);
-  const resumes =
-    canSchedule &&
-    props.recovery?.runId === props.runId &&
-    props.recovery.resetAt === props.resetAt &&
-    props.recovery.autoResume;
-  const displayAt =
-    resumes &&
-    props.resetAt &&
-    props.snoozedUntil &&
-    Date.parse(props.snoozedUntil) > Date.parse(props.resetAt)
-      ? props.snoozedUntil
-      : props.resetAt;
-  return { canSchedule, resumes, displayAt };
+  const resumesAt = canSchedule
+    ? limitRecoveryResumesAt({
+        runId: props.runId,
+        resetAt: props.resetAt,
+        recovery: props.recovery,
+        snoozedUntil: props.snoozedUntil,
+      })
+    : null;
+  return { canSchedule, resumes: resumesAt !== null, displayAt: resumesAt ?? props.resetAt };
 }
 
 export function useUsageLimitRecoveryBannerItem(
@@ -103,14 +103,23 @@ export function usageLimitRecoveryBannerItem(
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
+  const cancelledReason = limitRecoveryCancelledReason({
+    runId,
+    resetAt,
+    recovery: props.recovery,
+  });
   const resetDescription =
-    formattedTime !== null
-      ? resumesUpcoming
-        ? resolve(msg("Resumes {time}", { time: formattedTime }))
-        : resetPassed
-          ? resolve(msg("Reset {time}", { time: formattedTime }))
-          : resolve(msg("Resets {time}", { time: formattedTime }))
-      : resolve(msg("Reset time unavailable; retry manually"));
+    cancelledReason === "provider_changed"
+      ? resolve(msg("Auto-resume cancelled because the provider changed"))
+      : cancelledReason === "provider_disabled"
+        ? resolve(msg("Auto-resume cancelled because the provider is turned off for this project"))
+        : formattedTime !== null
+          ? resumesUpcoming
+            ? resolve(msg("Resumes {time}", { time: formattedTime }))
+            : resetPassed
+              ? resolve(msg("Reset {time}", { time: formattedTime }))
+              : resolve(msg("Resets {time}", { time: formattedTime }))
+          : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
@@ -153,8 +162,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   const gt = useGT();
   const [pending, setPending] = useState(false);
 
-  const scheduled =
-    recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
+  const scheduled = limitRecoveryResumesAt({ runId, resetAt, recovery, snoozedUntil }) !== null;
   // The server leaves snoozedUntil in place after the timer wakes the thread,
   // so a snooze whose reset has passed is no longer active.
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));

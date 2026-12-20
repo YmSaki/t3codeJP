@@ -586,7 +586,7 @@ function ConfiguredCloudLinkRow({
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
-    publicationRelayUrl,
+    resolvePublishPlan,
     reconcileCloudState,
   } = useCloudLinkController(environmentId);
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
@@ -683,10 +683,10 @@ function ConfiguredCloudLinkRow({
     setIsUpdating(false);
   };
 
-  const publishingRelayUrl = publicationRelayUrl({
+  const publishingRelayUrl = resolvePublishPlan({
     managedTunnel: managedTunnelActive,
     publish: true,
-  });
+  })?.relayUrl;
   const publishingRelayHost = publishingRelayUrl
     ? (parseUrl(publishingRelayUrl)?.host ?? null)
     : null;

@@ -425,6 +425,7 @@ function makeMutableServerSettingsService(
     return {
       start: Effect.void,
       ready: Effect.void,
+      getTrustedSettings: Effect.die("Unexpected trusted settings read"),
       getSettings: Ref.get(settingsRef),
       updateSettings: (patch) =>
         Effect.gen(function* () {
@@ -1228,6 +1229,8 @@ it.layer(
         checkedAt: "2026-03-25T00:01:00.000Z",
         slashCommands: [{ name: "project" }],
         skills: [{ name: "project", path: "/project/SKILL.md", enabled: true }],
+        plugins: [],
+        pluginsStatus: "failed",
         workspaceModels: projectModels,
         optionDescriptors: [
           {
@@ -1255,6 +1258,8 @@ it.layer(
           checkedAt: scopedSnapshot.checkedAt,
           slashCommands: scopedSnapshot.slashCommands,
           skills: scopedSnapshot.skills,
+          plugins: [],
+          pluginsStatus: "failed",
           optionDescriptors: scopedSnapshot.optionDescriptors,
           models: projectModels,
         },
@@ -4433,6 +4438,7 @@ it.layer(
       const settings = yield* makeMutableServerSettingsService(input.current);
       const serverSettings = {
         ...settings,
+        getTrustedSettings: Effect.die("Unexpected trusted settings read"),
         getSettings: Effect.suspend(() => {
           if (!readSeed) {
             readSeed = true;
