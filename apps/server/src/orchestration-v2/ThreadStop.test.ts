@@ -1598,9 +1598,16 @@ it.effect(
           completedAt: DateTime.add(now, { seconds: 20 }),
         },
       });
+      const excludedRemoteTargets = [
+        ...Array.from({ length: 999 }, (_, index) => ({
+          environmentId: remoteTask.remoteChild!.environmentId,
+          threadId: ThreadId.make(`thread:board-stop:worker:${index}`),
+        })),
+        remoteTask.remoteChild!,
+      ];
       const filtered = yield* threads.listDirectAppOwnedTasks(parentThreadId, {
         finishedLimit: 10,
-        excludedRemoteTargets: [remoteTask.remoteChild!],
+        excludedRemoteTargets,
       });
       assert.deepEqual(
         filtered.tasks.filter((task) => task.status === "completed").map((task) => task.id),
@@ -1610,7 +1617,7 @@ it.effect(
       const withoutLocalWorker = yield* threads.listDirectAppOwnedTasks(parentThreadId, {
         finishedLimit: 0,
         excludedLocalThreadIds: [runningChild, ThreadId.make("thread:board-stop:gone")],
-        excludedRemoteTargets: [remoteTask.remoteChild!],
+        excludedRemoteTargets,
       });
       assert.deepEqual(
         withoutLocalWorker.tasks.map((task) => task.id),

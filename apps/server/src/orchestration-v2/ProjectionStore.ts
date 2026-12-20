@@ -6962,6 +6962,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         FROM orchestration_v2_projection_subagents AS task
         LEFT JOIN orchestration_v2_projection_threads AS child
           ON child.thread_id = task.child_thread_id`;
+        const remoteExclusions = options.excludedRemoteTargets ?? [];
         const localExclusions = options.excludedLocalThreadIds ?? [];
         const targetFilters = [
           ...(localExclusions.length === 0
@@ -6974,12 +6975,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND excluded_child.thread_id IN ${sql.in(localExclusions)}
                 )`,
               ]),
-          ...(options.excludedRemoteTargets ?? []).map(
-            (target) => sql`NOT (
-              json_extract(task.payload_json, '$.remoteChild.environmentId') IS ${target.environmentId}
-              AND json_extract(task.payload_json, '$.remoteChild.threadId') IS ${target.threadId}
-            )`,
-          ),
+          ...(remoteExclusions.length === 0
+            ? []
+            : [
+                sql`NOT EXISTS (
+                  SELECT 1 FROM json_each(${yield* encodeScopedThreads(remoteExclusions)}) AS target
+                  WHERE json_extract(target.value, '$.environmentId') IS json_extract(task.payload_json, '$.remoteChild.environmentId')
+                    AND json_extract(target.value, '$.threadId') IS json_extract(task.payload_json, '$.remoteChild.threadId')
+                )`,
+              ]),
         ];
         const includeTarget =
           targetFilters.length === 0 ? sql`1` : sql.join(" AND ", false)(targetFilters);
