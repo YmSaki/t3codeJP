@@ -288,8 +288,8 @@ describe("workflow contracts", () => {
     });
 
     const quality = promote([
-      '"8/8"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}',
-      '"8/8"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ github.sha }}',
+      '"4/4"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}',
+      '"4/4"\n    steps:\n      - name: Checkout planned source\n        shell: bash\n        env:\n          CHECKOUT_REF: ${{ github.sha }}',
     ]);
     assert.deepStrictEqual(quality, { ...commits, "quality CHECKOUT_REF": dispatched });
   });
@@ -300,9 +300,11 @@ describe("workflow contracts", () => {
     ["failure", false],
     ["cancelled", false],
     ["skipped", false],
+    ["skipped", true, "false"],
+    ["failure", false, "false"],
   ] as const)(
     "collects and publishes a release whose quality result is %s: %s",
-    (quality, releases) => {
+    (quality, releases, runQuality = undefined) => {
       const run = verify("fork-release.yml");
       const values = {
         ...Object.fromEntries(
@@ -316,6 +318,7 @@ describe("workflow contracts", () => {
         "needs.build_bundle.result": "success",
         "needs.desktop.result": "success",
         "needs.cli.result": "success",
+        ...(runQuality && { "needs.preflight.outputs.run_quality": runQuality }),
         "needs.quality.result": quality,
       };
       const collects = jobRuns(run.workflow, "collect", values);

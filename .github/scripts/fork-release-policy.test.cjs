@@ -1,9 +1,14 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const {
+  MAIN_CI_EQUIVALENCE_CONTRACT,
   assertForkReleaseSigningConfiguration,
+  evaluateMainCiRunEquivalence,
   planForkRelease,
+  resolveReleaseQualityDecision,
 } = require("./fork-release-policy.cjs");
 
 const now = Date.parse("2026-11-25T12:00:00Z");
@@ -628,4 +633,231 @@ test("pausing Nightly skips only automatic runs", async () => {
     (await fixture({ dispatchChannel: "nightly", pauseNightly: true }).run()).shouldBuild,
     true,
   );
+});
+
+const requireShared = require("node:module").createRequire(
+  path.resolve(__dirname, "../../packages/shared/package.json"),
+);
+const ciWorkflow = fs.readFileSync(path.resolve(__dirname, "../workflows/ci.yml"), "utf8");
+const ciJobs = Object.values(requireShared("yaml").parse(ciWorkflow).jobs).flatMap(
+  ({ name, strategy }) => {
+    const shards = strategy?.matrix?.shard;
+    const names = shards
+      ? shards.map((shard) => name.replace("${{ matrix.shard }}", String(shard)))
+      : [name];
+    return names.map((name) => ({
+      name,
+      status: "completed",
+      conclusion: name === "Mobile Native Static Analysis" ? "skipped" : "success",
+    }));
+  },
+);
+
+test("resolveReleaseQualityDecision skips quality on Nightly/Stable only when main CI equivalence contract passes", async () => {
+  const calls = [];
+  const github = {
+    rest: {
+      actions: {
+        listWorkflowRuns: async (params) => {
+          calls.push(["runs", params]);
+          return {
+            data: {
+              workflow_runs: [
+                {
+                  id: 901,
+                  head_sha: candidate,
+                  event: "pull_request",
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                },
+                {
+                  id: 902,
+                  head_sha: candidate,
+                  event: "push",
+                  head_branch: "feature",
+                  status: "completed",
+                  conclusion: "success",
+                },
+                {
+                  id: 903,
+                  head_sha: candidate,
+                  event: "push",
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                },
+              ],
+            },
+          };
+        },
+        listJobsForWorkflowRun: async (params) => {
+          calls.push(["jobs", params]);
+          const page = params.page ?? 1;
+          const start = (page - 1) * 6;
+          return {
+            data: {
+              total_count: ciJobs.length,
+              jobs: ciJobs.slice(start, start + 6),
+            },
+          };
+        },
+      },
+    },
+  };
+  const context = { repo, payload: { repository: { default_branch: "main" } } };
+
+  const nightly = await resolveReleaseQualityDecision({
+    github,
+    context,
+    channel: "nightly",
+    sha: candidate,
+  });
+  assert.equal(nightly.runQuality, false);
+  assert.equal(nightly.verifiedRunId, 903);
+  assert.equal(calls[0][1].workflow_id, "ci.yml");
+  assert.ok(calls.filter(([kind]) => kind === "jobs").length >= 2, "must paginate jobs cleanly");
+
+  const stable = await resolveReleaseQualityDecision({
+    github,
+    context,
+    channel: "stable",
+    sha: candidate,
+  });
+  assert.equal(stable.runQuality, false);
+  assert.equal(stable.verifiedRunId, 903);
+});
+
+test("resolveReleaseQualityDecision enforces quality for preview, forceQuality, missing/skipped jobs, or API failures", async () => {
+  let called = false;
+  const untouchedGithub = {
+    rest: {
+      actions: {
+        listWorkflowRuns: async () => {
+          called = true;
+          return { data: { workflow_runs: [] } };
+        },
+        listJobsForWorkflowRun: async () => ({ data: { jobs: [] } }),
+      },
+    },
+  };
+  const context = { repo, payload: { repository: { default_branch: "main" } } };
+
+  const forced = await resolveReleaseQualityDecision({
+    github: untouchedGithub,
+    context,
+    channel: "nightly",
+    sha: candidate,
+    forceQuality: true,
+  });
+  assert.equal(forced.runQuality, true);
+  assert.equal(called, false);
+
+  const preview = await resolveReleaseQualityDecision({
+    github: untouchedGithub,
+    context,
+    channel: "preview",
+    sha: candidate,
+  });
+  assert.equal(preview.runQuality, true);
+  assert.equal(called, false);
+
+  const withJobs = (jobs, totalCount = jobs.length) => ({
+    rest: {
+      actions: {
+        listWorkflowRuns: async () => ({
+          data: {
+            workflow_runs: [
+              {
+                id: 904,
+                head_sha: candidate,
+                event: "push",
+                head_branch: "main",
+                status: "completed",
+                conclusion: "success",
+              },
+            ],
+          },
+        }),
+        listJobsForWorkflowRun: async () => ({
+          data: { total_count: totalCount, jobs },
+        }),
+      },
+    },
+  });
+
+  // Even if `Check` succeeded, partial/skipped/truncated runs must fail closed and run full quality.
+  const partialCases = [
+    ciJobs.filter(({ name }) => name !== "Test 2" && !name.startsWith("Test Mobile ")),
+    ...ciJobs
+      .filter((job) => job.conclusion === "success")
+      .map((missing) => ciJobs.filter((job) => job !== missing)),
+    [{ name: "Check", status: "completed", conclusion: "success" }],
+    ciJobs.map((j) => (j.name === "Build and Typecheck" ? { ...j, conclusion: "skipped" } : j)),
+    ciJobs.map((j) => (j.name === "Test Web Browser 2" ? { ...j, conclusion: "skipped" } : j)),
+    ciJobs.map((j) => (j.name === "Rust" ? { ...j, conclusion: "skipped" } : j)),
+  ];
+  for (const jobs of partialCases) {
+    const res = await resolveReleaseQualityDecision({
+      github: withJobs(jobs),
+      context,
+      channel: "stable",
+      sha: candidate,
+    });
+    assert.equal(res.runQuality, true, `Expected runQuality=true for incomplete CI jobs`);
+    assert.equal(res.verifiedRunId, null);
+  }
+
+  // Truncated total_count must fail closed.
+  const truncated = await resolveReleaseQualityDecision({
+    github: withJobs(ciJobs, 999),
+    context,
+    channel: "nightly",
+    sha: candidate,
+  });
+  assert.equal(truncated.runQuality, true);
+
+  const apiError = await resolveReleaseQualityDecision({
+    github: {
+      rest: {
+        actions: {
+          listWorkflowRuns: async () => {
+            throw new Error("rate limit");
+          },
+          listJobsForWorkflowRun: async () => ({ data: { jobs: [] } }),
+        },
+      },
+    },
+    context,
+    channel: "nightly",
+    sha: candidate,
+  });
+  assert.equal(apiError.runQuality, true);
+  assert.match(apiError.reason, /rate limit/);
+});
+
+test("MAIN_CI_EQUIVALENCE_CONTRACT aligns with real .github/workflows/ci.yml checks and jobs", () => {
+  assert.equal(MAIN_CI_EQUIVALENCE_CONTRACT.workflowId, "ci.yml");
+  assert.ok(ciWorkflow.includes("name: Changes"));
+  assert.ok(ciWorkflow.includes("name: Lint"));
+  assert.ok(ciWorkflow.includes("vp check"));
+  assert.ok(ciWorkflow.includes("name: Build and Typecheck"));
+  assert.ok(ciWorkflow.includes("vpr typecheck"));
+  assert.ok(ciWorkflow.includes("verify-built-boot.ts"));
+  assert.ok(ciWorkflow.includes("node --test .github/scripts/*.test.cjs"));
+  assert.ok(ciWorkflow.includes("name: Test Web"));
+  assert.ok(ciWorkflow.includes("@t3tools/web"));
+  assert.ok(ciWorkflow.includes("name: Test Server"));
+  assert.ok(ciWorkflow.includes("apps/server") || ciWorkflow.includes("--filter t3"));
+  assert.ok(ciWorkflow.includes("name: Rust"));
+  assert.ok(ciWorkflow.includes("name: Release Smoke"));
+  assert.ok(ciWorkflow.includes("name: Check"));
+  assert.deepEqual(
+    [...MAIN_CI_EQUIVALENCE_CONTRACT.requiredJobs].sort(),
+    ciJobs
+      .filter((job) => job.conclusion === "success")
+      .map((job) => job.name)
+      .sort(),
+  );
+  assert.equal(evaluateMainCiRunEquivalence(ciJobs).equivalent, true);
 });
