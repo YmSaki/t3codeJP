@@ -941,8 +941,8 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
-    const accepted = yield* getAcceptedSend(input);
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
+    const accepted = yield* getAcceptedSend(input);
     if (accepted === null && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,

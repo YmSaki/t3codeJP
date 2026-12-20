@@ -27,10 +27,6 @@ import {
 } from "@t3tools/contracts";
 import { listRepoMonitorPresets } from "@t3tools/shared/repoMonitorPresets.core";
 import {
-  repoMonitorPresetDescription,
-  repoMonitorPresetName,
-} from "@t3tools/shared/repoMonitorPresetsCopy";
-import {
   REPO_MONITOR_WEBHOOK_SECRET_ENV,
   isRepoMonitorWebhookOnlyEventKind,
   repoMonitorWebhookPath,
@@ -434,11 +430,7 @@ export function RepoMonitorPanel({
     const result = await createRule({
       environmentId: activeEnvironmentId,
       input: buildRepoMonitorRuleUpsertFromPreset({
-        preset: {
-          ...preset,
-          name: repoMonitorPresetName(preset, m),
-          description: repoMonitorPresetDescription(preset, m),
-        },
+        preset,
         projectId: activeProjectId,
         environmentId: activeEnvironmentId,
       }),
@@ -465,7 +457,7 @@ export function RepoMonitorPanel({
   const handleToggleRuleEnabled = async (rule: RepoMonitorRule, nextEnabled: boolean) => {
     if (activeEnvironmentId === null || togglingRuleId !== null) return;
     const problem = repoMonitorRuleDraftProblem(
-      { ...ruleToDraft(rule), enabled: nextEnabled },
+      { ...ruleToDraft(rule, repoMonitorRuleCopy(rule, m)), enabled: nextEnabled },
       launchModel,
     );
     if (problem !== null) {

@@ -925,7 +925,7 @@ describe("RepoMonitorRuntimeWiring", () => {
   it.effect("leaves a pull request comment to the watch of the thread it would go to", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      yield* Migration0109;
+      yield* Migration0109.pipe(Effect.andThen(Migration0116), Effect.andThen(Migration0117));
       yield* TestClock.adjust(Duration.hours(100));
       const service = yield* RepoMonitorService.RepoMonitorService;
       yield* service.upsertRule({
@@ -957,6 +957,7 @@ describe("RepoMonitorRuntimeWiring", () => {
       ];
       const comment = (number: number, id: number, createdAt = "2026-11-22T11:45:00Z") => {
         const body = JSON.stringify({
+          repository,
           action: "created",
           issue: { number, title: "Feature", html_url: "", labels: [], pull_request: {} },
           comment: {
@@ -973,14 +974,11 @@ describe("RepoMonitorRuntimeWiring", () => {
           headers: { "x-github-event": "issue_comment", "x-hub-signature-256": sign(body) },
           body: new TextEncoder().encode(body),
         }).pipe(
-          Effect.map((outcome) =>
-            outcome.status === "accepted"
-              ? outcome.events.map((event): ReadonlyArray<string | null | undefined> => [
-                  event.outcome,
-                  event.dispatchedThreadId,
-                ])
-              : outcome.status,
-          ),
+          Effect.flatMap((outcome) => {
+            assert.strictEqual(outcome.status, "accepted");
+            return service.retryPendingActions(PROJECT_ID);
+          }),
+          Effect.map((events) => events.map((event) => [event.outcome, event.dispatchedThreadId])),
         );
       };
 
