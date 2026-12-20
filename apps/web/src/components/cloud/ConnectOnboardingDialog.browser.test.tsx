@@ -5,7 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render, act } from "../../../test/render";
 
-const { state, authListeners, setAuth, getToken, link, preferences, unlink } = vi.hoisted(() => {
+const { state, authListeners, setAuth, getToken, apply, unlink } = vi.hoisted(() => {
   const authListeners = new Set<() => void>();
   const state = {
     authSnapshot: {
@@ -28,8 +28,7 @@ const { state, authListeners, setAuth, getToken, link, preferences, unlink } = v
       for (const listener of authListeners) listener();
     },
     getToken: vi.fn<() => Promise<string | null>>(),
-    link: vi.fn(),
-    preferences: vi.fn(),
+    apply: vi.fn(),
     unlink: vi.fn(),
   };
 });
@@ -149,9 +148,8 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 }));
 
 vi.mock(import("../../cloud/linkEnvironmentAtoms"), () => ({
-  linkEnvironment: link as never,
+  applyEnvironmentLink: apply as never,
   unlinkEnvironment: unlink as never,
-  updateEnvironmentPreferences: preferences as never,
 }));
 
 vi.mock(import("../ui/toast"), () => ({
@@ -178,13 +176,26 @@ const linkedState: EnvironmentCloudLinkStateResult = {
   publishAgentActivity: false,
 };
 
+function replacementPlan(previous: EnvironmentCloudLinkStateResult, mode: string) {
+  return {
+    previous,
+    link: {
+      clerkToken: "clerk-token",
+      cloudUserId: "user-1",
+      mode,
+      relayUrl: configuredRelay,
+      liveActivitiesEnabled: true,
+    },
+  };
+}
+
 function setup(linkStateData: EnvironmentCloudLinkStateResult) {
   window.localStorage.clear();
   setAuth({ isLoaded: true, isSignedIn: false, userId: null });
   state.linkStateData = linkStateData;
   state.cachedLinkState = linkStateData;
   getToken.mockReset().mockResolvedValue("clerk-token");
-  for (const command of [link, preferences, unlink]) {
+  for (const command of [apply, unlink]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
 }
@@ -222,8 +233,7 @@ describe("ConnectOnboardingDialog", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Continue" }));
     await expect.element(page.getByTestId("devices-list")).toBeInTheDocument();
-    expect(link).not.toHaveBeenCalled();
-    expect(preferences).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
     expect(unlink).not.toHaveBeenCalled();
   });
 
@@ -242,13 +252,11 @@ describe("ConnectOnboardingDialog", () => {
     await expect.element(option).toBeChecked();
     await userEvent.click(page.getByRole("button", { name: "Continue" }));
     await expect.element(page.getByTestId("devices-list")).toBeInTheDocument();
-    expect(link).toHaveBeenCalledExactlyOnceWith({
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
       target,
-      clerkToken: "clerk-token",
-      mode,
-      relayUrl: configuredRelay,
+      plan: replacementPlan(unlinkedState, mode),
+      publishAgentActivity,
     });
-    expect(preferences).toHaveBeenCalledExactlyOnceWith({ target, publishAgentActivity });
   });
 
   it.each([
@@ -294,18 +302,11 @@ describe("ConnectOnboardingDialog", () => {
       await userEvent.keyboard(" ");
       await userEvent.click(page.getByRole("button", { name: "Continue" }));
       await expect.element(page.getByTestId("devices-list")).toBeInTheDocument();
-      if (keepsLink) {
-        expect(link).not.toHaveBeenCalled();
-      } else {
-        expect(link).toHaveBeenCalledExactlyOnceWith({
-          target,
-          clerkToken: "clerk-token",
-          mode: "managed",
-          relayUrl: configuredRelay,
-        });
-      }
-      expect(preferences).toHaveBeenCalledExactlyOnceWith({
+      expect(apply).toHaveBeenCalledExactlyOnceWith({
         target,
+        plan: keepsLink
+          ? { destination: { cloudUserId: account, relayUrl: linkedState.relayUrl } }
+          : replacementPlan({ ...linkedState, cloudUserId: account }, "managed"),
         publishAgentActivity: true,
       });
     },
@@ -326,14 +327,9 @@ describe("ConnectOnboardingDialog", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Continue" }));
     await expect.element(page.getByTestId("devices-list")).toBeInTheDocument();
-    expect(link).toHaveBeenCalledExactlyOnceWith({
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
       target,
-      clerkToken: "clerk-token",
-      mode: "publish_only",
-      relayUrl: configuredRelay,
-    });
-    expect(preferences).toHaveBeenCalledExactlyOnceWith({
-      target,
+      plan: replacementPlan({ ...linkedState, publishAgentActivity: true }, "publish_only"),
       publishAgentActivity: true,
     });
   });
@@ -350,8 +346,7 @@ describe("ConnectOnboardingDialog", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Not now" }));
     await expect.element(page.getByTestId("devices-list")).toBeInTheDocument();
-    expect(link).not.toHaveBeenCalled();
-    expect(preferences).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("blocks publishing when the relay changes during sign-in token retrieval", async () => {
@@ -367,7 +362,6 @@ describe("ConnectOnboardingDialog", () => {
     await expect
       .element(page.getByText("The T3 Connect relay destination changed. Review it and try again."))
       .toBeInTheDocument();
-    expect(link).not.toHaveBeenCalled();
-    expect(preferences).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
   });
 });
