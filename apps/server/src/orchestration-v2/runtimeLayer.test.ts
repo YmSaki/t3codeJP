@@ -8400,6 +8400,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { ending: "merged-pages", restart: false },
     { ending: "merged-settings", restart: false },
     { ending: "merged-settings", restart: true },
+    { ending: "open-settings", restart: true },
     // The server restarts after the post named its remarks, before they were passed on.
     { ending: "merged", restart: true },
     { ending: "closed", restart: true },
@@ -8528,7 +8529,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
         const firstRun = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(firstRun, Exit.void));
-        const missedPost = ending === "merged-settings" && restart;
+        const missedPost = ending === "open-settings" || (ending === "merged-settings" && restart);
         if (!missedPost) {
           yield* reactor.start().pipe(Effect.provideService(Scope.Scope, firstRun));
           yield* Deferred.await(following);
@@ -8593,7 +8594,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         if (!missedPost) yield* Queue.takeAll(detailReads);
         // The first reads after the post fail to fetch its comments, or the merged pull request.
         if (ending === "merged-truncated") truncated = true;
-        else if (ending === "merged-settings") settingsUnavailable = true;
+        else if (ending === "merged-settings" || ending === "open-settings")
+          settingsUnavailable = true;
         else if (ending === "merged-pages") pagesUnreadable = true;
         else if (ending !== "merged-snapshot") commentsUnreadable = true;
         if (restart && !missedPost) yield* Scope.close(firstRun, Exit.void);
@@ -8608,7 +8610,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           remarkIds: ["own-1"],
         });
         if (restart) {
-          if (missedPost) state = "merged";
+          if (missedPost && ending === "merged-settings") state = "merged";
           // A new reactor reads the watch the projection kept, and its first read fails.
           reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
           if (!missedPost) yield* reactor.start();
@@ -8623,6 +8625,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         // Failed reads keep the watch past the failure limit; a list that never reads complete
         // holds an ended pull request's watch only that long.
         if (missedPost) {
+          state = "merged";
           settingsUnavailable = false;
           commentsUnreadable = true;
           yield* reactor.sweep;

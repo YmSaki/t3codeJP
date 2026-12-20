@@ -910,7 +910,8 @@ export const make = Effect.gen(function* () {
       );
       // Held remarks stay owed, across restarts, until a read passes them on with its watermark.
       const next =
-        posting.includes(target) || (targetRemarks === null && target.watch.remarksHeld === true)
+        posting.includes(target) ||
+        (targetRemarks === null && (remarks !== null || target.watch.remarksHeld === true))
           ? { ...report.next, remarksHeld: true as const }
           : report.next;
       if (report.changes.length > 0) {
