@@ -12,9 +12,19 @@ export function formatProviderSkillDisplayName(
   return skill.displayName?.trim() || skill.name;
 }
 
+// Drivers whose adapters can run a delegated child turn as one of their skills.
+const SKILL_DELEGATION_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "codex",
+  "antigravity",
+  "cursor",
+  "grok",
+  "opencode",
+]);
+
 export function supportsProviderSkillDelegation(provider: ServerProvider): boolean {
   return (
-    (provider.driver === "claudeAgent" || provider.driver === "antigravity") &&
+    SKILL_DELEGATION_DRIVERS.has(provider.driver) &&
     provider.enabled &&
     provider.installed &&
     isProviderAvailable(provider) &&

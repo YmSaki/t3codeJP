@@ -6,6 +6,7 @@ import {
   type RepoMonitorEventKind,
   type RepoMonitorEventRecord,
   type ThreadId,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import type {
   RepoMonitorBranchSnapshot,
@@ -26,7 +27,9 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as IssueService from "../issue/IssueService.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { watchDeliversRemarkAt } from "../orchestration-v2/pullRequestWatch.core.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PmStore from "../pm/PmStore.ts";
@@ -37,6 +40,7 @@ import * as BranchHeadProber from "./BranchHeadProber.ts";
 import {
   type RepoMonitorActionDispatcher,
   type RepoMonitorActionDispatchInput,
+  type RepoMonitorActionDispatchResult,
   RepoMonitorService,
   make as makeRepoMonitorService,
 } from "./RepoMonitorService.ts";
@@ -215,6 +219,9 @@ export interface RepoMonitorDispatchPorts {
   readonly sendToThread: (
     input: RepoMonitorActionDispatchInput & { readonly threadId: ThreadId },
   ) => Effect.Effect<void, RepoMonitorError>;
+  readonly threadPullRequests: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>, RepoMonitorError>;
 }
 
 export const makeActionDispatcher =
@@ -237,9 +244,27 @@ export const makeActionDispatcher =
             }),
           );
         }
-        return ports
-          .sendToThread({ ...input, threadId })
-          .pipe(Effect.as({ dispatchedThreadId: threadId }));
+        const remarkUrl = input.event.kind === "pr_comment" ? input.event.url : null;
+        return (
+          remarkUrl === null
+            ? Effect.succeed(false)
+            : ports
+                .threadPullRequests(threadId)
+                .pipe(
+                  Effect.map((links) =>
+                    watchDeliversRemarkAt(links, remarkUrl, input.event.occurredAt),
+                  ),
+                )
+        ).pipe(
+          Effect.flatMap(
+            (delivered): Effect.Effect<RepoMonitorActionDispatchResult, RepoMonitorError> =>
+              delivered
+                ? Effect.succeed({ dispatchedThreadId: null, deliveredByWatch: true })
+                : ports
+                    .sendToThread({ ...input, threadId })
+                    .pipe(Effect.as({ dispatchedThreadId: threadId })),
+          ),
+        );
       }
     }
   };
@@ -255,6 +280,7 @@ const dispatchPortsLive = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const push = yield* WebPushService.WebPushService;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
   return {
     notifyPm: (input) =>
       push
@@ -311,6 +337,11 @@ const dispatchPortsLive = Effect.gen(function* () {
           creationSource: "server",
         })
         .pipe(Effect.asVoid, Effect.mapError(toRepoMonitorError("Could not send to the thread."))),
+    threadPullRequests: (threadId) =>
+      orchestrator.getThreadShell(threadId).pipe(
+        Effect.map((thread) => thread?.pullRequests ?? []),
+        Effect.mapError(toRepoMonitorError("Could not read the thread.")),
+      ),
   } satisfies RepoMonitorDispatchPorts;
 });
 

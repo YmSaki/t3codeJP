@@ -115,11 +115,12 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as AgentProfileService from "./agentProfile/AgentProfileService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
-import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
+import { cloudPublicConfigStatus, hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -795,6 +796,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
+  Layer.provideMerge(AgentProfileService.layer),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
@@ -915,14 +917,19 @@ const layerRemoteDelegation = RemoteDelegation.layer.pipe(
 const layerWebPush = WebPushService.layer.pipe(Layer.provide(WebPushStore.layer));
 const layerMetaProject = MetaProjectService.layer.pipe(
   Layer.provide(MetaProjectStore.layer),
+  Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(MetaProjectRuntimeWiring.layer),
   Layer.provide(layerPeerCore),
+  Layer.provide(layerPullRequestService),
+  Layer.provide(layerIssueService),
+  Layer.provide(ProjectionStoreV2.layer),
 );
 const layerPmStore = PmStore.layer;
 const layerPm = PmRuntimeWiring.layer.pipe(
   Layer.provide(layerPmStore),
   Layer.provide(layerMetaProject),
   Layer.provide(layerRemoteDelegation),
+  Layer.provide(layerPeerStack),
 );
 const layerArtifact = ArtifactRuntimeWiring.layer.pipe(Layer.provide(ArtifactStore.layer));
 const layerRepoMonitorSnapshotSource = RepoMonitorRuntimeWiring.snapshotSourceLayer.pipe(
@@ -1000,7 +1007,10 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(layerRepoMonitor),
     Layer.provide(layerRepoMonitorSnapshotSource),
   ),
-  WorklogRuntimeWiring.layerEventSubscription().pipe(Layer.provide(layerWorklog)),
+  WorklogRuntimeWiring.layerEventSubscription().pipe(
+    Layer.provide(layerWorklog),
+    Layer.provide(RuntimeLayer.layerEventSink),
+  ),
 )
   .pipe(
     Layer.provide(
@@ -1345,6 +1355,11 @@ const layerMakeServer = Layer.unwrap(
                 ),
               ),
             }).pipe(Effect.forkScoped);
+            if (cloudPublicConfigStatus._tag === "invalid") {
+              yield* Effect.logWarning("T3 Connect is off: its configuration is invalid", {
+                reason: cloudPublicConfigStatus.message,
+              });
+            }
             const wantsCliLink = hasCloudPublicConfig
               ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
                   Effect.catch((cause) =>

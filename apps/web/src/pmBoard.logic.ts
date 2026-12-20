@@ -1,23 +1,51 @@
 import type {
   PmBoardSnapshot,
   PmBoardWorkerSummary,
+  PmWorkerPolicy,
   PmWorkerStatus,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 
 export type PmWorkerBucket = "running" | "waiting" | "completed" | "failed";
 
-/**
- * The PM session an unsent draft's first send starts, read from the PM record under the
- * draft's machine and thread id. A send that may create its thread elsewhere starts none:
- * that record does not cover the new thread.
- */
+export interface PmDraftSession {
+  /** Where the server holds the PM record that Start PM Session wrote for the draft. */
+  readonly record: ScopedThreadRef;
+  readonly metaProjectId: string | null;
+  readonly policy: PmWorkerPolicy;
+}
+
+/** The PM session an unsent draft's first send starts, read from the draft's PM record. */
 export function resolvePmDraftSession(input: {
-  readonly board: Pick<PmBoardSnapshot, "role" | "metaProjectId"> | null | undefined;
-  readonly sendMayLeaveDraftThread: boolean;
-}): { readonly metaProjectId: string | null } | null {
-  if (input.board?.role !== "pm" || input.sendMayLeaveDraftThread) return null;
-  return { metaProjectId: input.board.metaProjectId };
+  readonly record: ScopedThreadRef;
+  readonly board: Pick<PmBoardSnapshot, "role" | "metaProjectId" | "policy"> | null | undefined;
+}): PmDraftSession | null {
+  if (input.board?.role !== "pm") return null;
+  return {
+    record: input.record,
+    metaProjectId: input.board.metaProjectId,
+    policy: input.board.policy,
+  };
+}
+
+/**
+ * The draft's PM record a send must copy to `target` before starting it. A send can start a
+ * thread other than the one the record names: another machine, a fresh id after a failed send,
+ * or one thread per model. The server reads the role by thread, so that thread needs a copy of
+ * the record as it stands at send time, standard included, which replaces any earlier copy.
+ */
+export function resolvePmRecordCopySource(
+  record: ScopedThreadRef | null,
+  target: ScopedThreadRef,
+): ScopedThreadRef | null {
+  if (
+    record === null ||
+    (record.environmentId === target.environmentId && record.threadId === target.threadId)
+  ) {
+    return null;
+  }
+  return record;
 }
 
 export interface PmWorkerPendingQuestion {

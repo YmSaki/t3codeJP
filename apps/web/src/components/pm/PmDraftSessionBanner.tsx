@@ -8,15 +8,10 @@ import { MetaProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contr
 import { useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 
-import { resolvePmDraftSession } from "~/pmBoard.logic";
+import type { PmDraftSession } from "~/pmBoard.logic";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useMetaProject } from "~/state/metaProjects";
-import {
-  pmBoardEnvironment,
-  usePmBoard,
-  usePmBoardActions,
-  usePmRoleChangePending,
-} from "~/state/pmBoard";
+import { pmBoardEnvironment, usePmBoardActions, usePmRoleChangePending } from "~/state/pmBoard";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -62,40 +57,53 @@ function StartStandardThreadButton(props: {
 }
 
 /**
- * Shown on an unsent draft whose first send starts a PM session. It reads the PM record and
- * the project and machine the send itself uses, so it cannot name a session the send won't start.
+ * Shown on an unsent draft whose first send starts a PM session. It reads the session the send
+ * itself carries to the thread it starts, and the project and machine that send uses.
  */
 export function usePmDraftSessionBanner(input: {
-  readonly environmentId: EnvironmentId;
-  /** The thread id the draft's first send creates; null when the view is not an unsent draft. */
-  readonly draftThreadId: ThreadId | null;
+  readonly session: PmDraftSession | null;
   readonly project: EnvironmentProject | null;
   readonly environmentLabel: string | null;
-  /** A multiple-model send uses new thread ids, and auto balance may pick another machine as it sends. */
-  readonly sendMayLeaveDraftThread: boolean;
+  /** Auto balance picks the machine again as the draft sends. */
+  readonly automaticEnvironment: boolean;
+  /** A multiple-model send starts one PM thread per model. */
+  readonly multipleModels: boolean;
   readonly sendBusy: boolean;
 }): ComposerBannerStackItem | null {
   const gt = useGT();
   const workspaceEnvironmentId = usePrimaryEnvironmentId();
-  const boardThreadId = input.sendMayLeaveDraftThread ? null : input.draftThreadId;
-  const { board } = usePmBoard(boardThreadId === null ? null : input.environmentId, boardThreadId);
-  const session = resolvePmDraftSession({
-    board,
-    sendMayLeaveDraftThread: input.sendMayLeaveDraftThread,
-  });
+  const { session } = input;
   const metaProjectId = session?.metaProjectId ?? null;
   const workspace = useMetaProject(
     metaProjectId === null ? null : workspaceEnvironmentId,
     metaProjectId === null ? null : MetaProjectId.make(metaProjectId),
   ).data;
-  if (session === null || input.draftThreadId === null) return null;
+  if (session === null) return null;
 
-  const projectName =
+  const project =
     input.project === null
       ? null
       : input.project.isScratch
         ? gt("No project")
         : input.project.title;
+  const environment = input.environmentLabel;
+  const description =
+    project === null
+      ? undefined
+      : input.automaticEnvironment
+        ? input.multipleModels
+          ? gt("Starts one PM session per model in {project} on the machine auto balance picks", {
+              project,
+            })
+          : gt("Starts in {project} on the machine auto balance picks", { project })
+        : environment === null
+          ? undefined
+          : input.multipleModels
+            ? gt("Starts one PM session per model in {project} on {environment}", {
+                project,
+                environment,
+              })
+            : gt("Starts in {project} on {environment}", { project, environment });
   return {
     id: "pm-draft-session",
     variant: "info",
@@ -103,17 +111,11 @@ export function usePmDraftSessionBanner(input: {
     title: workspace
       ? gt("PM session for {workspace}", { workspace: workspace.title })
       : gt("PM session"),
-    description:
-      projectName !== null && input.environmentLabel !== null
-        ? gt("Starts in {project} on {environment}", {
-            project: projectName,
-            environment: input.environmentLabel,
-          })
-        : undefined,
+    description,
     actions: (
       <StartStandardThreadButton
-        environmentId={input.environmentId}
-        threadId={input.draftThreadId}
+        environmentId={session.record.environmentId}
+        threadId={session.record.threadId}
         sendBusy={input.sendBusy}
       />
     ),
