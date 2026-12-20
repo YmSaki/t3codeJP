@@ -9,9 +9,10 @@ export type DeviceAccess = (action: DesktopConnectAction) => Effect.Effect<Deskt
 
 export const unavailable: DeviceAccess = () => Effect.succeed({ status: "unavailable" });
 
-export const make = Effect.fn("DesktopDeviceAccess.make")(function* <R, L, D>(input: {
+export const make = Effect.fn("DesktopDeviceAccess.make")(function* <R, L, D, M>(input: {
   readonly tokens: Pick<CloudCliTokenManager["Service"], "loginHeadless" | "clear">;
   readonly read: Effect.Effect<DesktopConnectState, R>;
+  readonly discover: Effect.Effect<DesktopConnectState, M>;
   readonly link: Effect.Effect<void, L>;
   readonly disconnect: Effect.Effect<void, D>;
 }) {
@@ -46,6 +47,12 @@ export const make = Effect.fn("DesktopDeviceAccess.make")(function* <R, L, D>(in
     lock.withPermits(1)(
       Effect.gen(function* () {
         if (action === "status") return state ?? (yield* read);
+        if (action === "discover") {
+          if (state) return { status: "idle" } as const;
+          return yield* input.discover.pipe(
+            Effect.orElseSucceed(() => ({ status: "unavailable" }) as const),
+          );
+        }
         if (action === "start") {
           if (
             state?.status === "pending" ||

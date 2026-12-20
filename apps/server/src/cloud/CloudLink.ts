@@ -1,6 +1,7 @@
 import * as Semaphore from "effect/Semaphore";
 import {
   EnvironmentCloudLinkSuspension,
+  type DesktopConnectMachine,
   type EnvironmentCloudLinkStateResult,
   type EnvironmentCloudPreferencesRequest,
   type EnvironmentCloudRelayConfigResult,
@@ -17,6 +18,7 @@ import {
   type RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkChallengeResponse,
   RelayEnvironmentLinkResponse,
+  RelayListEnvironmentsResponse,
   type RelayEnvironmentMintResponse,
   type RelayEnvironmentMintResponseProofPayload,
   type RelayLinkProofRequest,
@@ -39,7 +41,11 @@ import {
   RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import { allowsConnectOrigin, isOfficialConnectOrigin } from "@t3tools/shared/productConfig";
+import {
+  allowsConnectOrigin,
+  isOfficialConnectOrigin,
+  OFFICIAL_CONNECT,
+} from "@t3tools/shared/productConfig";
 import * as DesktopDeviceAccess from "./DesktopDeviceAccess.ts";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Context from "effect/Context";
@@ -1861,6 +1867,32 @@ const make = Effect.gen(function* () {
   const deviceAccess = official
     ? yield* DesktopDeviceAccess.make({
         tokens: cliTokenManager,
+        discover: Effect.gen(function* () {
+          const state = yield* linkState();
+          if (!state.linked || state.linkRevoked || state.relayUrl !== OFFICIAL_CONNECT.relayUrl) {
+            return { status: "idle" } as const;
+          }
+          const credential = yield* cliTokenManager.getExistingForRelay(OFFICIAL_CONNECT.relayUrl);
+          if (Option.isNone(credential)) return { status: "unavailable" } as const;
+          const self = yield* environment.getEnvironmentId;
+          const result = yield* HttpClientRequest.get(
+            `${OFFICIAL_CONNECT.relayUrl}/v1/environments`,
+          ).pipe(
+            HttpClientRequest.bearerToken(credential.value.token.accessToken),
+            httpClient.execute,
+            withoutCredentialRedirects,
+            Effect.flatMap(filterRelayResponse),
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayListEnvironmentsResponse)),
+            Effect.timeout("10 seconds"),
+          );
+          const machines = new Map<string, DesktopConnectMachine>();
+          for (const { environmentId, label, endpoint } of result.environments) {
+            if (environmentId === self || endpoint.providerKind === "manual") continue;
+            const host = normalizeSecureRelayUrl(endpoint.httpBaseUrl);
+            if (host) machines.set(environmentId, { environmentId, label, host });
+          }
+          return { status: "discovered", environments: [...machines.values()] } as const;
+        }),
         read: Effect.gen(function* () {
           const state = yield* linkState();
           if (!state.linked) return { status: "idle" } as const;

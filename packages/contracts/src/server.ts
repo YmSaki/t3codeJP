@@ -438,6 +438,42 @@ export type ServerPrepareTriageResult = typeof ServerPrepareTriageResult.Type;
  */
 export const TRIAGE_PROMPT_FILE_NAME = "triage-playbook.md";
 
+const ReportText = Schema.String.check(Schema.isMaxLength(65536), Schema.isPattern(/\S/u));
+export const TriageDraft = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("issue"),
+    title: Schema.String.check(Schema.isMaxLength(256), Schema.isPattern(/^[^\r\n]*\S[^\r\n]*$/u)),
+    body: ReportText,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("comment"),
+    number: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 })),
+    body: ReportText,
+  }),
+]);
+export type TriageDraft = typeof TriageDraft.Type;
+export const TriageReportInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("review"), draft: TriageDraft }),
+  Schema.Struct({ action: Schema.Literals(["approve", "cancel"]), id: Schema.String }),
+]);
+export type TriageReportInput = typeof TriageReportInput.Type;
+export const TriageReportResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("review"),
+    id: Schema.String,
+    destination: Schema.String,
+    draft: TriageDraft,
+  }),
+  Schema.Struct({ status: Schema.Literals(["posted", "cancelled"]) }),
+]);
+export type TriageReportResult = typeof TriageReportResult.Type;
+export class TriageReportError extends Schema.TaggedError<TriageReportError>()(
+  "TriageReportError",
+  {
+    reason: Schema.Literals(["expired", "unavailable", "unknown"]),
+  },
+) {}
+
 export class ServerPrepareTriageError extends Schema.TaggedError<ServerPrepareTriageError>()(
   "ServerPrepareTriageError",
   { cause: Schema.optional(Schema.Defect()) },

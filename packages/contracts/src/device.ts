@@ -716,6 +716,55 @@ export const DeviceToolScreenshotResult = Schema.Struct({
 });
 export type DeviceToolScreenshotResult = typeof DeviceToolScreenshotResult.Type;
 
+const DeviceCoordinate = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+const DeviceGrantId = Schema.String.check(Schema.isUUID());
+export const ConnectDeviceOperation = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("screen") }),
+  Schema.Struct({
+    action: Schema.Literal("tap"),
+    grantId: DeviceGrantId,
+    x: DeviceCoordinate,
+    y: DeviceCoordinate,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("swipe"),
+    grantId: DeviceGrantId,
+    x: DeviceCoordinate,
+    y: DeviceCoordinate,
+    toX: DeviceCoordinate,
+    toY: DeviceCoordinate,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("text"),
+    grantId: DeviceGrantId,
+    text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048)),
+  }),
+]);
+export type ConnectDeviceOperation = typeof ConnectDeviceOperation.Type;
+export const ConnectDeviceFrame = Schema.Struct({
+  grantId: DeviceGrantId,
+  screenshot: Schema.Struct({
+    mimeType: Schema.Literal("image/png"),
+    data: Schema.String.check(Schema.isMaxLength(2500000)),
+    width: Schema.Int,
+    height: Schema.Int,
+  }),
+});
+export type ConnectDeviceFrame = typeof ConnectDeviceFrame.Type;
+export const ConnectDeviceExchange = Schema.Struct({
+  threadId: ThreadId,
+  grantId: DeviceGrantId,
+  reply: Schema.optional(
+    Schema.Struct({ requestId: DeviceGrantId, frame: Schema.NullOr(ConnectDeviceFrame) }),
+  ),
+});
+export type ConnectDeviceExchange = typeof ConnectDeviceExchange.Type;
+export const ConnectDeviceRequest = Schema.Struct({
+  requestId: DeviceGrantId,
+  operation: ConnectDeviceOperation,
+});
+export type ConnectDeviceRequest = typeof ConnectDeviceRequest.Type;
+
 export const DeviceToolCloseInput = Schema.Struct({
   deviceId: Schema.optional(
     DeviceId.annotate({

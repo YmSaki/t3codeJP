@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import { ConnectDeviceExchange, ConnectDeviceRequest } from "./device.ts";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -49,6 +50,7 @@ import {
 import {
   DpopFailureReason,
   AuthSessionId,
+  EnvironmentId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -561,10 +563,27 @@ export const EnvironmentCloudActivityDestination = Schema.Struct({
 });
 export type EnvironmentCloudActivityDestination = typeof EnvironmentCloudActivityDestination.Type;
 
-export const DesktopConnectAction = Schema.Literals(["start", "status", "cancel", "disconnect"]);
+export const DesktopConnectAction = Schema.Literals([
+  "start",
+  "status",
+  "cancel",
+  "disconnect",
+  "discover",
+]);
 export type DesktopConnectAction = typeof DesktopConnectAction.Type;
 
+export const DesktopConnectMachine = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  host: TrimmedNonEmptyString,
+});
+export type DesktopConnectMachine = typeof DesktopConnectMachine.Type;
+
 export const DesktopConnectState = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("discovered"),
+    environments: Schema.Array(DesktopConnectMachine),
+  }),
   Schema.Struct({
     status: Schema.Literal("pending"),
     verificationUrl: Schema.String,
@@ -1046,6 +1065,14 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
       payload: RelayEnvironmentConfigRequest,
       success: EnvironmentCloudRelayConfigResult,
       error: [...EnvironmentHttpCloudErrors, EnvironmentCloudEndpointUnavailableError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("desktopDeviceControl", "/api/connect/desktop-device-control", {
+      headers: OptionalBearerHeaders,
+      payload: ConnectDeviceExchange,
+      success: Schema.Struct({ request: Schema.NullOr(ConnectDeviceRequest) }),
+      error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

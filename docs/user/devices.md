@@ -96,6 +96,23 @@ local network, Tailscale, and T3 Connect. Live video needs a secure page
 (HTTPS or localhost); on a plain-HTTP remote origin iOS falls back to a slower
 still-image stream and Android cannot show video, except on Expo Simulators.
 
+## Use a Mac simulator from a Windows thread
+
+In T3CodeJP desktop, [pair both computers through Official T3 Connect](./remote-access.md)
+and keep them connected. Enable **Use devices** on the Mac and complete its device
+setup with Xcode and an iOS simulator runtime installed. On Windows, look for the
+Mac under **Settings → Devices → Device sources**. In a Windows project thread,
+open **+ → Device** and choose **Start** or **Open** under the Mac's name.
+The same pairing works when LAN is the active route. Only the connected computer's
+own simulators and emulators are listed. Builds and app installation stay separate.
+
+To let an agent use the displayed simulator, enable **Agents can use devices** on
+both computers, start a new agent session, and choose **Allow agents to control
+devices** on the live screen. Ask the agent to use `device_remote` in that thread
+for screenshots, taps, swipes, or text. Choose **Stop sharing** to revoke access.
+Closing or hiding the view, disconnecting, or moving to a different view requires
+fresh permission. Manual control works without enabling agent access.
+
 ## SSH device hosts
 
 In Settings → Devices, choose the environments that should use

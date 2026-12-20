@@ -86,6 +86,12 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
           (surface.target !== null &&
             typeof surface.target.hostId === "string" &&
             typeof surface.target.deviceId === "string" &&
+            (surface.target.remote === undefined ||
+              (surface.target.remote !== null &&
+                typeof surface.target.remote.environmentId === "string" &&
+                typeof surface.target.remote.label === "string" &&
+                typeof surface.target.remote.sessionId === "string" &&
+                surface.target.remote.sessionId.startsWith("connect-device-"))) &&
             typeof surface.target.name === "string" &&
             (surface.target.platform === "ios" || surface.target.platform === "android")))
       );

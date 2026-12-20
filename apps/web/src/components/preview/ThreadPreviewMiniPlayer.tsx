@@ -55,6 +55,8 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
 
 import { DeviceStreamView } from "../device/DeviceStreamView";
+import { ConnectDeviceBoundary } from "../device/ConnectDevices";
+import { connectSimulators } from "../device/connectDevices.logic";
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { Atom } from "effect/reactivity";
 import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamSession";
@@ -127,7 +129,7 @@ const miniPlayerDeviceViewId = (
   threadRef: ScopedThreadRef,
   source: Extract<PreviewMiniPlayerSource, { kind: "device" }>,
 ) =>
-  `preview-mini-player\u0000${deviceScreenKey(threadRef.environmentId, source.hostId, source.deviceId)}`;
+  `preview-mini-player\u0000${deviceScreenKey(source.remote?.environmentId ?? threadRef.environmentId, source.hostId, source.deviceId)}`;
 
 function useBrowserMiniPlayerSource(threadRef: ScopedThreadRef | null, tabId: string | null) {
   const previewState = useThreadPreviewState(threadRef);
@@ -385,21 +387,23 @@ function DeviceMiniPlayer({
   miniPlayer,
 }: Props & { readonly source: Extract<PreviewMiniPlayerSource, { kind: "device" }> }) {
   const gt = useGT();
-  const { state: deviceState } = useDeviceState(threadRef.environmentId);
+  const environmentId = source.remote?.environmentId ?? threadRef.environmentId;
+  const { state: deviceState } = useDeviceState(environmentId);
   const viewId = miniPlayerDeviceViewId(threadRef, source);
   const screen = useAtomValue(deviceStreamScreenAtom(viewId));
   const sourceSize = resolveDeviceMiniPlayerSourceSize(source.platform, screen);
-  const device = deviceState.devices.find(
+  const device = (source.remote ? connectSimulators(deviceState) : deviceState.devices).find(
     (entry) => entry.hostId === source.hostId && entry.id === source.deviceId,
   );
   const host = deviceState.hosts.find((entry) => entry.id === source.hostId);
-  const hostLabel = host?.label ?? gt("Device host");
+  const hostLabel = source.remote?.label ?? host?.label ?? gt("Device host");
   const cornerRadius = (player: PreviewMiniPlayerSize) =>
     resolveDeviceMiniPlayerCornerRadius(source.platform, player);
 
   const openInPanel = () => {
     usePreviewMiniPlayerStore.getState().close(threadRef);
     useRightPanelStore.getState().openDevice(threadRef, {
+      ...(source.remote && { remote: source.remote }),
       hostId: source.hostId,
       deviceId: source.deviceId,
       platform: source.platform,
@@ -421,17 +425,41 @@ function DeviceMiniPlayer({
           className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
           style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
         >
-          <DeviceStreamView
-            environmentId={threadRef.environmentId}
-            platform={source.platform}
-            deviceId={source.deviceId}
-            hostId={source.hostId}
-            deviceName={device?.name ?? source.name}
-            deviceDescription={`${hostLabel} · ${device?.version ?? source.platform}`}
-            visible
-            viewId={viewId}
-            serveSimOnly={host?.kind === "simlock"}
-          />
+          {source.remote ? (
+            <ConnectDeviceBoundary remote={source.remote} threadRef={threadRef}>
+              {device &&
+                deviceState.sessions.some(
+                  (s) =>
+                    s.threadId === source.remote?.sessionId &&
+                    s.deviceId === source.deviceId &&
+                    s.hostId === source.hostId,
+                ) && (
+                  <DeviceStreamView
+                    agentThread={threadRef}
+                    environmentId={environmentId}
+                    platform={source.platform}
+                    deviceId={source.deviceId}
+                    hostId={source.hostId}
+                    deviceName={device.name}
+                    deviceDescription={`${hostLabel} · ${device.version}`}
+                    visible
+                    viewId={viewId}
+                  />
+                )}
+            </ConnectDeviceBoundary>
+          ) : (
+            <DeviceStreamView
+              environmentId={environmentId}
+              platform={source.platform}
+              deviceId={source.deviceId}
+              hostId={source.hostId}
+              deviceName={device?.name ?? source.name}
+              deviceDescription={`${hostLabel} · ${device?.version ?? source.platform}`}
+              visible
+              viewId={viewId}
+              serveSimOnly={host?.kind === "simlock"}
+            />
+          )}
         </div>
       )}
     </MiniPlayerShell>

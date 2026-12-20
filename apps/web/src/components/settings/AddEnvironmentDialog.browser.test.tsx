@@ -11,6 +11,7 @@ import {
   type AuthCreatePairingCredentialInput,
   type AuthEnvironmentScope,
   type AuthPairingCredentialResult,
+  type DesktopConnectState,
 } from "@t3tools/contracts";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -21,6 +22,7 @@ import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
+  desktopDevice: vi.fn<() => Promise<AtomCommandResult<DesktopConnectState, Error>>>(),
   connectSshEnvironment: vi.fn<() => Promise<AtomCommandResult<void, Error>>>(async () =>
     AsyncResult.success(undefined),
   ),
@@ -73,7 +75,15 @@ vi.mock(import("~/state/query"), async (original) => ({
 }));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
+  usePrimaryEnvironment: (() => ({
+    environmentId: "local",
+    connection: { phase: "connected" },
+  })) as never,
+  useEnvironments: (() => ({ environments: [] })) as never,
+}));
+vi.mock(import("~/cloud/linkEnvironmentAtoms"), async (original) => ({
+  ...(await original()),
+  desktopDevice: mocks.desktopDevice as never,
 }));
 vi.mock(import("~/state/server"), async (original) => ({
   ...(await original()),
@@ -81,6 +91,7 @@ vi.mock(import("~/state/server"), async (original) => ({
 }));
 
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+import { ConnectionsSettings } from "./ConnectionsSettings";
 import { TailscalePairingLinkAction } from "./AuthorizedClientsSettings";
 
 const hostId = EnvironmentId.make("studio");
@@ -123,11 +134,17 @@ function Owner({ share = false }: { readonly share?: boolean }) {
 }
 
 function setup() {
+  mocks.desktopDevice.mockReset();
   mocks.connectSshEnvironment.mockClear();
   mocks.createPairingCredential.mockReset();
   mocks.connectPairing.mockReset();
   mocks.readEnvironmentScope.mockReset();
-  return stubGlobal("desktopBridge", {});
+  return stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getClientSettings: async () => null,
+    getOfficialConnectEnabled: () => true,
+  });
 }
 
 const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
@@ -148,6 +165,49 @@ async function expectDefaultModeAfterReopen() {
 }
 
 describe("AddEnvironmentDialog", () => {
+  it("retries desktop discovery and pairs the selected Connect machine by its environment ID", async () => {
+    await page.viewport(1280, 900);
+    using _bridge = setup();
+    const machine = { environmentId: hostId, label: "Studio", host: "https://studio.example" };
+    mocks.desktopDevice
+      .mockResolvedValueOnce(AsyncResult.success({ status: "unavailable" }))
+      .mockResolvedValue(AsyncResult.success({ status: "discovered", environments: [machine] }));
+    mocks.connectPairing.mockResolvedValue(AsyncResult.success(hostId));
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <ConnectionsSettings view="environments" />
+      </AppAtomRegistryProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect to Studio" }));
+    await expect.element(page.getByRole("textbox", { name: "Host" })).toHaveValue(machine.host);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: /Studio, on your T3 Connect account/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Connect", exact: true }));
+    await expect.element(page.getByRole("textbox", { name: "Host" })).toHaveValue(machine.host);
+    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "ABC123");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.connectPairing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedEnvironmentId: hostId,
+        host: machine.host,
+        pairingCode: "ABC123",
+      }),
+    );
+    await userEvent.click(screen.getByText("List", { exact: true }));
+    await expect.element(screen.getByText(machine.label, { exact: true })).toBeVisible();
+    mocks.desktopDevice.mockResolvedValue(AsyncResult.success({ status: "idle" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh", exact: true }));
+    await expect.element(screen.getByText("No saved remote environments")).toBeVisible();
+    await expect.element(screen.getByText(machine.label, { exact: true })).not.toBeInTheDocument();
+  });
+
   it("registers a Tailscale environment from an issued one-time link with thread scopes", async () => {
     using _bridge = setup();
     const grantedScopes = new Set<AuthEnvironmentScope>([AuthAccessWriteScope, ...threadScopes]);

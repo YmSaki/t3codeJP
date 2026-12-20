@@ -1,5 +1,6 @@
 import type { DesktopConnectAction, DesktopConnectState, EnvironmentId } from "@t3tools/contracts";
 import { desktopDevice } from "~/cloud/linkEnvironmentAtoms";
+import { invalidateDesktopConnectDiscovery } from "./useDesktopConnectDiscovery";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { OFFICIAL_CONNECT } from "@t3tools/shared/productConfig";
 import { officialConnectPreference } from "~/cloud/publicConfig";
@@ -85,6 +86,7 @@ function LinkedConnectSetting({ environmentId }: { readonly environmentId: Envir
     setBusy(true);
     setError(null);
     const next = await request(action).catch(() => undefined);
+    if (action === "disconnect" || next?.status === "linked") invalidateDesktopConnectDiscovery();
     setBusy(false);
     if (next) setState(next);
     else setError(gt("Could not update T3 Connect access."));
@@ -103,6 +105,7 @@ function LinkedConnectSetting({ environmentId }: { readonly environmentId: Envir
       try {
         const next = await read();
         if (disposed) return;
+        if (waiting && next.status === "linked") invalidateDesktopConnectDiscovery();
         setState(next);
         if (next.status === "starting" || next.status === "pending" || next.status === "linking") {
           timer = setTimeout(() => void check(), 1500);

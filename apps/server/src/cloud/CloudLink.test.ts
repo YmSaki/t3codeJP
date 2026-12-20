@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { HttpClient, HttpServer } from "effect/http";
+import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -56,6 +56,7 @@ const cloudMintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
 const withService = <A, E>(
   options: {
     readonly officialConnectEnabled?: boolean;
+    readonly discover?: () => Response;
     readonly storedRelay?: string;
     readonly failHoldWrite?: boolean;
     readonly failActivityWrite?: boolean;
@@ -155,7 +156,17 @@ const withService = <A, E>(
             return { credential: "pairing-credential", expiresAt: DateTime.makeUnsafe(120_000) };
           }),
       }),
-      Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
+      Layer.mock(CliTokenManager.CloudCliTokenManager)({
+        getExistingForRelay: (relayOrigin) =>
+          Effect.succeedSome({
+            relayOrigin,
+            token: {
+              accessToken: "device-access",
+              refreshToken: "refresh",
+              expiresAtEpochMs: 300000,
+            },
+          }),
+      }),
       Layer.mock(HttpServer.HttpServer)({
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
@@ -164,7 +175,15 @@ const withService = <A, E>(
       } as ServerConfig.ServerConfig["Service"]),
       Layer.succeed(
         HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("unused")),
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            assert.equal(request.method, "GET");
+            assert.equal(request.url, "https://relay.t3.codes/v1/environments");
+            assert.equal(request.headers.authorization, "Bearer device-access");
+            if (!options.discover) throw new Error("unexpected discovery");
+            return HttpClientResponse.fromWeb(request, options.discover());
+          }),
+        ),
       ),
       NodeServices.layer,
       NodePlatformCrypto.layer,
@@ -426,6 +445,7 @@ it.effect("drops stored official credentials on opt-out and rejects relinking", 
       assert.isFalse(stored.has(CliTokenManager.DESKTOP_DEVICE_TOKEN_SECRET));
       assert.deepEqual(stored.get("cloud-cli-oauth-token"), encode("private"));
       assert.deepEqual(yield* link.deviceAccess("start"), { status: "unavailable" });
+      assert.deepEqual(yield* link.deviceAccess("discover"), { status: "unavailable" });
       const error = yield* link
         .applyRelayConfig({
           relayUrl: "https://relay.t3.codes",
@@ -439,6 +459,57 @@ it.effect("drops stored official credentials on opt-out and rejects relinking", 
     }),
   ),
 );
+
+it.effect("discovers other managed PCs on the desktop account and forgets them on unlink", () => {
+  let offline = true;
+  const machine = (environmentId: string, url: string, providerKind = "cloudflare_tunnel") => ({
+    environmentId,
+    label: "Laptop",
+    linkedAt: "2026-01-01T00:00:00Z",
+    endpoint: { httpBaseUrl: url, wsBaseUrl: "wss://remote.example", providerKind },
+  });
+  return withService(
+    {
+      officialConnectEnabled: true,
+      storedRelay: "https://relay.t3.codes",
+      discover: () =>
+        offline
+          ? new Response(null, { status: 503 })
+          : Response.json({
+              environments: [
+                machine("environment-1", "https://self.example"),
+                machine("environment-2", "https://remote.example/"),
+                machine("environment-2", "https://remote.example/"),
+                machine("environment-3", "https://other.example"),
+                machine("environment-4", "http://insecure.example"),
+                machine("environment-5", "https://not-a-tunnel.example", "manual"),
+              ],
+            }),
+    },
+    ({ link }) =>
+      Effect.gen(function* () {
+        assert.deepEqual(yield* link.deviceAccess("discover"), { status: "unavailable" });
+        offline = false;
+        assert.deepEqual(yield* link.deviceAccess("discover"), {
+          status: "discovered",
+          environments: [
+            {
+              environmentId: EnvironmentId.make("environment-2"),
+              label: "Laptop",
+              host: "https://remote.example",
+            },
+            {
+              environmentId: EnvironmentId.make("environment-3"),
+              label: "Laptop",
+              host: "https://other.example",
+            },
+          ],
+        });
+        yield* link.unlink();
+        assert.deepEqual(yield* link.deviceAccess("discover"), { status: "idle" });
+      }),
+  );
+});
 
 it.effect("keeps an opted-in link across restarts and rejects a mixed issuer", () =>
   withService(
@@ -554,6 +625,7 @@ it.effect("requires device approval, cancels a pending grant and retries failed 
       let attempts = 0;
       let offline = true;
       const access = yield* DesktopDeviceAccess.make({
+        discover: Effect.die("unexpected discovery"),
         tokens: {
           loginHeadless: (prompt) =>
             Effect.gen(function* () {
@@ -584,6 +656,7 @@ it.effect("requires device approval, cancels a pending grant and retries failed 
       });
       yield* access("start");
       yield* Deferred.await(prompted);
+      assert.deepEqual(yield* access("discover"), { status: "idle" });
       assert.deepEqual(yield* access("start"), {
         status: "pending",
         verificationUrl: "https://accounts.t3.codes/device",

@@ -8,11 +8,16 @@ import {
   checkCloudReachability,
   applyCloudLink,
   desktopDeviceAccess,
+  desktopDeviceControl,
   readCloudLinkState,
   type CloudLinkTarget,
   unlinkEnvironmentFromCloud,
 } from "./linkEnvironment";
 
+export const exchangeDeviceControl = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:device-control",
+  execute: desktopDeviceControl,
+});
 const cloudLinkScheduler = createAtomCommandScheduler();
 const cloudLinkConcurrency = {
   mode: "serial" as const,

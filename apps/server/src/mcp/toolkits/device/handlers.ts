@@ -15,7 +15,13 @@ import * as DeviceService from "../../../device/DeviceService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
+import {
+  ConnectDeviceToolkit,
+  DeviceScreenshotToolkit,
+  DeviceStandardToolkit,
+  DeviceToolkit,
+} from "./tools.ts";
+import { ConnectDeviceControl } from "../../../device/ConnectDeviceControl.ts";
 
 function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
   return device.platform === "ios"
@@ -395,6 +401,22 @@ export function pngDimensions(png: Uint8Array): { width: number; height: number 
 }
 
 const { device_screenshot, ...standardHandlers } = handlers;
+
+export const layerRemote = McpToolAccess.toLayer(ConnectDeviceToolkit, {
+  device_remote: McpToolAccess.actsAsCaller(({ operation }) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const state = yield* devices.state;
+      if (!state.agentAccessEnabled || state.hostStatus === "disabled")
+        return yield* new DeviceToolUnavailableError({
+          reason: "Agent access to devices is disabled.",
+        });
+      const control = yield* ConnectDeviceControl;
+      return yield* control.invoke(scope.thread.threadId, operation);
+    }).pipe(Effect.mapError(toolError)),
+  ),
+});
 
 export const layerStandard = McpToolAccess.toLayer(DeviceStandardToolkit, standardHandlers);
 
