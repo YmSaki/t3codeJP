@@ -13623,5 +13623,8 @@
   "5f08f0994dfe385a": "Nombre del equipo",
   "7a5b4572ef7aeae7": "Cambiar nombre del entorno",
   "e2785467ac011d2a": "Desfijar {label}",
-  "d31be69e1822fc92": "Fijar {label}"
+  "d31be69e1822fc92": "Fijar {label}",
+  "4a18481bea4b4ad5": "Nuevo dispositivo conectado a {environmentLabel}",
+  "a10cfdb27152c757": "{count, plural, one {{count} dispositivo se conectó} other {{count} dispositivos se conectaron}} a través de {product}. ¿No fuiste tú? Revísalos.",
+  "4144ab6aa487528a": "{device} se conectó a través de {product}. ¿No fuiste tú? Revísalo."
 }

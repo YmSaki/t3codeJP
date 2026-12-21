@@ -13637,5 +13637,8 @@
   "5f08f0994dfe385a": "Machine name",
   "7a5b4572ef7aeae7": "Rename environment",
   "e2785467ac011d2a": "Unpin {label}",
-  "d31be69e1822fc92": "Pin {label}"
+  "d31be69e1822fc92": "Pin {label}",
+  "4a18481bea4b4ad5": "New device signed in to {environmentLabel}",
+  "a10cfdb27152c757": "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. Not you? Review them.",
+  "4144ab6aa487528a": "{device} connected through {product}. Not you? Review it."
 }

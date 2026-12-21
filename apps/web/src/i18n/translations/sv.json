@@ -13635,5 +13635,8 @@
   "5f08f0994dfe385a": "Datornamn",
   "7a5b4572ef7aeae7": "Byt namn på miljö",
   "e2785467ac011d2a": "Lossa {label}",
-  "d31be69e1822fc92": "Fäst {label}"
+  "d31be69e1822fc92": "Fäst {label}",
+  "4a18481bea4b4ad5": "Ny enhet inloggad på {environmentLabel}",
+  "a10cfdb27152c757": "{count, plural, one {{count} enhet} other {{count} enheter}} anslöt via {product}. Inte du? Granska dem.",
+  "4144ab6aa487528a": "{device} anslöt via {product}. Inte du? Granska den."
 }

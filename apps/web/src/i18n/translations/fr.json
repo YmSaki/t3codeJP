@@ -13628,5 +13628,8 @@
   "5f08f0994dfe385a": "Nom de la machine",
   "7a5b4572ef7aeae7": "Renommer l’environnement",
   "e2785467ac011d2a": "Désépingler {label}",
-  "d31be69e1822fc92": "Épingler {label}"
+  "d31be69e1822fc92": "Épingler {label}",
+  "4a18481bea4b4ad5": "Nouvel appareil connecté à {environmentLabel}",
+  "a10cfdb27152c757": "{count, plural, one {{count} appareil s’est connecté} other {{count} appareils se sont connectés}} via {product}. Ce n’était pas vous ? Vérifiez-les.",
+  "4144ab6aa487528a": "{device} s’est connecté via {product}. Ce n’était pas vous ? Vérifiez-le."
 }

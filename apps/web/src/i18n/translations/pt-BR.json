@@ -13628,5 +13628,8 @@
   "5f08f0994dfe385a": "Nome da máquina",
   "7a5b4572ef7aeae7": "Renomear ambiente",
   "e2785467ac011d2a": "Desafixar {label}",
-  "d31be69e1822fc92": "Fixar {label}"
+  "d31be69e1822fc92": "Fixar {label}",
+  "4a18481bea4b4ad5": "Novo dispositivo conectado a {environmentLabel}",
+  "a10cfdb27152c757": "{count, plural, one {{count} dispositivo se conectou} other {{count} dispositivos se conectaram}} pelo {product}. Não foi você? Revise.",
+  "4144ab6aa487528a": "{device} se conectou pelo {product}. Não foi você? Revise."
 }

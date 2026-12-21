@@ -13652,5 +13652,8 @@
   "5f08f0994dfe385a": "机器名称",
   "7a5b4572ef7aeae7": "重命名环境",
   "e2785467ac011d2a": "取消置顶 {label}",
-  "d31be69e1822fc92": "置顶 {label}"
+  "d31be69e1822fc92": "置顶 {label}",
+  "4a18481bea4b4ad5": "有新设备登录了 {environmentLabel}",
+  "a10cfdb27152c757": "{count, plural, other {{count} 台设备}}已通过 {product} 连接。不是你本人？请检查。",
+  "4144ab6aa487528a": "{device} 已通过 {product} 连接。不是你本人？请检查。"
 }
