@@ -1,3 +1,4 @@
+import { ServerSettingsService } from "../serverSettings.ts";
 /**
  * MCP server icons for Settings → Tools, sent as data URLs so clients load no arbitrary hosts. A
  * server T3 is signed in to is asked for the icon it advertises (`serverInfo.icons`, over
@@ -84,6 +85,7 @@ export class McpServerIcons extends Context.Service<
 >()("t3/mcp/McpServerIcons") {}
 
 const make = Effect.gen(function* () {
+  const settings = yield* ServerSettingsService;
   const http = yield* HttpClient.HttpClient;
   const cache = new Map<string, { readonly at: number; readonly icon: string | undefined }>();
 
@@ -191,6 +193,13 @@ const make = Effect.gen(function* () {
     url: string,
     headers?: Readonly<Record<string, string>>,
   ) {
+    if (
+      !(yield* settings.getSettings.pipe(
+        Effect.map((s) => s.mcpServerIconsEnabled),
+        Effect.orElseSucceed(() => false),
+      ))
+    )
+      return undefined;
     const now = yield* Clock.currentTimeMillis;
     // Signed in or not finds a different icon, so each has its own entry.
     const key = `${headers === undefined ? "public" : "signed-in"}\n${url}`;

@@ -2063,6 +2063,8 @@ const WsProviderImportMcpServersRpc = Rpc.make(WS_METHODS.providerImportMcpServe
   payload: ManagedMcpImportInput,
   success: ManagedMcpImportResult,
   error: Schema.Union([ManagedMcpImportError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpGatewayServersRpc = Rpc.make(WS_METHODS.mcpGatewayServers, {
   payload: Schema.Struct({}),
   success: McpGatewayServers,

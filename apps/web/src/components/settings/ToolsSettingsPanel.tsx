@@ -1,4 +1,14 @@
 import {
+  squashAtomCommandFailure,
+  isAtomCommandInterrupted,
+} from "@t3tools/client-runtime/state/runtime";
+import type { ManagedMcpImportResult, ProviderInstanceId } from "@t3tools/contracts";
+import { Var } from "gt-react";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+} from "../../providerInstances";
+import {
   AuthSettingsWriteScope,
   isManagedSettingPath,
   mcpServerTransportSummary,
@@ -77,7 +87,7 @@ export function ToolsSettingsPanel() {
   if (environment === null) {
     return (
       <SettingsPageContainer>
-        <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
+        <SettingsSection id="mcp-servers" title={gt("MCP servers")}>
           {null}
         </SettingsSection>
       </SettingsPageContainer>
@@ -88,6 +98,7 @@ export function ToolsSettingsPanel() {
   );
 }
 
+const IMPORTABLE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const { scope } = useSettingsScope();
@@ -96,6 +107,45 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
+  const providerInstances = settings?.providerInstances ?? {};
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const providerEntries = brandProviderInstanceEntries(
+    deriveProviderInstanceEntries(providers ?? []),
+    { providerInstances },
+  );
+  const providerName = (instanceId: string) =>
+    providerEntries.find((entry) => entry.instanceId === instanceId)?.displayName ?? instanceId;
+  const importable = providerEntries.filter((entry) => IMPORTABLE_DRIVERS.has(entry.driverKind));
+  const [lastImport, setLastImport] = useState<
+    | null
+    | { readonly provider: string; readonly result: ManagedMcpImportResult }
+    | { readonly provider: string; readonly error: string }
+  >(null);
+  const [importing, setImporting] = useState<ProviderInstanceId | null>(null);
+  const importMcpServers = useAtomCommand(serverEnvironment.importMcpServers, {
+    reportFailure: false,
+  });
+  const runImport = async (instanceId: ProviderInstanceId) => {
+    const provider = providerName(instanceId);
+    setImporting(instanceId);
+    const result = await importMcpServers({
+      environmentId,
+      input: { providerInstanceId: instanceId },
+    });
+    setImporting(null);
+    if (result._tag === "Success") {
+      setLastImport({ provider, result: result.value });
+    } else if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setLastImport({
+        provider,
+        error:
+          failure instanceof Error && failure.message.trim()
+            ? failure.message
+            : gt("The servers could not be imported."),
+      });
+    }
+  };
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
   // A server just added at an address signs in as soon as its row shows it offers one.
@@ -114,13 +164,13 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const editDisabledReason = !canManage
     ? undefined
     : !canWriteSettings
-      ? gt`This connection lacks permission to change settings on the selected environment.`
+      ? gt("This connection lacks permission to change settings on the selected environment.")
       : projectScoped
-        ? gt`MCP servers apply to the whole environment. Select All projects to change them.`
+        ? gt("MCP servers apply to the whole environment. Select All projects to change them.")
         : undefined;
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
-  const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
+  const managed = policy && gt("Managed by {organization}.", { organization: policy.organization });
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
@@ -129,7 +179,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     <SettingsPageContainer>
       <SettingsSection
         id="mcp-servers"
-        title={gt`MCP servers`}
+        title={gt("MCP servers")}
         headerAction={
           canManage ? (
             <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
@@ -141,6 +191,22 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           ) : null
         }
       >
+        {canEdit && !addLockedReason && (
+          <div className="flex flex-wrap gap-2 px-4 py-2">
+            {importable.map((entry) => (
+              <Button
+                key={entry.instanceId}
+                size="sm"
+                variant="outline"
+                disabled={importing !== null}
+                onClick={() => void runImport(entry.instanceId)}
+              >
+                {gt("Import from {provider}", { provider: entry.displayName })}
+              </Button>
+            ))}
+          </div>
+        )}
+        {lastImport && <ImportSummary {...lastImport} onDismiss={() => setLastImport(null)} />}
         <McpServerRows
           environmentId={environmentId}
           configs={configs}
@@ -430,10 +496,10 @@ function McpGatewayServerRow({
       result._tag === "Failure"
         ? {
             type: "error",
-            title: gt`Couldn't sign out of ${{ server: server.name }}`,
+            title: gt("Couldn't sign out of {server}", { server: server.name }),
             description: formatEnvironmentQueryError(result.cause, m),
           }
-        : { type: "success", title: gt`Signed out of ${{ server: server.name }}` },
+        : { type: "success", title: gt("Signed out of {server}", { server: server.name }) },
     );
   };
   const remove = async () => {
@@ -454,10 +520,10 @@ function McpGatewayServerRow({
       result._tag === "Failure"
         ? {
             type: "error",
-            title: gt`Couldn't remove ${{ server: server.name }}`,
+            title: gt("Couldn't remove {server}", { server: server.name }),
             description: formatEnvironmentQueryError(result.cause, m),
           }
-        : { type: "success", title: gt`Removed ${{ server: server.name }}` },
+        : { type: "success", title: gt("Removed {server}", { server: server.name }) },
     );
   };
 
@@ -480,7 +546,7 @@ function McpGatewayServerRow({
         size="sm"
         disabled={signingOut}
         aria-busy={signingOut}
-        aria-label={gt`Sign out of ${{ server: server.name }}`}
+        aria-label={gt("Sign out of {server}", { server: server.name })}
         onClick={() => void leave()}
       >
         {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
@@ -490,7 +556,7 @@ function McpGatewayServerRow({
         variant={offersSignIn ? "default" : "outline"}
         size="sm"
         disabled={!offersSignIn}
-        aria-label={gt`Sign in to ${{ server: server.name }}`}
+        aria-label={gt("Sign in to {server}", { server: server.name })}
         onClick={() => void begin()}
       >
         <T>Sign in</T>
@@ -501,7 +567,7 @@ function McpGatewayServerRow({
         size="sm"
         disabled={isRefreshing}
         aria-busy={isRefreshing}
-        aria-label={gt`Check ${{ server: server.name }} again`}
+        aria-label={gt("Check {server} again", { server: server.name })}
         onClick={onRecheck}
       >
         {isRefreshing ? <T>Checking…</T> : <T>Check again</T>}
@@ -522,7 +588,7 @@ function McpGatewayServerRow({
                   size="icon-sm"
                   variant="ghost"
                   disabled={!canEdit}
-                  aria-label={gt`More for ${{ server: server.name }}`}
+                  aria-label={gt("More for {server}", { server: server.name })}
                 />
               }
             >
@@ -530,11 +596,33 @@ function McpGatewayServerRow({
             </MenuTrigger>
           </EditControl>
           <MenuPopup align="end">
-            <MenuItem onClick={() => onEdit(server.name, config)}>
-              <T>Edit</T>
-            </MenuItem>
+            {config.source ? (
+              <MenuItem
+                onClick={async () => {
+                  const result = await save({
+                    environmentId,
+                    input: {
+                      patch: {
+                        mcpServers: { [server.name]: { ...config, enabled: !config.enabled } },
+                      },
+                    },
+                  });
+                  if (result._tag === "Failure")
+                    toastManager.add({
+                      type: "error",
+                      title: gt("Could not update {server}", { server: server.name }),
+                    });
+                }}
+              >
+                {config.enabled ? gt("Disable and restore provider registration") : gt("Enable")}
+              </MenuItem>
+            ) : (
+              <MenuItem onClick={() => onEdit(server.name, config)}>
+                <T>Edit</T>
+              </MenuItem>
+            )}
             <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
-              <T>Remove</T>
+              {config.source ? gt("Remove and restore provider registration") : gt("Remove")}
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -560,6 +648,14 @@ function McpGatewayServerRow({
             command={config?.transport.type === "stdio"}
             dimmed={turnedOff}
           />
+          {config?.source && (
+            <span className="truncate text-xs text-muted-foreground">
+              {gt("Replaces {provider} / {name}", {
+                provider: config.source.providerInstanceId,
+                name: config.source.name,
+              })}
+            </span>
+          )}
           {lockedReason === undefined ? null : (
             <SharedTooltipTrigger
               render={
@@ -612,7 +708,7 @@ function McpGatewayServerRow({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
+            <AlertDialogTitle>{gt("Remove {server}?", { server: server.name })}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
                 <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
@@ -682,48 +778,50 @@ function mcpServerNoteCopy(
   switch (note.kind) {
     case "signed-in-turned-off":
       return {
-        label: gt({ context: "MCP server status" })`Turned off`,
-        detail: gt`Turned off in settings. T3 Code still holds its sign-in.`,
+        label: gt("Turned off"),
+        detail: gt("Turned off in settings. T3CodeJP still holds its sign-in."),
       };
     case "signed-in-local":
       return {
-        label: gt({ context: "MCP server runs locally as a command" })`Local`,
-        detail: gt`Runs on this machine. T3 Code still holds its sign-in.`,
+        label: gt("Local"),
+        detail: gt("Runs on this machine. T3CodeJP still holds its sign-in."),
       };
     case "signed-in-insecure":
       return {
-        label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.`,
+        label: gt("Plain HTTP"),
+        detail: gt(
+          "Plain HTTP to another machine; T3CodeJP won't send it a sign-in. T3CodeJP still holds its sign-in.",
+        ),
       };
     case "unreachable":
       return {
-        label: gt({ context: "MCP server did not answer" })`Unreachable`,
-        detail: gt`Couldn't reach it to check for a sign-in.`,
+        label: gt("Unreachable"),
+        detail: gt("Couldn't reach it to check for a sign-in."),
       };
     case "headers":
       return {
-        label: gt({ context: "MCP server authenticates via custom HTTP headers" })`Uses headers`,
-        detail: gt`Uses the headers set here. Every agent gets it.`,
+        label: gt("Uses headers"),
+        detail: gt("Uses the headers set here. Every agent gets it."),
       };
     case "no-sign-in":
       return {
-        label: gt({ context: "MCP server needs no OAuth sign-in" })`No sign-in`,
-        detail: gt`Needs no sign-in. Every agent gets it.`,
+        label: gt("No sign-in"),
+        detail: gt("Needs no sign-in. Every agent gets it."),
       };
     case "local":
       return {
-        label: gt({ context: "MCP server runs locally as a command" })`Local`,
-        detail: gt`Runs on this machine; agents start it themselves.`,
+        label: gt("Local"),
+        detail: gt("Runs on this machine; agents start it themselves."),
       };
     case "insecure":
       return {
-        label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in.`,
+        label: gt("Plain HTTP"),
+        detail: gt("Plain HTTP to another machine; T3CodeJP won't send it a sign-in."),
       };
     case "turned-off":
       return {
-        label: gt({ context: "MCP server status" })`Turned off`,
-        detail: gt`Turned off in settings.`,
+        label: gt("Turned off"),
+        detail: gt("Turned off in settings."),
       };
   }
 }
@@ -733,7 +831,7 @@ function ServerAddressText({ summary }: { readonly summary: string }) {
     <SharedTooltipTrigger
       render={<span className="block truncate font-mono text-xs leading-5 text-muted-foreground" />}
       label={summary}
-      align="start"
+
       variant="code"
     >
       {summary}
@@ -799,7 +897,7 @@ function AgentMcpServerRows({
   const section = (children: ReactNode, filter?: ReactNode) => (
     <SettingsSection
       id="agent-mcp-servers"
-      title={gt`Found in your agents`}
+      title={gt("Found in your agents")}
       description={
         <T>
           Servers from your agents' own configs. Adding one copies it to T3 Code without changing
@@ -850,7 +948,9 @@ function AgentMcpServerRows({
   const shown = agents.some((source) => source.driver === agentFilter) ? agentFilter : "all";
   const servers = sortAgentMcpServers(
     query.data.servers.filter(
-      (server) => shown === "all" || server.sources.some((source) => source.driver === shown),
+      (server) =>
+        !server.sources.some((source) => IMPORTABLE_DRIVERS.has(source.driver)) &&
+        (shown === "all" || server.sources.some((source) => source.driver === shown)),
     ),
     configs,
   );
@@ -872,7 +972,7 @@ function AgentMcpServerRows({
           if (value !== null) setAgentFilter(value);
         }}
       >
-        <SelectTrigger aria-label={gt`Show servers from`} className="min-w-40" size="sm">
+        <SelectTrigger aria-label={gt("Show servers from")} className="min-w-40" size="sm">
           <SelectValue>
             {shown === "all" ? (
               <T>All agents</T>
@@ -962,7 +1062,6 @@ function AgentMcpServerRows({
                     />
                   }
                   label={detailSources}
-                  className="whitespace-pre-line"
                 >
                   <AgentIcons sources={server.sources} dimmed={quiet} />
                   <span className="truncate">{compactSources}</span>
@@ -975,7 +1074,7 @@ function AgentMcpServerRows({
                     render={
                       <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
                     }
-                    label={gt`Already in T3 Code.`}
+                    label={gt("Already in T3CodeJP.")}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
                     <T context="agent MCP server already added to T3 Code">Added</T>
@@ -988,7 +1087,7 @@ function AgentMcpServerRows({
                         className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
-                    label={gt`Uses SSE, which T3 Code doesn't support.`}
+                    label={gt("Uses SSE, which T3CodeJP doesn't support.")}
                   >
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
                     <T context="agent MCP server uses unsupported transport">Unsupported</T>
@@ -998,7 +1097,7 @@ function AgentMcpServerRows({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                      aria-label={gt("Add {server} to T3CodeJP", { server: server.name })}
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                     >
@@ -1045,7 +1144,6 @@ function McpServerTitle({
           />
         }
         label={name}
-        align="start"
       >
         {name}
       </SharedTooltipTrigger>
@@ -1093,5 +1191,52 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
       />
       {source.agent}
     </span>
+  );
+}
+
+function ImportSummary(
+  props: (
+    | { readonly provider: string; readonly result: ManagedMcpImportResult }
+    | { readonly provider: string; readonly error: string }
+  ) & { readonly onDismiss: () => void },
+) {
+  const gt = useGT();
+  return (
+    <div className="mx-4 mt-3 grid gap-1 rounded-md border px-3 py-2 text-sm" role="status">
+      <div className="flex items-start justify-between gap-2">
+        <p>
+          {"error" in props
+            ? gt("Could not import from {provider}: {error}", {
+                provider: props.provider,
+                error: props.error,
+              })
+            : props.result.imported.length === 0
+              ? gt("Nothing new to import from {provider}.", { provider: props.provider })
+              : gt(
+                  "Imported {count, plural, one {# server} other {# servers}} from {provider}. {provider} no longer starts them in T3CodeJP.",
+                  { count: props.result.imported.length, provider: props.provider },
+                )}
+        </p>
+        <Button size="xs" variant="ghost" onClick={props.onDismiss}>
+          <T>Dismiss</T>
+        </Button>
+      </div>
+      {"result" in props && props.result.skipped.length > 0 ? (
+        <>
+          <p className="text-muted-foreground">
+            <T>
+              These stay with <Var>{props.provider}</Var>:
+            </T>
+          </p>
+          <ul className="list-disc space-y-0.5 ps-5 text-muted-foreground wrap-anywhere">
+            {props.result.skipped.map((skipped) => (
+              <li key={skipped.name}>
+                <span className="font-mono text-foreground">{skipped.name}</span>: {skipped.reason}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
   );
 }

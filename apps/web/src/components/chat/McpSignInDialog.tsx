@@ -52,7 +52,7 @@ export function useMcpSignInDialog(options: {
   };
   const done = () => {
     close();
-    toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
+    toastManager.add({ type: "success", title: gt("Signed in to {server}", { server }) });
   };
   const begin = async () => {
     const current = ++attempt.current;
@@ -91,7 +91,7 @@ export function useMcpSignInDialog(options: {
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{gt`Sign in to ${{ server }}`}</DialogTitle>
+          <DialogTitle>{gt("Sign in to {server}", { server })}</DialogTitle>
           <DialogDescription>
             <T>
               Approve access in your browser. It then opens a page that may not load: copy that

@@ -155,7 +155,10 @@ function McpServerForm({
     if (mode.kind !== "edit") onAdded?.(name, config);
     toastManager.add({
       type: "success",
-      title: mode.kind === "edit" ? gt`Saved ${{ server: name }}` : gt`Added ${{ server: name }}`,
+      title:
+        mode.kind === "edit"
+          ? gt("Saved {server}", { server: name })
+          : gt("Added {server}", { server: name }),
     });
   };
 
@@ -165,10 +168,10 @@ function McpServerForm({
       <DialogHeader>
         <DialogTitle>
           {mode.kind === "add"
-            ? gt`Add an MCP server`
+            ? gt("Add an MCP server")
             : mode.kind === "edit"
-              ? gt`Edit ${{ server: mode.name }}`
-              : gt`Add ${{ server: mode.name }} to T3 Code`}
+              ? gt("Edit {server}", { server: mode.name })
+              : gt("Add {server} to T3CodeJP", { server: mode.name })}
         </DialogTitle>
         <DialogDescription>
           {mode.kind === "import" ? (
@@ -200,7 +203,7 @@ function McpServerForm({
           </Field>
           {mode.kind === "add" ? (
             <ToggleGroup
-              aria-label={gt`How T3 Code reaches it`}
+              aria-label={gt("How T3CodeJP reaches it")}
               value={[draft.kind]}
               onValueChange={(values) => {
                 const kind = values[0];
@@ -295,7 +298,7 @@ function McpServerForm({
                   <T>Client registration</T>
                 </Label>
                 <ToggleGroup
-                  aria-label={gt`Client registration`}
+                  aria-label={gt("Client registration")}
                   value={[draft.oauth.manual ? "manual" : "automatic"]}
                   onValueChange={(values) => {
                     const choice = values[0];
@@ -349,8 +352,8 @@ function McpServerForm({
                       spellCheck={false}
                       placeholder={
                         draft.oauth.secretSaved
-                          ? gt`Saved. Type to replace it.`
-                          : gt`Only if the client has one`
+                          ? gt("Saved. Type to replace it.")
+                          : gt("Only if the client has one")
                       }
                       onChange={(event) =>
                         update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
@@ -395,7 +398,9 @@ function McpServerForm({
           ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
             <p className="text-xs text-muted-foreground">
-              {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
+              {gt("T3CodeJP doesn't keep these settings: {settings}.", {
+                settings: mode.server.dropped.join(", "),
+              })}
             </p>
           ) : null}
           {failure !== null ? (
@@ -500,7 +505,7 @@ function VariableRow({
           spellCheck={false}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
           placeholder={http ? "Authorization" : "API_KEY"}
-          aria-label={http ? gt`Header name` : gt`Variable name`}
+          aria-label={http ? gt("Header name") : gt("Variable name")}
           aria-invalid={problem?.reason === "name" || problem?.reason === "duplicate"}
           onChange={(event) => onChange({ name: event.target.value })}
         />
@@ -511,11 +516,11 @@ function VariableRow({
           value={variable.value}
           autoComplete="off"
           spellCheck={false}
-          placeholder={saved ? gt`Saved. Type to replace it.` : gt`Value`}
+          placeholder={saved ? gt("Saved. Type to replace it.") : gt("Value")}
           aria-label={
             http
-              ? gt`Value of header ${{ name: variable.name }}`
-              : gt`Value of ${{ name: variable.name }}`
+              ? gt("Value of header {name}", { name: variable.name })
+              : gt("Value of {name}", { name: variable.name })
           }
           aria-invalid={problem?.reason === "value"}
           onChange={(event) => onChange({ value: event.target.value })}
@@ -533,7 +538,7 @@ function VariableRow({
           type="button"
           size="icon-sm"
           variant="ghost-destructive"
-          aria-label={http ? gt`Remove header` : gt`Remove variable`}
+          aria-label={http ? gt("Remove header") : gt("Remove variable")}
           onClick={onRemove}
         >
           <XIcon aria-hidden />

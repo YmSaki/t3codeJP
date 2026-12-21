@@ -1,3 +1,4 @@
+import { ServerSettingsService } from "../serverSettings.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
 
@@ -94,10 +95,16 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
   Effect.gen(function* () {
     const { url } = yield* iconServer;
     const icons = yield* McpServerIcons.McpServerIcons;
+    assert.strictEqual(yield* icons.iconFor(url), undefined);
+    yield* (yield* ServerSettingsService).updateSettings({ mcpServerIconsEnabled: true });
     assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer t3-token" }), PIXEL);
     assert.strictEqual(
       yield* icons.iconFor(url),
       `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
     );
-  }).pipe(Effect.scoped, Effect.provide(McpServerIcons.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(McpServerIcons.layer),
+    Effect.provide(ServerSettingsService.layerTest()),
+  ),
 );

@@ -72,8 +72,8 @@ export function McpSignInCard({
           <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
             <span className="truncate">
               {signedIn
-                ? gt`Signed in to ${{ server }}`
-                : gt`${{ server }} needs a sign-in in T3 Code`}
+                ? gt("Signed in to {server}", { server })
+                : gt("{server} needs a sign-in in T3CodeJP", { server })}
             </span>
             {signedIn ? (
               <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
@@ -97,7 +97,7 @@ export function McpSignInCard({
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="truncate text-sm font-medium text-foreground">
-            {gt`Sign in to ${{ server }}`}
+            {gt("Sign in to {server}", { server })}
           </p>
           {listed?.summary ? (
             <p className="truncate text-xs text-muted-foreground">{listed.summary}</p>
