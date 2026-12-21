@@ -2400,7 +2400,6 @@
   "0cfebee8b40cdf6e": "Hilo archivado",
   "ab8222ce9132da09": "Descripción",
   "051acc34eaf9d1df": "Actividad",
-  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "6a717189b43e9f0e": "Abierta",
   "f8700aef3eb2cf71": "Cerrada",
@@ -5584,8 +5583,9 @@
   "04ce6b74fccf8b83": "¿Mostrar el uso de los agentes?",
   "e374560884a7e12b": "{environment} · {detail}",
   "bb9866823586b67a": "Base de datos de uso y clave de Go",
+  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
+  "892f08d21b8e48a9": "Fusionar {layers} en {base} con {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}} cuando se cumplan sus requisitos. Puede ocurrir de inmediato.",
   "99d51127f573296b": "Otra cuenta",
   "8ec2c57414669b79": "Conecta un segundo espacio de trabajo o usuario de {tracker}.",
-  "892f08d21b8e48a9": "Fusionar {layers} en {base} con {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}} cuando se cumplan sus requisitos. Puede ocurrir de inmediato.",
   "2efbbd9bb89efd31": "Abrir en {editor}"
 }

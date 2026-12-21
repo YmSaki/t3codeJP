@@ -6163,7 +6163,6 @@
   "fd93f4720ff70aaf": "Keine",
   "b6a29fff7c7c0808": "Niemand",
   "54420465784bb1bd": "Ältere Kommentare laden",
-  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
   "9d82ebf35bfb4043": "Hier ist noch nichts passiert.",
   "b5ddadeb0810688c": "Status",
   "93c1fc19d9bf1db0": "Beteiligung",
@@ -13482,10 +13481,7 @@
   "f38cfff76578bff1": "Meine Projekte finden",
   "0ca6fd2b8fcab2c3": "Nutzung: Umschalten",
   "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
-  "99d51127f573296b": "Weiteres Konto",
-  "8ec2c57414669b79": "Verbinde einen zweiten {tracker}-Workspace oder -Nutzer.",
-  "99963c0142e17f00": "Für das neue {tracker}-Konto.",
-  "6d8e4ebc889bace9": "Konto hinzufügen",
+  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
   "8a883c4fbc127b68": "Auto-Merge für den Stack wird aktiviert...",
   "5fb2a26ae31e8983": "Auto-Merge für den Stack konnte nicht aktiviert werden",
   "986d0dcbf4dd0098": "Auto-Merge für den Stack aktiviert",
@@ -13504,5 +13500,9 @@
     ")"
   ],
   "33d18dda74f6d7b3": "Auto-Merge für Stack abbrechen",
-  "012c67c7f1a99e33": "Auto-Merge für Stack"
+  "012c67c7f1a99e33": "Auto-Merge für Stack",
+  "99d51127f573296b": "Weiteres Konto",
+  "8ec2c57414669b79": "Verbinde einen zweiten {tracker}-Workspace oder -Nutzer.",
+  "99963c0142e17f00": "Für das neue {tracker}-Konto.",
+  "6d8e4ebc889bace9": "Konto hinzufügen"
 }

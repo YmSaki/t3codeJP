@@ -2400,7 +2400,6 @@
   "0cfebee8b40cdf6e": "Thread arquivada",
   "ab8222ce9132da09": "Descrição",
   "051acc34eaf9d1df": "Atividade",
-  "a315f1af55e1949b": "Não foi possível carregar os comentários.",
   "9d82ebf35bfb4043": "Nada aconteceu aqui ainda.",
   "6a717189b43e9f0e": "Aberta",
   "f8700aef3eb2cf71": "Fechada",
@@ -5584,8 +5583,9 @@
   "04ce6b74fccf8b83": "Mostrar o uso dos agentes?",
   "e374560884a7e12b": "{environment} · {detail}",
   "bb9866823586b67a": "Banco de dados de uso e chave do Go",
+  "a315f1af55e1949b": "Não foi possível carregar os comentários.",
+  "892f08d21b8e48a9": "Mesclar {layers} em {base} usando {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}} quando os requisitos forem atendidos. Isso pode acontecer imediatamente.",
   "99d51127f573296b": "Outra conta",
   "8ec2c57414669b79": "Conecte um segundo espaço de trabalho ou usuário do {tracker}.",
-  "892f08d21b8e48a9": "Mesclar {layers} em {base} usando {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}} quando os requisitos forem atendidos. Isso pode acontecer imediatamente.",
   "2efbbd9bb89efd31": "Abrir no {editor}"
 }

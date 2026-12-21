@@ -1050,7 +1050,8 @@ function ThreadRouteContent(
                 title={selectedThread.title}
                 subtitle={threadStatusLabel ?? headerSubtitle}
                 gitControls={threadGitControlProps}
-                hasThreadCwd={selectedThreadCwd !== null} cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
+                hasThreadCwd={selectedThreadCwd !== null}
+                cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
                 inspectorMode={inspectorMode}
                 onOpenFilesInspector={handleOpenFilesInspector}
                 onReturnToThread={props.onReturnToThread}

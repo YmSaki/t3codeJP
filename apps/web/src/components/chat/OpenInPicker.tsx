@@ -92,7 +92,9 @@ const resolveOpenInOptions = (
 ) => {
   const baseOptions: ReadonlyArray<Omit<OpenInOption, "label">> = [
     {
-      Icon: DevinIcon, value: "devin", kind: "brand",
+      Icon: DevinIcon,
+      value: "devin",
+      kind: "brand",
     },
     {
       Icon: CursorIcon,

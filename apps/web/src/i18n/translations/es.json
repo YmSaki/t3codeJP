@@ -6162,7 +6162,6 @@
   "fd93f4720ff70aaf": "Ninguna",
   "b6a29fff7c7c0808": "Nadie",
   "54420465784bb1bd": "Cargar comentarios anteriores",
-  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "b5ddadeb0810688c": "Estado",
   "93c1fc19d9bf1db0": "Participación",
@@ -13477,10 +13476,7 @@
   "f38cfff76578bff1": "Buscar mis proyectos",
   "0ca6fd2b8fcab2c3": "Uso: Mostrar u ocultar",
   "693a46777fff9c2c": "Lee su base de datos de uso y su clave de Go para consultar a OpenCode tus límites de Go.",
-  "99d51127f573296b": "Otra cuenta",
-  "8ec2c57414669b79": "Conecta un segundo espacio de trabajo o usuario de {tracker}.",
-  "99963c0142e17f00": "Para la nueva cuenta de {tracker}.",
-  "6d8e4ebc889bace9": "Añadir cuenta",
+  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "8a883c4fbc127b68": "Activando la fusión automática de la pila...",
   "5fb2a26ae31e8983": "No se pudo activar la fusión automática de la pila",
   "986d0dcbf4dd0098": "Fusión automática de la pila activada",
@@ -13499,5 +13495,9 @@
     ")"
   ],
   "33d18dda74f6d7b3": "Cancelar la fusión automática de la pila",
-  "012c67c7f1a99e33": "Fusión automática de la pila"
+  "012c67c7f1a99e33": "Fusión automática de la pila",
+  "99d51127f573296b": "Otra cuenta",
+  "8ec2c57414669b79": "Conecta un segundo espacio de trabajo o usuario de {tracker}.",
+  "99963c0142e17f00": "Para la nueva cuenta de {tracker}.",
+  "6d8e4ebc889bace9": "Añadir cuenta"
 }

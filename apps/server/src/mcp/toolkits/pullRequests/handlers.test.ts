@@ -1316,6 +1316,7 @@ describe("source control tools", () => {
       );
       return Effect.gen(function* () {
         const provider = (yield* githubDriver.make).sourceControl;
+        const labelTargets: string[] = [];
         const manager = yield* GitManager.make.pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -1346,8 +1347,15 @@ describe("source control tools", () => {
               Layer.mock(ProviderRegistry.ProviderRegistry)({}),
               Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-              Layer.mock(ProjectStore.ProjectStoreV2)({}),
-              Layer.mock(PullRequestService.PullRequestService)({}),
+              Layer.mock(ProjectStore.ProjectStoreV2)({
+                getShell: () => Effect.succeedNone,
+              }),
+              Layer.mock(PullRequestService.PullRequestService)({
+                setLabels: (input) =>
+                  Effect.sync(() => {
+                    labelTargets.push(input.repository);
+                  }),
+              }),
               ServerSettings.ServerSettingsService.layerTest(),
               Layer.succeed(SecureRandom.SecureRandom, testCrypto),
             ),
@@ -1357,11 +1365,13 @@ describe("source control tools", () => {
         const result = yield* harness.call("pull_request_create", {
           title: "Add tools",
           body: "Adds tools.",
+          labels: ["skip"],
         });
         expect(result).toMatchObject({
           number: 43,
           url: `https://github.com/${repository}/pull/43`,
         });
+        expect(labelTargets).toEqual([repository]);
         expect(creations).toMatchObject([{ base: "fork-main", head: "tools" }]);
         expect(lookups.length).toBeGreaterThan(0);
         expect(new Set(lookups)).toEqual(new Set([repository]));
@@ -1462,6 +1472,7 @@ describe("source control tools", () => {
             title: "Add tools",
             body: "Adds tools.",
             draft: true,
+            labels: ["skip"],
           })
           .pipe(Effect.result);
         // Check the real HTTP boundary even when creation failed before linking.

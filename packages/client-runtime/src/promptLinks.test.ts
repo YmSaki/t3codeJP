@@ -198,9 +198,7 @@ describe("findPromptLinkProjects", () => {
       { id: "gitlab", repositoryIdentity: identity("gitlab.com/pingdotgg/t3code") },
     ];
     expect(
-      findPromptLinkProjects(projects, { owner: "pingdotgg", name: "t3code" }).map(
-        (project) => project.id,
-      ),
+      findPromptLinkProjects(projects, github("pingdotgg/t3code")).map((project) => project.id),
     ).toEqual(["gitcafe", "staging"]);
   });
 });

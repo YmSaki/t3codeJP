@@ -20,7 +20,8 @@ import type {
   PromptLinkSourceControl,
 } from "@t3tools/shared/promptLinks";
 import { parseNewThreadLink as parseNewThreadLinkWith } from "@t3tools/shared/promptLinksCopy";
-import { mFallback, type M } from "gt-i18n";
+import { mFallback } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
   threadPullRequestKeyOf,
@@ -102,7 +103,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
 
 export function parseNewThreadLink(
   search: string,
-  resolve: M = mFallback,
+  resolve: MFunctionType = mFallback,
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve);
 }
@@ -110,6 +111,7 @@ export function parseNewThreadLink(
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from
 // git.cafe counts as the linked GitHub repository.
 const PROMPT_LINK_REPOSITORY_MIRRORS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "bitbucket.org": ["ssh.bitbucket.org", "altssh.bitbucket.org"],
   "github.com": ["git.cafe", "staging.git.cafe"],
 };
 

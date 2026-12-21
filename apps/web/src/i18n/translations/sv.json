@@ -6163,7 +6163,6 @@
   "fd93f4720ff70aaf": "Inga",
   "b6a29fff7c7c0808": "Ingen",
   "54420465784bb1bd": "Läs in äldre kommentarer",
-  "a315f1af55e1949b": "Kommentarerna kunde inte läsas in.",
   "9d82ebf35bfb4043": "Inget har hänt här än.",
   "b5ddadeb0810688c": "Status",
   "93c1fc19d9bf1db0": "Inblandning",
@@ -13489,10 +13488,7 @@
   "f38cfff76578bff1": "Hitta mina projekt",
   "0ca6fd2b8fcab2c3": "Användning: Visa eller dölj",
   "693a46777fff9c2c": "Läser användningsdatabasen och Go-nyckeln för att fråga OpenCode om dina Go-gränser.",
-  "99d51127f573296b": "Ett konto till",
-  "8ec2c57414669b79": "Anslut en andra {tracker}-arbetsyta eller användare.",
-  "99963c0142e17f00": "För det nya {tracker}-kontot.",
-  "6d8e4ebc889bace9": "Lägg till konto",
+  "a315f1af55e1949b": "Kommentarerna kunde inte läsas in.",
   "8a883c4fbc127b68": "Aktiverar automatisk merge för stacken...",
   "5fb2a26ae31e8983": "Kunde inte aktivera automatisk merge för stacken",
   "986d0dcbf4dd0098": "Automatisk merge för stacken aktiverad",
@@ -13511,5 +13507,9 @@
     ")"
   ],
   "33d18dda74f6d7b3": "Avbryt automatisk merge för stacken",
-  "012c67c7f1a99e33": "Merga stacken automatiskt"
+  "012c67c7f1a99e33": "Merga stacken automatiskt",
+  "99d51127f573296b": "Ett konto till",
+  "8ec2c57414669b79": "Anslut en andra {tracker}-arbetsyta eller användare.",
+  "99963c0142e17f00": "För det nya {tracker}-kontot.",
+  "6d8e4ebc889bace9": "Lägg till konto"
 }

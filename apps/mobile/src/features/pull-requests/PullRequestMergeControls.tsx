@@ -180,9 +180,7 @@ export function PullRequestMergeControls(props: {
         ...target.input,
         action,
         // A merge lands the head on screen and refuses one that moved; a stack pins its other layers.
-        ...(action !== "disable-auto-merge" && pr.headSha
-          ? { expectedHeadSha: pr.headSha }
-          : {}),
+        ...(action !== "disable-auto-merge" && pr.headSha ? { expectedHeadSha: pr.headSha } : {}),
         // A cancel needs no pinned heads, so it keeps the stack scope even while the stack refreshes.
         ...(stack.stack &&
         ((action === "enable-auto-merge" && stackAutoMerge) ||

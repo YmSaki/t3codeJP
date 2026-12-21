@@ -50,8 +50,10 @@ export function asIssueTrackerAccount(
   } = api;
   // Every key is required here, so a method added to IssueTrackerApi fails to compile until it
   // is wrapped instead of silently running as the first account.
+  const { getRepositoryIdentity } = api;
   const wrapped: { readonly [K in keyof IssueTrackerApi]-?: IssueTrackerApi[K] | undefined } = {
     kind: api.kind,
+    getRepositoryIdentity: getRepositoryIdentity && ((input) => as(getRepositoryIdentity(input))),
     capabilities: api.capabilities,
     getViewer: (input) => as(api.getViewer(input)),
     listIssues: (input) => as(api.listIssues(input)),

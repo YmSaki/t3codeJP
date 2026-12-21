@@ -2404,7 +2404,6 @@
   "0cfebee8b40cdf6e": "Archivierter Thread",
   "ab8222ce9132da09": "Beschreibung",
   "051acc34eaf9d1df": "Aktivität",
-  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
   "9d82ebf35bfb4043": "Hier ist noch nichts passiert.",
   "6a717189b43e9f0e": "Offen",
   "f8700aef3eb2cf71": "Geschlossen",
@@ -5590,8 +5589,9 @@
   "04ce6b74fccf8b83": "Agenten-Nutzung anzeigen?",
   "e374560884a7e12b": "{environment} · {detail}",
   "bb9866823586b67a": "Nutzungsdatenbank und Go-Schlüssel",
+  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
+  "892f08d21b8e48a9": "{layers} per {kind, select, squash {Squash} merge {Merge} rebase {Rebase} fastForward {Fast-Forward} other {{method}}} in {base} mergen, sobald die Anforderungen erfüllt sind. Das kann sofort passieren.",
   "99d51127f573296b": "Weiteres Konto",
   "8ec2c57414669b79": "Verbinde einen zweiten {tracker}-Workspace oder -Nutzer.",
-  "892f08d21b8e48a9": "{layers} per {kind, select, squash {Squash} merge {Merge} rebase {Rebase} fastForward {Fast-Forward} other {{method}}} in {base} mergen, sobald die Anforderungen erfüllt sind. Das kann sofort passieren.",
   "2efbbd9bb89efd31": "In {editor} öffnen"
 }

@@ -1124,14 +1124,10 @@ const make = Effect.gen(function* () {
         }
         const target = yield* resolveTarget({ url: created.url }, project);
         yield* linkToThread(thread, target);
-        const notes = [
-
-          ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
-        ];
         return {
           ...identityOf(target),
           created: created.status === "created",
-          ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+          ...(created.labelsAdded === false ? { note: LABELS_NOT_ADDED } : {}),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
             : {}),

@@ -584,8 +584,8 @@ const make = Effect.gen(function* () {
               });
               return;
             }
+            usable.add(project.host);
             for (const item of page.success.items) {
-              usable.add(project.host);
               entries.push({
                 ...item,
                 tracker: project.tracker,

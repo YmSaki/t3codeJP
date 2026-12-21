@@ -74,7 +74,11 @@ function summarize(
         ...PROMPT_HEADER,
         prompt: link.value.prompt,
         details: [
-          resolve(msg("Pull request {pullRequest}", { pullRequest: `${promptLinkRepositoryName(repository)}#${number}` })),
+          resolve(
+            msg("Pull request {pullRequest}", {
+              pullRequest: `${promptLinkRepositoryName(repository)}#${number}`,
+            }),
+          ),
         ],
       },
     };

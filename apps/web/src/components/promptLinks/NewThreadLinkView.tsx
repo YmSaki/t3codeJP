@@ -431,7 +431,9 @@ function PullRequestLinkCheckout({
   const { repository, number } = link.pullRequest;
   return (
     <LinkPage
-      title={gt("Check out {pullRequest}?", { pullRequest: `${promptLinkRepositoryName(repository)}#${number}` })}
+      title={gt("Check out {pullRequest}?", {
+        pullRequest: `${promptLinkRepositoryName(repository)}#${number}`,
+      })}
       description={gt(
         "This puts the pull request's code in a new worktree and runs your project's setup script on it.",
       )}
