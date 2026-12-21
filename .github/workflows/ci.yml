@@ -832,7 +832,8 @@ jobs:
     name: Mobile Native Static Analysis
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
-    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-6vcpu-macos-27' || 'macos-26-intel' }}
+    # Homebrew's OpenJDK dependency for ktlint ships macOS bottles for Apple Silicon.
+    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-6vcpu-macos-27' || 'macos-15' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -850,7 +851,7 @@ jobs:
           save-pnpm-store: "false"
 
       - name: Install mobile native static analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+        run: brew bundle install --verbose --file apps/mobile/Brewfile
 
       - name: Lint mobile native sources
         run: node scripts/mobile-native-static-check.ts

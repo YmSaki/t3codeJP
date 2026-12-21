@@ -167,6 +167,19 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cli-resource-monitor/$key"
           cp "native/resource-monitor/target/$RUST_TARGET/release/$executable" "$RUNNER_TEMP/cli-resource-monitor/$key/"
 
+      # Hosted macOS runners may have no default keychain for the server's first write.
+      - name: Create a temporary default keychain for CLI smoke tests
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/cli-smoke.keychain-db"
+          security default-keychain -d user > "$RUNNER_TEMP/cli-previous-default" || true
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security default-keychain -d user -s "$keychain"
+
       - name: Build and verify self-contained CLI archives
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -272,6 +285,17 @@ jobs:
           else
             node scripts/smoke-cli-distribution.ts --baseline-dir "$PWD/proof-inputs/1.0.0" \
               --candidate-dir "$PWD/proof-inputs/1.0.1" --output-dir "$RUNNER_TEMP/cli-distribution-proof"
+          fi
+
+      - name: Remove the CLI smoke test keychain
+        if: always() && runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/cli-smoke.keychain-db"
+          if [[ -f "$keychain" ]]; then
+            previous="$(sed -E 's/^[[:space:]]*"([^"]+)"$/\1/' "$RUNNER_TEMP/cli-previous-default")"
+            if [[ -n "$previous" ]]; then security default-keychain -d user -s "$previous"; fi
+            security delete-keychain "$keychain"
           fi
 
       - name: Prove installation over a real SSH connection
