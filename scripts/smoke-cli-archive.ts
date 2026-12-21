@@ -16,12 +16,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  prepareSmokeHome,
-  readinessSeconds,
-  sessionBusEnv,
-  windowsSmokeEnv,
-} from "./lib/cli-smoke-env.ts";
+import { readinessSeconds, sessionBusEnv, windowsSmokeEnv } from "./lib/cli-smoke-env.ts";
+import { prepareSmokeHome } from "./lib/mac-smoke-keychain.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 

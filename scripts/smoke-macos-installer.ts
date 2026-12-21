@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import Plist from "plist";
+import { createSmokeKeychain, seedMacUpdateKey } from "./lib/mac-smoke-keychain.ts";
 
 NodeAssert.equal(HostProcess.Platform.defaultValue(), "darwin", "Run only on macOS");
 NodeAssert.equal(process.env.CI, "true", "Run only in CI");
@@ -205,7 +206,8 @@ const detach = (mount: (typeof mounts)[number]) => {
   }
   mount.detached = true;
 };
-const install = (image: string, version: string, previous?: ReturnType<typeof bundle>) => {
+type Bundle = ReturnType<typeof bundle>;
+const withMountedBundle = <T>(image: string, version: string, use: (app: Bundle) => T) => {
   const mountpoint = NodeFS.mkdtempSync(NodePath.join(mountRoot, "volume-"));
   const mount: (typeof mounts)[number] = { image, mountpoint, detached: false };
   mounts.push(mount);
@@ -237,19 +239,22 @@ const install = (image: string, version: string, previous?: ReturnType<typeof bu
     NodeAssert.ok(NodeFS.lstatSync(source).isDirectory(), "DMG app must not be a symlink");
     const metadata = bundle(source);
     NodeAssert.equal(metadata.version, version);
-    const destination = NodePath.join(applications, name);
-    if (previous) {
-      NodeAssert.equal(destination, previous.app, "Update must replace the same app bundle");
-      NodeAssert.equal(metadata.bundleId, previous.bundleId);
-      NodeAssert.deepEqual(metadata.schemes, previous.schemes);
-      removeApp(previous.app);
-    } else NodeAssert.equal(exists(destination), false, "Never replace an unowned app");
-    run("/usr/bin/ditto", [source, destination]);
-    installed.add(destination);
-    return bundle(destination);
+    return use(metadata);
   } finally {
     detach(mount);
   }
+};
+const install = (metadata: Bundle, previous?: Bundle) => {
+  const destination = NodePath.join(applications, NodePath.basename(metadata.app));
+  if (previous) {
+    NodeAssert.equal(destination, previous.app, "Update must replace the same app bundle");
+    NodeAssert.equal(metadata.bundleId, previous.bundleId);
+    NodeAssert.deepEqual(metadata.schemes, previous.schemes);
+    removeApp(previous.app);
+  } else NodeAssert.equal(exists(destination), false, "Never replace an unowned app");
+  run("/usr/bin/ditto", [metadata.app, destination]);
+  installed.add(destination);
+  return bundle(destination);
 };
 const tree = (directory: string) => {
   const entries: Record<
@@ -398,8 +403,13 @@ const native = (
 };
 
 const failures: unknown[] = [];
+const proofKeychain = NodePath.join(mountRoot, "update.keychain-db");
+const originalKeychain = run("/usr/bin/security", ["default-keychain", "-d", "user"]).replace(
+  /^"|"$/g,
+  "",
+);
 try {
-  const official = install(upstream, "0.1.12");
+  const official = withMountedBundle(upstream, "0.1.12", install);
   NodeAssert.ok(official.schemes.includes("t3code"));
   const userdata = NodePath.join(officialHome, "userdata");
   NodeFS.mkdirSync(userdata, { recursive: true });
@@ -445,7 +455,7 @@ try {
     NodeAssert.deepEqual(tree(official.app), originalApp, "Official app files or symlinks changed");
     NodeAssert.deepEqual(tree(officialHome), sourceData, "Official ~/.t3 changed");
   };
-  const oldApp = install(baseline, "1.0.0");
+  const oldApp = withMountedBundle(baseline, "1.0.0", install);
   NodeAssert.notEqual(oldApp.app, official.app);
   NodeAssert.equal(oldApp.bundleId, "io.github.ymsaki.t3codejp");
   NodeAssert.notEqual(oldApp.bundleId, official.bundleId);
@@ -483,13 +493,30 @@ try {
     errorOnExist: true,
     force: false,
   });
-  native("migrated", oldApp, forkHome);
-  NodeAssert.deepEqual(snapshot(forkHome), business);
-  verifySettings(forkHome);
-  assertOfficial();
-
-  const upgradedApp = install(candidate, "1.0.1", oldApp);
+  // Electron's --use-mock-keychain does not cover the backend's native keyring.
+  const fixture = createSmokeKeychain(home, proofKeychain);
+  fixture.security("default-keychain", "-d", "user", "-s", proofKeychain);
+  const state = NodePath.join(forkHome, "userdata");
+  const keyMetadata = NodePath.join(state, "secrets/master-key.json");
+  const signingKey = NodePath.join(state, "secrets/server-signing-key.enc");
+  const { upgradedApp, metadataHash, signingKeyHash } = withMountedBundle(
+    candidate,
+    "1.0.1",
+    (next) => {
+      NodeAssert.equal(next.bundleId, oldApp.bundleId);
+      seedMacUpdateKey(fixture, state, [oldApp.executable, next.executable]);
+      const metadataHash = digest(keyMetadata);
+      native("migrated", oldApp, forkHome);
+      NodeAssert.deepEqual(snapshot(forkHome), business);
+      verifySettings(forkHome);
+      assertOfficial();
+      const signingKeyHash = digest(signingKey);
+      return { upgradedApp: install(next, oldApp), metadataHash, signingKeyHash };
+    },
+  );
   native("upgraded", upgradedApp, forkHome, ["--replacement"]);
+  NodeAssert.equal(digest(keyMetadata), metadataHash, "Update replaced the master key metadata");
+  NodeAssert.equal(digest(signingKey), signingKeyHash, "Update replaced the encrypted signing key");
   NodeAssert.deepEqual(snapshot(forkHome), business);
   verifySettings(forkHome);
   assertOfficial();
@@ -535,6 +562,7 @@ try {
     customProtocolSchemesSeparated: true,
     migrationPreserved: true,
     dmgReplacementPreserved: true,
+    secretStorePreserved: true,
     customHomePreserved: true,
     removalPreserved: true,
   };
@@ -543,6 +571,14 @@ try {
 } catch (error) {
   failures.push(error);
 } finally {
+  if (exists(proofKeychain)) {
+    try {
+      run("/usr/bin/security", ["default-keychain", "-d", "user", "-s", originalKeychain]);
+      run("/usr/bin/security", ["delete-keychain", proofKeychain]);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   for (const mount of mounts.toReversed()) {
     try {
       detach(mount);

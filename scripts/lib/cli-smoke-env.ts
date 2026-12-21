@@ -1,31 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - builds the environment for plain Node smoke scripts.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-
-// Security.framework reads the default keychain from the served process's HOME.
-// Keep both the keychain and its preferences inside the disposable smoke directory.
-export function prepareSmokeHome(home: string, platform: string) {
-  if (platform !== "darwin" || process.env.GITHUB_ACTIONS !== "true") return;
-  const library = NodePath.join(home, "Library");
-  NodeFS.mkdirSync(NodePath.join(library, "Preferences"), { recursive: true });
-  NodeFS.mkdirSync(NodePath.join(library, "Keychains"), { recursive: true });
-  const keychain = NodePath.join(library, "Keychains", "login.keychain-db");
-  const password = NodeCrypto.randomBytes(32).toString("hex");
-  const security = (command: string, ...args: string[]) => {
-    const result = NodeChildProcess.spawnSync("/usr/bin/security", [command, ...args], {
-      env: { HOME: home },
-      encoding: "utf8",
-    });
-    if (result.status !== 0) throw new Error(`security ${command} failed: ${result.stderr}`);
-  };
-  security("create-keychain", "-p", password, keychain);
-  security("list-keychains", "-d", "user", "-s", keychain);
-  security("default-keychain", "-d", "user", "-s", keychain);
-  security("unlock-keychain", "-p", password, keychain);
-  return { keychain, password, security };
-}
 
 // Let the Windows ACL command report its own 60s timeout before stopping the server.
 export const readinessSeconds = (platform: string) => (platform === "win32" ? 90 : 30);
