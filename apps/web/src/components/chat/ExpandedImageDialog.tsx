@@ -248,7 +248,13 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           variant="media-close"
           className="absolute left-0 top-0 z-20 max-[8rem]:left-1/2 max-[8rem]:-translate-x-1/2"
           onClick={editing ? cancelEdit : close}
-          aria-label={isVideo ? gt("Back, close video preview") : gt("Back, close image preview")}
+          aria-label={
+            editing
+              ? gt("Cancel")
+              : isVideo
+                ? gt("Back, close video preview")
+                : gt("Back, close image preview")
+          }
         >
           <ArrowLeftIcon aria-hidden="true" />
           <T>Back</T>

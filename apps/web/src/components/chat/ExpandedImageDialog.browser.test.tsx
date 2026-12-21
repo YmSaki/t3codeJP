@@ -231,7 +231,7 @@ describe("ExpandedImageDialog", () => {
     await expect.element(screen.getByRole("button", { name: "Next media" })).toBeEnabled();
 
     // The close button cancels the drawing and keeps the preview open.
-    await userEvent.click(screen.getByRole("button", { name: "Cancel drawing" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await expect.element(screen.getByRole("button", { name: "Done" })).not.toBeInTheDocument();
     expect(rects()).toEqual(before);
     expect(onClose).not.toHaveBeenCalled();

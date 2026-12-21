@@ -646,6 +646,7 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly fileAttachments?: { readonly maxUploadBytes: number };
     readonly requiredWorktreeBootstrap?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
@@ -666,6 +667,7 @@ export function installFakeEnvironment(
       ...config.environment,
       capabilities: {
         ...config.environment.capabilities,
+        ...(options?.fileAttachments ? { fileAttachments: options.fileAttachments } : {}),
         requiredWorktreeBootstrap: options?.requiredWorktreeBootstrap ?? false,
       },
     },
