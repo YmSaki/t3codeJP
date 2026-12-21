@@ -36,9 +36,7 @@ import {
   CommandId,
   MessageId,
   type OrchestrationV2ThreadStreamItem,
-  ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   ThreadId,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -1198,10 +1196,10 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
     return Deferred.succeed(turn.done, run.status).pipe(Effect.asVoid);
   });
   const turns: Array<{ endedAt: number; toRequest: number; turnEnd: number; turnMs: number }> = [];
-  let stopping = false;
+  const state = { stopping: false };
   let sequence = 0;
   const work = Effect.fn("serverMetrics.workingThread")(function* (threadId: string) {
-    while (!stopping) {
+    while (!state.stopping) {
       const marker = `bench-run-${firstMarker + sequence++}`;
       const messageId = `bench-message-${marker}`;
       const done = yield* Deferred.make<string>();
@@ -1249,7 +1247,7 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
       const window = yield* server.measure(timing.windowSeconds);
       const to = yield* nowMs;
       // Every thread finishes the turn it is on, so the next window starts from idle threads.
-      stopping = true;
+      state.stopping = true;
       yield* Effect.forEach(workers, Fiber.join, { discard: true });
       yield* client.healthy;
       const inside = turns.filter((turn) => turn.endedAt >= from && turn.endedAt <= to);
