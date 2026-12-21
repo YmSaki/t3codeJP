@@ -18,6 +18,7 @@ const { values } = NodeUtil.parseArgs({
     "output-dir": { type: "string" },
     fresh: { type: "boolean", default: false },
     official: { type: "boolean", default: false },
+    replacement: { type: "boolean", default: false },
   },
 });
 const executable = values.executable;
@@ -80,6 +81,13 @@ const writeFailure = (error: unknown) => {
   console.error(diagnostics(String(error)));
   process.exitCode = 1;
 };
+
+// A blocked Electron main process can leave Playwright waiting past its own deadlines.
+AbortSignal.timeout(3 * STEP_TIMEOUT_MS).addEventListener("abort", () => {
+  writeFailure(new Error("The packaged app did not complete this installation phase."));
+  if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  process.exit(1);
+});
 
 async function mainWindow(application: ElectronApplication) {
   const ready = Promise.withResolvers<Page>();
@@ -377,7 +385,8 @@ try {
   step = "launching the packaged app";
   app = await _electron.launch({
     executablePath: executable,
-    // HOME stays real: a synthetic HOME has no macOS login keychain for safeStorage.
+    // The new ad hoc identity can prompt for access to the old build's Keychain item in CI.
+    args: values.replacement ? ["--use-mock-keychain"] : [],
     env: {
       ...process.env,
       T3CODE_HOME: values["home-dir"] ?? "",
@@ -396,12 +405,6 @@ try {
 
   step = "waiting for the desktop app window";
   page = await mainWindow(app);
-  if (!values.fresh) {
-    step = "opening the synthetic fixture thread";
-    const thread = page.locator("li[data-thread-item]", { hasText: "Release launch check" });
-    await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
-    await thread.click();
-  }
 
   step = "checking the running app and its bundle identity";
   const metadata = await app.evaluate(({ app: electronApp }) => ({
@@ -477,6 +480,16 @@ try {
       "ui-fresh-failure",
     );
   } else {
+    if (!values.official) {
+      // IndexDraftLanding can still replace the route after the sidebar first appears.
+      step = "waiting for the initial chat navigation";
+      await page.getByTestId("composer-editor").waitFor({ timeout: STEP_TIMEOUT_MS });
+    }
+    step = "opening the synthetic fixture thread";
+    const thread = page.locator("li[data-thread-item]", { hasText: "Release launch check" });
+    await thread
+      .getByText("Release launch check", { exact: true })
+      .click({ timeout: STEP_TIMEOUT_MS });
     step = "waiting for the synthetic fixture message";
     const message = page.locator(MESSAGE_SELECTOR).getByText(FIXTURE_MESSAGE, { exact: true });
     await message.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
