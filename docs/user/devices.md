@@ -149,7 +149,7 @@ localhost without forwarding or another reachable address.
 
 ## Simlock hosts (alpha)
 
-[Simlock](https://incubator.callstack.com/simlock/) pools iOS simulators and
+[Simlock](https://incubator.callstack.com/simlock/) pools enrolled phones and tablets, iOS simulators and
 Android emulators across machines. If you run a Simlock gateway, T3 can lease
 devices from it. Simlock is new and unreleased, so this integration is an
 alpha: it may change or stop working with a newer Simlock. T3 does not install
