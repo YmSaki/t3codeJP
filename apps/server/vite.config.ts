@@ -21,6 +21,7 @@ export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
+const serverEntryPath = NodePath.join(import.meta.dirname, "src", "server.ts");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =
   process.env.APP_VERSION?.trim() ||
@@ -116,7 +117,16 @@ export default mergeConfig(
       sourcemap: !packExecutable,
       clean: true,
       // SEA can only resolve built-ins; keep dynamic imports inside each emitted module.
-      ...(packExecutable ? { outputOptions: { codeSplitting: false } } : {}),
+      outputOptions: packExecutable
+        ? { codeSplitting: false }
+        : {
+            chunkFileNames({ name, facadeModuleId }) {
+              // The desktop compile cache requires exactly one server-*.mjs, even with provider server.ts chunks.
+              if (facadeModuleId && NodePath.resolve(facadeModuleId) === serverEntryPath)
+                return "server-[hash].mjs";
+              return /^server(?:-|$)/.test(name) ? "chunk-[name]-[hash].mjs" : "[name]-[hash].mjs";
+            },
+          },
       ...(packMode === "1"
         ? {
             exe: {
