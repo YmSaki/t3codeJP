@@ -18,6 +18,7 @@ const { values } = NodeUtil.parseArgs({
     "output-dir": { type: "string" },
     fresh: { type: "boolean", default: false },
     official: { type: "boolean", default: false },
+    replacement: { type: "boolean", default: false },
   },
 });
 const executable = values.executable;
@@ -80,6 +81,13 @@ const writeFailure = (error: unknown) => {
   console.error(diagnostics(String(error)));
   process.exitCode = 1;
 };
+
+// A blocked Electron main process can leave Playwright waiting past its own deadlines.
+AbortSignal.timeout(3 * STEP_TIMEOUT_MS).addEventListener("abort", () => {
+  writeFailure(new Error("The packaged app did not complete this installation phase."));
+  if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  process.exit(1);
+});
 
 async function mainWindow(application: ElectronApplication) {
   const ready = Promise.withResolvers<Page>();
@@ -377,7 +385,8 @@ try {
   step = "launching the packaged app";
   app = await _electron.launch({
     executablePath: executable,
-    // HOME stays real: a synthetic HOME has no macOS login keychain for safeStorage.
+    // The new ad hoc identity can prompt for access to the old build's Keychain item in CI.
+    args: values.replacement ? ["--use-mock-keychain"] : [],
     env: {
       ...process.env,
       T3CODE_HOME: values["home-dir"] ?? "",
