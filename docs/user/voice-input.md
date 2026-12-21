@@ -31,6 +31,8 @@ recording in a language can take longer while macOS downloads its speech model.
 filler-word removal are not available; the dictionary applies only when transcript
 cleanup is on.
 
+**Unload now** in **Advanced** frees the loaded model from memory while the engine is idle. The model stays downloaded and selected and loads again when you next transcribe.
+
 For cloud dictation, choose **OpenAI** or **Grok Voice Transcribe** via the environment
 you want to use. If it needs a key, enter one and choose **Save and enable**.
 You can also choose a [secret provider](secrets.md) instead of **Value** and enter a

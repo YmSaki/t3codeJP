@@ -1145,6 +1145,13 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
       }),
     ).check(Schema.isMaxLength(32)),
   ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * The slow step a provider is in while it starts a turn, such as `plugins`. A string, because
+   * clients already released reject a literal they do not know; they show the ones they do.
+   */
+  startupPhase: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  /** Set by a session that serves several threads: the one thread whose start the phase describes. */
+  startupPhaseThreadId: Schema.optionalKey(ThreadId),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   lastError: Schema.NullOr(Schema.String),
@@ -1213,6 +1220,13 @@ const PendingBackgroundTaskFields = {
    * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
    */
   awaited: Schema.optional(Schema.Literal(true)),
+  /**
+   * Awaited work that ends only after a person acts outside the thread, such as opening a
+   * sign-in link. The thread asks for input instead of showing Working; the wake stays automatic.
+   */
+  needsUserAction: Schema.optional(Schema.Literal(true)),
+  /** When `needsUserAction` was last turned on, stamped by the projection. */
+  needsUserActionAt: Schema.optional(IsoDateTime),
 };
 
 export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(

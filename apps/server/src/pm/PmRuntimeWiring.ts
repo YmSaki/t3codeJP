@@ -1,6 +1,6 @@
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   CommandId,
-  isActiveRunStatus,
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -235,7 +235,7 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
     const latestRun =
       launched.resumed && launched.projection ? latestExecutedRun(launched.projection.runs) : null;
     let status = (latestRun ? toPmWorkerStatus(latestRun.status) : null) ?? "running";
-    if (latestRun !== null && isActiveRunStatus(latestRun.status)) {
+    if (latestRun !== null && (status === "running" || status === "completed")) {
       const shell = yield* threads
         .getThreadShell(launched.threadId)
         .pipe(Effect.mapError((cause) => dispatchError(cause, request.clientKey)));
@@ -467,13 +467,18 @@ export const layer = Layer.unwrap(
 
 const STREAM_RETRY_DELAY = Duration.seconds(5);
 
-const blockingRequestKind = (shell: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">) =>
-  shell.pendingRuntimeRequest?.blocking === false ? null : pendingRequestKindForUser(shell);
+const blockingRequestKind = (shell: OrchestrationV2ThreadShell) =>
+  backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? [])
+    ? "user_input"
+    : shell.pendingRuntimeRequest?.blocking === false
+      ? null
+      : pendingRequestKindForUser(shell);
 
 function toPmWorkerStatus(
   runStatus: string,
   requestKind: ReturnType<typeof pendingRequestKindForUser> = null,
 ): PmWorkerStatus | null {
+  if (runStatus === "completed" && requestKind === "user_input") return "waiting_input";
   switch (runStatus) {
     case "completed":
       return "completed";
@@ -535,7 +540,10 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
         item.type === "user_input_request" &&
         (item.status === "pending" || item.status === "waiting"),
     );
-    const shell = status === "running" ? yield* orchestrator.getThreadShell(threadId) : null;
+    const shell =
+      status === "running" || status === "completed"
+        ? yield* orchestrator.getThreadShell(threadId)
+        : null;
     const resultItems =
       status === "running" || !fromRunEvent || run === null
         ? []
@@ -560,10 +568,10 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
           : null;
     yield* pmService.recordWorkerUpdate({
       workerThreadId: threadId,
-      ...(status === "running"
+      ...(status === "running" || status === "completed"
         ? {
             status: shell
-              ? (toPmWorkerStatus("running", blockingRequestKind(shell)) ?? status)
+              ? (toPmWorkerStatus(status, blockingRequestKind(shell)) ?? status)
               : status,
           }
         : fromRunEvent && status !== null
@@ -583,6 +591,7 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
   // Per-event work for every thread; the span is the worker update it leads to.
   const sync = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
     if (
+      event.type === "provider-thread.updated" ||
       event.type === "runtime-request.updated" ||
       (event.type === "turn-item.updated" &&
         (event.payload.type === "user_input_request" || turnItemCanChangeUserWait(event.payload)))

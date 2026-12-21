@@ -137,6 +137,8 @@ const browserTestProject = {
       commands: {
         // Playwright's mouse outlives each test, so whatever mounts under its last
         // position starts hovered. test/browserSetup.ts parks it off the page before each test.
+        pointerDown: async ({ page }) => page.mouse.down(),
+        pointerUp: async ({ page }) => page.mouse.up(),
         resetPointer: async ({ page }) => {
           await page.mouse.move(-1, -1);
         },

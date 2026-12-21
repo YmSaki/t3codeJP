@@ -2533,6 +2533,8 @@ describe("CursorAdapterV2", () => {
                 send: (input) =>
                   Effect.gen(function* () {
                     report = input.onBackgroundShell!;
+                    yield* input.onStartupPhase!("plugins");
+                    yield* input.onStartupPhase!("plugins");
                     for (const id of ["6", "7", "8"]) {
                       yield* report({
                         ...shell(id),
@@ -2627,6 +2629,15 @@ describe("CursorAdapterV2", () => {
         const events = yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
+        );
+        // The phase the SDK reported while starting is published once and cleared when the run starts.
+        assert.deepEqual(
+          events.flatMap((event) =>
+            event.type === "provider_session.updated"
+              ? [event.providerSession.startupPhase ?? null]
+              : [],
+          ),
+          ["plugins", null],
         );
         const listed = (
           update: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
@@ -2874,6 +2885,15 @@ describe("CursorAdapterV2", () => {
     ),
   );
 
+  // Keep the same workspace store across opens without locking the temporary SQLite file on Windows.
+  function cursorOptionsForWorkspace(home: string) {
+    const store = new (loadCursorSdk().JsonlLocalAgentStore)(home);
+    return (input: Parameters<typeof makeCursorAgentOptions>[0]) => {
+      const options = makeCursorAgentOptions(input);
+      return { ...options, local: { ...options.local, store } };
+    };
+  }
+
   it.live("honors the user's Cursor CLI attribution preferences", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2886,6 +2906,7 @@ describe("CursorAdapterV2", () => {
           attribution: { attributeCommitsToAgent: false, attributePRsToAgent: false },
         }),
       );
+      const testOptions = cursorOptionsForWorkspace(home);
       const backend = yield* fakeCursorBackend;
       // CURSOR_CONFIG_DIR outranks an ambient XDG_CONFIG_HOME; the home overrides keep the real ~/.cursor out.
       yield* scopedProcessEnv({
@@ -2896,7 +2917,7 @@ describe("CursorAdapterV2", () => {
       const agent = yield* Effect.acquireRelease(
         Effect.promise(() =>
           Agent.create(
-            makeCursorAgentOptions({
+            testOptions({
               apiKey: "synthetic-cursor-api-key",
               modelSelection: {
                 instanceId: ProviderInstanceId.make("cursor"),
@@ -2929,6 +2950,7 @@ describe("CursorAdapterV2", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-new-model-" });
+      const testOptions = cursorOptionsForWorkspace(home);
       const backend = yield* fakeCursorBackend;
       yield* scopedProcessEnv({
         HOME: home,
@@ -2942,11 +2964,11 @@ describe("CursorAdapterV2", () => {
         Effect.acquireRelease(
           runner.open({
             operation: "create",
-            options: makeCursorAgentOptions({
+            options: testOptions({
               apiKey: "synthetic-cursor-api-key",
               modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model },
               runtimePolicy: {
-                runtimeMode: "full-access",
+                runtimeMode: "approval-required",
                 interactionMode: "default",
                 cwd: home,
               },

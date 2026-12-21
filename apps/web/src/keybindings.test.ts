@@ -645,7 +645,21 @@ describe("resolveShortcutCommand", () => {
     );
   });
 
-  it("navigates history with mod+[ and mod+] outside the terminal", () => {
+  it("maximizes the right panel with mod+alt+e by default", () => {
+    // macOS reports Option+E as the dead key "´", so the physical key decides.
+    const mac = event({ key: "´", code: "KeyE", metaKey: true, altKey: true });
+    const linux = event({ key: "e", code: "KeyE", ctrlKey: true, altKey: true });
+    assert.strictEqual(
+      resolveShortcutCommand(mac, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "MacIntel" }),
+      "rightPanel.toggleMaximized",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(linux, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux" }),
+      "rightPanel.toggleMaximized",
+    );
+  });
+
+  it("uses terminal cycling shortcuts without changing bracket history shortcuts", () => {
     const back = event({ key: "[", code: "BracketLeft", metaKey: true });
     const forward = event({ key: "]", code: "BracketRight", ctrlKey: true });
     assert.strictEqual(
@@ -656,12 +670,58 @@ describe("resolveShortcutCommand", () => {
       resolveShortcutCommand(forward, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux" }),
       "navigation.forward",
     );
-    assert.isNull(
-      resolveShortcutCommand(back, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { terminalFocus: true },
-      }),
-    );
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      const mac = platform === "MacIntel";
+      for (const [key, shiftedKey, code, direction] of [
+        ["[", "{", "BracketLeft", "previous"],
+        ["]", "}", "BracketRight", "next"],
+      ] as const) {
+        const shortcut = event({
+          key: mac ? shiftedKey : key,
+          code,
+          metaKey: mac,
+          ctrlKey: !mac,
+          altKey: !mac,
+          shiftKey: mac,
+        });
+        assert.strictEqual(
+          resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
+            platform,
+            context: { terminalFocus: true },
+          }),
+          `terminal.${direction}`,
+        );
+        if (mac) {
+          assert.strictEqual(
+            resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
+              platform,
+              context: { terminalFocus: false },
+            }),
+            `thread.${direction}`,
+          );
+        }
+      }
+      if (mac) {
+        for (const key of ["[", "]"]) {
+          const command = resolveShortcutCommand(
+            event({ key, metaKey: true }),
+            DEFAULT_RESOLVED_KEYBINDINGS,
+            {
+              platform,
+              context: { terminalFocus: true },
+            },
+          );
+          assert.notStrictEqual(command, "terminal.previous");
+          assert.notStrictEqual(command, "terminal.next");
+        }
+      }
+      assert.isNull(
+        resolveShortcutCommand(event({ key: "[", ctrlKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { terminalFocus: true },
+        }),
+      );
+    }
   });
 
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
@@ -923,9 +983,70 @@ describe("composer and pull request shortcuts", () => {
           }),
           "thread.steerQueuedMessage",
         );
+        assert.strictEqual(
+          resolveShortcutCommand(shiftedEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+            platform,
+            context: { ...context, turnRunning: false },
+          }),
+          composerRequiresModifier ? "composer.sendAndNextThread" : "thread.steerQueuedMessage",
+        );
       }
     },
   );
+
+  it("binds Ctrl+Enter to send the first queued message without hijacking other inputs", () => {
+    const ctrlEnter = event({ key: "Enter", ctrlKey: true });
+    const resolve = (platform: string, context: Record<string, boolean>) =>
+      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, { platform, context });
+
+    assert.strictEqual(
+      resolve("MacIntel", { composerFocus: true, editableFocus: true, composerEmpty: false }),
+      "thread.steerQueuedMessage",
+    );
+    assert.isNull(resolve("MacIntel", { terminalFocus: true, composerEmpty: true }));
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      assert.isNull(resolve(platform, { editableFocus: true, composerFocus: false }));
+    }
+    for (const platform of ["Win32", "Linux"]) {
+      assert.strictEqual(resolve(platform, { turnRunning: true }), "thread.steerQueuedMessage");
+      assert.strictEqual(
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: true,
+          turnRunning: true,
+        }),
+        "thread.steerQueuedMessage",
+      );
+      assert.strictEqual(
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: false,
+          turnRunning: true,
+        }),
+        "composer.sendAlternate",
+      );
+      assert.strictEqual(
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: true,
+          turnRunning: false,
+        }),
+        "thread.steerQueuedMessage",
+      );
+      assert.strictEqual(
+        resolve(platform, {
+          composerFocus: true,
+          editableFocus: true,
+          composerEmpty: false,
+          turnRunning: false,
+        }),
+        "composer.sendAndNextThread",
+      );
+    }
+  });
 
   const altEffortBindings = compileResolvedKeybindingsConfig([
     { key: "mod+alt+e", command: "composer.effort", when: "!terminalFocus" },
