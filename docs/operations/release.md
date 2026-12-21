@@ -42,11 +42,12 @@ again stops subsequent publication and scheduled builds.
 
 ### Unsigned desktop releases
 
-The repository variable `T3CODEJP_RELEASE_SIGNING_MODE` selects which desktop platforms
-Stable and Nightly releases publish unsigned. Unset, empty, or `required` signs every
-platform; `unsigned` signs none. To decide per platform, list `mac:<mode>` and
-`win:<mode>` separated by commas, such as `mac:unsigned` to keep Windows signed while
-macOS ships unsigned. A platform left out of the list stays `required`, and any other
+The repository variable `T3CODEJP_RELEASE_SIGNING_MODE` controls publisher signing for
+Stable and Nightly releases. Unset, empty, or `required` requires publisher signing on
+both Windows and macOS. Use `unsigned` to skip publisher signing on both. To decide per
+platform, list `mac:<mode>` and `win:<mode>` separated by commas, such as `mac:unsigned`
+to keep Windows signed while macOS uses ad hoc signing.
+A platform left out of the list stays `required`, and any other
 value fails preflight. The run still publishes the release, its updater manifests, and the
 Nightly pointer, but skips the Apple or Azure credential checks for the unsigned platforms.
 `validate_signing` is rejected while a platform the run ships is
@@ -58,7 +59,7 @@ signature and resource seal of the app copied from the DMG and extracted from th
 and launches the DMG copy. A Stable or Nightly run that
 ships any macOS app still signs its macOS update ZIPs, so preflight requires the
 `T3CODEJP_MAC_UPDATE_SIGNING_KEY` secret (see the updater notes below) and stops before any
-build when it is missing, even when Windows is the only platform being code-signed. A
+build when it is missing, even when macOS uses ad hoc signing. A
 Windows-only release has no macOS update feed and does not need the key.
 
 - Windows: installs show a SmartScreen warning. Auto-update works and is checked against

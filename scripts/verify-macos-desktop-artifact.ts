@@ -396,12 +396,6 @@ try {
 
   step = "waiting for the desktop app window";
   page = await mainWindow(app);
-  if (!values.fresh) {
-    step = "opening the synthetic fixture thread";
-    const thread = page.locator("li[data-thread-item]", { hasText: "Release launch check" });
-    await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
-    await thread.click();
-  }
 
   step = "checking the running app and its bundle identity";
   const metadata = await app.evaluate(({ app: electronApp }) => ({
@@ -477,6 +471,16 @@ try {
       "ui-fresh-failure",
     );
   } else {
+    if (!values.official) {
+      // IndexDraftLanding can still replace the route after the sidebar first appears.
+      step = "waiting for the initial chat navigation";
+      await page.getByTestId("composer-editor").waitFor({ timeout: STEP_TIMEOUT_MS });
+    }
+    step = "opening the synthetic fixture thread";
+    const thread = page.locator("li[data-thread-item]", { hasText: "Release launch check" });
+    await thread
+      .getByText("Release launch check", { exact: true })
+      .click({ timeout: STEP_TIMEOUT_MS });
     step = "waiting for the synthetic fixture message";
     const message = page.locator(MESSAGE_SELECTOR).getByText(FIXTURE_MESSAGE, { exact: true });
     await message.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
