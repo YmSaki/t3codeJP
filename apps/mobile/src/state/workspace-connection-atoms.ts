@@ -4,7 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { createEnvironmentSummaryAtoms } from "@t3tools/client-runtime/state/presentation";
 import { Atom } from "effect/reactivity";
 
-import { projectWorkspaceConnectionState } from "./workspaceModel";
+import { leftOutEnvironmentIds, projectWorkspaceConnectionState } from "./workspaceModel";
 
 export function createWorkspaceConnectionAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
@@ -22,5 +22,10 @@ export function createWorkspaceConnectionAtoms(input: {
       environments: get(environmentsAtom),
     }),
   ).pipe(Atom.withLabel("mobile:workspace-connection-state"));
-  return { environmentsAtom, stateAtom, isReadyAtom };
+  return {
+    environmentsAtom,
+    stateAtom,
+    isReadyAtom,
+    leftOutEnvironmentIdsAtom: Atom.make((get) => leftOutEnvironmentIds(get(environmentsAtom))),
+  };
 }

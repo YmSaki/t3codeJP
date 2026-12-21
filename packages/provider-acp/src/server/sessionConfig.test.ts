@@ -115,6 +115,7 @@ describe("acpProviderOptionDescriptors", () => {
     expect(descriptors).toEqual([
       {
         id: ACP_SESSION_MODE_OPTION_ID,
+        role: "mode",
         label: "Mode",
         description: "Session mode advertised by the ACP agent.",
         type: "select",

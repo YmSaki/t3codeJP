@@ -105,6 +105,7 @@ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerHealthMonitor from "./peer/PeerHealthMonitor.ts";
 import * as WebPushService from "./push/WebPushService.ts";
@@ -208,13 +209,41 @@ import {
 } from "./ws.ts";
 
 const snapshotConfig = (fields: Partial<ServerConfig>) =>
-  ({ availableEditors: [], settings: {}, ...fields }) as unknown as ServerConfig;
+  ({
+    availableEditors: [],
+    settings: {},
+    environment: { label: "Desk" },
+    ...fields,
+  }) as unknown as ServerConfig;
 
 const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
   version: 1,
   type: "settingsUpdated",
   payload: { settings: settings as ServerConfig["settings"] },
 });
+
+it.effect("a renamed environment reaches connected clients in a fresh config snapshot", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({}),
+      Stream.make(settingsUpdated({ environmentName: "Studio" })),
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Stream.empty,
+      Effect.succeed("Studio"),
+    ).pipe(Stream.runCollect);
+    const renamed = events.find(
+      (event) => event.type === "snapshot" && event.config.environment.label === "Studio",
+    );
+    assert.equal(renamed?.type, "snapshot");
+    if (renamed?.type === "snapshot")
+      assert.equal(renamed.config.settings.environmentName, "Studio");
+  }),
+);
 
 it.effect("resends late editors without rolling back updates already sent", () =>
   Effect.gen(function* () {
@@ -933,6 +962,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
   Layer.mock(PeerClientPairing.PeerClientPairing)({}),
+  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
   Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
   Layer.mock(PreviewManager.PreviewManager)({}),
   Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),

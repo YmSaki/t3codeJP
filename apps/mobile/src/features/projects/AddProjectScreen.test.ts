@@ -118,7 +118,16 @@ vi.mock("../../state/entities", () => ({
       [
         "environment",
         {
-          environment: { platform: { os: "linux" }, capabilities: {} },
+          environment: {
+            platform: {
+              os:
+                NodePath.win32.isAbsolute(state.baseDirectory) &&
+                !NodePath.posix.isAbsolute(state.baseDirectory)
+                  ? "windows"
+                  : "linux",
+            },
+            capabilities: {},
+          },
           newProjectsRoot: state.newProjectsRoot,
           settings: { addProjectBaseDirectory: state.baseDirectory },
         },
@@ -140,6 +149,9 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
+vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
+vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
+vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
 // Only filesystem.browse of `~` answers, with the host's home as its parentPath.
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:

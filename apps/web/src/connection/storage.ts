@@ -11,6 +11,7 @@ import {
   removeCatalogValue,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
   setRoutesInCatalog,
   replaceCatalogValue,
   Persistence,
@@ -135,6 +136,8 @@ const PERSISTENCE_FAILURE = {
   "remove-vcs-refs": msg("Could not remove vcs refs: {cause}"),
   "clear-vcs-refs": msg("Could not clear vcs refs: {cause}"),
   "clear-environment": msg("Could not clear environment: {cause}"),
+  "list-pinned-targets": msg("Could not list pinned targets: {cause}"),
+  "set-connection-pinned": msg("Could not set connection pinned: {cause}"),
 };
 
 function persistenceError(operation: keyof typeof PERSISTENCE_FAILURE, cause: unknown) {
@@ -768,6 +771,11 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-disabled-targets", cause)),
       ),
+
+      listPinned: catalog.read.pipe(
+        Effect.map((document) => document.pinnedEnvironmentIds),
+        Effect.mapError((cause) => persistenceError("list-pinned-targets", cause)),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
@@ -784,16 +792,26 @@ export const layer = Layer.effectContext(
             .pipe(Effect.mapError((cause) => persistenceError("set-connection-routes", cause)));
         },
       ),
-      remove: Effect.fn("Persistence.ConnectionRegistrationStore.remove")(function (environmentId) {
-        return catalog
-          .update((document) => removeConnectionFromCatalog(document, environmentId))
-          .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause)));
-      }),
+      remove: Effect.fn("Persistence.ConnectionRegistrationStore.remove")(
+        function (environmentId, options) {
+          return catalog
+            .update((document) => removeConnectionFromCatalog(document, environmentId, options))
+            .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause)));
+        },
+      ),
       setEnabled: Effect.fn("Persistence.ConnectionRegistrationStore.setEnabled")(
         function (environmentId, enabled) {
           return catalog
             .update((document) => setConnectionEnabledInCatalog(document, environmentId, enabled))
             .pipe(Effect.mapError((cause) => persistenceError("set-connection-enabled", cause)));
+        },
+      ),
+
+      setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
+        function (environmentId, pinned) {
+          return catalog
+            .update((document) => setConnectionPinnedInCatalog(document, environmentId, pinned))
+            .pipe(Effect.mapError((cause) => persistenceError("set-connection-pinned", cause)));
         },
       ),
     });

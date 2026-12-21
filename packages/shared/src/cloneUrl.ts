@@ -102,3 +102,8 @@ export function cloneUrlRepositoryPath(url: string): string | null {
     return null;
   return segments.join("/");
 }
+
+export function withoutRemoteUrlCredentials(url: string): string {
+  if (!/^https?:\/\//i.test(url)) return url;
+  return url.replace(/^(https?:\/\/)[^/?#]*@/i, "$1").replace(/\?[^#]*/, "");
+}
