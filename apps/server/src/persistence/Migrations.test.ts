@@ -137,7 +137,7 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect.each([54, 113, 114, 118, 119])(
+  it.effect.each([54, 113, 114, 118, 119, 120])(
     "upgrades a database at exactly %s, then rechecks it without a write lock",
     (id) =>
       Effect.gen(function* () {

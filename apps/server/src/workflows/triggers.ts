@@ -37,7 +37,7 @@ export interface WebhookTrigger {
   readonly name: string;
   readonly key: ((request: WebhookRequest) => string | undefined) | undefined;
 }
-/** New issues or pull requests of a project, which the engine looks for by itself. */
+/** New issues or pull requests of a project, delivered by Repo Monitor. */
 export interface OpenedTrigger {
   readonly kind: "issues" | "pullRequests";
   /** Stable across restarts: where this trigger keeps how far it has looked. */
@@ -163,10 +163,8 @@ const openedId = (
   JSON.stringify([kind, options.project, options.labels?.toSorted() ?? [], options.query ?? ""]);
 
 /**
- * A run for each issue opened in the project's tracker from now on, with the issue as its
- * payload (`Issue`). Issues that were already there when the workflow was first loaded start
- * nothing. `labels` are ones the issue must carry, all of them; `query` is free text for the
- * tracker. The tracker is asked about once a minute.
+ * Repo Monitor delivers new issues for the project. Each must carry all the requested labels
+ * and match the tracker's free-text query.
  */
 export const issuesOpened = (options: {
   readonly project: string;

@@ -313,7 +313,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const capabilities = serverSettings.getSettings.pipe(
-    Effect.map((settings) => ({ linkedEnvironments: settings.linkedEnvironmentsEnabled, workflows: settings.workflowsEnabled })),
+    Effect.map((settings) => ({
+      linkedEnvironments: settings.linkedEnvironmentsEnabled,
+      workflows: settings.workflowsEnabled,
+    })),
     Effect.orElseSucceed(() => ({ linkedEnvironments: false, workflows: false })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -1762,7 +1765,12 @@ export const makeMilestoneEventsLayer = (transport: ReturnType<typeof McpWebhook
         McpInvocationContext.hiddenFromThreads,
       );
       for (const options of yield* MilestoneEvents.make) {
-        yield* McpServer.registerEvent({ ...options, annotations: options.name.startsWith("workflow.") ? Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessWorkflowEvents) : annotations });
+        yield* McpServer.registerEvent({
+          ...options,
+          annotations: options.name.startsWith("workflow.")
+            ? Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessWorkflowEvents)
+            : annotations,
+        });
       }
     }),
   ).pipe(

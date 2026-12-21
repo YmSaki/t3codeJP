@@ -24,6 +24,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Workflows } from "../workflows/Workflows.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -239,6 +240,19 @@ export interface RepoMonitorDispatchPorts {
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "watch">>, RepoMonitorError>;
 }
+
+export const withWorkflowDelivery =
+  (
+    dispatch: RepoMonitorActionDispatcher,
+    deliver: Workflows["Service"]["repoOpened"],
+  ): RepoMonitorActionDispatcher =>
+  (input) => {
+    const { kind, url } = input.event;
+    if ((kind !== "issue_opened" && kind !== "pr_opened") || !url) return dispatch(input);
+    return deliver({ kind, url, projectId: input.rule.projectId }).pipe(
+      Effect.andThen(dispatch(input)),
+    );
+  };
 
 export const makeActionDispatcher =
   (ports: RepoMonitorDispatchPorts): RepoMonitorActionDispatcher =>
@@ -599,11 +613,13 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const source = yield* RepoMonitorSnapshotSource;
     const ports = yield* dispatchPortsLive;
+    const workflows = yield* Workflows;
+    const dispatch = makeActionDispatcher(ports);
     const pmStore = yield* PmStore.PmStore;
     return yield* makeRepoMonitorService({
       snapshotProvider: (projectId) =>
         source.observe(projectId).pipe(Effect.map((observed) => observed.snapshot)),
-      onActionTriggered: makeActionDispatcher(ports),
+      onActionTriggered: withWorkflowDelivery(dispatch, workflows.repoOpened),
       getGlobalKillSwitch: pmStore.getGlobalKillSwitch.pipe(
         Effect.mapError(toRepoMonitorError("Could not read global kill switch.")),
       ),

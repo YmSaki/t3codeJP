@@ -292,6 +292,7 @@ export const subjectReference = (what: string, subject: SubjectInput) => {
 export class WorkflowForge extends Context.Service<
   WorkflowForge,
   {
+    readonly projectIdOf: (project: string) => Effect.Effect<ProjectId, WorkflowForgeError>;
     readonly issues: {
       readonly list: (query: IssueQuery) => Effect.Effect<ReadonlyArray<Issue>, WorkflowForgeError>;
       readonly read: (issue: IssueAddress) => Effect.Effect<IssueDetail, WorkflowForgeError>;
@@ -342,6 +343,7 @@ const missing = (what: string) => () =>
   );
 /** For an engine with no trackers behind it: every call says so. */
 export const unavailable = WorkflowForge.of({
+  projectIdOf: missing("Projects"),
   issues: {
     list: missing("Issues"),
     read: missing("Issues"),
@@ -473,6 +475,7 @@ export const layer = Layer.effect(
     });
 
     return WorkflowForge.of({
+      projectIdOf,
       issues: {
         list: Effect.fn("WorkflowForge.issues.list")(function* (query) {
           const result = yield* issues

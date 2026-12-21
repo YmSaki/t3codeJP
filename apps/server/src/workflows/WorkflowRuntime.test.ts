@@ -18,14 +18,14 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
-import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
-import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
-import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
-import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
-import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
-import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
-import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowsMigration from "../persistence/Migrations/121_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/122_WorkflowSkippedRuns.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/124_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/125_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/126_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../persistence/Migrations/127_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/128_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/129_WorkflowRunTagIndex.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
@@ -767,8 +767,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
         const loaded = yield* loadDefinitions(file, 2, found);
         return [
           failed._tag,
-          [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path)),
-          [...found].map((path) => NodePath.relative(NodePath.dirname(file), path)),
+          [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path).split(NodePath.sep).join("/")),
+          [...found].map((path) => NodePath.relative(NodePath.dirname(file), path).split(NodePath.sep).join("/")),
           loaded.length,
         ];
       });
@@ -1023,6 +1023,7 @@ it.effect("cleanup waits for the first recovery stop after cancellation is inter
     const entered = yield* Deferred.make<void>();
     const recoveryEntered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+    const cleaned = yield* Deferred.make<void>();
     const swept = yield* Deferred.make<void>();
     const clock = yield* Latch.make(true);
     let first = true;
@@ -1032,6 +1033,14 @@ it.effect("cleanup waits for the first recovery stop after cancellation is inter
       Effect.map(WorkflowStore.make, (real) =>
         WorkflowStore.WorkflowStore.of({
           ...real,
+          stepEnded: (...args) =>
+            real
+              .stepEnded(...args)
+              .pipe(
+                Effect.tap(() =>
+                  args[1] === "onEnd" ? Deferred.succeed(cleaned, undefined) : Effect.void,
+                ),
+              ),
           pruneSkipped: (...args) =>
             real
               .pruneSkipped(...args)
@@ -1081,6 +1090,7 @@ it.effect("cleanup waits for the first recovery stop after cancellation is inter
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(sweep);
       yield* workflows.sweep;
+      yield* Deferred.await(cleaned);
       const cleanup = (yield* workflows.get(runId)).steps.find((step) => step.name === "onEnd");
       assert.deepStrictEqual([cleanup?.status, cleanup?.attempts], ["completed", 1]);
     }).pipe(

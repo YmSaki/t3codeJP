@@ -38,7 +38,11 @@ import {
 
 import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { isMissedFixedTimeRun, nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
+import {
+  currentFixedTimeSlot,
+  isMissedFixedTimeRun,
+  nextScheduledRunAt,
+} from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {
@@ -78,7 +82,6 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 const SWEEP_EVERY = Duration.seconds(15);
 const STOP_RETRY_EVERY = Duration.seconds(30);
@@ -137,6 +140,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     (...args: Args) =>
       call(...args).pipe(Effect.provideService(SqlClient.SafeIntegers, false));
   const forge = WorkflowForge.of({
+    projectIdOf: plain(trackers.projectIdOf),
     issues: {
       list: plain(trackers.issues.list),
       read: plain(trackers.issues.read),
@@ -452,12 +456,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
           if (DateTime.isLessThan(now, dueAt)) continue;
-          if (!isMissedFixedTimeRun(trigger.schedule, dueAt, now)) {
+          const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
+          // A missed daily time does not skip a later one the server is back in time for.
+          const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+          if (slot !== null) {
+            const scheduledAt = missed ? DateTime.formatIso(slot) : due;
             // The key is the time it was due, so a crash before the next line starts no second run.
             const started = yield* start(
               definition.name,
-              { scheduledAt: due },
-              { idempotencyKey: `trigger:${id}:${due}` },
+              { scheduledAt },
+              { idempotencyKey: `trigger:${id}:${scheduledAt}` },
             ).pipe(
               Effect.as(true),
               Effect.catch((error) =>
@@ -493,104 +501,51 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.
   const lookedAt = new Map<string, number>();
-  // Said once per engine: the same item is in every look until newer ones push it out.
-  const turnedDown = new Set<string>();
-  const millisOf = (at: string) =>
-    Option.match(DateTime.make(at), { onNone: () => undefined, onSome: DateTime.toEpochMillis });
-  const openedPoll = yield* Semaphore.make(1);
-  /**
-   * Pull request listings put the most recently updated first, so a new one can sit behind any
-   * number of older ones updated since. One is never updated before it was created. A page merges
-   * repositories each listed on its own, so read on until every repository on the page has a row
-   * last updated before the mark, and every one opened since has been read.
-   */
-  const pullRequestsUpdatedSince = Effect.fnUntraced(function* (
-    trigger: { readonly project: string; readonly query?: string | undefined },
-    sinceMillis: number,
-  ) {
-    const read: Array<PullRequest> = [];
-    let cursors: PullRequestListCursors | undefined;
-    do {
-      const page: PullRequestPage = yield* forge.pullRequests.listPage({
-        project: trigger.project,
-        state: "all",
-        limit: LOOK_AT_MOST,
-        query: trigger.query,
-        cursors,
-      });
-      read.push(...page.entries);
-      const oldestByRepository = new Map<string, number>();
-      for (const entry of page.entries) {
-        const key = `${entry.host}\n${entry.repository}`;
-        const updated = millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY;
-        oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
-      }
-      const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
-      cursors = readOn ? page.cursors : undefined;
-    } while (cursors !== undefined);
-    return read;
-  });
-
-  /**
-   * Start a run for each issue or pull request opened since the trigger last looked. The first
-   * look only notes the time, so a workflow never starts on everything that was already there.
-   */
-  const fireOpened = Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    for (const definition of latestDefinitions) {
-      for (const trigger of definition.triggers) {
-        if (trigger.kind !== "issues" && trigger.kind !== "pullRequests") continue;
-        const id = stateId(definition, trigger);
-        const since = yield* store.triggerNext(id);
-        if (since === undefined) {
-          yield* store.triggerSet(id, DateTime.formatIso(now));
-          continue;
-        }
-        const last = lookedAt.get(id);
-        const at = DateTime.toEpochMillis(now);
-        if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
-        lookedAt.set(id, at);
-        const sinceMillis = millisOf(since) ?? at;
-        const found =
-          trigger.kind === "issues"
-            ? forge.issues.list({
+  const openedDelivery = yield* Semaphore.make(1);
+  // Repo Monitor admits events. Only resolve a matching item, never start other items in a page.
+  const repoOpened: Workflows["Service"]["repoOpened"] = Effect.fn("Workflows.repoOpened")(
+    function* (event) {
+      for (const definition of latestDefinitions) {
+        for (const trigger of definition.triggers) {
+          if (trigger.kind !== "issues" && trigger.kind !== "pullRequests") continue;
+          if ((trigger.kind === "issues") !== (event.kind === "issue_opened")) continue;
+          const key = `trigger:${stateId(definition, trigger)}:${event.url}`;
+          if (yield* store.runSeen(definition.name, key)) continue;
+          const match = (entry: Issue | PullRequest) =>
+            entry.projectId === event.projectId && entry.url === event.url;
+          const lookup = Effect.gen(function* () {
+            if ((yield* forge.projectIdOf(trigger.project)) !== event.projectId) return undefined;
+            if (trigger.kind === "issues") {
+              const entries = yield* forge.issues.list({
                 project: trigger.project,
-                // Closed ones too: an item can open and close between two looks.
                 state: "all",
                 sort: "created",
                 limit: LOOK_AT_MOST,
                 labels: trigger.labels,
                 query: trigger.query,
-              })
-            : pullRequestsUpdatedSince(trigger, sinceMillis);
-        yield* found.pipe(
-          Effect.flatMap(
-            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
-              // From the mark on, not after it: two items can share a moment. As times, since a
-              // host writes them in its own format and the mark is ours.
-              const fresh = entries
-                .flatMap((entry) => {
-                  const created = millisOf(entry.createdAt);
-                  return created === undefined || created < sinceMillis ? [] : [{ entry, created }];
-                })
-                .toSorted((a, b) => a.created - b.created);
-              if (
-                trigger.kind === "issues" &&
-                entries.length >= LOOK_AT_MOST &&
-                fresh.length === entries.length
-              ) {
-                yield* Effect.logWarning(
-                  "More new items than one look reads; older ones among them start no run",
-                  { trigger: id, read: entries.length },
-                );
-              }
-              for (const { entry, created } of fresh) {
-                // The key is the address, so an issue seen twice is still one run. One the
-                // workflow turns down is passed over, so it does not hold back the ones after it.
-                const key = `trigger:${id}:${entry.url}`;
-                if (!turnedDown.has(key) && !(yield* store.runSeen(definition.name, key))) {
-                  yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
-                    // What started the run is the first thing it touched.
+              });
+              return entries.find(match);
+            }
+            let cursors: PullRequestListCursors | undefined;
+            do {
+              const page: PullRequestPage = yield* forge.pullRequests.listPage({
+                project: trigger.project,
+                state: "all",
+                limit: LOOK_AT_MOST,
+                query: trigger.query,
+                cursors,
+              });
+              const entry = page.entries.find(match);
+              if (entry !== undefined) return entry;
+              cursors = page.cursors;
+            } while (cursors !== undefined);
+            return undefined;
+          });
+          yield* lookup.pipe(
+            Effect.flatMap((entry) =>
+              entry === undefined
+                ? Effect.void
+                : start(definition.name, entry, { idempotencyKey: key }).pipe(
                     Effect.flatMap(({ runId }) =>
                       noteFor(
                         store,
@@ -601,30 +556,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                           : pullRequestReferenceOf(entry, entry),
                       ),
                     ),
-                    Effect.catchTags({
-                      WorkflowInputError: (error) =>
-                        Effect.andThen(
-                          Effect.sync(() => turnedDown.add(key)),
-                          Effect.logWarning("A workflow turned down an item it was started on", {
-                            trigger: id,
-                            item: entry.url,
-                            error,
-                          }),
-                        ),
-                    }),
-                  );
-                }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
-              }
-            }),
-          ),
-          Effect.catch((error) =>
-            Effect.logWarning("A workflow could not look for new work", { trigger: id, error }),
-          ),
-        );
+                  ),
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning("Workflow event delivery failed", { key, error }),
+            ),
+          );
+        }
       }
-    }
-  }).pipe(openedPoll.withPermits(1), Effect.withSpan("Workflows.fireOpened"));
+    },
+    openedDelivery.withPermits(1),
+  );
 
   const noChecksSince = new Map<string, number>();
   /** End each wait on a pull request that has got where the wait wanted it. */
@@ -854,10 +796,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
         Effect.flatMap((input) =>
           onEnd(input as never, {
-              id: row.run_id,
-              outcome: "cancelled",
-              reason: row.detail ?? undefined,
-            }),
+            id: row.run_id,
+            outcome: "cancelled",
+            reason: row.detail ?? undefined,
+          }),
         ),
         Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
         // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
@@ -927,7 +869,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     for (const child of yield* store.untold) yield* ended(child.run_id);
     yield* store.mailExpire;
     yield* fireSchedules;
-    yield* fireOpened;
     yield* fireWatches;
     const at = yield* DateTime.now;
     // A run with a step still going is ended by its cancel, which waits for that step.
@@ -1485,6 +1426,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   };
 
   return Workflows.of({
+    repoOpened,
     start,
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.

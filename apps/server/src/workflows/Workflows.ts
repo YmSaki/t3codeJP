@@ -210,6 +210,11 @@ export class Workflows extends Context.Service<
      * Deliver timeouts to waits past their deadline, drop expired mail, and resume paused runs
      * whose rest is over. Runs by itself every few seconds.
      */
+    readonly repoOpened: (event: {
+      readonly kind: "issue_opened" | "pr_opened";
+      readonly projectId: string;
+      readonly url: string;
+    }) => Effect.Effect<void>;
     readonly sweep: Effect.Effect<void>;
   }
 >()("t3/workflows/Workflows") {}
@@ -254,6 +259,7 @@ export const disabled = Workflows.of({
   storeDelete: refuse,
   watch: Stream.concat(Stream.make({ workflows: [], runs: [], questions: [] }), Stream.never),
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
+  repoOpened: Effect.fn("Workflows.repoOpened")(() => Effect.void),
   sweep: Effect.void,
 });
 export const layerDisabled = Layer.succeed(Workflows, disabled);

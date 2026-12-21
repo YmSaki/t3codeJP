@@ -14,7 +14,6 @@ import type {
   WorkflowDefinitionProblem,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -39,9 +38,6 @@ import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
-
-/** A folder of definition files, or one file, in place of the folder in the T3 home. */
-const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option);
 
 // An editor saves in several writes, and a save from here is followed by its own file event.
 const RELOAD_SETTLE = "300 millis";
@@ -764,6 +760,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Stream.map(([update, at]) => ("_tag" in update ? update : { ...update, definition: at })),
     ),
     counts: followed((live) => live.counts).pipe(Stream.map(([counts]) => counts)),
+    repoOpened: Effect.fn("WorkflowRuntime.repoOpened")((event) =>
+      Effect.flatMap(current, (service) => service.repoOpened(event)),
+    ),
     sweep: Effect.flatMap(current, (live) => live.sweep),
   });
 
@@ -1033,6 +1032,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     }),
     watch: followed((service) => service.watch),
     counts: followed((service) => service.counts),
+    repoOpened: Effect.fn("WorkflowRuntime.repoOpened")((event) =>
+      Effect.flatMap(current, (service) => service.repoOpened(event)),
+    ),
     sweep: Effect.flatMap(current, (service) => service.sweep),
   });
 
@@ -1062,12 +1064,11 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
  */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
-    const override = yield* definitionsOverride;
     const config = yield* ServerConfig.ServerConfig;
     const forge = Layer.succeed(WorkflowForge.WorkflowForge, yield* WorkflowForge.WorkflowForge);
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const where = Option.getOrElse(override, () => config.workflowsDir);
+    const where = config.workflowsDir;
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
       make(

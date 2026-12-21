@@ -17581,10 +17581,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: `Run ${run.id} is not interruptible.`,
             });
           }
-          const dispatch = yield* dispatchWithReceiptEffect(target, [], undefined, false, undefined, undefined, undefined, {
-            thread: projection.thread,
-            run,
-          });
+          const dispatch = yield* dispatchWithReceiptEffect(
+            target,
+            [],
+            undefined,
+            false,
+            undefined,
+            undefined,
+            undefined,
+            {
+              thread: projection.thread,
+              run,
+            },
+          );
           return { run, dispatch };
         }),
       );

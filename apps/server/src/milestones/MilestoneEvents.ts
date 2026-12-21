@@ -102,7 +102,13 @@ export const make = Effect.gen(function* () {
       data: event,
     }));
   const context = { hub, untilRevoked, occurrence };
-  return MilestoneEvent.members.map((payload) => eventOf(context, payload, payload.fields.type.literal.startsWith("workflow.") ? WorkflowParameters : Parameters));
+  return MilestoneEvent.members.map((payload) =>
+    eventOf(
+      context,
+      payload,
+      payload.fields.type.literal.startsWith("workflow.") ? WorkflowParameters : Parameters,
+    ),
+  );
 });
 
 const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(

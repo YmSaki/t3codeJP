@@ -1,3 +1,4 @@
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -106,6 +107,7 @@ const runCli = (
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
+        SecretStorePlatform.layerMemory(),
         NodeCrypto.layer,
         NetService.layer,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),

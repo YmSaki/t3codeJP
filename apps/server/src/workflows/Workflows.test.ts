@@ -39,15 +39,15 @@ import {
   type WorkflowDefinition,
 } from "./workflow.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
-import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
-import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
+import WorkflowsMigration from "../persistence/Migrations/121_Workflows.ts";
+import WorkflowSkippedRunsMigration from "../persistence/Migrations/122_WorkflowSkippedRuns.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
-import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
-import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
-import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
-import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
-import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunTagsMigration from "../persistence/Migrations/124_WorkflowRunTags.ts";
+import WorkflowMailSenderMigration from "../persistence/Migrations/125_WorkflowMailSender.ts";
+import WorkflowPoolsMigration from "../persistence/Migrations/126_WorkflowPools.ts";
+import WorkflowRunSubjectMigration from "../persistence/Migrations/127_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/128_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/129_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
@@ -1007,6 +1007,7 @@ const fakeForge = () => {
     pullRequest,
     service: WorkflowForge.of({
       ...unavailable,
+      projectIdOf: () => Effect.succeed(ProjectId.make("project-1")),
       pullRequests: {
         ...unavailable.pullRequests,
         // As the hosts list them: most recently updated first, a page at a time.
@@ -2452,13 +2453,32 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
         const workflows = yield* Workflows.Workflows;
         // The first look only notes the time: what was there already starts nothing.
         yield* workflows.sweep;
+        yield* workflows.repoOpened({
+          kind: "issue_opened",
+          projectId: "other",
+          url: forge.open[0]!.url,
+        });
+        assert.deepStrictEqual(forge.asked, []);
         yield* TestClock.adjust("2 minutes");
         // One the workflow turns down comes first, and does not hold back the one after it.
         forge.open.push({ ...issueAt("bad", "1970-01-01T00:00:30.000Z"), title: 5 } as never);
         forge.open.push(issueAt("2", "1970-01-01T00:01:00.000Z"));
-        yield* workflows.sweep;
+        yield* workflows.repoOpened({
+          kind: "issue_opened",
+          projectId: "project-1",
+          url: "https://github.com/me/app/issues/bad",
+        });
+        yield* workflows.repoOpened({
+          kind: "issue_opened",
+          projectId: "project-1",
+          url: "https://github.com/me/app/issues/2",
+        });
         yield* TestClock.adjust("2 minutes");
-        yield* workflows.sweep;
+        yield* workflows.repoOpened({
+          kind: "issue_opened",
+          projectId: "project-1",
+          url: "https://github.com/me/app/issues/2",
+        });
         const [run, ...others] = yield* triaged(workflows);
         assert.deepStrictEqual(others, []);
         const done = yield* workflows.waitFor(run!.runId, status("completed"));
@@ -2474,7 +2494,11 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
         // A later look still lists it, and leaves the run it has alone.
         const before = starts.length;
         yield* TestClock.adjust("2 minutes");
-        yield* workflows.sweep;
+        yield* workflows.repoOpened({
+          kind: "issue_opened",
+          projectId: "project-1",
+          url: "https://github.com/me/app/issues/2",
+        });
         assert.deepStrictEqual(starts.slice(before), []);
         assert.deepStrictEqual(forge.asked.at(-1), {
           project: PROJECT,
@@ -2658,9 +2682,22 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
             pullRequestAt(number, "1969-12-01T00:00:00.000Z", "1970-01-01T00:01:30.000Z"),
           );
         }
-        yield* workflows.sweep;
+        yield* workflows.repoOpened({
+          kind: "pr_opened",
+          projectId: "project-1",
+          url: "https://github.com/me/app/pull/2000",
+        });
+        yield* workflows.repoOpened({
+          kind: "pr_opened",
+          projectId: "project-1",
+          url: "https://github.com/me/app/pull/1000",
+        });
         yield* TestClock.adjust("2 minutes");
-        yield* workflows.sweep;
+        yield* workflows.repoOpened({
+          kind: "pr_opened",
+          projectId: "project-1",
+          url: "https://github.com/me/app/pull/1000",
+        });
         const runs = yield* workflows.list();
         const results = yield* Effect.forEach(runs, (run) =>
           Effect.map(workflows.waitFor(run.runId, status("completed")), (done) => done.result),
@@ -2775,7 +2812,11 @@ it.effect("does not run an issue trigger again after its skipped run is pruned",
           yield* workflows.sweep;
           forge.open.push(issueAt("1", "1970-01-01T00:01:00Z"));
           yield* TestClock.adjust("2 minutes");
-          yield* workflows.sweep;
+          yield* workflows.repoOpened({
+            kind: "issue_opened",
+            projectId: "project-1",
+            url: "https://github.com/me/app/issues/1",
+          });
           const [run] = yield* workflows.list();
           yield* workflows.waitFor(run!.runId, status("skipped"));
           // An empty poll leaves the cursor behind the run, and the sweep prunes it.
@@ -2790,7 +2831,16 @@ it.effect("does not run an issue trigger again after its skipped run is pruned",
       yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
-          yield* workflows.sweep;
+          yield* workflows.repoOpened({
+            kind: "issue_opened",
+            projectId: "project-1",
+            url: "https://github.com/me/app/issues/1",
+          });
+          yield* workflows.repoOpened({
+            kind: "issue_opened",
+            projectId: "project-1",
+            url: "https://github.com/me/app/issues/2",
+          });
           const runs = yield* workflows.list();
           assert.lengthOf(runs, 1);
           yield* workflows.waitFor(runs[0]!.runId, status("skipped"));
@@ -3001,6 +3051,26 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
         const again = (yield* workflows.get(runId)).steps.find((step) => step.name === "again");
         assert.equal(again?.detail, "withdrawn by t3 CLI");
         assert.deepStrictEqual(again?.result, { withdrawn: { by: "t3 CLI", reason: null } });
+
+        const race = yield* workflows.start("wanting", {}, { idempotencyKey: "race" });
+        yield* workflows.waitFor(race.runId, (run) => run.detail === "wanted");
+        const [outcome] = yield* Effect.all(
+          [
+            workflows.withdraw(race.runId, "wanted", { by: "reviewer" }),
+            workflows.answer(race.runId, "wanted", { choice: "Yes" }),
+          ],
+          { concurrency: 2 },
+        );
+        const resolved = yield* workflows.waitFor(
+          race.runId,
+          (run) => run.status === "completed" || run.detail === "again",
+        );
+        if (outcome === "withdrawn") {
+          assert.equal(resolved.detail, "again");
+          yield* workflows.answer(race.runId, "again", { choice: "No" });
+        }
+        const ended = yield* workflows.waitFor(race.runId, status("completed"));
+        assert.equal(ended.result, outcome === "withdrawn" ? "then No" : "Yes");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

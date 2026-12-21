@@ -185,15 +185,6 @@ const toolFailureDetail = (result: typeof ToolResult.Type) => {
   });
 };
 
-/** JSON-RPC's invalid params: the arguments failed the tool's schema. */
-const INVALID_PARAMS = -32602;
-const rpcErrorDetail = (error: { readonly code: number; readonly message: string }) => {
-  const message = error.message.replaceAll(/\s*\n\s*/g, " ");
-  return error.code === INVALID_PARAMS
-    ? `The server refused the arguments: ${message}`
-    : `The server refused the request: ${message}`;
-};
-
 const makeThreadTools = (session: McpToolSession, origin: string) => {
   const unexpected = (tool: string) =>
     new ThreadToolFailedError({
@@ -226,7 +217,11 @@ export type ThreadTools = ReturnType<typeof makeThreadTools>;
  * outside agent does, and revokes that session when the command ends.
  */
 export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
-  flags: { readonly baseDir: Option.Option<string>; readonly json: boolean },
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly json: boolean;
+    readonly clientLabel?: string;
+  },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
@@ -241,7 +236,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
-        label: "t3 thread cli",
+        label: flags.clientLabel ?? "t3 thread cli",
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
