@@ -754,6 +754,23 @@ export const ServerEventLoopStall = Schema.Struct({
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
+const TelemetryDisclosureText = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(512),
+  Schema.isPattern(/^[^\r\n]+$/u),
+);
+
+export const TelemetryRecipientDetails = Schema.Struct({
+  operator: TelemetryDisclosureText,
+  retention: TelemetryDisclosureText,
+  transfers: TelemetryDisclosureText,
+});
+
+const telemetryRecipientFields = {
+  /** The host of `T3CODE_POSTHOG_HOST`, or null when unset. Older servers omit it. */
+  recipientHost: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  recipientDetails: Schema.optionalKey(TelemetryRecipientDetails),
+};
+
 /**
  * What decides whether a server sends product usage events. Only `settings` defers to the saved
  * `telemetryEnabled`; `pending` waits for the desktop app to read the login shell's environment.
@@ -762,12 +779,11 @@ export const ServerTelemetryStatus = Schema.Union([
   Schema.Struct({
     source: Schema.Literal("environment"),
     enabled: Schema.Boolean,
-    recipientHost: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    ...telemetryRecipientFields,
   }),
   Schema.Struct({
     source: Schema.Literals(["settings", "policy", "unconfigured", "pending"]),
-    /** The host of `T3CODE_POSTHOG_HOST`, or null when unset. Older servers omit it. */
-    recipientHost: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    ...telemetryRecipientFields,
   }),
 ]);
 export type ServerTelemetryStatus = typeof ServerTelemetryStatus.Type;

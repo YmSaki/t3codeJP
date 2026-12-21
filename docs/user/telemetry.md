@@ -9,15 +9,28 @@ A managed policy that disables telemetry takes precedence over both.
 When one of these, or the missing configuration below, means an environment sends differently from
 the saved preference, the telemetry setting says so for that environment.
 
-The setting lists the configured destination for each environment. A listed host alone does
-not mean events are being sent. If any selected environment has no host or its server is too old
-to report one, you cannot turn telemetry on for the group. To change the preference for just
-one environment, select it in Settings. This also lets you turn telemetry off for an environment
-when the group switch is off and disabled.
+Before opting in, review each environment's destination host and the administrator's description
+of who operates it, how long data is kept and who else receives it. If any selected server omits
+the host or any of these details, including older servers, you cannot turn sharing on for the
+group. Select an individual environment to change just its preference or to turn sharing off
+when the group switch is disabled. Missing details do not cancel an existing preference or
+override the server's startup configuration.
 
 Before starting the server, set both `T3CODE_POSTHOG_KEY` and `T3CODE_POSTHOG_HOST`.
 If either is unset or contains only whitespace, the server sends no product usage events,
 even with the Settings toggle on or `T3CODE_TELEMETRY_ENABLED=true`.
+
+To allow opt-in from Settings, administrators must also set the following variables before
+starting the server. Update them whenever the destination or its policies change.
+
+| Variable                     | What to disclose                                                                 |
+| ---------------------------- | -------------------------------------------------------------------------------- |
+| `T3CODE_TELEMETRY_OPERATOR`  | The person or organization that operates the destination and how to contact them |
+| `T3CODE_TELEMETRY_RETENTION` | How long events are kept and when they are deleted                               |
+| `T3CODE_TELEMETRY_TRANSFERS` | Which third parties receive events and why, or “None” if there are no transfers  |
+
+Use one line of public text per value, up to 512 characters. All connected clients can read
+these values. Keep credentials, private URLs and other secrets out of them.
 
 When enabled and configured, the server sends product usage events to the endpoint set by
 `T3CODE_POSTHOG_HOST`, associated with a hashed random identifier for the installation. To count how

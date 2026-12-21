@@ -18,6 +18,8 @@ T3CodeJP メンテナは、専用の本番テレメトリー・利用分析収�
 
 送信には、サーバーに送信先（`T3CODE_POSTHOG_HOST`）とキー（`T3CODE_POSTHOG_KEY`）の両方を設定する必要があります。どちらかが未設定または空欄の場合は送信されません。既定の送信先はありません。
 
+設定画面には、環境ごとに送信先のホスト名と、管理者が申告した運営者・保存方針・第三者への提供の有無と内容が表示されます。内容についてはその環境の管理者にお問い合わせください。選択した環境の一つでも情報が不足していると、設定画面から新たにオンにできません。すでに保存した設定や起動時の環境変数による送信は自動では停止しません。
+
 有効かつ設定済みの場合、サーバーは設定先に利用イベントをまとめて送信します。内容には、アプリのバージョン、OS、リリースチャネル、利用機能、プロジェクト・スレッドの件数、プロバイダーと公開モデル名、推論強度、権限モード、処理結果、所要時間、取得できたトークン数（子 agent 分は別集計）が含まれます。イベントはハッシュ化したランダムなインストール識別子で関連付けられます。T3 Connect にサインインしている場合は、ハッシュ化した T3 Connect のアカウント識別子も送信し、接続端末ごとにランダムな識別子を送信します。サーバーがインストール識別子を作成し、これらの識別子を記録するのは利用データの送信が有効な間だけです。OpenAI・Claude などのプロバイダーアカウントの識別子は読み取りも送信もしません。
 
 利用イベントにプロンプト、応答、ファイル内容、認証トークン、会話 ID、生のプロバイダーイベント、子 agent の出力は含まれません。
@@ -69,6 +71,8 @@ The configured destination's operator receives data and governs retention and de
 Usage telemetry is off by default. Change it under **Settings → General → Telemetry**. With the default settings scope, the toggle updates connected environments whose settings have loaded and that you may edit. The server's startup variable `T3CODE_TELEMETRY_ENABLED` overrides the saved preference; a managed policy with `telemetry: false` overrides both and blocks transmission.
 
 The server needs both a destination (`T3CODE_POSTHOG_HOST`) and a key (`T3CODE_POSTHOG_KEY`) to send events. If either is missing or blank, the server sends no usage events. There is no default destination.
+
+Settings shows each destination host and the administrator’s account of who operates it, how long events are kept and whether and with whom they are shared. Contact that environment’s administrator with questions. If any selected environment lacks this information, you cannot turn sharing on in Settings. This does not automatically stop transmission enabled by a saved preference or startup variable.
 
 When enabled and configured, the server sends batches of usage events to that destination. Events include app version, OS, release channel, features used, project and thread counts, provider and public model names, reasoning effort, permission mode, outcomes, durations, and available token counts (child-agent usage is reported separately). Events use a hashed random installation identifier. When signed in to T3 Connect, a hashed T3 Connect account identifier is also sent, along with a random identifier for each connected device. The server creates the installation identifier and records these identifiers only while usage data is enabled, and never reads or sends identifiers from your OpenAI, Claude, or other provider accounts.
 
