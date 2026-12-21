@@ -6,8 +6,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as NodeSqlite from "node:sqlite";
-import * as NodeWorkerThreads from "node:worker_threads";
+import * as Statement from "effect/sql/Statement";
 
 import {
   checkpointDatabase,
@@ -276,24 +275,7 @@ describe("runMigrations", () => {
   );
 });
 
-// Another connection's checkpoint holds SQLite's checkpoint lock; it needs its own thread to block.
-const holdCheckpointLock = `
-const { workerData } = require("node:worker_threads");
-const { DatabaseSync } = require("node:sqlite");
-const reader = new DatabaseSync(workerData);
-reader.exec("BEGIN");
-reader.prepare("SELECT COUNT(*) FROM t").get();
-const checkpointer = new DatabaseSync(workerData);
-checkpointer.exec("PRAGMA busy_timeout = 1000");
-const restart = checkpointer.prepare("PRAGMA wal_checkpoint(RESTART)");
-// RESTART keeps the lock while it waits for the reader above; log -1 means the probe had it.
-while (restart.get().log === -1);
-reader.exec("COMMIT");
-reader.close();
-checkpointer.close();
-`;
-
-it.live("waits for another connection's checkpoint and then completes its own", () =>
+it.effect("retries a busy checkpoint and flushes the pending WAL frames", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -305,21 +287,20 @@ it.live("waits for another connection's checkpoint and then completes its own", 
       const sql = yield* SqlClient.SqlClient;
       yield* sql`PRAGMA journal_mode = WAL`;
       yield* sql`CREATE TABLE t (value INTEGER)`;
-      yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new NodeWorkerThreads.Worker(holdCheckpointLock, { eval: true, workerData: dbPath }),
-        ),
-        (worker) => Effect.promise(() => worker.terminate()),
+
+      // A concurrent checkpoint can finish before a probe observes its lock. Supply its busy
+      // result once, then let SQLite perform the actual checkpoint on the retry.
+      let first = true;
+      const result = yield* checkpointDatabase().pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement, make) => {
+          if (!first) return Effect.succeed(statement);
+          first = false;
+          return Effect.succeed(make`SELECT 1 AS busy, -1 AS log, -1 AS checkpointed`);
+        }),
       );
-      const probe = yield* Effect.acquireRelease(
-        Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
-        (probe) => Effect.sync(() => probe.close()),
-      );
-      const passive = probe.prepare("PRAGMA wal_checkpoint(PASSIVE)");
-      // Blocks this thread until the worker's checkpoint holds the lock, so ours meets it.
-      while (passive.get()?.log !== -1);
-      assert.isTrue((yield* checkpointDatabase()).complete);
+      assert.isTrue(result.complete);
+      assert.isAbove(result.log, 0);
+      assert.equal(result.checkpointed, result.log);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

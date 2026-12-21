@@ -601,6 +601,8 @@ jobs:
       - name: Test
         id: web_tests
         env:
+          # Chromium can exhaust memfd mappings with plenty of disk free. Collect between files (vitest-dev/vitest#12024).
+          VITEST_CHROMIUM_GC_DISK_THRESHOLD_GB: "Infinity"
           DEBUG: vitest:browser:pool,vitest:browser:api,vitest:browser:playwright,vitest:browser:gc,pw:browser
         run: vp run --filter @t3tools/web test:browser --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
