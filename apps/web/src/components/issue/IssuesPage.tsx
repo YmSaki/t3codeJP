@@ -491,7 +491,7 @@ export function IssuesPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
-    if (command !== "rightPanel.toggle") return;
+    if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;

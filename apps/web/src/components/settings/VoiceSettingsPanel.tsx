@@ -825,15 +825,15 @@ function SpeechModelMemoryRow({
 
   const description =
     loadState === "busy"
-      ? gt`The speech engine is busy.`
+      ? gt("The speech engine is busy.")
       : loadState === "unloaded"
-        ? gt`No speech model is loaded.`
+        ? gt("No speech model is loaded.")
         : loadState === null
-          ? gt`Model memory status is unavailable.`
-          : gt`The model reloads the next time you transcribe.`;
+          ? gt("Model memory status is unavailable.")
+          : gt("The model reloads the next time you transcribe.");
   return (
     <SettingsRow
-      title={gt`Model memory`}
+      title={gt("Model memory")}
       description={<span aria-live="polite">{description}</span>}
       control={
         <Button
@@ -842,7 +842,7 @@ function SpeechModelMemoryRow({
           disabled={controlsDisabled || loadState !== "loaded"}
           onClick={() => {
             setLoadState(undefined);
-            void run(gt`Could not unload the model`, () =>
+            void run(gt("Could not unload the model"), () =>
               runEnvironmentSpeech(unloadEnvironmentSpeechModel(prepared)),
             );
           }}

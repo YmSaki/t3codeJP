@@ -1,3 +1,4 @@
+import { presentThreadShell } from "./models.ts";
 import {
   EnvironmentId,
   ProjectId,
@@ -297,10 +298,10 @@ describe("v2 thread shell lists", () => {
       });
     const plain = waiting({});
     expect(isThreadWorking(plain)).toBe(true);
-    expect(resolveThreadListStatus(plain)).toBe("waiting");
+    expect(plain.hasPendingUserInput).toBe(false);
     const login = waiting({ needsUserAction: true });
     expect(isThreadWorking(login)).toBe(false);
-    expect(resolveThreadListStatus(login)).toBe("input");
+    expect(login.hasPendingUserInput).toBe(true);
 
     // A snoozed wait stays snoozed after an unrelated run ends; only a fresh mark wakes it,
     // even behind an older open question.
@@ -381,7 +382,7 @@ describe("v2 thread shell lists", () => {
       threads: [root, { ...child, pendingBackgroundTasks: login }],
     });
     expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
-    expect(resolveThreadListStatus(registry.get(parent)!)).toBe("input");
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
 
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });

@@ -1180,28 +1180,28 @@ function RightPanelTab(
         <Tooltip>
           <TooltipTrigger
             render={
-            <button
-              type="button"
-              onDoubleClick={(event) => {
-                if (!event.shiftKey && surface.kind === "device" && props.canRename) {
-                  onStartRename(surface.id);
+              <button
+                type="button"
+                onDoubleClick={(event) => {
+                  if (!event.shiftKey && surface.kind === "device" && props.canRename) {
+                    onStartRename(surface.id);
+                  }
+                }}
+                className="cursor-pointer flex min-w-0 items-center"
+                aria-pressed={props.active || props.selected}
+                aria-label={
+                  sideChatState === null
+                    ? undefined
+                    : gt("{title}, {state}", {
+                        title,
+                        state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]),
+                      })
                 }
-              }}
-              className="cursor-pointer flex min-w-0 items-center"
-              aria-pressed={props.active || props.selected}
-              aria-label={
-                sideChatState === null
-                  ? undefined
-                  : gt("{title}, {state}", {
-                      title,
-                      state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]),
-                    })
-              }
-              onClick={(event) => onActivate(surface, event.shiftKey)}
-            >
-              <span className="truncate">{title}</span>
-            </button>
-          }
+                onClick={(event) => onActivate(surface, event.shiftKey)}
+              >
+                <span className="truncate">{title}</span>
+              </button>
+            }
           />
           <TooltipPopup>
             {surface.kind === "device" ? (

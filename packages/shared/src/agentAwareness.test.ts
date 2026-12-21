@@ -161,7 +161,6 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
-  it("still reports outcomes for threads stored with a null delegatedFrom", () => {
   it("keeps an older activity run visible over a newer cancelled run", () => {
     expect(
       projectThreadAwarenessV2({

@@ -25,6 +25,9 @@
   "7379a43c1ac009d2": "Usługa w tle T3 Code korzysta z tego katalogu domowego T3 (PID {pid}, port {port}). Zatrzymaj ją poleceniem `t3 service uninstall`, przekazując `--base-dir` z tym katalogiem domowym T3, a następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
   "1510c6547cde9c2e": "Inny serwer T3 Code (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID {pid}, port {port}, wersja {version}). Jeśli aplikacja T3 Code na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
   "8d8628520de0d9f1": "Inny serwer T3 Code (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID {pid}, port {port}). Jeśli aplikacja T3 Code na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
+  "b98d085020ed7f79": "Agent będzie sterować tym oknem",
+  "614e5ad58a795fb5": "Zatrzymaj",
+  "70a6ed6201581a13": "Agent steruje tym oknem",
   "6574442caf8bfd15": "Skonfiguruj nagrywanie ekranu",
   "a8210440c691b062": "Skonfiguruj dostępność",
   "0cbbbd8abd25f9d4": "Skonfiguruj pełny dostęp do dysku",
@@ -123,12 +126,5 @@
   "8af79268f2349f4c": "Kopiuj adres e-mail",
   "a9f9254d458e49fe": "Kopiuj obraz",
   "9c1b20fbc881de5d": "Konfiguracja pulpitu",
-  "1b14230874f19eb9": "Obrazy",
-  "e632aac04674913c": "{origin} chce korzystać z Twojej kamery i mikrofonu",
-  "379c230d24c9b5c5": "{origin} chce korzystać z Twojego mikrofonu",
-  "576ac67fdb145936": "{origin} chce korzystać z Twojej kamery",
-  "d8d5fbd2529b6bd3": "macOS zablokował T3 Code możliwość korzystania z kamery i mikrofonu",
-  "65dff766a75b43d5": "macOS zablokował T3 Code możliwość korzystania z mikrofonu",
-  "39e3d7326db9af25": "macOS zablokował T3 Code możliwość korzystania z kamery",
-  "fb7c135eaced773b": "Zezwól T3 Code w Ustawieniach systemowych › Prywatność i ochrona, a następnie uruchom T3 Code ponownie."
+  "1b14230874f19eb9": "Obrazy"
 }

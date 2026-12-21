@@ -232,6 +232,15 @@ export function formatShortcutKeyLabel(key: string): string {
   return key.slice(0, 1).toUpperCase() + key.slice(1);
 }
 
+export function formatShortcutKeyParts(
+  shortcut: KeybindingShortcut,
+  platform = navigator.platform,
+): string[] {
+  const key = formatShortcutKeyLabel(shortcut.key);
+  const prefix = formatShortcutLabel(shortcut, platform).slice(0, -key.length);
+  return [...(isMacPlatform(platform) ? [...prefix] : prefix.split("+").filter(Boolean)), key];
+}
+
 export function formatShortcutLabel(
   shortcut: KeybindingShortcut,
   platform = navigator.platform,

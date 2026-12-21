@@ -51,7 +51,7 @@ function SidebarColumnHeader(
     filter: {
       accessibilityLabel: gt("Filter threads"),
       icon: workspaceListFilterIcon(props.filter.customized),
-      title: gt`Thread list options`,
+      title: gt("Thread list options"),
       items: [
         ...props.filter.items,
         ...(searchHistory.menu

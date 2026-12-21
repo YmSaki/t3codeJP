@@ -316,8 +316,6 @@ export function presentThreadShell(
       ? iso(thread.pendingRuntimeRequest.createdAt)
       : null,
   );
-  const pullRequests = threadPullRequestsOf(thread);
-  const branchPullRequest = thread.branchPullRequest ?? null;
   return {
     environmentId,
     id: thread.id,

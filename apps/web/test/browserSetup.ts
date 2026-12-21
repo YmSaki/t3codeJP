@@ -6,6 +6,8 @@ import { initializeI18n } from "../src/i18n/initializeI18n";
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
+    pointerDown: () => Promise<void>;
+    pointerUp: () => Promise<void>;
     resetPointer: () => Promise<void>;
   }
 }

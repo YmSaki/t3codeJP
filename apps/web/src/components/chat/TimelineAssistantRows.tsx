@@ -83,6 +83,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        {row.showAssistantMeta && !row.message.streaming && row.message.runId && ctx.threadRef ? (
+          <RunArtifactCards threadRef={ctx.threadRef} runId={row.message.runId} />
+        ) : null}
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />

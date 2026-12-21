@@ -17,10 +17,6 @@ import {
   type OrchestrationV2PlanStep,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import {
-  compileResolvedKeybindingsConfig,
-  mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
 import { THEME_CSS_HOOKS } from "@t3tools/shared/themeCss";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";

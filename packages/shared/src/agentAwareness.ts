@@ -273,14 +273,13 @@ export function subagentRequest(
 ): "approval" | "user_input" | null {
   const kind = thread.pendingRuntimeRequest?.kind;
   if (
-    kind === undefined ||
-    kind === "auth_refresh" ||
     (thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom === undefined) ||
-    isProviderNativeSubagentThread(thread) ||
-    !isChildRunLive(thread)
+    isProviderNativeSubagentThread(thread)
   ) {
     return null;
   }
+  if (!isChildRunLive(thread) || kind === undefined || kind === "auth_refresh")
+    return backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []) ? "user_input" : null;
   return kind === "user_input" ? "user_input" : "approval";
 }
 
@@ -291,7 +290,9 @@ export const rolledUpRequest = (
   thread: OrchestrationV2ThreadShell,
   request: "approval" | "user_input" | null,
 ): RolledUpRequest | null =>
-  request === "user_input" && thread.pendingRuntimeRequest?.userOnly === true
+  request === "user_input" &&
+  (thread.pendingRuntimeRequest?.userOnly === true ||
+    backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []))
     ? "user_only_input"
     : request;
 
@@ -300,8 +301,9 @@ export function sideChatRequest(
   thread: OrchestrationV2ThreadShell,
 ): "approval" | "user_input" | null {
   const kind = thread.pendingRuntimeRequest?.kind;
-  if (kind === undefined || kind === "auth_refresh" || thread.lineage.sideChat !== true) {
-    return null;
+  if (thread.lineage.sideChat !== true) return null;
+  if (kind === undefined || kind === "auth_refresh") {
+    return backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []) ? "user_input" : null;
   }
   return kind === "user_input" ? "user_input" : "approval";
 }

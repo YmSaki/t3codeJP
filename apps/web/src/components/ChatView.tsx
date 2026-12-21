@@ -2918,7 +2918,10 @@ export default function ChatView(props: ChatViewProps) {
     isWeb: !isElectron,
     isDesktop: isElectron,
   });
-  const steerNextQueuedMessage = useStableCallback((repeat = false) => routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true);
+  const steerNextQueuedMessage = useStableCallback(
+    (repeat: boolean = false) =>
+      routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true,
+  );
   const getShortcutContextStable = useStableCallback(getShortcutContext);
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
@@ -3929,7 +3932,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
- onSteerNextQueuedMessage={steerNextQueuedMessage}
+                                onSteerNextQueuedMessage={steerNextQueuedMessage}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
