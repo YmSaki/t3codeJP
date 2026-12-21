@@ -148,9 +148,63 @@ const decodeJson = <S extends Schema.Top>(schema: S) =>
   Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
 const encodeMetrics = Schema.encodeEffect(fromJsonStringPretty(ServerMetrics));
 
+export function metricsEnvironment(
+  hostEnvironment: NodeJS.ProcessEnv,
+  home: string,
+  measurement?: Pick<Environment, "apiPort" | "noAgentScope">,
+): NodeJS.ProcessEnv {
+  // Keep provider credentials, proxy overrides and user configuration out of the benchmark.
+  const allowed = new Set([
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    ...((measurement?.noAgentScope ?? true) ? [] : ["XDG_RUNTIME_DIR"]),
+  ]);
+  return {
+    ...Object.fromEntries(
+      Object.entries(hostEnvironment).filter(
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined && allowed.has(entry[0].toUpperCase()),
+      ),
+    ),
+    APPDATA: home,
+    LOCALAPPDATA: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    HOME: home,
+    USERPROFILE: home,
+    ...(measurement && {
+      ANTHROPIC_BASE_URL: `http://127.0.0.1:${measurement.apiPort}`,
+      ANTHROPIC_API_KEY: "sk-bench",
+    }),
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    OTEL_SDK_DISABLED: "true",
+    T3CODE_DEV_SEED: "0",
+  };
+}
+
+class ProbeEnvironment extends Context.Service<ProbeEnvironment, NodeJS.ProcessEnv>()(
+  "@t3tools/scripts/server-metrics/ProbeEnvironment",
+) {}
+
+export const probeLayer = Layer.effect(
+  ProbeEnvironment,
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-metrics-probes-" });
+    return metricsEnvironment(yield* HostProcess.Environment, home);
+  }),
+).pipe(Layer.provideMerge(NodeServices.layer));
+
 /** What a command printed, or none when it is missing or failed. */
-const output = (program: string, args: ReadonlyArray<string>, cwd?: string) =>
-  run(program, args, cwd === undefined ? {} : { cwd }).pipe(
+export const output = (program: string, args: ReadonlyArray<string>, cwd?: string) =>
+  ProbeEnvironment.pipe(
+    Effect.flatMap((env) => run(program, args, { env, ...(cwd === undefined ? {} : { cwd }) })),
     Effect.map(({ stdout }) => stdout.trim()),
     Effect.option,
   );
@@ -622,37 +676,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
   const project = path.join(directory, "project");
   yield* fs.makeDirectory(project);
   yield* fs.writeFileString(path.join(project, "README.md"), "# bench\n");
-  // Keep provider credentials, proxy overrides and user configuration out of the benchmark.
-  const allowed = new Set([
-    "PATH",
-    "PATHEXT",
-    "SYSTEMROOT",
-    "COMSPEC",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    ...(environment.noAgentScope ? [] : ["XDG_RUNTIME_DIR"]),
-  ]);
-  const env: Record<string, string> = {
-    ...Object.fromEntries(
-      Object.entries(hostEnvironment).filter(
-        (entry): entry is [string, string] =>
-          entry[1] !== undefined && allowed.has(entry[0].toUpperCase()),
-      ),
-    ),
-    APPDATA: environment.home,
-    LOCALAPPDATA: environment.home,
-    GIT_CONFIG_NOSYSTEM: "1",
-    HOME: environment.home,
-    USERPROFILE: environment.home,
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${environment.apiPort}`,
-    ANTHROPIC_API_KEY: "sk-bench",
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    OTEL_SDK_DISABLED: "true",
-    T3CODE_DEV_SEED: "0",
-  };
+  const env = metricsEnvironment(hostEnvironment, environment.home, environment);
   for (const args of [
     ["init", "-q", "-b", "main"],
     ["add", "."],
@@ -2028,11 +2052,7 @@ Trust a change only from \`ab\` on one machine. compare gates on floors measured
 if (import.meta.main) {
   Command.run(serverMetricsCommand, { version: "0.0.0" }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeHttpClient.layerUndici,
-        NodeSocket.layerWebSocketConstructor,
-      ),
+      Layer.mergeAll(probeLayer, NodeHttpClient.layerUndici, NodeSocket.layerWebSocketConstructor),
     ),
     Effect.catchTags({
       MetricsError: (error) =>

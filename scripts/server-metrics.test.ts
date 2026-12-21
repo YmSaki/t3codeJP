@@ -1,5 +1,9 @@
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { metricsEnvironment, output, probeLayer } from "./server-metrics.ts";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   compareMetrics,
@@ -467,3 +471,42 @@ describe("activityRenewalMissed", () => {
     expect(activityRenewalMissed(0, sentAt, repliedAt)).toBe(missed);
   });
 });
+
+effectIt.live("isolates probes and measurements from parent credentials and settings", () =>
+  Effect.gen(function* () {
+    const keys = [
+      "ANTHROPIC_API_KEY",
+      "HTTP_PROXY",
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "CLAUDE_CONFIG_DIR",
+    ];
+    try {
+      for (const key of keys) vi.stubEnv(key, "parent-only");
+      vi.stubEnv("HOME", "parent-home");
+      const measurement = metricsEnvironment(process.env, "bench-home", {
+        apiPort: 1234,
+        noAgentScope: true,
+      });
+      expect(keys.map((key) => measurement[key])).toEqual([
+        "sk-bench",
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      expect(measurement.HOME).toBe("bench-home");
+      expect(measurement.OTEL_SDK_DISABLED).toBe("true");
+      const result = yield* output(process.execPath, [
+        "-p",
+        `JSON.stringify([${JSON.stringify(keys)}.map(k => process.env[k]), process.env.HOME, process.env.USERPROFILE, process.env.OTEL_SDK_DISABLED])`,
+      ]).pipe(Effect.provide(probeLayer));
+      const [values, home, profile, disabled] = JSON.parse(Option.getOrThrow(result));
+      expect(values).toEqual(keys.map(() => null));
+      expect(home).toBeTruthy();
+      expect(home).not.toBe("parent-home");
+      expect(profile).toBe(home);
+      expect(disabled).toBe("true");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }),
+);
