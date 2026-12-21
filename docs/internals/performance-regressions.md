@@ -97,6 +97,25 @@ catalog digests and status deltas gets the provider list of its first config in 
 provider with 250 slash commands and 200 skills. The lists load with the first cwd snapshot, and a
 machine refresh sends back an empty provider list.
 
+## Server process metrics
+
+[`scripts/server-metrics.ts`](../../scripts/server-metrics.ts) benchmarks server CPU, wakeups, RSS,
+heap, and first-request latency against a fake Anthropic API and the real `claude` CLI:
+
+- Always compare refs with `ab <checkoutA> <checkoutB>` on the same machine rather than comparing
+  isolated runs.
+- Use the scaling fit from `quiet` to separate per-thread cost from fixed server overhead, and `--soak <minutes>` to
+  spot rising heap slopes (leaks).
+- Steer server work by `working`: many worktree threads editing files at once with one client
+  subscribed to all of them. Turns per minute that stay flat as threads are added mean the
+  server, not the agents, is the bottleneck.
+- Upper bounds no user hits daily, such as 20 clients reconnecting at once, run only with
+  `--stress`; the default reconnect is a user's 3 devices holding 10 threads each.
+- `--quick` shortens every window for a per-PR or nightly check; `compare` refuses to mix quick
+  and full runs. `vp run report:server --help` says which scenario to trust for what.
+- Use `--no-agent-scope` on Linux when comparing with macOS and Windows. Linux systemd agent scopes mask
+  per-process polling paths that other platforms run.
+
 ## Event store and startup
 
 Sequence cursors must seek an index rather than scan retained history. The application sequence
