@@ -25,6 +25,7 @@ export function ComposerAddMenu(props: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
   readonly plugins: ReadonlyArray<ServerProviderPlugin>;
+  readonly onPickFolder?: (() => void) | undefined;
   readonly attachFiles: ((files: File[]) => Promise<boolean>) | null;
   readonly onFolder: (path: string) => void;
   readonly onPlugin: (plugin: ServerProviderPlugin) => void;
@@ -79,6 +80,12 @@ export function ComposerAddMenu(props: {
             <MenuGroupLabel>
               <T>Files and folders</T>
             </MenuGroupLabel>
+            {props.onPickFolder && (
+              <MenuItem onClick={props.onPickFolder}>
+                <FolderIcon />
+                <T>Folder…</T>
+              </MenuItem>
+            )}
             {props.attachFiles && (
               <MenuItem onClick={() => fileInput.current?.click()}>
                 <PaperclipIcon />
