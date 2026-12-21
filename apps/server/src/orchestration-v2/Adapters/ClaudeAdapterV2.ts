@@ -1,3 +1,4 @@
+import { replacedNativeNames } from "../../mcp/managedMcpSettings.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -139,7 +140,6 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
-  isReplacingProviderMcp,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -5825,6 +5825,7 @@ function claudeProposedPlan(input: unknown): string | null {
 }
 
 export interface ClaudeAdapterV2Options {
+  readonly nativeMcpNames?: Effect.Effect<ReadonlySet<string> | undefined>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: ClaudeSettings;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
@@ -5880,12 +5881,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     ? Effect.succeed(false)
     : Effect.all([
         serverSettings.value.getSettings.pipe(
-          Effect.map((current) =>
-            current.managedMcpServers.some((server) =>
-              isReplacingProviderMcp(server, adapterOptions.instanceId),
-            ),
-          ),
-          Effect.orElseSucceed(() => false),
+          Effect.flatMap((current) => {
+            const replacements = replacedNativeNames(current, adapterOptions.instanceId);
+            if (replacements.length === 0) return Effect.succeed(false);
+            // A failed inventory read cannot safely re-enable a duplicate native process.
+            return (adapterOptions.nativeMcpNames ?? Effect.undefined).pipe(
+              Effect.map(
+                (names) => names === undefined || replacements.some((name) => names.has(name)),
+              ),
+            );
+          }),
+          Effect.orElseSucceed(() => true),
         ),
         hasClaudeManagedMcpConfig().pipe(
           Effect.provideService(FileSystem.FileSystem, adapterOptions.fileSystem),
@@ -6125,6 +6131,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       Effect.provideService(Path.Path, path),
     );
 
+  // Idle release reopens a session. Announce again only after a successful connection.
+  const announcedMcpSignIns = new Set<string>();
+  const mcpSignInKey = (thread: string, server: string) => thread + "\u0000" + server;
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
@@ -8995,8 +9004,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return liveQuery;
         });
 
-        // Keyed by native thread and server: one notice per server for as long as the session runs.
-        const announcedMcpSignIns = new Set<string>();
         /** Claude reports a server that needs a sign-in only in its status, which settles after start. */
         const announceMcpSignIns = Effect.fn("ClaudeAdapterV2.announceMcpSignIns")(function* (
           liveQuery: ClaudeLiveQueryContext,
@@ -9012,6 +9019,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
           liveQuery.checkMcpSignIns = statuses.some((status) => status.status === "pending");
           for (const status of statuses) {
+            const key = mcpSignInKey(liveQuery.nativeThreadId, status.name);
+            if (status.status === "connected") announcedMcpSignIns.delete(key);
             // Every claude.ai connector the user never connected reports this too.
             if (status.scope === "claudeai") continue;
             const needsSignIn =
@@ -9019,7 +9028,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (status.status === "failed" &&
                 (yield* gatewaySignInRequired(context.input.threadId, status.name)));
             if (!needsSignIn) continue;
-            const key = `${liveQuery.nativeThreadId}\u0000${status.name}`;
+
             if (announcedMcpSignIns.has(key)) continue;
             announcedMcpSignIns.add(key);
             const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
@@ -13636,6 +13645,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     context.claudeCodeVersion = message.claude_code_version;
                   }
                   if (message.type === "system" && message.subtype === "init") {
+                    for (const server of message.mcp_servers ?? []) {
+                      if (server.status === "connected")
+                        announcedMcpSignIns.delete(
+                          mcpSignInKey(context.nativeThreadId, server.name),
+                        );
+                    }
                     // Recorded frames from older CLIs can omit the list.
                     context.checkMcpSignIns = (message.mcp_servers ?? []).some(
                       (server) =>
@@ -15360,7 +15375,12 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterV2Options,
-      "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
+      | "nativeMcpNames"
+      | "scopedLimitNames"
+      | "onUsageLimits"
+      | "onSessionInit"
+      | "modelCatalog"
+      | "routeModelCatalog"
     > = {},
   ) {
     const { instanceId, environment, enabled, config } = input;

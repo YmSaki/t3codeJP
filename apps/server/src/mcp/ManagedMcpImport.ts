@@ -1,3 +1,4 @@
+import { addRelayServers, relayServers } from "./managedMcpSettings.ts";
 import {
   ManagedMcpImportError,
   type ManagedMcpImportResult,
@@ -99,13 +100,19 @@ export const layer = Layer.effect(
           return yield* writes.withPermits(1)(
             Effect.gen(function* () {
               const current = yield* settings.getSettings;
-              const plan = planManagedMcpImport(
-                current.managedMcpServers,
-                providerInstanceId,
-                native,
-              );
+              const plan = planManagedMcpImport(relayServers(current), providerInstanceId, native);
               if (plan.result.imported.length > 0) {
-                yield* settings.updateSettings({ managedMcpServers: plan.servers });
+                const merged = addRelayServers(
+                  current.mcpServers,
+                  plan.servers.slice(-plan.result.imported.length),
+                );
+                yield* settings.updateSettings({
+                  mcpServers: Object.fromEntries(
+                    Object.entries(merged).filter(
+                      ([name]) => !Object.hasOwn(current.mcpServers, name),
+                    ),
+                  ),
+                });
               }
               return plan.result;
             }).pipe(Effect.mapError((cause) => fail(cause.message))),

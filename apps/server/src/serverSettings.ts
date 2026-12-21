@@ -1,5 +1,8 @@
+import { addRelayServers } from "./mcp/managedMcpSettings.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
+  ManagedMcpServers,
+  McpServers,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -455,8 +458,10 @@ const PersistedResponseStreamingMode = Schema.Union([
     }),
   ),
 );
+const isMcpServers = Schema.is(McpServers);
 const PersistedServerSettings = Schema.Struct({
   ...ServerSettings.fields,
+  managedMcpServers: Schema.optionalKey(ManagedMcpServers),
   responseStreamingMode: PersistedResponseStreamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
   ),
@@ -981,6 +986,7 @@ const make = Effect.gen(function* () {
 
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
+    let migratingMcp = false;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
@@ -1019,7 +1025,21 @@ const make = Effect.gen(function* () {
           });
         }
       } else {
-        settings = decoded.value;
+        const { managedMcpServers, ...current } = decoded.value;
+        settings = current;
+        if (managedMcpServers !== undefined) {
+          const servers = addRelayServers(current.mcpServers, managedMcpServers);
+          if (!isMcpServers(servers)) {
+            return {
+              settings: managed.defaults,
+              parseFailure: Option.some(
+                new Error("Conflicting or invalid legacy MCP server settings"),
+              ),
+            };
+          }
+          settings = { ...current, mcpServers: servers };
+          migratingMcp = true;
+        }
       }
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
@@ -1116,10 +1136,29 @@ const make = Effect.gen(function* () {
     const migrated = settingsFileTrusted
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
+    if (
+      migratingMcp &&
+      Object.values(migrated.mcpServers).some(
+        ({ relay, transport }) =>
+          relay !== undefined &&
+          (relay.environment.some(
+            (v) => v.sensitive && typeof v.value === "string" && v.value.length > 0,
+          ) ||
+            (transport.type === "http" &&
+              transport.headers.some((v) => v.sensitive && v.value.length > 0))),
+      )
+    ) {
+      // Keep the legacy file as the recovery source. Refuse writes until all secrets move.
+      return {
+        settings: migrated,
+        parseFailure: Option.some(new Error("MCP secret migration incomplete")),
+      };
+    }
     const stamped = settingsFileTrusted
       ? withOwnPostCutoffs(migrated, migrated, yield* Clock.currentTimeMillis)
       : migrated;
     if (
+      migratingMcp ||
       stamped !== loaded ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl

@@ -30,7 +30,7 @@ export function resolveAgentTools(
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
-    .filter(([, server]) => server.enabled)
+    .filter(([, server]) => server.enabled && server.relay === undefined)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   return agentTools(servers, effective.disabledSkills);

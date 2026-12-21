@@ -1,3 +1,4 @@
+import { replacedNativeNames } from "../../mcp/managedMcpSettings.ts";
 import { matchComposerPluginMentions } from "@t3tools/shared/composerTrigger";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -47,7 +48,6 @@ import {
   type ServerProviderCompatibilityAdvisory,
   type ServerProviderModel,
   isDelegatedAppThread,
-  isReplacingProviderMcp,
   ThreadId,
 } from "@t3tools/contracts";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
@@ -2090,12 +2090,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     onSome: (settings) =>
       settings.getSettings.pipe(
         Effect.map((current) =>
-          current.managedMcpServers.flatMap((server) =>
-            server.source !== undefined &&
-            isReplacingProviderMcp(server, adapterOptions.instanceId) &&
-            !server.source.name.includes(".")
-              ? [server.source.name]
-              : [],
+          replacedNativeNames(current, adapterOptions.instanceId).filter(
+            (name) => !name.includes("."),
           ),
         ),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),

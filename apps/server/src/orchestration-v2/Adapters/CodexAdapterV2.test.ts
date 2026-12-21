@@ -1,3 +1,4 @@
+import { addRelayServers } from "../../mcp/managedMcpSettings.ts";
 import { serializeComposerPluginMention } from "@t3tools/shared/composerTrigger";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -2672,7 +2673,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             ServerSettingsService.layerTest({
-              managedMcpServers: [
+              mcpServers: addRelayServers({}, [
                 {
                   id: "remote",
                   enabled: true,
@@ -2709,7 +2710,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     name: "dotted",
                   },
                 },
-              ],
+              ]),
             }),
           ),
         ),

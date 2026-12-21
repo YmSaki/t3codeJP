@@ -1786,7 +1786,7 @@ export const layerManagedMcp = ManagedMcpGateway.layer.pipe(
               // The auth middleware provides the invocation context for each /mcp request.
               handle: (payload) =>
                 Effect.withFiber((fiber) =>
-                  McpToolAccess.managedServerCall(call(payload)).pipe(
+                  McpToolAccess.managedServerCall((thread) => call(payload, thread)).pipe(
                     Effect.provideService(
                       McpInvocationContext.McpInvocationContext,
                       Context.getUnsafe(fiber.context, McpInvocationContext.McpInvocationContext),

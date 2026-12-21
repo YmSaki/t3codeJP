@@ -1,3 +1,5 @@
+import { ManagedMcpServerId, ManagedMcpServerSource } from "./managedMcp.ts";
+import { ProviderInstanceEnvironment } from "./providerInstance.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -60,6 +62,7 @@ export type McpServerVariable = typeof McpServerVariable.Type;
 export const McpStdioTransport = Schema.Struct({
   type: Schema.Literal("stdio"),
   command: TrimmedNonEmptyString,
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
   args: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   env: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
@@ -105,6 +108,11 @@ export const McpServerTransport = Schema.Union([McpStdioTransport, McpHttpTransp
 export type McpServerTransport = typeof McpServerTransport.Type;
 
 export const McpServerConfig = Schema.Struct({
+  source: Schema.optionalKey(ManagedMcpServerSource),
+  /** Stable tool namespace and secret slots for servers served through t3-code. */
+  relay: Schema.optionalKey(
+    Schema.Struct({ id: ManagedMcpServerId, environment: ProviderInstanceEnvironment }),
+  ),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: McpServerTransport,
 });
@@ -121,7 +129,12 @@ export const McpServerProjectOverride = Schema.Struct({
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 
-export const McpServers = Schema.Record(McpServerName, McpServerConfig);
+export const McpServers = Schema.Record(McpServerName, McpServerConfig).check(
+  Schema.makeFilter((servers: Readonly<Record<string, McpServerConfig>>) => {
+    const ids = Object.values(servers).flatMap((server) => (server.relay ? [server.relay.id] : []));
+    return new Set(ids).size === ids.length || "MCP relay identities must be unique.";
+  }),
+);
 export type McpServers = typeof McpServers.Type;
 
 export const McpServerProjectOverrides = Schema.Record(McpServerName, McpServerProjectOverride);

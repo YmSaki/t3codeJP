@@ -2748,7 +2748,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           const handEdit = (token: string) =>
             fs.writeFileString(config.settingsPath, JSON.stringify(managedMcpSettingsFile(token)));
           const token = (settings: ServerSettings) =>
-            settings.managedMcpServers[0]?.environment[0]?.value;
+            settings.mcpServers.github?.relay?.environment[0]?.value;
           const assertRedacted = Effect.fn(function* (settings: ServerSettings, value: string) {
             const persisted = yield* fs.readFileString(config.settingsPath);
             assert.notInclude(persisted, value);
@@ -2773,6 +2773,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           yield* assertRedacted(saved, "ghp-rotated");
         }).pipe(Effect.provide(layerServerSettings())),
     );
+    it.effect(
+      "migrates legacy MCP names without overwriting servers or changing relay identities on reload",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const store = yield* ServerSecretStore.ServerSecretStore;
+          yield* store.set(
+            "managed-mcp-env-Rm9v-VE9LRU4",
+            new TextEncoder().encode("old-envelope-value"),
+          );
+          const legacy = ["Foo", "foo", "t3-code", "t3-code-direct"].map((id) => ({
+            id,
+            transport: { type: "stdio", command: "node", cwd: "work-" + id },
+            environment:
+              id === "Foo"
+                ? [{ name: "TOKEN", value: "", valueRedacted: true, sensitive: true }]
+                : [],
+            source: { providerInstanceId: "codex", name: id },
+          }));
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({
+              mcpServers: { foo: { command: "original" } },
+              managedMcpServers: legacy,
+            }),
+          );
+          const first = (yield* service.getSettings).mcpServers;
+          assert.deepEqual(Object.keys(first).sort(), [
+            "foo",
+            "foo-2",
+            "foo-3",
+            "legacy-t3-code",
+            "legacy-t3-code-direct",
+          ]);
+          assert.equal(first["foo-2"]?.source?.name, "Foo");
+          assert.equal(first["foo-2"]?.relay?.environment[0]?.value, "old-envelope-value");
+          assert.notInclude(yield* fs.readFileString(config.settingsPath), "old-envelope-value");
+          const transport = first["foo-2"]?.transport;
+          assert.equal(transport?.type === "stdio" ? transport.cwd : undefined, "work-Foo");
+          assert.notInclude(yield* fs.readFileString(config.settingsPath), "managedMcpServers");
+          assert.deepEqual(
+            (yield* service.updateSettings({ defaultAutoPull: true })).mcpServers,
+            first,
+          );
+          const conflicting = JSON.stringify({
+            ...JSON.parse(yield* fs.readFileString(config.settingsPath)),
+            managedMcpServers: legacy,
+          });
+          yield* fs.writeFileString(config.settingsPath, conflicting);
+          yield* Effect.flip(service.updateSettings({ defaultAutoPull: false }));
+          assert.equal(yield* fs.readFileString(config.settingsPath), conflicting);
+          assert.isTrue(Option.isSome(yield* store.get("managed-mcp-env-Rm9v-VE9LRU4")));
+        }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
     it.effect("keeps a managed MCP server's variable inline when the secret store fails", () => {
       const layerSecret = Layer.effect(
         ServerSecretStore.ServerSecretStore,
@@ -2795,7 +2851,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
         yield* fs.writeFileString(config.settingsPath, original);
 
         const settings = yield* service.getSettings;
-        assert.equal(settings.managedMcpServers[0]?.environment[0]?.value, "ghp-kept");
+        assert.equal(settings.mcpServers.github?.relay?.environment[0]?.value, "ghp-kept");
         assert.equal(yield* fs.readFileString(config.settingsPath), original);
       }).pipe(
         Effect.provide(

@@ -133,14 +133,24 @@ export function mapSettingsSecrets(
   );
   return {
     ...mapped,
-    managedMcpServers: mapped.managedMcpServers.map((server) => ({
-      ...server,
-      environment: mapEnvironment(
-        `managed-mcp-env-${encode(server.id)}`,
-        { managedMcpServerId: server.id },
-        server.environment,
-      ),
-    })),
+    mcpServers: Object.fromEntries(
+      Object.entries(mapped.mcpServers).map(([name, server]) => [
+        name,
+        server.relay === undefined
+          ? server
+          : {
+              ...server,
+              relay: {
+                ...server.relay,
+                environment: mapEnvironment(
+                  `managed-mcp-env-${encode(server.relay.id)}`,
+                  { managedMcpServerId: server.relay.id },
+                  server.relay.environment,
+                ),
+              },
+            },
+      ]),
+    ) as ServerSettings["mcpServers"],
   };
 }
 

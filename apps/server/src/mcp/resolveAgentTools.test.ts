@@ -1,3 +1,4 @@
+import { addRelayServers, replacedNativeNames } from "./managedMcpSettings.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
@@ -45,6 +46,34 @@ const settings = {
 } satisfies ServerSettings;
 
 describe("listAgentTools", () => {
+  it("does not launch a second copy of servers already relayed through t3-code", () => {
+    const mcpServers = addRelayServers({}, [
+      {
+        id: "local",
+        enabled: true,
+        transport: { type: "stdio", command: "node", args: [] },
+        environment: [],
+        source: { providerInstanceId: codex, name: "local" },
+      },
+    ]);
+    expect(replacedNativeNames({ mcpServers }, codex)).toEqual(["local"]);
+    expect(replacedNativeNames({ mcpServers }, claude)).toEqual([]);
+    expect(
+      replacedNativeNames(
+        { mcpServers: { local: { ...mcpServers.local!, enabled: false } } },
+        codex,
+      ),
+    ).toEqual([]);
+    for (const mcpGatewayEnabled of [true, false]) {
+      expect(
+        resolveAgentTools(
+          { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled, mcpServers },
+          projectId,
+          { mcpServers: { local: true } },
+        ).servers,
+      ).toEqual([]);
+    }
+  });
   it("shows the thread's switches next to what settings give", () => {
     const overrides = { mcpServers: { github: true, docs: false }, skills: { "grill-me": true } };
     const listed = listAgentTools({
