@@ -2043,7 +2043,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           : `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
         return {
           distribution: "local",
-          spawn: { command: absoluteCommand, args: settings.commandArgs, cwd, env, extendEnv: false, shell: false },
+          spawn: {
+            command: absoluteCommand,
+            args: settings.commandArgs,
+            cwd,
+            env,
+            extendEnv: false,
+            shell: false,
+          },
         } satisfies ResolvedAcpRegistryAgent;
       }
       const registry = yield* loadRegistry();

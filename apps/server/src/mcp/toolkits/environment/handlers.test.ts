@@ -147,4 +147,3 @@ it.effect("t3_environment_read tells agents how loaded the machine is", () =>
     ),
   ),
 );
-
