@@ -327,7 +327,7 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
         for (let depth = 0; depth < 3_000; depth++) deep = depth % 2 === 0 ? [deep] : { deep };
         return deep;
       };
-      const snapshot = {
+      const snapshot = (large: unknown, small: unknown) => ({
         snapshotSequence,
         projection: {
           ...projectThreadProjectionForWire(projection),
@@ -338,13 +338,21 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
             // Under a chunk before escaping, six times that after: each NUL is written as \u0000.
             { nul: "\u0000".repeat(200_000) },
             { many: Array.from({ length: 200_000 }, (_, index) => ({ index, text: "x" })) },
-            { deep: nest(TEXT.repeat(40_000)) },
-            { deep: nest(TEXT) },
+            { deep: large },
+            { deep: small },
           ]),
         },
-      };
-      const streamed = yield* streamedBody(snapshot);
-      assert.isTrue(streamed.bytes.equals(referenceBody(snapshot)));
+      });
+      // JSON.stringify overflows at different depths across platforms.
+      const nestedJson = (text: string) =>
+        '{"deep":['.repeat(1_500) + JSON.stringify(text) + "]}".repeat(1_500);
+      const bulk = TEXT.repeat(40_000);
+      const expected = referenceBody(snapshot("large-placeholder", "small-placeholder"))
+        .toString("utf8")
+        .replace('"large-placeholder"', () => nestedJson(bulk))
+        .replace('"small-placeholder"', () => nestedJson(TEXT));
+      const streamed = yield* streamedBody(snapshot(nest(bulk), nest(TEXT)));
+      assert.isTrue(streamed.bytes.equals(Buffer.from(expected)));
       assert.isAtMost(streamed.largestChunk, 1024 * 1024);
     }),
   );

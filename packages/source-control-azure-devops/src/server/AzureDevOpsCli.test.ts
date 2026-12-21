@@ -457,7 +457,7 @@ describe("AzureDevOpsCli.executeAll", () => {
     layerSupport,
     Layer.succeed(HostProcess.Platform, "win32"),
     Layer.succeed(HostProcess.Environment, { PATH: "C:\\tools" }),
-    Layer.succeed(SpawnExecutableResolution, async () => "C:\\CLI2\\wbin\\az.cmd"),
+    Layer.succeed(SpawnExecutableResolution, () => "C:\\CLI2\\wbin\\az.cmd"),
     Layer.succeed(AzureCliInstallLocation, () => ({ interpreter, installer: "MSI" as const })),
   );
   const show = (id: string) => ["repos", "pr", "show", "--detect", "false", "--id", id];
