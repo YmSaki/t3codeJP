@@ -252,6 +252,7 @@ effectIt.effect.each(
       Layer.mock(Persistence.ConnectionTargetStore)({
         list: Effect.succeed([]),
         listDisabled: Effect.succeed([]),
+        listPinned: Effect.succeed([]),
       }),
       Layer.mock(Persistence.ConnectionRegistrationStore)({
         register: (registration) =>

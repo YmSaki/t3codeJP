@@ -2139,10 +2139,13 @@ function ConnectionsSettingsContent({
                 </Fragment>
               );
             })}
-            <CloudRemoteEnvironmentRows
-              primaryEnvironmentId={primaryEnvironmentId}
-              savedEnvironments={savedEnvironments}
-            />
+            {desktopMachines.map(renderDesktopMachine)}
+            {desktopMachines.length === 0 && !discovery.loading && !discovery.failed ? (
+              <CloudRemoteEnvironmentRows
+                primaryEnvironmentId={primaryEnvironmentId}
+                savedEnvironments={savedEnvironments}
+              />
+            ) : null}
           </>
         )}
       </SettingsSection>
