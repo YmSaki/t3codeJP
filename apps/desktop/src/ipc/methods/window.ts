@@ -104,10 +104,7 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
           shellEnvironment.discoveryFinished.pipe(
             Effect.map((known) => {
               if (!policyAllows) return false;
-              if (known) return isRelayTracingEnabled(env);
-              return env.T3CODE_TELEMETRY_ENABLED !== undefined && !isRelayTracingEnabled(env)
-                ? false
-                : null;
+              return known ? isRelayTracingEnabled(env) : null;
             }),
           ),
       }),

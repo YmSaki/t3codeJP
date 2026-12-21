@@ -71,6 +71,9 @@ On macOS and Linux, export `T3CODE_TELEMETRY_ENABLED` in your shell profile (for
 and restart the desktop app. On Windows, set it as a user environment variable and restart the app.
 The built-in server waits for shell discovery to finish. It only sends diagnostics recorded after
 permission is confirmed and drops queued diagnostics if permission is withdrawn.
+A fallback shell cannot grant permission while the app is still looking for your login shell.
+If the Windows profile cannot be read at WSL startup, that WSL server keeps sharing off.
+Restart the backend after fixing the profile to apply its settings.
 
 In a browser, including one opened by the `t3` CLI, relay tracing requires a build with tracing
 configured. Only operations with an environment ID can be traced, while that environment is
