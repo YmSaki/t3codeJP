@@ -146,6 +146,7 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await expect
     .element(page.getByRole("option", { name: "This machine" }))
     .toHaveAttribute("data-highlighted", "");
+  await expect.element(page.getByRole("option", { name: "This machine" })).toHaveFocus();
   await userEvent.keyboard("{ArrowUp}");
   await expect
     .element(page.getByRole("option", { name: "VPS" }))
