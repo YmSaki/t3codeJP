@@ -1,7 +1,13 @@
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { metricsEnvironment, output, probeLayer } from "./server-metrics.ts";
+import {
+  benchmarkEditPath,
+  MessagesRequest,
+  metricsEnvironment,
+  output,
+  probeLayer,
+} from "./server-metrics.ts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -21,6 +27,17 @@ import {
   ServerMetrics,
   slope,
 } from "./server-metrics-report.ts";
+
+const decodeRequest = Schema.decodeSync(Schema.fromJsonString(MessagesRequest));
+
+it("keeps benchmark writes inside the Windows worktree", () => {
+  const cwd = String.raw`C:\Users\tester\日本語 worktree-1`;
+  const content = [{ type: "text", text: `Primary working directory: ${cwd}\r\nPlatform: win32` }];
+  for (const body of [{ system: content }, { messages: [{ role: "user", content }] }]) {
+    const decoded = decodeRequest(JSON.stringify(body));
+    expect(benchmarkEditPath(decoded, "bench-run-1")).toBe(`${cwd}/bench/bench-run-1.md`);
+  }
+});
 
 const decodeMetrics = Schema.decodeSync(ServerMetrics);
 

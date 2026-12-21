@@ -228,7 +228,8 @@ interface ApiRequest {
   endedAt?: number;
 }
 
-const MessagesRequest = Schema.Struct({
+export const MessagesRequest = Schema.Struct({
+  system: Schema.optional(Schema.Unknown),
   stream: Schema.optional(Schema.Boolean),
   model: Schema.optional(Schema.String),
   tools: Schema.optional(Schema.Array(Schema.Unknown)),
@@ -236,6 +237,20 @@ const MessagesRequest = Schema.Struct({
     Schema.Array(Schema.Struct({ role: Schema.String, content: Schema.Unknown })),
   ),
 });
+
+export const benchmarkEditPath = (body: typeof MessagesRequest.Type, marker: string) => {
+  const contents = [body.system, ...(body.messages ?? []).map((message) => message.content)];
+  for (const content of contents) {
+    for (const block of Array.isArray(content) ? content : [content]) {
+      const text =
+        typeof block === "string" ? block : block?.type === "text" ? block.text : undefined;
+      if (typeof text !== "string") continue;
+      const cwd = /Primary working directory: ([^\r\n]+)/.exec(text)?.[1]?.trim();
+      if (cwd) return `${cwd}/bench/${marker}.md`;
+    }
+  }
+  return undefined;
+};
 
 /** Whether the newest message hands back a tool's result. */
 const endsInToolResult = (messages: typeof MessagesRequest.Type.messages) => {
@@ -300,8 +315,8 @@ const serveFakeAnthropic = Effect.fn("serverMetrics.serveFakeAnthropic")(functio
       `event: ${name}\ndata: ${encodeJson({ type: name, ...data })}\n\n`;
     const slow = raw.includes(SLOW_MARKER);
     // An editing turn streams a longer first reply, then writes a file in the agent's directory.
-    const cwd = /Primary working directory: ([^\\"\n]+)/.exec(raw)?.[1]?.trim();
-    const edit = entry.agent && raw.includes(EDIT_MARKER) && !toolResult && cwd !== undefined;
+    const editPath = benchmarkEditPath(body, entry.marker ?? `turn-${requests.length}`);
+    const edit = entry.agent && raw.includes(EDIT_MARKER) && !toolResult && editPath !== undefined;
     const words = slow ? 2_000 : edit ? 150 : 40;
     const deltas = Stream.range(0, words - 1).pipe(
       Stream.mapEffect((word) =>
@@ -332,7 +347,7 @@ const serveFakeAnthropic = Effect.fn("serverMetrics.serveFakeAnthropic")(functio
             delta: {
               type: "input_json_delta",
               partial_json: encodeJson({
-                file_path: `${cwd}/bench/${entry.marker ?? `turn-${requests.length}`}.md`,
+                file_path: editPath,
                 content: Array.from({ length: 40 }, (_, line) => `line ${line} of ${id}`).join(
                   "\n",
                 ),
