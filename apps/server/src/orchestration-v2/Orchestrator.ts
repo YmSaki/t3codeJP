@@ -812,7 +812,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
       return command.parentThreadId;
     case "secret_request.record":
     case "link_request.record":
-case "handoff_request.record":
+    case "handoff_request.record":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -16985,7 +16985,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
         break;
-case "handoff_request.record":
+      case "handoff_request.record":
         yield* dispatchHandoffRequestRecord(command, events);
         break;
       case "link_request.record":

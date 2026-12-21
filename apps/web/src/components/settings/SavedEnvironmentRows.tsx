@@ -1,3 +1,4 @@
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
@@ -430,16 +431,16 @@ export function SavedBackendListRow({
               aria-pressed={environment.pinned}
               aria-label={
                 environment.pinned
-                  ? gt`Unpin ${{ label: environment.label }}`
-                  : gt`Pin ${{ label: environment.label }}`
+                  ? gt("Unpin {label}", { label: environment.label })
+                  : gt("Pin {label}", { label: environment.label })
               }
               onClick={() => onSetPinned(environmentId, !environment.pinned)}
             />
           }
           label={
             environment.pinned
-              ? gt({ context: "verb, unpin an environment" })`Unpin`
-              : gt({ context: "verb, pin an environment" })`Pin`
+              ? gt("Unpin", { $context: "verb, unpin an environment" })
+              : gt("Pin", { $context: "verb, pin an environment" })
           }
         >
           {environment.pinned ? (
@@ -460,13 +461,13 @@ export function SavedBackendListRow({
             disabled={isRemoving || blocked}
             aria-label={
               enabled
-                ? gt`Switch off ${{ label: environment.label }}`
-                : gt`Switch on ${{ label: environment.label }}`
+                ? gt("Switch off {label}", { label: environment.label })
+                : gt("Switch on {label}", { label: environment.label })
             }
             onCheckedChange={(checked) => onSetEnabled(environmentId, checked)}
           />
         }
-        label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
+        label={blocked ? gt("Client not supported") : enabled ? gt("Switch off") : gt("Switch on")}
       />
       <Menu>
         <MenuTrigger
@@ -486,8 +487,8 @@ export function SavedBackendListRow({
           <MenuItem onClick={() => onSetPinned(environmentId, !environment.pinned)}>
             {environment.pinned ? <PinOffIcon /> : <PinIcon />}
             {environment.pinned
-              ? gt({ context: "verb, unpin an environment" })`Unpin`
-              : gt({ context: "verb, pin an environment" })`Pin`}
+              ? gt("Unpin", { $context: "verb, unpin an environment" })
+              : gt("Pin", { $context: "verb, pin an environment" })}
           </MenuItem>
           <EnvironmentIconMenu
             environmentId={environmentId}

@@ -367,11 +367,12 @@ export const withLateConfigDiscovery = <E, R>(
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
-  environmentLabel: Effect.Effect<string>,
+
   telemetryChanges: Stream.Stream<{
     readonly telemetry: ServerTelemetryStatus;
     readonly relayTracingAllowed: boolean;
   }> = Stream.empty,
+  environmentLabel: Effect.Effect<string> = Effect.succeed(config.environment.label),
 ) => {
   // A settings change can rename the environment; its label rides along to the accumulator.
   const labelledUpdates = liveUpdates.pipe(
@@ -3833,8 +3834,8 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
-                serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 Stream.fromQueue(telemetryBuffer).pipe(Stream.mapEffect(() => readTelemetry)),
+                serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
               );
               return Stream.concat(
                 rpcInitialItems([

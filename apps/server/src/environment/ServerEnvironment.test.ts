@@ -36,8 +36,9 @@ const layerSecretStore = ServerSecretStore.layer.pipe(Layer.provide(SqlitePersis
 
 const layerServerEnvironment = (baseDir: string) =>
   ServerEnvironment.layer.pipe(
-    Layer.provide(layerSecretStore),
     Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerSecretStore),
+
     Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
 
@@ -114,6 +115,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           }).pipe(
             Effect.provide(
               ServerEnvironment.layer.pipe(
+                Layer.provide(ServerSettings.layerTest()),
                 Layer.provide(layerEmptySecretStore),
                 Layer.provide(ServerConfig.layer({ ...config, mode })),
               ),
@@ -157,6 +159,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           }).pipe(
             Effect.provide(
               ServerEnvironment.layer.pipe(
+                Layer.provide(ServerSettings.layerTest()),
                 Layer.provide(layerEmptySecretStore),
                 Layer.provide(
                   ServerConfig.layer({
@@ -344,6 +347,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
       }),
     );
 
+    it.effect("names itself from settings and falls back to the machine name", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-name-test-",
+        });
+        yield* Effect.gen(function* () {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          const machineName = (yield* serverEnvironment.getDescriptor).label;
+
+          yield* settings.updateSettings({ environmentName: "Big Box" });
+          expect((yield* serverEnvironment.getDescriptor).label).toBe("Big Box");
+
+          yield* settings.updateSettings({ environmentName: "" });
+          expect((yield* serverEnvironment.getDescriptor).label).toBe(machineName);
+        }).pipe(
+          Effect.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provideMerge(ServerSettings.layerTest()),
+              Layer.provide(layerSecretStore),
+              Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+            ),
+          ),
+        );
+      }),
+    );
+
     it.effect("reports agent activity publishing from the current secret state", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -351,7 +382,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           prefix: "t3-server-environment-publish-test-",
         });
         const layerTest = Layer.mergeAll(
-          ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore)),
+          ServerEnvironment.layer.pipe(
+            Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(layerSecretStore),
+          ),
           layerSecretStore,
         ).pipe(
           Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
@@ -415,6 +449,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
         const publishingPreference = yield* Deferred.make<Uint8Array>();
         const encode = (value: string) => new TextEncoder().encode(value);
         const layerTest = ServerEnvironment.layer.pipe(
+          Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
             Layer.mock(ServerSecretStore.ServerSecretStore)({
               get: (name) =>

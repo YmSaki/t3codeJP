@@ -201,8 +201,8 @@ export function ConnectionEnvironmentRow(props: {
             accessibilityRole="button"
             accessibilityLabel={
               props.environment.isPinned
-                ? gt`Unpin ${{ environment: props.environment.environmentLabel }}`
-                : gt`Pin ${{ environment: props.environment.environmentLabel }}`
+                ? gt("Unpin {environment}", { environment: props.environment.environmentLabel })
+                : gt("Pin {environment}", { environment: props.environment.environmentLabel })
             }
             accessibilityState={{ selected: props.environment.isPinned }}
             onPress={() =>

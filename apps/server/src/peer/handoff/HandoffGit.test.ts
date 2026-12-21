@@ -492,7 +492,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* workOnLaptop(laptop);
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h4", outDir });
         assert.isFalse(
-          (yield* sh(packed.bundlePath.replace(/\/[^/]+$/, ""), [
+          (yield* sh(path.dirname(packed.bundlePath), [
             "bundle",
             "list-heads",
             packed.bundlePath,

@@ -238,7 +238,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             project.workspaceRoot,
           ),
           target: { environmentId: target.environmentId, label: target.label },
-          projectId: requestedId,
+          projectId: newProjectId(),
           title: project.title,
           remoteUrl,
           destinationPath: destinationPath.trim(),
@@ -251,7 +251,6 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         close();
         if (request.onReady) request.onReady(targetRef);
         else {
-          silenceProjectCloneToasts(targetRef);
           openClonedProject(targetRef);
         }
       }

@@ -158,7 +158,8 @@ export function useThreadActionMenu(input: {
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       sessionMonitor,
-      canContinueElsewhere: threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+      canContinueElsewhere:
+        threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();

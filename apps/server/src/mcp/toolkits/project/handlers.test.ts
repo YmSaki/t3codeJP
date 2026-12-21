@@ -129,24 +129,14 @@ const clientLaunchHarness = (input: {
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),
       requestNamespace: "client:session-1",
-      thread:
-        input.callerThread === undefined
-          ? undefined
-          : {
-              threadId: input.callerThread.id,
-              providerSessionId: "provider-session-caller",
-              providerInstanceId: input.callerThread.modelSelection.instanceId,
-            },
-      client:
-        input.callerThread === undefined
-          ? {
-              sessionId: "session-1",
-              label: "Claude Code",
-              access: input.runtimeModeCeiling,
-              ...(input.linked ? { linked: true } : {}),
-              hostedAppUrl: input.hostedAppUrl,
-            }
-          : undefined,
+      thread: undefined,
+      client: {
+        sessionId: "session-1",
+        label: "Claude Code",
+        access: input.runtimeModeCeiling,
+        ...(input.linked ? { linked: true } : {}),
+        hostedAppUrl: input.hostedAppUrl,
+      },
       issuedAt: 0,
       capabilities: new Set(["orchestration" as const]),
     }),
@@ -677,7 +667,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         title: "Moved",
         modelSelection,
         messages: [],
-        worktreePath: alias,
+        worktreePath: worktree,
       })
       .pipe(
         Stream.unwrap,

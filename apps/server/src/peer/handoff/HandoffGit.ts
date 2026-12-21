@@ -203,12 +203,12 @@ const make = Effect.gen(function* () {
   ) {
     let hasSubmodule = false;
     let partial = "";
-    yield* git(cwd, ["ls-tree", "-r", "--format=%(objectmode)", tree], {
+    yield* git(cwd, ["ls-tree", "-r", "-z", tree], {
       onStdoutChunk: (chunk) => {
         if (hasSubmodule) return;
-        const modes = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
-        partial = modes.pop() ?? "";
-        hasSubmodule = modes.includes("160000");
+        const entries = (partial + Buffer.from(chunk).toString("latin1")).split("\0");
+        partial = entries.pop() ?? "";
+        hasSubmodule = entries.some((entry) => entry.startsWith("160000 "));
       },
     });
     if (hasSubmodule) {

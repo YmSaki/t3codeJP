@@ -614,7 +614,10 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(T3ProjectFileLoader.layer),
 );
 
-const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore), Layer.provide(layerServerSettings));
+const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(layerSecretStore),
+  Layer.provide(layerServerSettings),
+);
 
 const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(layerPersistence),
@@ -1062,7 +1065,12 @@ const layerMakeRoutes = Layer.mergeAll(
       PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
     ),
     // delegate_task to a linked environment, from /mcp and the follower above.
-    Layer.provide(Layer.merge(ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)), HandoffImport.layer).pipe(Layer.provideMerge(HandoffGit.layer))),
+    Layer.provide(
+      Layer.merge(
+        ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+        HandoffImport.layer,
+      ).pipe(Layer.provideMerge(HandoffGit.layer)),
+    ),
     Layer.provide(layerRemoteDelegation),
     // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
     Layer.provide(PeerLinkRequests.layer),
@@ -1572,7 +1580,12 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
-          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(layerSecretStore), Layer.provide(layerServerSettings))),
+          Layer.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provide(layerSecretStore),
+              Layer.provide(layerServerSettings),
+            ),
+          ),
         ),
       ),
       Layer.provide(layerActivation),

@@ -148,7 +148,19 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           {shortcutLabel ? ` · ${shortcutLabel}` : null}
         </TooltipPopup>
       </Tooltip>
-      <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
+      <SelectPopup
+        alignItemWithTrigger={false}
+        onKeyDown={(event) =>
+          handleHighlightedPinKeyDown(
+            event,
+            keybindings,
+            orderedEnvironments,
+            (env) => env.environmentId,
+            (env) => setEnvironmentPinned(env.environmentId, !env.pinned),
+          )
+        }
+        {...composerFloatingLayerProps}
+      >
         <SelectGroup>
           <SelectGroupLabel>
             <T>Run on</T>

@@ -6,7 +6,7 @@ import { Link, useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -1448,8 +1448,8 @@ function ConnectionsSettingsContent({
                       >
                         {accessEnvironment.pinned ? <PinOffIcon /> : <PinIcon />}
                         {accessEnvironment.pinned
-                          ? gt({ context: "verb, unpin an environment" })`Unpin`
-                          : gt({ context: "verb, pin an environment" })`Pin`}
+                          ? gt("Unpin", { $context: "verb, unpin an environment" })
+                          : gt("Pin", { $context: "verb, pin an environment" })}
                       </MenuItem>
                     ) : null}
                     <EnvironmentIconMenu

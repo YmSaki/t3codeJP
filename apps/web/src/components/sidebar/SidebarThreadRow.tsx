@@ -1413,12 +1413,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     </>
   ) : null;
 
-  const remoteMachineIcon =
-    isRemote && !showsScratchMachine ? (
-      <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
-        <EnvironmentMachineIcon aria-hidden kind={props.environmentMachine} className="size-3.5" />
-      </span>
-    ) : null;
   const hostPressureIcon = (
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
   );
@@ -1454,19 +1448,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <span className="text-diff-deletion-foreground">−{formatDiffCount(diff.deletions)}</span>
         </span>
       ) : null}
-      {remoteMachineIcon ? (
-        <span aria-hidden className="pointer-events-none ml-auto inline-flex shrink-0">
-          {remoteMachineIcon}
-        </span>
-      ) : null}
     </div>
   );
-  const titleLineIcons =
-    metaLineEmpty && remoteMachineIcon ? (
-      <span aria-hidden className="inline-flex shrink-0 items-center">
-        {remoteMachineIcon}
-      </span>
-    ) : null;
+
   const providerStack = (
     <SidebarProviderStack
       thread={thread}
@@ -1534,7 +1518,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {draftIndicator}
               {hostPressureIcon}
               {title}
-              {multiline ? titleLineIcons : null}
+
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}
               {multiline ? null : issueBadge}
@@ -1901,7 +1885,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <T>Regenerating title</T>
                 </span>
               ) : null}
-              {titleLineIcons}
             </div>
             {metaLine}
           </div>

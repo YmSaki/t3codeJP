@@ -488,9 +488,7 @@ function OpenCommandPaletteDialog(props: {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const setEnvironmentPinned = useSetEnvironmentPinned();
-  const [workspaceFolder] = useState(() =>
-    props.openIntent?.kind === "change-workspace-folder" ? props.openIntent.target : null,
-  );
+
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
   const [initialSearch] = useState(
@@ -736,10 +734,7 @@ function OpenCommandPaletteDialog(props: {
           : false;
       })
       .toSorted(compareAddProjectEnvironmentBaseOrder)[0] ?? null;
-  const browseEnvironmentId =
-    workspaceFolder?.thread.environmentId ??
-    addProjectEnvironmentId ??
-    defaultAddProjectEnvironmentId;
+  const browseEnvironmentId = addProjectEnvironmentId ?? defaultAddProjectEnvironmentId;
   const canCreateProject = useEnvironmentScope(browseEnvironmentId, AuthOrchestrationOperateScope);
   const browseEnvironment =
     environments.find((environment) => environment.environmentId === browseEnvironmentId) ?? null;
@@ -2094,23 +2089,24 @@ function OpenCommandPaletteDialog(props: {
         )
       : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
         ? addProjectEntryGroups()
-      : currentView?.groups[0]?.value === "environments" ? addProjectEnvironmentGroups
-        : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-          ? [
-              {
-                value: NEW_THREAD_IN_GROUP,
-                label: gt("Projects"),
-                // Every project archived and no "No project" home leaves only adding one.
-                items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
-              },
-            ]
-          : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-            ? portForwardItem.groups
-            : currentView?.groups[0]?.value === "themes"
-              ? changeThemeItem.groups
-              : currentView?.groups[0]?.value === "appearance"
-                ? changeAppearanceItem.groups
-                : (currentView?.groups ?? rootGroups);
+        : currentView?.groups[0]?.value === "environments"
+          ? addProjectEnvironmentGroups
+          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
+            ? [
+                {
+                  value: NEW_THREAD_IN_GROUP,
+                  label: gt("Projects"),
+                  // Every project archived and no "No project" home leaves only adding one.
+                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                },
+              ]
+            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
+              ? portForwardItem.groups
+              : currentView?.groups[0]?.value === "themes"
+                ? changeThemeItem.groups
+                : currentView?.groups[0]?.value === "appearance"
+                  ? changeAppearanceItem.groups
+                  : (currentView?.groups ?? rootGroups);
   // A short fixed choice: a search field there reads as the way to add a project.
   const isAddProjectSourceChoice =
     !isBrowsing && (activeGroups[0]?.value.startsWith(ADD_PROJECT_SOURCES_GROUP_PREFIX) ?? false);

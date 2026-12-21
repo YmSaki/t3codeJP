@@ -6,7 +6,8 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
-  isShownUnderParent, movedThreadCopyKeys,
+  isShownUnderParent,
+  movedThreadCopyKeys,
   type OlderSettledShelfEnvironment,
 } from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -589,9 +590,7 @@ export function filterSidebarV2VisibleThreads<
   const movedCopies = movedThreadCopyKeys(listed);
   return listed.filter(
     (thread) =>
-      !movedCopies.has(
-        threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
+      !movedCopies.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
   );
 }
 

@@ -40,7 +40,7 @@ import {
   PeerLinkRemoveResult,
   PeerLinkRequestAnswerInput,
   PeerLinkRequestError,
-  ThreadHandoffError,
+  PeerThreadHandoffError,
   PeerLinkSummary,
   PeerLinkThreadHistoryInput,
   PeerLinkThreadInput,
@@ -492,7 +492,7 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
-import { EnvironmentId, IsoDateTime, PositiveInt, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { PositiveInt } from "./baseSchemas.ts";
 import {
   PeerNodeHealthListResult,
   WebPushError,
@@ -1133,7 +1133,7 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
       }),
     ),
   }),
-  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+  error: Schema.Union([PeerThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
@@ -1145,21 +1145,21 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     turnItemId: Schema.optional(TurnItemId),
   }),
   success: OrchestrationV2ThreadHandoff,
-  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+  error: Schema.Union([PeerThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
   /** With `turnItemId` it declines that request; without, it cancels a move waiting on its turn. */
   payload: Schema.Struct({ threadId: ThreadId, turnItemId: Schema.optional(TurnItemId) }),
   success: Schema.Struct({}),
-  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+  error: Schema.Union([PeerThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
 /** Makes a thread that was moved here over a limited link an ordinary thread of this environment. */
 const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
-  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+  error: Schema.Union([PeerThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {

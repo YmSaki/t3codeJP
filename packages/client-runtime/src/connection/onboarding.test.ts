@@ -403,7 +403,7 @@ describe("connection onboarding", () => {
     }).pipe(Effect.provide(layerPairingOnboarding({ exchangeGate })));
   });
 
-  it.effect("an edited label replaces the saved one", () =>
+  it.effect("updating a bearer address preserves the saved name", () =>
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const onboarding = yield* Onboarding.ConnectionOnboarding;
@@ -411,13 +411,12 @@ describe("connection onboarding", () => {
 
       yield* onboarding.updateBearer({
         environmentId: PAIRED_ENVIRONMENT_ID,
-        label: "Studio",
         httpBaseUrl: PAIRED_PROFILE.httpBaseUrl,
       });
 
       const entry = (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID);
       expect(entry === undefined ? [] : connectionRoutes(entry).map((r) => r.target.label)).toEqual(
-        ["Studio"],
+        ["Old label"],
       );
     }).pipe(
       Effect.provide(

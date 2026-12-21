@@ -91,7 +91,9 @@ export function projectWorkspaceConnectionState(input: {
   readonly environments: ReadonlyArray<WorkspaceEnvironment>;
 }): WorkspaceConnectionState {
   const activeEnvironments = input.environments.filter((environment) => environment.isEnabled);
-  const leftOut = leftOutEnvironmentIds(input.environments); const reportedEnvironments = activeEnvironments.filter(e => !leftOut.has(e.environmentId)); const failedEnvironment = reportedEnvironments.find(
+  const leftOut = leftOutEnvironmentIds(input.environments);
+  const reportedEnvironments = activeEnvironments.filter((e) => !leftOut.has(e.environmentId));
+  const failedEnvironment = reportedEnvironments.find(
     (environment) => environment.connectionError !== null,
   );
   const connectingEnvironments = reportedEnvironments.filter(

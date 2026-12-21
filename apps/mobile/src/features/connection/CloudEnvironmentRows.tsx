@@ -437,8 +437,8 @@ function CloudEnvironmentRowShell(props: {
           accessibilityRole="button"
           accessibilityLabel={
             props.pinned
-              ? gt`Unpin ${{ environment: props.label }}`
-              : gt`Pin ${{ environment: props.label }}`
+              ? gt("Unpin {environment}", { environment: props.label })
+              : gt("Pin {environment}", { environment: props.label })
           }
           accessibilityState={{ selected: props.pinned === true }}
           onPress={props.onTogglePinned}

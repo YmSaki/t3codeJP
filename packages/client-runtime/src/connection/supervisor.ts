@@ -152,6 +152,12 @@ type EstablishmentEvent =
   | { readonly _tag: "TimedOut" };
 
 export interface EnvironmentSupervisorOptions {
+  readonly followLabel?: (
+    label: string,
+  ) => Effect.Effect<
+    Option.Option<ConnectionCatalogEntry>,
+    import("../platform/persistence.ts").ConnectionPersistenceError
+  >;
   readonly initiallyDesired?: boolean;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
@@ -323,6 +329,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         : connectingState(initialIntent, 0, 1, null),
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
+  const isLiveLease = (lease: ConnectedLease) =>
+    SubscriptionRef.get(session).pipe(
+      Effect.map((live) => Option.isSome(live) && live.value === lease.session),
+    );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   // Learned routes arrive while a session is live, so the route list is read
   // fresh by each attempt and check instead of being fixed at creation.

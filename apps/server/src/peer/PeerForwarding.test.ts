@@ -281,10 +281,15 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(
-        Layer.mergeAll(HandoffTestkit.layerUnused, layerDelegationIsolation(), Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+        Layer.mergeAll(
+          Layer.mock(ThreadImportService.ThreadImportService)({}),
+          HandoffTestkit.layerUnused,
+          layerDelegationIsolation(),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        ),
       ),
       Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-      Layer.provide(Layer.mock(ThreadImportService.ThreadImportService)({})),
+
       Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
     ),
   );

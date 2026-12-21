@@ -176,10 +176,7 @@ it.effect("agent context matches the committed budget", () =>
             // No agent in a thread is offered these, so they cost no agent any context.
             .filter(({ annotations }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
-              return (
-                enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
-              );
+              return enabledWhen !== McpInvocationContext.linkedCallersOnly;
             })
             .map(({ tool }) => ({
               name: tool.name,

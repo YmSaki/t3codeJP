@@ -179,4 +179,55 @@ describe("connection presentation", () => {
       h.registry.dispose();
     }
   });
+  it("orders pinned environments first and re-emits when pin state changes", () => {
+    const h = harness();
+    const stopPresentations = h.registry.subscribe(h.full.presentationsAtom, () => {});
+    const stopSummaries = h.registry.subscribe(h.environmentsAtom, () => {});
+    try {
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([FIRST, SECOND]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([FIRST, SECOND]);
+      expect(
+        h.registry.get(h.environmentsAtom).map((env) => [env.environmentId, env.isPinned]),
+      ).toEqual([
+        [FIRST, false],
+        [SECOND, false],
+      ]);
+
+      h.registry.set(h.catalog, {
+        isReady: true,
+        entries: new Map([
+          [FIRST, entry(FIRST)],
+          [SECOND, { ...entry(SECOND), pinned: true }],
+        ]),
+      });
+
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([SECOND, FIRST]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([SECOND, FIRST]);
+      expect(h.registry.get(h.identitiesAtom).map((item) => item.environmentId)).toEqual([
+        SECOND,
+        FIRST,
+      ]);
+      expect(
+        h.registry.get(h.environmentsAtom).map((env) => [env.environmentId, env.isPinned]),
+      ).toEqual([
+        [SECOND, true],
+        [FIRST, false],
+      ]);
+
+      h.registry.set(h.catalog, {
+        isReady: true,
+        entries: new Map([
+          [FIRST, entry(FIRST)],
+          [SECOND, entry(SECOND)],
+        ]),
+      });
+
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([FIRST, SECOND]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([FIRST, SECOND]);
+    } finally {
+      stopPresentations();
+      stopSummaries();
+      h.registry.dispose();
+    }
+  });
 });

@@ -22,5 +22,10 @@ export function createWorkspaceConnectionAtoms(input: {
       environments: get(environmentsAtom),
     }),
   ).pipe(Atom.withLabel("mobile:workspace-connection-state"));
-  return { environmentsAtom, stateAtom, isReadyAtom, leftOutEnvironmentIdsAtom: Atom.make((get) => leftOutEnvironmentIds(get(environmentsAtom))) };
+  return {
+    environmentsAtom,
+    stateAtom,
+    isReadyAtom,
+    leftOutEnvironmentIdsAtom: Atom.make((get) => leftOutEnvironmentIds(get(environmentsAtom))),
+  };
 }

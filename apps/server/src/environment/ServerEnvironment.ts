@@ -334,9 +334,17 @@ export const make = Effect.gen(function* () {
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     // Publishing opt-in and relay links change at runtime; read the capability per request.
-    getDescriptor: Effect.all({name: serverSettings.getSettings.pipe(Effect.map(settings => settings.environmentName.trim()), Effect.orElseSucceed(() => "")),agentActivityPublishing: readAgentActivityPublishingActive(secrets, configuredRelayOrigin), alwaysOn: readAlwaysOn(secrets)}).pipe(
-      Effect.map(({name, agentActivityPublishing, alwaysOn}) => ({
-        ...descriptor, label: name || descriptor.label,
+    getDescriptor: Effect.all({
+      name: serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.environmentName.trim()),
+        Effect.orElseSucceed(() => ""),
+      ),
+      agentActivityPublishing: readAgentActivityPublishingActive(secrets, configuredRelayOrigin),
+      alwaysOn: readAlwaysOn(secrets),
+    }).pipe(
+      Effect.map(({ name, agentActivityPublishing, alwaysOn }) => ({
+        ...descriptor,
+        label: name || descriptor.label,
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
         capabilities: { ...descriptor.capabilities, agentActivityPublishing },
       })),

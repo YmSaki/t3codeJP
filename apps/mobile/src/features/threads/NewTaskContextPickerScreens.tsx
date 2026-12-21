@@ -110,7 +110,9 @@ function EnvironmentPickerRow(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
-            props.pinned ? gt`Unpin ${{ title: props.title }}` : gt`Pin ${{ title: props.title }}`
+            props.pinned
+              ? gt("Unpin {title}", { title: props.title })
+              : gt("Pin {title}", { title: props.title })
           }
           accessibilityState={{ selected: props.pinned }}
           onPress={props.onTogglePinned}

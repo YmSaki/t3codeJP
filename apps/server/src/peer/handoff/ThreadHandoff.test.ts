@@ -1,3 +1,5 @@
+import { layerDelegationIsolation } from "../../pm/PmService.testkit.ts";
+import * as SecretStorePlatform from "../../auth/SecretStorePlatform.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -115,12 +117,10 @@ const makeRepos = Effect.gen(function* () {
   const boxRepo = path.join(root, "box");
   yield* git(root, ["clone", "--quiet", origin, laptopRepo]);
   yield* git(root, ["clone", "--quiet", origin, boxRepo]);
-  // A local remote names no repository to match on, so each clone knows the origin by a
-  // forge address that git rewrites to the local one.
+  // Keep origin local for fetches. The resolver identifies the project by its upstream.
   const forgeUrl = "https://github.com/acme/handoff-app.git";
   for (const repo of [laptopRepo, boxRepo]) {
-    yield* git(repo, ["remote", "set-url", "origin", forgeUrl]);
-    yield* git(repo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
+    yield* git(repo, ["remote", "add", "upstream", forgeUrl]);
   }
   return { root, laptopRepo, boxRepo };
 });
@@ -173,6 +173,7 @@ const layerOrchestration = (
   holdTurn?: Effect.Effect<void>,
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
+
   const layerStores = Layer.mergeAll(
     layerDatabase,
     EventStore.layer.pipe(Layer.provideMerge(layerDatabase)),
@@ -205,6 +206,7 @@ const layerOrchestration = (
 };
 
 const unusedServices = Layer.mergeAll(
+  layerDelegationIsolation(),
   Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({ list: () => Effect.succeed([]) }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -221,12 +223,18 @@ const unusedServices = Layer.mergeAll(
 );
 
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
+const makeSecrets = () =>
+  ServerSecretStore.layer.pipe(
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(SecretStorePlatform.layerMemory()),
+  );
 const serveBox = (
   boxRepo: string,
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
 ) =>
   Effect.gen(function* () {
+    const layerSecrets = makeSecrets();
     const core = yield* Layer.mergeAll(
       ThreadImportService.layer.pipe(
         Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
@@ -236,9 +244,7 @@ const serveBox = (
       Layer.provide(NodeCrypto.layer),
       // Not merged out: uploads are signed, stored and read with the served peer's own.
       Layer.provide(
-        ServerSecretStore.layer.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir)),
-        ),
+        layerSecrets.pipe(Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir))),
       ),
       Layer.provideMerge(NodeServices.layer),
       Layer.build,
@@ -248,9 +254,7 @@ const serveBox = (
     const layerUploads = Layer.succeedContext(
       yield* Layer.mergeAll(AssetSigner.layer, DocumentText.layer).pipe(
         Layer.provide(
-          ServerSecretStore.layer.pipe(
-            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir)),
-          ),
+          layerSecrets.pipe(Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir))),
         ),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         Layer.build,
@@ -295,10 +299,11 @@ const makeLaptop = (
   lostImportReplies?: Ref.Ref<number>,
 ) =>
   Effect.gen(function* () {
+    const layerSecrets = makeSecrets();
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
       Layer.provideMerge(
-        ServerSecretStore.layer.pipe(
+        layerSecrets.pipe(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-laptop-" }),
           ),
@@ -342,6 +347,7 @@ const makeLaptop = (
           ).pipe(Layer.provide(PeerForwarding.layer));
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
+      Layer.provide(layerDelegationIsolation()),
       Layer.provide(HandoffGit.layer),
       Layer.provide(
         layerProjects(projectAt("project:laptop", laptopRepo)).pipe(
@@ -695,6 +701,7 @@ it.live(
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        yield* git(boxRepo, ["remote", "remove", "upstream"]);
         yield* git(boxRepo, ["remote", "remove", "origin"]);
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);

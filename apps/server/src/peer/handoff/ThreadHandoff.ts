@@ -4,7 +4,7 @@ import {
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestratorMcpFailure,
-  ThreadHandoffError,
+  PeerThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
@@ -64,7 +64,7 @@ export class ThreadHandoff extends Context.Service<
         readonly reason: string | null;
         readonly projectSelectionRequired?: boolean;
       }>,
-      ThreadHandoffError
+      PeerThreadHandoffError
     >;
     /**
      * Shows a card in the calling agent's thread asking its user to move it. Nothing moves
@@ -79,7 +79,7 @@ export class ThreadHandoff extends Context.Service<
       },
     ) => Effect.Effect<
       { readonly environmentId?: EnvironmentId; readonly label?: string },
-      ThreadHandoffError
+      PeerThreadHandoffError
     >;
     /**
      * Moves `threadId` to `environmentId`, for its user. With `turnItemId` it accepts that
@@ -91,18 +91,18 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
-    }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
+    }) => Effect.Effect<OrchestrationV2ThreadHandoff, PeerThreadHandoffError>;
     /** Declines the request `turnItemId`, or cancels a move still waiting for its turn to end. */
     readonly cancel: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId?: TurnItemId | undefined;
-    }) => Effect.Effect<void, ThreadHandoffError>;
+    }) => Effect.Effect<void, PeerThreadHandoffError>;
     /**
      * Makes a thread that was moved here an ordinary thread of this environment, for a user
      * here: it arrived fenced when its link is below full access, since this environment
      * cannot tell that a person accepted the move there.
      */
-    readonly adopt: (threadId: ThreadId) => Effect.Effect<void, ThreadHandoffError>;
+    readonly adopt: (threadId: ThreadId) => Effect.Effect<void, PeerThreadHandoffError>;
     /** Runs moves whose turn ended, and settles any a restart cut short. */
     readonly start_: () => Effect.Effect<void, never, Scope.Scope>;
     /** Settles one thread's move now: what the follower does when its turn ends. */
@@ -118,7 +118,7 @@ const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them.";
 
 const fromRemote = (cause: OrchestratorMcpFailure) =>
-  new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
+  new PeerThreadHandoffError({ reason: "failed", message: cause.message, cause });
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -175,7 +175,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.asVoid,
         Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+          (error) => new PeerThreadHandoffError({ reason: "refused", message: error.message }),
         ),
       );
 
@@ -214,7 +214,7 @@ const make = Effect.gen(function* () {
         ? undefined
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
     if (key === undefined) {
-      return yield* new ThreadHandoffError({
+      return yield* new PeerThreadHandoffError({
         reason: "project_required",
         message: "Choose the destination project for this thread.",
       });
@@ -238,7 +238,7 @@ const make = Effect.gen(function* () {
       cursor = page.nextCursor;
     }
     if (matches.length !== 1) {
-      return yield* new ThreadHandoffError({
+      return yield* new PeerThreadHandoffError({
         reason: "project_required",
         message:
           matches.length === 0
@@ -281,7 +281,7 @@ const make = Effect.gen(function* () {
         }),
         Effect.mapError(
           () =>
-            new ThreadHandoffError({
+            new PeerThreadHandoffError({
               reason: "failed",
               message: "The conversation could not be read.",
             }),
@@ -308,13 +308,13 @@ const make = Effect.gen(function* () {
       .resolve(environmentId)
       .pipe(
         Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
+          (error) => new PeerThreadHandoffError({ reason: "failed", message: error.message }),
         ),
       );
     const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
         () =>
-          new ThreadHandoffError({
+          new PeerThreadHandoffError({
             reason: "failed",
             message: "The bundle could not be read.",
           }),
@@ -329,7 +329,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           () =>
-            new ThreadHandoffError({
+            new PeerThreadHandoffError({
               reason: "failed",
               message: "The linked environment stopped answering mid-upload.",
             }),
@@ -338,7 +338,7 @@ const make = Effect.gen(function* () {
     if (response.status !== 204) {
       // The route answers a refusal with its reason as text.
       const detail = (yield* response.text.pipe(Effect.orElseSucceed(() => ""))).trim();
-      return yield* new ThreadHandoffError({
+      return yield* new PeerThreadHandoffError({
         reason: "failed",
         message: `The linked environment refused the upload (HTTP ${response.status})${
           detail === "" ? "." : `: ${detail.slice(0, 300)}`
@@ -376,7 +376,7 @@ const make = Effect.gen(function* () {
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           () =>
-            new ThreadHandoffError({
+            new PeerThreadHandoffError({
               reason: "failed",
               message: "No temp space for the move.",
             }),
@@ -391,7 +391,8 @@ const make = Effect.gen(function* () {
                 HandoffNotARepositoryError: () => Effect.undefined,
               }),
               Effect.mapError(
-                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+                (error) =>
+                  new PeerThreadHandoffError({ reason: "refused", message: error.message }),
               ),
             );
       const attachmentId =
@@ -479,14 +480,15 @@ const make = Effect.gen(function* () {
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
   const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (threadId: ThreadId) {
-    const { thread } = yield* threads
-      .getThreadRecords(threadId, [])
-      .pipe(
-        Effect.mapError(
-          () =>
-            new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-        ),
-      );
+    const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
+      Effect.mapError(
+        () =>
+          new PeerThreadHandoffError({
+            reason: "not_found",
+            message: "The thread was not found.",
+          }),
+      ),
+    );
     const handoff = thread.handoff;
     if (handoff?.state !== "departing") {
       recovering.delete(threadId);
@@ -511,17 +513,19 @@ const make = Effect.gen(function* () {
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
-      const records = yield* threads
-        .getThreadRecords(threadId, [])
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-          ),
-        );
+      const records = yield* threads.getThreadRecords(threadId, []).pipe(
+        Effect.mapError(
+          () =>
+            new PeerThreadHandoffError({
+              reason: "not_found",
+              message: "The thread was not found.",
+            }),
+        ),
+      );
       const listed = yield* links.list.pipe(
         Effect.mapError(
-          (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
+          (cause) =>
+            new PeerThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
       return yield* Effect.forEach(
@@ -566,7 +570,7 @@ const make = Effect.gen(function* () {
   );
 
   const notFound = () =>
-    new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." });
+    new PeerThreadHandoffError({ reason: "not_found", message: "The thread was not found." });
 
   const requestCards = (threadId: ThreadId) =>
     threads
@@ -612,7 +616,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.asVoid,
         Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+          (error) => new PeerThreadHandoffError({ reason: "refused", message: error.message }),
         ),
       );
 
@@ -631,7 +635,7 @@ const make = Effect.gen(function* () {
   const propose: ThreadHandoff["Service"]["propose"] = Effect.fn("ThreadHandoff.propose")(
     function* (scope, input) {
       if (scope.thread === undefined) {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "Only an agent running in a T3 thread can ask to move it.",
         });
@@ -642,18 +646,18 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "Unarchive the thread to move it.",
         });
       }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
+        return yield* new PeerThreadHandoffError({ reason: "refused", message: STILL_FENCED });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: `This thread's move is already ${current}.`,
         });
@@ -665,7 +669,7 @@ const make = Effect.gen(function* () {
         run.rootNodeId === null ||
         run.providerInstanceId !== scope.thread.providerInstanceId
       ) {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
@@ -710,18 +714,18 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "Unarchive the thread to move it.",
         });
       }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
+        return yield* new PeerThreadHandoffError({ reason: "refused", message: STILL_FENCED });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: `This thread's move is already ${current}.`,
         });
@@ -731,7 +735,7 @@ const make = Effect.gen(function* () {
           ? undefined
           : (yield* requestCards(input.threadId)).find((card) => card.id === input.turnItemId);
       if (input.turnItemId !== undefined && request?.handoffStatus !== "pending") {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "This request to move the thread was already answered.",
         });
@@ -740,7 +744,7 @@ const make = Effect.gen(function* () {
         (candidate) => candidate.environmentId === input.environmentId,
       );
       if (link === undefined) {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "That environment is not linked.",
         });
@@ -777,7 +781,7 @@ const make = Effect.gen(function* () {
       if (busy) {
         // The agent that asked is still in its turn; anything else the user stops first.
         if (request === undefined) {
-          return yield* new ThreadHandoffError({
+          return yield* new PeerThreadHandoffError({
             reason: "refused",
             message: "The thread is running a turn. Stop it, then move it.",
           });
@@ -794,7 +798,7 @@ const make = Effect.gen(function* () {
           .getThreadRecords(input.threadId, [])
           .pipe(Effect.mapError(notFound));
         if (settled.thread.handoff === undefined) {
-          return yield* new ThreadHandoffError({
+          return yield* new PeerThreadHandoffError({
             reason: "refused",
             message: "A message sent in the meantime keeps this thread here.",
           });
@@ -802,7 +806,10 @@ const make = Effect.gen(function* () {
         return settled.thread.handoff;
       }
       if (yield* subagentsStillWork(input.threadId)) {
-        return yield* new ThreadHandoffError({ reason: "refused", message: SUBAGENTS_STILL_WORK });
+        return yield* new PeerThreadHandoffError({
+          reason: "refused",
+          message: SUBAGENTS_STILL_WORK,
+        });
       }
       yield* setHandoff(
         input.threadId,
@@ -826,7 +833,7 @@ const make = Effect.gen(function* () {
           (card) => card.id === input.turnItemId,
         );
         if (request?.handoffStatus !== "pending") {
-          return yield* new ThreadHandoffError({
+          return yield* new PeerThreadHandoffError({
             reason: "refused",
             message: "This request to move the thread was already answered.",
           });
@@ -838,7 +845,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(notFound));
       const handoff = thread.handoff;
       if (handoff?.state !== "pending") {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "This thread has no move to cancel.",
         });
@@ -853,7 +860,7 @@ const make = Effect.gen(function* () {
         .getThreadRecords(threadId, [])
         .pipe(Effect.mapError(notFound));
       if (!isMovedThreadId(thread.id) || thread.linkOrigin === undefined) {
-        return yield* new ThreadHandoffError({
+        return yield* new PeerThreadHandoffError({
           reason: "refused",
           message: "This thread was not moved here from a linked environment.",
         });
@@ -867,7 +874,7 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.asVoid,
           Effect.mapError(
-            (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+            (error) => new PeerThreadHandoffError({ reason: "refused", message: error.message }),
           ),
         );
     },
