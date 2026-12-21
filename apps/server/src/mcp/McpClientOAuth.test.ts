@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 // @effect-diagnostics nodeBuiltinImport:off
@@ -44,6 +45,7 @@ const oauthServer = (
         new Promise<{
           readonly base: string;
           readonly url: string;
+          readonly registrationNames: Array<unknown>;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
           /** What the next refresh answers; a normal grant when unset. */
@@ -51,6 +53,7 @@ const oauthServer = (
           readonly close: () => void;
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
+          const registrationNames: Array<unknown> = [];
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
           const server = NodeHttp.createServer((request, response) => {
@@ -98,7 +101,10 @@ const oauthServer = (
                     : {}),
                 });
               }
-              if (path === "/register") return json(201, { client_id: "registered" });
+              if (path === "/register") {
+                registrationNames.push(JSON.parse(body).client_name);
+                return json(201, { client_id: "registered" });
+              }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
@@ -123,6 +129,7 @@ const oauthServer = (
           const mock = {
             base: "",
             url: "",
+            registrationNames,
             grants,
             tokenRequests,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
@@ -166,6 +173,7 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     assert.strictEqual(yield* oauth.status(server), "signedOut");
 
     const { authorizationUrl } = yield* oauth.start(server);
+    assert.deepStrictEqual(mock.registrationNames, [PRODUCT_NAME]);
     const approved = new URL(authorizationUrl);
     assert.strictEqual(approved.searchParams.get("client_id"), "registered");
     const callback = new URL(approved.searchParams.get("redirect_uri")!);

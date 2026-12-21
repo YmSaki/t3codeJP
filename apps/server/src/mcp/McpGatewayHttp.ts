@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 // /mcp/up/<name>: a verbatim relay to the upstream a session was routed to (McpGateway).
 // Only the bytes pass through, never T3's schemas, so foreign payloads and SSE reach the agent
 // as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
@@ -134,7 +135,7 @@ const makeHandler = Effect.gen(function* () {
       return HttpServerResponse.jsonUnsafe(
         {
           error: "invalid_mcp_credential",
-          message: "A valid T3 Code MCP credential is required.",
+          message: `A valid ${PRODUCT_NAME} MCP credential is required.`,
         },
         {
           status: 401,
@@ -217,7 +218,11 @@ const makeHandler = Effect.gen(function* () {
     const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
       Effect.andThen(handshake ? Effect.void : notices.announce(scope.thread.threadId, name)),
       Effect.as(
-        refuse(401, "mcp_sign_in_required", `Sign in to ${name} in T3 Code, then try again.`),
+        refuse(
+          401,
+          "mcp_sign_in_required",
+          `Sign in to ${name} in ${PRODUCT_NAME}, then try again.`,
+        ),
       ),
     );
     /**
