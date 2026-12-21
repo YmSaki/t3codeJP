@@ -2326,7 +2326,7 @@
   "e8ee3c10be8c2336": "1 Stunde",
   "4eea40e490415662": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
   "a349392bbf6b17e8": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
-  "91316984b6b05675": "Noch {free} frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
+  "10dec003b9931f4c": "Noch {free} frei, wo {productName} seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
   "2f2b0cbe90c3cc0e": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
   "35da0095824a8cc6": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
   "176aba8a861db321": "{agent} (geteilt)",

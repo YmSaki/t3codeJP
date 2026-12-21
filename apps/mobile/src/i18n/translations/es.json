@@ -2326,7 +2326,7 @@
   "e8ee3c10be8c2336": "1 hora",
   "4eea40e490415662": "Los agentes esperan una y otra vez mientras el sistema libera memoria, así que pueden dejar de responder. Detener el agente más grande ayuda al resto.",
   "a349392bbf6b17e8": "Los agentes fallan cuando el disco se llena. Elimina los worktrees que ya no necesites.",
-  "91316984b6b05675": "Quedan {free} donde T3 Code guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites.",
+  "10dec003b9931f4c": "Quedan {free} donde {productName} guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites.",
   "2f2b0cbe90c3cc0e": "El trabajo espera una CPU libre la mayor parte del tiempo, así que los agentes y las compilaciones van lentos.",
   "35da0095824a8cc6": "El trabajo espera la mayor parte del tiempo a lecturas y escrituras del disco, así que los agentes van lentos.",
   "176aba8a861db321": "{agent} (compartido)",
