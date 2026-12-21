@@ -67,6 +67,7 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
     isWeb: !isElectron,
     isDesktop: isElectron,
     editableFocus: false,
+    isMac: isMacPlatform(resolvePlatform(options)),
     ...options?.context,
   };
 }
@@ -119,7 +120,8 @@ export function shortcutForContext(
   if (
     context.composerRequiresModifier &&
     (binding.command === "composer.sendAlternate" ||
-      binding.command === "composer.sendBackground") &&
+      binding.command === "composer.sendBackground" ||
+      binding.command === "composer.sendAndNextThread") &&
     shortcut.key === "enter" &&
     shortcut.modKey &&
     !shortcut.metaKey &&
@@ -228,6 +230,15 @@ export function formatShortcutKeyLabel(key: string): string {
   if (key === "pageup") return "PageUp";
   if (key === "pagedown") return "PageDown";
   return key.slice(0, 1).toUpperCase() + key.slice(1);
+}
+
+export function formatShortcutKeyParts(
+  shortcut: KeybindingShortcut,
+  platform = navigator.platform,
+): string[] {
+  const key = formatShortcutKeyLabel(shortcut.key);
+  const prefix = formatShortcutLabel(shortcut, platform).slice(0, -key.length);
+  return [...(isMacPlatform(platform) ? [...prefix] : prefix.split("+").filter(Boolean)), key];
 }
 
 export function formatShortcutLabel(
@@ -364,6 +375,15 @@ export function isTerminalNewShortcut(
   options?: ShortcutMatchOptions,
 ): boolean {
   return matchesCommandShortcut(event, keybindings, "terminal.new", options);
+}
+
+export function isTerminalCycleShortcut(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  options?: ShortcutMatchOptions,
+): boolean {
+  const command = resolveShortcutCommand(event, keybindings, options);
+  return command === "terminal.previous" || command === "terminal.next";
 }
 
 export function isTerminalCloseShortcut(

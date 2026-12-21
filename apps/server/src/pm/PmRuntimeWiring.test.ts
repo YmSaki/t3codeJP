@@ -560,6 +560,7 @@ it.effect("recovers terminal status and current request waits on local launch re
     const options = makePmRuntimeOptions(harness.deps);
     for (const row of [
       { status: "completed", request: null, expected: "completed" },
+      { status: "completed", request: "user_input", expected: "waiting_input" },
       { status: "waiting", request: null, expected: "running" },
       { status: "waiting", request: "dynamic_tool_call", expected: "waiting_approval" },
       { status: "running", request: "user_input", expected: "waiting_input" },
@@ -628,6 +629,13 @@ it.effect("syncs PM worker waits from current requests and clears them without a
       { type: "turn-item.updated", itemType: "user_message", status: "waiting", pending: null },
       { type: "run.updated", status: "completed", pending: null },
       {
+        type: "provider-thread.updated",
+        status: "completed",
+        pending: null,
+        needsUserAction: true,
+      },
+      { type: "provider-thread.updated", status: "completed", pending: null },
+      {
         type: "turn-item.updated",
         itemType: "assistant_message",
         status: "running",
@@ -660,9 +668,13 @@ it.effect("syncs PM worker waits from current requests and clears them without a
             () =>
               ({
                 status: current.status,
-                activityRunStatus: current.status,
+                activityRunStatus: current.status === "completed" ? null : current.status,
                 pendingRuntimeRequest: current.pending,
-              }) as OrchestrationV2ThreadShell,
+                pendingBackgroundTasks:
+                  "needsUserAction" in current
+                    ? [{ taskId: "login", kind: "command", awaited: true, needsUserAction: true }]
+                    : [],
+              }) as unknown as OrchestrationV2ThreadShell,
           ),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -701,6 +713,8 @@ it.effect("syncs PM worker waits from current requests and clears them without a
       "waiting_input",
       "waiting_input",
       "running",
+      "completed",
+      "waiting_input",
       "completed",
     ]);
   }).pipe(Effect.scoped),
@@ -1050,7 +1064,7 @@ it.effect.each(["during-stop", "after-stop"] as const)(
         { workerThreadId: worker, status: "running", pendingQuestions: [] },
         { workerThreadId: worker, status: "running", pendingQuestions: [] },
         { workerThreadId: worker, status: "completed", pendingQuestions: [], summary },
-        { workerThreadId: worker, pendingQuestions: [] },
+        { workerThreadId: worker, status: "completed", pendingQuestions: [] },
         { workerThreadId: worker, status: "running", pendingQuestions: [] },
         { workerThreadId: worker, status: "running", pendingQuestions: ["Which database?"] },
         { ...asked, status: "completed", summary },
