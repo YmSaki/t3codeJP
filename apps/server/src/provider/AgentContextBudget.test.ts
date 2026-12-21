@@ -19,6 +19,7 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
+import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -76,6 +77,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(GitWorkflowService)({}),
   Layer.mock(HostResources)({}),
+  Layer.mock(McpSignIn)({}),
   Layer.mock(TaskFolders)({}),
   Layer.mock(IssueService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
@@ -176,7 +178,10 @@ it.effect("agent context matches the committed budget", () =>
             // No agent in a thread is offered these, so they cost no agent any context.
             .filter(({ annotations }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
-              return enabledWhen !== McpInvocationContext.linkedCallersOnly;
+              return (
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                enabledWhen !== McpInvocationContext.hiddenFromThreads
+              );
             })
             .map(({ tool }) => ({
               name: tool.name,

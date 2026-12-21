@@ -2113,6 +2113,498 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
       }),
     );
 
+    it.effect(
+      "keeps MCP server secrets in the secret store for the environment and each project",
+      () =>
+        Effect.gen(function* () {
+          const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+          const serverConfig = yield* ServerConfig.ServerConfig;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const projectId = ProjectId.make("project-mcp");
+          const stdio = (token: string) => ({
+            enabled: true,
+            transport: {
+              type: "stdio" as const,
+              command: "npx",
+              args: ["-y", "@supabase/mcp-server-supabase"],
+              env: [
+                { name: "SUPABASE_ACCESS_TOKEN", value: token, sensitive: true },
+                { name: "READ_ONLY", value: "true", sensitive: false },
+              ],
+            },
+          });
+
+          const saved = yield* serverSettings.updateSettings({
+            mcpServers: { supabase: stdio("env-token") },
+            projectSettingsOverrides: {
+              [projectId]: { mcpServers: { supabase: stdio("project-token") } },
+            },
+          });
+          // The server reads real values.
+          const envVars = (settings: typeof saved, scope: "env" | "project") => {
+            const server =
+              scope === "env"
+                ? settings.mcpServers.supabase
+                : settings.projectSettingsOverrides[projectId]?.mcpServers?.supabase;
+            return server?.transport?.type === "stdio" ? server.transport.env : [];
+          };
+          assert.equal(envVars(saved, "env")[0]?.value, "env-token");
+          assert.equal(envVars(saved, "project")[0]?.value, "project-token");
+
+          // Neither the file nor a client sees them; plain values stay readable.
+          const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
+          assert.notInclude(raw, "env-token");
+          assert.notInclude(raw, "project-token");
+          const forClient = ServerSettingsModule.redactServerSettingsForClient(saved, {
+            secretReferences: true,
+          });
+          assert.deepEqual(envVars(forClient, "env"), [
+            { name: "SUPABASE_ACCESS_TOKEN", value: "", sensitive: true, valueRedacted: true },
+            { name: "READ_ONLY", value: "true", sensitive: false },
+          ]);
+          assert.equal(envVars(forClient, "project")[0]?.value, "");
+
+          // Echoing the redacted server back (an edit that changed only args) keeps its secret.
+          const echoed = forClient.mcpServers.supabase!;
+          yield* serverSettings.updateSettings({
+            mcpServers: {
+              supabase: {
+                ...echoed,
+                transport: { ...echoed.transport, args: ["--read-only"] } as never,
+              },
+            },
+          });
+          assert.equal(envVars(yield* serverSettings.getSettings, "env")[0]?.value, "env-token");
+
+          // Removing the environment server drops its secret, not the project's.
+          const removed = yield* serverSettings.updateSettings({ mcpServers: { supabase: null } });
+          assert.isUndefined(removed.mcpServers.supabase);
+          assert.equal(envVars(removed, "project")[0]?.value, "project-token");
+        }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+
+    it.effect("keeps an MCP server's OAuth client secret in the secret store", () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const gmail = (clientSecret: {
+          value: string;
+          sensitive: boolean;
+          valueRedacted?: boolean;
+        }) => ({
+          enabled: true,
+          transport: {
+            type: "http" as const,
+            url: "https://gmailmcp.googleapis.com/mcp/v1",
+            headers: [],
+            oauth: { clientId: "client-id", clientSecret },
+          },
+        });
+        const secretOf = (settings: { mcpServers: Record<string, unknown> }) =>
+          (settings.mcpServers.gmail as ReturnType<typeof gmail>).transport.oauth.clientSecret;
+
+        const saved = yield* serverSettings.updateSettings({
+          mcpServers: { gmail: gmail({ value: "oauth-secret", sensitive: false }) },
+        });
+        assert.equal(secretOf(saved).value, "oauth-secret");
+        assert.notInclude(
+          yield* fileSystem.readFileString(serverConfig.settingsPath),
+          "oauth-secret",
+        );
+        const forClient = ServerSettingsModule.redactServerSettingsForClient(saved, {
+          secretReferences: true,
+        });
+        assert.deepEqual(secretOf(forClient), { value: "", sensitive: true, valueRedacted: true });
+
+        // Sending the redacted server back keeps the secret.
+        yield* serverSettings.updateSettings({ mcpServers: { gmail: gmail(secretOf(forClient)) } });
+        assert.equal(secretOf(yield* serverSettings.getSettings).value, "oauth-secret");
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+
+    it.effect("does not transfer an MCP secret to a different server through storedAs", () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* serverSettings.updateSettings({
+          mcpServers: {
+            supabase: {
+              enabled: true,
+              transport: {
+                type: "stdio",
+                command: "npx",
+                args: [],
+                env: [{ name: "SUPABASE_TOKEN", value: "token", sensitive: true }],
+              },
+            },
+          },
+        });
+
+        // A different server claims the redacted variable from the original.
+        const renamed = yield* serverSettings.updateSettings({
+          mcpServers: {
+            db: {
+              enabled: true,
+              transport: {
+                type: "stdio",
+                command: "npx",
+                args: [],
+                env: [
+                  {
+                    name: "SUPABASE_ACCESS_TOKEN",
+                    value: "",
+                    sensitive: true,
+                    valueRedacted: true,
+                    storedAs: { server: "supabase", variable: "SUPABASE_TOKEN" },
+                  },
+                ],
+              },
+            },
+          },
+        });
+
+        const db = renamed.mcpServers.db?.transport;
+        assert.equal(db?.type === "stdio" ? db.env[0]?.value : undefined, "");
+        // The source keeps the secret and the reference is not persisted.
+        const secretName = (server: string, variable: string) =>
+          `mcp-env-${Buffer.from(server).toString("base64url")}-env-${Buffer.from(variable).toString("base64url")}`;
+        assert.isTrue(Option.isSome(yield* secrets.get(secretName("supabase", "SUPABASE_TOKEN"))));
+        assert.isTrue(Option.isNone(yield* secrets.get(secretName("db", "SUPABASE_ACCESS_TOKEN"))));
+        const forClient = ServerSettingsModule.redactServerSettingsForClient(renamed, {
+          secretReferences: true,
+        });
+        const echoed = forClient.mcpServers.db?.transport;
+        assert.notProperty(echoed?.type === "stdio" ? echoed.env[0] : {}, "storedAs");
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+
+    it.effect("sets one MCP server in a project's overrides and keeps the rest of the entry", () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const project = ProjectId.make("project-app");
+        const linear = {
+          enabled: true,
+          transport: {
+            type: "http" as const,
+            url: "https://mcp.linear.app/mcp",
+            headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
+          },
+        };
+        yield* serverSettings.updateSettings({
+          projectSettingsOverrides: {
+            [project]: { defaultAutoPull: false, mcpServers: { linear } },
+          },
+        });
+
+        const saved = yield* serverSettings.updateProjectMcpServer(project, "docs", {
+          enabled: false,
+        });
+
+        assert.deepStrictEqual(saved.projectSettingsOverrides[project], {
+          defaultAutoPull: false,
+          mcpServers: {
+            // The stored secret is kept.
+            linear: {
+              ...linear,
+              transport: {
+                ...linear.transport,
+                headers: [{ ...linear.transport.headers[0]!, valueRedacted: true }],
+              },
+            },
+            docs: { enabled: false },
+          },
+        });
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+
+    it.effect("keeps both MCP secrets when two variables swap names", () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const server = (
+          env: ReadonlyArray<{
+            name: string;
+            value: string;
+            sensitive: boolean;
+            valueRedacted?: boolean;
+            storedAs?: { server: string; variable: string };
+          }>,
+        ) => ({
+          enabled: true,
+          transport: { type: "stdio" as const, command: "npx", args: [], env },
+        });
+        yield* serverSettings.updateSettings({
+          mcpServers: {
+            db: server([
+              { name: "A", value: "value-a", sensitive: true },
+              { name: "B", value: "value-b", sensitive: true },
+            ]),
+          },
+        });
+
+        const swapped = yield* serverSettings.updateSettings({
+          mcpServers: {
+            db: server([
+              {
+                name: "A",
+                value: "",
+                sensitive: true,
+                valueRedacted: true,
+                storedAs: { server: "db", variable: "B" },
+              },
+              {
+                name: "B",
+                value: "",
+                sensitive: true,
+                valueRedacted: true,
+                storedAs: { server: "db", variable: "A" },
+              },
+            ]),
+          },
+        });
+
+        const env = swapped.mcpServers.db?.transport;
+        assert.deepEqual(
+          env?.type === "stdio" ? env.env.map((variable) => [variable.name, variable.value]) : [],
+          [
+            ["A", "value-b"],
+            ["B", "value-a"],
+          ],
+        );
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+
+    it.effect("reads MCP servers pasted into settings.json and moves their secrets out", () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        // The shape servers' docs and other agents' configs use.
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({
+            defaultRuntimeMode: "full-access",
+            mcpServers: {
+              linear: {
+                url: "https://mcp.linear.app/mcp",
+                headers: { Authorization: "Bearer hand-edited" },
+              },
+              gmail: {
+                serverUrl: "https://gmailmcp.googleapis.com/mcp/v1",
+                oauth: { clientId: "client-id", clientSecret: "gmail-literal-key" },
+              },
+              docs: {
+                command: "npx",
+                args: ["-y", "docs-mcp"],
+                env: {
+                  DOCS_TOKEN: "${DOCS_TOKEN}",
+                  DOCS_AUTH: "Bearer ${DOCS_TOKEN}",
+                  DOCS_KEY: "${DOCS_KEY:-docs-fallback-key}",
+                  DOCS_LOGIN: "docs-literal-key:${DOCS_USER}",
+                },
+              },
+            },
+            projectSettingsOverrides: {
+              "project-a": { mcpServers: { tracker: { command: "tracker-mcp" } } },
+            },
+          }),
+        );
+
+        const settings = yield* serverSettings.getSettings;
+
+        // The rest of the file still counts.
+        assert.equal(settings.defaultRuntimeMode, "full-access");
+        assert.deepEqual(settings.mcpServers, {
+          gmail: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://gmailmcp.googleapis.com/mcp/v1",
+              headers: [],
+              oauth: {
+                clientId: "client-id",
+                clientSecret: { value: "gmail-literal-key", sensitive: true, valueRedacted: true },
+              },
+            },
+          },
+          linear: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://mcp.linear.app/mcp",
+              headers: [
+                {
+                  name: "Authorization",
+                  value: "Bearer hand-edited",
+                  sensitive: true,
+                  valueRedacted: true,
+                },
+              ],
+            },
+          },
+          // A value naming an environment variable isn't a secret.
+          docs: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "npx",
+              args: ["-y", "docs-mcp"],
+              env: [
+                { name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false },
+                { name: "DOCS_AUTH", value: "Bearer ${DOCS_TOKEN}", sensitive: false },
+                // Other literal text, a default included, may be a secret.
+                {
+                  name: "DOCS_KEY",
+                  value: "${DOCS_KEY:-docs-fallback-key}",
+                  sensitive: true,
+                  valueRedacted: true,
+                },
+                {
+                  name: "DOCS_LOGIN",
+                  value: "docs-literal-key:${DOCS_USER}",
+                  sensitive: true,
+                  valueRedacted: true,
+                },
+              ],
+            },
+          },
+        });
+        // A project's server is added, not read as a switch for one it lacks.
+        assert.deepEqual(
+          settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
+          {
+            enabled: true,
+            transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] },
+          },
+        );
+        const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
+        assert.notInclude(persisted, "hand-edited");
+        assert.notInclude(persisted, "gmail-literal-key");
+        assert.include(persisted, "${DOCS_TOKEN}");
+        assert.notInclude(persisted, "docs-fallback-key");
+        assert.notInclude(persisted, "docs-literal-key");
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+
+    it.effect("shows a hand-renamed MCP server's secret as missing in settings.json", () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        // Its secret was stored under the old name, `tracker`.
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({
+            mcpServers: {
+              "tracker-2": {
+                transport: {
+                  type: "stdio",
+                  command: "tracker-mcp",
+                  env: [{ name: "TOKEN", value: "", sensitive: true, valueRedacted: true }],
+                },
+              },
+            },
+          }),
+        );
+
+        yield* serverSettings.getSettings;
+
+        const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+        assert.deepEqual(persisted.mcpServers["tracker-2"].transport.env, [
+          { name: "TOKEN", value: "", sensitive: true },
+        ]);
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+
+    it.effect("drops a replaced MCP server's secret when the renamed one has none stored", () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const server = (variable: {
+          name: string;
+          value: string;
+          sensitive: boolean;
+          valueRedacted?: boolean;
+          storedAs?: { server: string; variable: string };
+        }) => ({
+          enabled: true,
+          transport: { type: "stdio" as const, command: "npx", args: [], env: [variable] },
+        });
+        yield* serverSettings.updateSettings({
+          mcpServers: {
+            db: server({ name: "TOKEN", value: "db-token", sensitive: true }),
+            staging: server({ name: "TOKEN", value: "staging-token", sensitive: true }),
+          },
+        });
+        const encode = (value: string) => Buffer.from(value).toString("base64url");
+        yield* secrets.remove(`mcp-env-${encode("staging")}-env-${encode("TOKEN")}`);
+
+        // staging is renamed to db, replacing it.
+        const saved = yield* serverSettings.updateSettings({
+          mcpServers: {
+            staging: null,
+            db: server({
+              name: "TOKEN",
+              value: "",
+              sensitive: true,
+              valueRedacted: true,
+              storedAs: { server: "staging", variable: "TOKEN" },
+            }),
+          },
+        });
+
+        const db = saved.mcpServers.db?.transport;
+        assert.equal(db?.type === "stdio" ? db.env[0]?.value : undefined, "");
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
+    it.effect("keeps a typed MCP value when the secret store can't take it", () => {
+      const layerSettings = ServerSettingsModule.layer.pipe(
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provide(
+          Layer.succeed(
+            ServerSecretStore.ServerSecretStore,
+            ServerSecretStore.ServerSecretStore.of({
+              get: () => Effect.succeedNone,
+              set: (name) =>
+                Effect.fail(
+                  new ServerSecretStore.SecretStorePersistError({
+                    resource: name,
+                    cause: "unavailable",
+                  }),
+                ),
+              create: () => Effect.void,
+              getOrCreateRandom: () => Effect.succeed(new Uint8Array()),
+              remove: () => Effect.void,
+            }),
+          ),
+        ),
+        Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+        Layer.provideMerge(
+          Layer.fresh(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3code-server-settings-mcp-typed-" }),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        // A new token typed over a stored one, keeping its redacted marker.
+        const env = [{ name: "TOKEN", value: "typed-token", sensitive: true, valueRedacted: true }];
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({
+            mcpServers: { tracker: { transport: { type: "stdio", command: "tracker-mcp", env } } },
+          }),
+        );
+
+        const tracker = (yield* serverSettings.getSettings).mcpServers.tracker?.transport;
+
+        assert.equal(tracker?.type === "stdio" ? tracker.env[0]?.value : undefined, "typed-token");
+        assert.include(yield* fileSystem.readFileString(serverConfig.settingsPath), "typed-token");
+      }).pipe(Effect.provide(layerSettings));
+    });
+
     it.effect("keeps the retired keys for another load when a token cannot be copied", () => {
       const cause = new ServerSecretStore.SecretStoreReadError({
         resource: "bitbucket-access-token",
@@ -2256,7 +2748,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           const handEdit = (token: string) =>
             fs.writeFileString(config.settingsPath, JSON.stringify(managedMcpSettingsFile(token)));
           const token = (settings: ServerSettings) =>
-            settings.managedMcpServers[0]?.environment[0]?.value;
+            settings.mcpServers.github?.relay?.environment[0]?.value;
           const assertRedacted = Effect.fn(function* (settings: ServerSettings, value: string) {
             const persisted = yield* fs.readFileString(config.settingsPath);
             assert.notInclude(persisted, value);
@@ -2281,6 +2773,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
           yield* assertRedacted(saved, "ghp-rotated");
         }).pipe(Effect.provide(layerServerSettings())),
     );
+    it.effect(
+      "migrates legacy MCP names without overwriting servers or changing relay identities on reload",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const store = yield* ServerSecretStore.ServerSecretStore;
+          yield* store.set(
+            "managed-mcp-env-Rm9v-VE9LRU4",
+            new TextEncoder().encode("old-envelope-value"),
+          );
+          const legacy = ["Foo", "foo", "t3-code", "t3-code-direct"].map((id) => ({
+            id,
+            transport: { type: "stdio", command: "node", cwd: "work-" + id },
+            environment:
+              id === "Foo"
+                ? [{ name: "TOKEN", value: "", valueRedacted: true, sensitive: true }]
+                : [],
+            source: { providerInstanceId: "codex", name: id },
+          }));
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({
+              mcpServers: { foo: { command: "original" } },
+              managedMcpServers: legacy,
+            }),
+          );
+          const first = (yield* service.getSettings).mcpServers;
+          assert.deepEqual(Object.keys(first).sort(), [
+            "foo",
+            "foo-2",
+            "foo-3",
+            "legacy-t3-code",
+            "legacy-t3-code-direct",
+          ]);
+          assert.equal(first["foo-2"]?.source?.name, "Foo");
+          assert.equal(first["foo-2"]?.relay?.environment[0]?.value, "old-envelope-value");
+          assert.notInclude(yield* fs.readFileString(config.settingsPath), "old-envelope-value");
+          const transport = first["foo-2"]?.transport;
+          assert.equal(transport?.type === "stdio" ? transport.cwd : undefined, "work-Foo");
+          assert.notInclude(yield* fs.readFileString(config.settingsPath), "managedMcpServers");
+          assert.deepEqual(
+            (yield* service.updateSettings({ defaultAutoPull: true })).mcpServers,
+            first,
+          );
+          const conflicting = JSON.stringify({
+            ...JSON.parse(yield* fs.readFileString(config.settingsPath)),
+            managedMcpServers: legacy,
+          });
+          yield* fs.writeFileString(config.settingsPath, conflicting);
+          yield* Effect.flip(service.updateSettings({ defaultAutoPull: false }));
+          assert.equal(yield* fs.readFileString(config.settingsPath), conflicting);
+          assert.isTrue(Option.isSome(yield* store.get("managed-mcp-env-Rm9v-VE9LRU4")));
+        }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+    );
     it.effect("keeps a managed MCP server's variable inline when the secret store fails", () => {
       const layerSecret = Layer.effect(
         ServerSecretStore.ServerSecretStore,
@@ -2303,7 +2851,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
         yield* fs.writeFileString(config.settingsPath, original);
 
         const settings = yield* service.getSettings;
-        assert.equal(settings.managedMcpServers[0]?.environment[0]?.value, "ghp-kept");
+        assert.equal(settings.mcpServers.github?.relay?.environment[0]?.value, "ghp-kept");
         assert.equal(yield* fs.readFileString(config.settingsPath), original);
       }).pipe(
         Effect.provide(

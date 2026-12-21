@@ -184,6 +184,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    const nativeMcpServers = readClaudeNativeMcpServers(
+      instanceId,
+      accountConfigPath,
+      processEnv,
+    ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
     const orchestrationAdapter = yield* createClaudeAdapterV2(
       {
         instanceId,
@@ -194,6 +199,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         config,
       },
       {
+        nativeMcpNames: nativeMcpServers.pipe(
+          Effect.map((servers) => new Set(servers.map((server) => server.name))),
+          Effect.orElseSucceed(() => undefined),
+        ),
         scopedLimitNames,
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
@@ -545,9 +554,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       enabled,
       snapshot,
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
-      nativeMcpServers: readClaudeNativeMcpServers(instanceId, accountConfigPath, processEnv).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-      ),
+      nativeMcpServers,
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       snapshotForCwd: (cwd: string) =>
         snapshot.getSnapshot.pipe(

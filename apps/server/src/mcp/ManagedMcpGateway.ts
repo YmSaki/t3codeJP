@@ -1,4 +1,7 @@
-import { ManagedMcpServer } from "@t3tools/contracts";
+import { relayServers } from "./managedMcpSettings.ts";
+import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { ManagedMcpServer, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { McpClient, type McpClientError, McpProtocol, type McpSchema } from "effect/ai";
@@ -9,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -80,7 +84,10 @@ export class ManagedToolRegistry extends Context.Service<
   {
     readonly add: (
       tool: McpSchema.Tool,
-      call: (payload: unknown) => Effect.Effect<McpSchema.CallToolResult>,
+      call: (
+        payload: unknown,
+        thread: OrchestrationV2ThreadShell,
+      ) => Effect.Effect<McpSchema.CallToolResult>,
     ) => Effect.Effect<void>;
     readonly toolsChanged: Effect.Effect<void>;
   }
@@ -132,10 +139,11 @@ export const layer = Layer.effectDiscard(
     const running = new Map<string, ManagedMcpServer>();
 
     const register = Effect.fn("ManagedMcpGateway.register")(function* (
-      serverId: string,
+      config: ManagedMcpServer,
       client: McpClient.McpClient,
       tool: McpSchema.Tool,
     ) {
+      const serverId = config.id;
       const name = managedToolName(serverId, tool.name);
       const owner = owners.get(name);
       if (owner !== undefined && (owner.serverId !== serverId || owner.toolName !== tool.name)) {
@@ -151,21 +159,35 @@ export const layer = Layer.effectDiscard(
       owners.set(name, { serverId, toolName: tool.name });
       routes.set(name, route);
       // Adding again replaces the listed definition, so listing and calling see this tool.
-      yield* registry.add({ ...tool, name } as McpSchema.Tool, (payload) => {
-        if (routes.get(name) !== route) {
-          return Effect.succeed(managedToolError(`MCP server ${serverId} is not connected.`));
-        }
-        return route.client
-          .callTool({
-            tool: route.tool,
-            arguments: payload as Record<string, unknown> | undefined,
-          })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.succeed(managedToolError(`MCP server ${serverId} failed: ${cause.message}`)),
-            ),
-          );
-      });
+      yield* registry.add({ ...tool, name } as McpSchema.Tool, (payload, thread) =>
+        Effect.gen(function* () {
+          if (routes.get(name) !== route) {
+            return managedToolError(`MCP server ${serverId} is not connected.`);
+          }
+          const current = yield* settings.getSettings.pipe(Effect.option);
+          if (
+            Option.isNone(current) ||
+            !relayServers(
+              applyThreadToolOverrides(
+                resolveProjectSettings(current.value, thread.projectId).settings,
+                thread.toolOverrides,
+              ),
+            ).some((server) => isSameServer(config, server)) ||
+            routes.get(name) !== route
+          )
+            return managedToolError("MCP server is no longer enabled for this thread.");
+          return yield* route.client
+            .callTool({
+              tool: route.tool,
+              arguments: payload as Record<string, unknown> | undefined,
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.succeed(managedToolError(`MCP server ${serverId} failed: ${cause.message}`)),
+              ),
+            );
+        }),
+      );
     });
 
     const openTransport = Effect.fn("ManagedMcpGateway.openTransport")(function* (
@@ -235,7 +257,7 @@ export const layer = Layer.effectDiscard(
           if (removed && Exit.isSuccess(exit)) yield* registry.toolsChanged;
         }),
       );
-      yield* Effect.forEach(tools, (tool) => register(config.id, client, tool), { discard: true });
+      yield* Effect.forEach(tools, (tool) => register(config, client, tool), { discard: true });
       yield* registry.toolsChanged;
 
       // Serial MCP servers can queue a ping behind a long-running tool call.
@@ -320,11 +342,11 @@ export const layer = Layer.effectDiscard(
     });
 
     const changes = yield* settings.subscribeChanges;
-    yield* apply((yield* settings.getSettings).managedMcpServers).pipe(
+    yield* apply(relayServers(yield* settings.getSettings)).pipe(
       Effect.catchCause((cause) => Effect.logWarning("could not read managed MCP servers", cause)),
     );
     yield* changes.pipe(
-      Stream.map((next) => next.managedMcpServers),
+      Stream.map((next) => relayServers(next)),
       Stream.runForEach(apply),
       Effect.forkScoped,
     );
