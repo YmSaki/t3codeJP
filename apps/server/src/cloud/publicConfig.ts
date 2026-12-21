@@ -124,7 +124,8 @@ export function resolveRelayClientTracingConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   fallback = buildTimeRelayClientTracing,
 ) {
-  if (!isRelayTracingEnabled(env)) {
+  const isEnabled = () => isRelayTracingEnabled(env);
+  if (env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" && !isEnabled()) {
     return null;
   }
 
@@ -134,7 +135,7 @@ export function resolveRelayClientTracingConfig(
   const tracesToken = env.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() || fallback.tracesToken;
   const normalizedTracesUrl = normalizeSecureUrl(tracesUrl);
   return normalizedTracesUrl && tracesDataset && tracesToken
-    ? { tracesUrl: normalizedTracesUrl, tracesDataset, tracesToken }
+    ? { destination: { tracesUrl: normalizedTracesUrl, tracesDataset, tracesToken }, isEnabled }
     : null;
 }
 

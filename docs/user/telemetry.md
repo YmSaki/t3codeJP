@@ -69,6 +69,8 @@ An administrator can block server product events and server and desktop relay tr
 
 On macOS and Linux, export `T3CODE_TELEMETRY_ENABLED` in your shell profile (for example `~/.zshrc`)
 and restart the desktop app. On Windows, set it as a user environment variable and restart the app.
+The built-in server waits for shell discovery to finish. It only sends diagnostics recorded after
+permission is confirmed and drops queued diagnostics if permission is withdrawn.
 
 In a browser, including one opened by the `t3` CLI, relay tracing requires a build with tracing
 configured. Only operations with an environment ID can be traced, while that environment is
