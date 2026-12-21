@@ -288,10 +288,9 @@ so restart T3 Code after that.
   Browser tabs stream from it instead, and port forwarding and **Open on this device** are
   unavailable. This wins over the user's
   [Preview tunnel setting](./remote-access.md#browser-on-a-remote-environment).
-- `telemetry: false`: the server and desktop app send no [product usage data](./telemetry.md) or
-  relay connection traces. A policy cannot turn them on. This policy does not control relay tracing
-  in a separate browser such as app.t3.codes, which is off by default and follows
-  [environment settings](./telemetry.md#relay-connection-diagnostics).
+- `telemetry: false` blocks [product usage data](./telemetry.md) and relay connection traces
+  on the server and desktop app. It also blocks [browser relay tracing](./telemetry.md#relay-connection-diagnostics)
+  for that environment. A policy cannot turn sharing on.
 
 ### Providers
 

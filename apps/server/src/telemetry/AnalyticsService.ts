@@ -1,3 +1,4 @@
+import { blocksTelemetry } from "@t3tools/shared/otelEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   type ClientOs,
@@ -174,9 +175,11 @@ export const make = Effect.gen(function* () {
   });
   const status = Effect.gen(function* () {
     const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;
+    const startupPreference = Option.getOrUndefined(telemetryConfig.enabled);
     const resolved = resolveTelemetryStatus({
       policyAllows,
-      startupPreference: Option.getOrUndefined(telemetryConfig.enabled),
+      startupPreference,
+      environmentBlocks: blocksTelemetry(hostEnvironment, startupPreference),
       startedBeforeShellDiscovery,
       shellDiscoveryPending: hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1",
       currentPreference:
@@ -369,6 +372,8 @@ export const make = Effect.gen(function* () {
     properties?: Readonly<Record<string, unknown>>,
     owner?: OwnerObservation,
   ) {
+    // Usage telemetry consent does not authorize sending conversations.
+    if (event === "agent.feedback") return;
     if (!(yield* telemetryEnabled) || !(yield* telemetryIdentity).distinctId) return;
 
     // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.

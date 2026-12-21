@@ -355,6 +355,7 @@ export default defineConfig(({ command }) => {
         "@pierre/diffs/react",
         "@pierre/diffs/worker/worker.js",
         "effect/Array",
+        "effect/ConfigProvider",
         "effect/Order",
         "react-dom/client",
       ],

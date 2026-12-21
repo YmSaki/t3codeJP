@@ -53,6 +53,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as ManagedMcpGateway from "./ManagedMcpGateway.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -1240,12 +1241,16 @@ const withToolAnalytics =
           args: unknown,
           result: McpSchema.CallToolResult | undefined,
           durationMs: number,
+          failureCode: string | undefined,
         ) {
           const handoff =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
-          const outcome = toolOutcome(result);
+          const outcome =
+            failureCode === undefined
+              ? toolOutcome(result)
+              : { outcome: "error", errorCode: failureCode };
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
           if (!handoff && outcome.outcome === "ok") return;
@@ -1292,7 +1297,8 @@ const withToolAnalytics =
             yield* analytics.value.record("mcp.tool.invoked", properties);
           }
         },
-        (effect, _tool, _args, _result, _durationMs) => effect.pipe(Effect.ignoreCause),
+        (effect, _tool, _args, _result, _durationMs, _failureCode) =>
+          effect.pipe(Effect.ignoreCause),
       );
     const recordingServer = McpServer.McpServer.of({
       ...server,
@@ -1303,7 +1309,9 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
+              const failure: { code?: string } = {};
               return yield* options.handle(payload).pipe(
+                Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
@@ -1311,7 +1319,7 @@ const withToolAnalytics =
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Clock.currentTimeMillis.pipe(
                     Effect.flatMap((endedAt) =>
-                      record(options.tool.name, payload, result, endedAt - startedAt),
+                      record(options.tool.name, payload, result, endedAt - startedAt, failure.code),
                     ),
                     Effect.forkDetach,
                     Effect.asVoid,

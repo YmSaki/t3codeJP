@@ -131,11 +131,13 @@ function runShellEnvironment(input: {
   readonly failure?: PlatformError.PlatformError;
   readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
 }) {
+  // The mocked shell environment omits the Windows variables used by os.tmpdir().
+  const directory = NodeOS.tmpdir();
   const layerEnvironment = Layer.effect(
     DesktopEnvironment.DesktopEnvironment,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped());
+      const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped({ directory }));
       return DesktopEnvironment.DesktopEnvironment.of({
         platform: input.platform,
         stateDir,
@@ -337,6 +339,8 @@ describe("DesktopShellEnvironment", () => {
               JAVA_HOME: "/old/java",
               PNPM_HOME: "/old/pnpm",
               SSL_CERT_FILE: "/old/cert.pem",
+              T3CODE_TELEMETRY_ENABLED: "true",
+              DO_NOT_TRACK: "1",
             }),
         });
         const cachePath = `${stateDir}/shell-environment-cache.json`;
@@ -344,6 +348,8 @@ describe("DesktopShellEnvironment", () => {
         assert.equal(cached.environment.PATH, "/old/bin:/usr/bin");
         assert.equal(cached.environment.PNPM_HOME, "/old/pnpm");
         assert.notProperty(cached.environment, "SSH_AUTH_SOCK");
+        assert.notProperty(cached.environment, "DO_NOT_TRACK");
+        assert.notProperty(cached.environment, "T3CODE_TELEMETRY_ENABLED");
         const started = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const env: NodeJS.ProcessEnv = {
@@ -465,6 +471,7 @@ describe("DesktopShellEnvironment", () => {
             SSL_CERT_FILE: "/cached/cert.pem",
             SSL_CERT_DIR: "/cached/certs",
             T3CODE_TELEMETRY_ENABLED: "false",
+            DO_NOT_TRACK: "1",
             SSH_AUTH_SOCK: "/stale.sock",
             NODE_OPTIONS: "--bad",
           },
@@ -505,7 +512,8 @@ describe("DesktopShellEnvironment", () => {
         assert.equal(env.NODE_EXTRA_CA_CERTS, "/launcher/ca.pem");
         assert.equal(env.SSL_CERT_FILE, "");
         assert.equal(env.SSL_CERT_DIR, "/cached/certs");
-        assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
+        assert.isUndefined(env.T3CODE_TELEMETRY_ENABLED);
+        assert.isUndefined(env.DO_NOT_TRACK);
         assert.equal(env.SSH_AUTH_SOCK, "/current.sock");
         assert.isUndefined(env.NODE_OPTIONS);
         assert.equal(yield* fs.readFileString(cachePath), contents);
@@ -814,9 +822,10 @@ describe("DesktopShellEnvironment", () => {
         handler: (command) => {
           if (command._tag !== "StandardCommand") return "";
           commands.push(command.command);
-          if (command.command !== "/usr/bin/fish") return envOutput({ PATH: "/usr/bin" });
+          if (command.command !== "/usr/bin/fish")
+            return envOutput({ PATH: "/usr/bin", T3CODE_TELEMETRY_ENABLED: "true" });
           return fishReady
-            ? envOutput({ PATH: "/fish/bin:/usr/bin" })
+            ? envOutput({ PATH: "/fish/bin:/usr/bin", DO_NOT_TRACK: "1" })
             : { output: "", exitCode: 7 };
         },
         use: (service) =>
@@ -825,6 +834,8 @@ describe("DesktopShellEnvironment", () => {
             assert.equal(env.PATH, "/usr/bin");
             // The user's shell may still opt out of telemetry, so discovery has not settled.
             assert.isFalse(yield* service.discoveryFinished);
+            assert.isUndefined(env.T3CODE_TELEMETRY_ENABLED);
+            assert.isFalse(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             // The Linux probe checks the D-Bus socket on the real filesystem, which the clock does not await.
             const published = yield* service.updates.pipe(
               Stream.filter((snapshot) => snapshot.environment.PATH === "/fish/bin:/usr/bin"),
@@ -834,7 +845,9 @@ describe("DesktopShellEnvironment", () => {
 
             fishReady = true;
             yield* TestClock.adjust("30 seconds");
-            assert.isTrue(Option.isSome(yield* Fiber.join(published)));
+            const snapshot = Option.getOrThrow(yield* Fiber.join(published));
+            assert.isTrue(snapshot.discovered);
+            assert.equal(snapshot.environment.DO_NOT_TRACK, "1");
             assert.equal(env.PATH, "/fish/bin:/usr/bin");
             return true;
           }),
@@ -854,6 +867,7 @@ describe("DesktopShellEnvironment", () => {
           Effect.gen(function* () {
             assert.isTrue(yield* service.awaitDiscovery);
             yield* TestClock.adjust("5 minutes");
+            assert.isTrue(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             return true;
           }),
       }).pipe(Effect.provide(Logger.layer([])));
@@ -995,6 +1009,8 @@ describe("DesktopShellEnvironment", () => {
             ? envOutput({
                 PATH: "C:\\Profile\\Node;C:\\Windows\\System32",
                 FNM_DIR: "C:\\Users\\testuser\\AppData\\Roaming\\fnm",
+                DO_NOT_TRACK: "1",
+                T3CODE_TELEMETRY_ENABLED: "false",
                 FNM_MULTISHELL_PATH: "C:\\Users\\testuser\\AppData\\Local\\fnm_multishells\\123",
               })
             : envOutput({ PATH: 'C:\\Custom\\Bin;C:";C:\\Windows\\System32' });
@@ -1018,6 +1034,8 @@ describe("DesktopShellEnvironment", () => {
           "C:",
         ].join(";"),
       );
+      assert.equal(env.DO_NOT_TRACK, "1");
+      assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
       assert.equal(env.FNM_DIR, "C:\\Users\\testuser\\AppData\\Roaming\\fnm");
       assert.equal(
         env.FNM_MULTISHELL_PATH,

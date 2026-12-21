@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -142,16 +143,30 @@ function traceSafeExit(exit: Exit.Exit<unknown, unknown>): Exit.Exit<unknown, un
   );
 }
 
+// Relay-traced requests can target a user's machine, including over LAN or Tailscale.
+const REQUEST_ADDRESS_ATTRIBUTES = new Set([
+  "url.full",
+  "url.query",
+  "server.address",
+  "server.port",
+]);
+
 export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
   return Tracer.make({
     span(options) {
       const span = delegate.span(options);
       const end = span.end.bind(span);
+      const attribute = span.attribute.bind(span);
       span.end = (endTime, exit) => {
         try {
           end(endTime, traceSafeExit(exit));
         } catch {}
       };
+      span.attribute = (key, value) => {
+        if (!REQUEST_ADDRESS_ATTRIBUTES.has(key)) attribute(key, value);
+      };
+      // Effect adds raw logs to span events.
+      span.event = () => {};
       return span;
     },
     ...(delegate.context ? { context: delegate.context } : {}),
@@ -284,7 +299,11 @@ export function layer(
         ...resource.attributes,
       },
     },
-  }).pipe(Layer.provide(layerTransport));
+  }).pipe(
+    Layer.provide(layerTransport),
+    // The operator's OTEL_RESOURCE_ATTRIBUTES belong only to their own receiver.
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
+  );
 
   const layerExporter = Layer.effect(
     RelayClientTracer,

@@ -26,17 +26,17 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslRuntimeArchive from "../wsl/DesktopWslRuntimeArchive.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
 
-const layerShellEnvironment = (prepared = true) =>
+const layerShellEnvironment = (prepared = true, awaitDiscovery = Effect.succeed(prepared)) =>
   Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
     installIntoProcess: Effect.succeed(prepared),
-    awaitDiscovery: Effect.succeed(prepared),
+    awaitDiscovery,
     awaitUserShellDiscovery: Effect.succeed(prepared),
-    discoveryFinished: Effect.succeed(true),
+    discoveryFinished: Effect.succeed(prepared),
     updates: Stream.empty,
   });
 
 const layerBackendConfiguration = <EArchive = never, RArchive = never>(
-  prepared = true,
+  shell = layerShellEnvironment(),
   layerArchive: Layer.Layer<
     DesktopWslRuntimeArchive.DesktopWslRuntimeArchive,
     EArchive,
@@ -44,7 +44,7 @@ const layerBackendConfiguration = <EArchive = never, RArchive = never>(
   > = DesktopWslRuntimeArchive.layerTest(),
 ) =>
   DesktopBackendConfiguration.layer.pipe(
-    Layer.provide(layerShellEnvironment(prepared)),
+    Layer.provide(shell),
     Layer.provide(DesktopState.layer),
     Layer.provide(layerArchive),
   );
@@ -134,7 +134,7 @@ const withHarness = <A, E, R>(
 
     return yield* effect.pipe(
       Effect.provide(
-        layerBackendConfiguration(prepared).pipe(
+        layerBackendConfiguration(layerShellEnvironment(prepared)).pipe(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(DesktopWslEnvironment.layerTest()),
@@ -247,7 +247,7 @@ const withPackagedWslHarness = <A, E, R>(
 
     return yield* effect(context).pipe(
       Effect.provide(
-        layerBackendConfiguration(true, layerArchive).pipe(
+        layerBackendConfiguration(layerShellEnvironment(), layerArchive).pipe(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(layerServerTree),
@@ -881,46 +881,64 @@ describe("DesktopBackendConfiguration", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("resolveWsl carries the kill switch and resource attributes into the distro", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-backend-config-test-",
-      });
+  it.effect.each(["opt-out", "unavailable", "explicit-off"])(
+    "resolveWsl forwards the discovered profile and resource attributes (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-backend-config-test-",
+        });
 
-      yield* Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        const config = yield* configuration.resolveWsl({ port: 5050, distro: null });
-
-        assert.equal(config.env.OTEL_SDK_DISABLED, "true");
-        assert.include((config.env.WSLENV ?? "").split(":"), "OTEL_SDK_DISABLED");
-        assert.equal(config.env.T3CODE_TELEMETRY_ENABLED, "false");
-        assert.include((config.env.WSLENV ?? "").split(":"), "T3CODE_TELEMETRY_ENABLED");
-        assert.equal(config.env.OTEL_RESOURCE_ATTRIBUTES, "deployment.environment.name=staging");
-        assert.include((config.env.WSLENV ?? "").split(":"), "OTEL_RESOURCE_ATTRIBUTES");
-      }).pipe(
-        Effect.provide(
-          layerBackendConfiguration().pipe(
-            Layer.provideMerge(layerServerExposure),
-            Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
-            Layer.provideMerge(
-              DesktopWslEnvironment.layerTest({
-                isAvailable: true,
-                windowsToWslPath: () => Option.some("/mnt/c/repo/apps/server/src/index.ts"),
-                getDistroIp: () => Option.some("172.27.0.99"),
-              }),
-            ),
-            Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
-          ),
-        ),
-        Effect.provideService(HostProcess.Environment, {
+        const preference = scenario === "explicit-off" ? "false" : "true";
+        const env: NodeJS.ProcessEnv = {
           OTEL_SDK_DISABLED: "true",
-          T3CODE_TELEMETRY_ENABLED: "false",
+          T3CODE_TELEMETRY_ENABLED: preference,
+          ...(scenario === "opt-out" ? { WSLENV: "DO_NOT_TRACK/w" } : {}),
           OTEL_RESOURCE_ATTRIBUTES: "deployment.environment.name=staging",
-        }),
-      );
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        };
+        const shell = layerShellEnvironment(
+          scenario !== "unavailable",
+          Effect.sync(() => {
+            if (scenario === "opt-out") env.DO_NOT_TRACK = "1";
+            return scenario !== "unavailable";
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolveWsl({ port: 5050, distro: null });
+
+          if (scenario === "explicit-off") {
+            assert.isUndefined(config.env.DO_NOT_TRACK);
+          } else {
+            assert.equal(config.env.DO_NOT_TRACK, "1");
+            assert.include((config.env.WSLENV ?? "").split(":"), "DO_NOT_TRACK");
+          }
+          assert.equal(config.env.OTEL_SDK_DISABLED, "true");
+          assert.include((config.env.WSLENV ?? "").split(":"), "OTEL_SDK_DISABLED");
+          assert.equal(config.env.T3CODE_TELEMETRY_ENABLED, preference);
+          assert.include((config.env.WSLENV ?? "").split(":"), "T3CODE_TELEMETRY_ENABLED");
+          assert.equal(config.env.OTEL_RESOURCE_ATTRIBUTES, "deployment.environment.name=staging");
+          assert.include((config.env.WSLENV ?? "").split(":"), "OTEL_RESOURCE_ATTRIBUTES");
+        }).pipe(
+          Effect.provide(
+            layerBackendConfiguration(shell).pipe(
+              Layer.provideMerge(layerServerExposure),
+              Layer.provideMerge(DesktopAppSettings.layerTest()),
+              Layer.provideMerge(DesktopWslServerTree.layerTest()),
+              Layer.provideMerge(
+                DesktopWslEnvironment.layerTest({
+                  isAvailable: true,
+                  windowsToWslPath: () => Option.some("/mnt/c/repo/apps/server/src/index.ts"),
+                  getDistroIp: () => Option.some("172.27.0.99"),
+                }),
+              ),
+              Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, env),
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("resolveWsl preserves existing WSLENV entries when forwarding backend secrets", () =>

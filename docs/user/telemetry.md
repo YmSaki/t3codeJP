@@ -5,7 +5,10 @@ toggle updates the saved preference on every connected environment where setting
 you have permission to edit them. To opt in, turn on **Share usage telemetry** under
 **Settings > General > Telemetry**. The server uses this setting unless `T3CODE_TELEMETRY_ENABLED`
 overrides it. Set the variable to `true` to opt in or `false` to opt out before starting the server.
-A managed policy that disables telemetry takes precedence over both.
+Set `DO_NOT_TRACK=1` before launch to block both product events and relay tracing, even with
+an explicit opt-in. A managed policy that disables telemetry also takes precedence. On CI
+runners, a saved preference alone cannot enable sharing. Only an explicit
+`T3CODE_TELEMETRY_ENABLED=true` can opt in there.
 When one of these, or the missing configuration below, means an environment sends differently from
 the saved preference, the telemetry setting says so for that environment.
 
@@ -39,18 +42,19 @@ account when you are signed in to one, plus a random identifier for each device 
 server creates the installation identifier and records these identifiers only while telemetry is on. Events include the provider, model, reasoning effort, permission mode, turn and request
 results, duration, release channel, and token counts when available. Child-agent token counts are
 reported separately from the main agent's. Model names are sent only when they appear in a provider's
-public model list.
+public model list. Failed pull request tools can report a category such as a rate limit or
+missing credentials. These categories contain no messages or repository names.
 
 Product events do not include prompts, responses, file contents, authentication tokens, conversation IDs,
 raw provider events, child-agent output, or identifiers from your provider accounts.
+Agent feedback is disabled, including when you opt in to usage telemetry.
 
 ## Relay connection diagnostics
 
-Relay connection tracing is also off by default. When enabled, T3 Code sends these traces to
-Axiom to diagnose T3 Connect connectivity. These are separate from product events. Depending on
-the client version, traces can include connection timings, environment identifiers, and the
-connected machine's name. Failed spans can include error messages and stack traces. Error text
-can quote a value the app was handling.
+Relay connection tracing is also off by default. When enabled, the configured relay diagnostics receiver
+gets connection timings and error types. The exporter removes request hosts, ports, full URLs,
+query strings, log events, error messages and stack frames. It excludes custom OpenTelemetry
+resource attributes configured for your own collector.
 
 Relay tracing on the server and in the desktop app requires `T3CODE_TELEMETRY_ENABLED=true` before
 startup, in addition to a configured exporter. The server can get that configuration from its build
@@ -65,16 +69,22 @@ An administrator can block server product events and server and desktop relay tr
 
 On macOS and Linux, export `T3CODE_TELEMETRY_ENABLED` in your shell profile (for example `~/.zshrc`)
 and restart the desktop app. On Windows, set it as a user environment variable and restart the app.
+The built-in server waits for shell discovery to finish. It only sends diagnostics recorded after
+permission is confirmed and drops queued diagnostics if permission is withdrawn.
+A fallback shell cannot grant permission while the app is still looking for your login shell.
+If the Windows profile cannot be read at WSL startup, that WSL server keeps sharing off.
+Restart the backend after fixing the profile to apply its settings.
 
 In a browser, including one opened by the `t3` CLI, relay tracing requires a build with tracing
 configured. Only operations with an environment ID can be traced, while that environment is
 actively connected and settings received on the current connection enable **Share usage telemetry**,
-with no managed policy forbidding it. Turning it on for one environment never traces another
+and the server confirms that relay tracing is allowed. Older servers that omit this confirmation
+leave browser tracing off. Turning it on for one environment never traces another
 environment. Disconnected or reconnecting environments and connections awaiting
 live settings stay untraced, even if cached or previous settings were on. Operations without an
 environment ID, such as listing linked environments, are never traced, even if every connected
-environment consents. The browser cannot see the server's `T3CODE_TELEMETRY_ENABLED` value;
-turn off the environment's telemetry toggle to stop its browser traces.
+environment consents. To stop browser traces for an environment, turn off its telemetry toggle
+or set `T3CODE_TELEMETRY_ENABLED=false` on its server before startup.
 
 ## Mobile app diagnostics
 

@@ -92,6 +92,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "T3CODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
   "T3CODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
   "T3CODE_OTEL_SDK_DISABLED",
@@ -139,18 +140,20 @@ const mergeWslEnv = (
   existingWslEnv: string | undefined,
   forwardedEnvNames: ReadonlyArray<string>,
 ): string | undefined => {
-  const existing = existingWslEnv?.trim() ?? "";
-
-  const seenNames = new Set(
-    existing
-      .split(":")
-      .map((entry) => getWslEnvEntryName(entry.trim()))
-      .filter((name) => name.length > 0),
-  );
+  const entries = (existingWslEnv?.trim() ?? "").split(":");
+  const seenNames = new Set(entries.map((entry) => getWslEnvEntryName(entry.trim())));
 
   const additions = forwardedEnvNames.filter((name) => !seenNames.has(name));
 
-  // Preserve empty segments and duplicates in the user's WSLENV; only append required variables.
+  // A /w or path modifier can suppress or alter the opt-out in the Linux child.
+  const existing = entries
+    .map((entry) =>
+      forwardedEnvNames.includes("DO_NOT_TRACK") &&
+      getWslEnvEntryName(entry.trim()) === "DO_NOT_TRACK"
+        ? "DO_NOT_TRACK"
+        : entry,
+    )
+    .join(":");
   const parts = [existing, ...additions].filter((part) => part.length > 0);
   return parts.length > 0 ? parts.join(":") : undefined;
 };
@@ -630,6 +633,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   input: SharedBootstrapInput & {
     readonly port: number;
     readonly distro: string | null;
+    readonly shellEnvironment: DesktopShellEnvironment.DesktopShellEnvironment["Service"];
     readonly pinnedRuntime: Option.Option<DesktopWslRuntimeArchive.PinnedWslRuntime>;
   },
 ): Effect.fn.Return<
@@ -642,7 +646,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 > {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const env = yield* HostProcess.Environment;
+  const host = yield* HostProcess.Environment;
 
   // wslhost loopback forwarding is unreliable on some Windows hosts; advertise the WSL IP instead.
   const wslBindHost = "0.0.0.0";
@@ -683,6 +687,11 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
 
   const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
+  // WSL has no desktop telemetry pipe. Wait for the first profile probe and fail closed on a miss.
+  yield* input.shellEnvironment.awaitDiscovery;
+  const env = (yield* input.shellEnvironment.discoveryFinished)
+    ? host
+    : { ...host, DO_NOT_TRACK: "1" };
   const forwardedEnv: Record<string, string> = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
   const forwardedEnvNames: string[] = [DESKTOP_HOST_SCOPE_ENV];
   for (const name of WSL_FORWARDED_ENV_NAMES) {
@@ -838,6 +847,7 @@ export const make = Effect.gen(function* () {
       ...shared,
       port: backendExposure.port,
       distro: persistedSettings.wslDistro,
+      shellEnvironment,
       pinnedRuntime: wslRuntimeArchive.pinned,
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -914,6 +924,7 @@ export const make = Effect.gen(function* () {
         return yield* resolveWslStartConfig({
           ...shared,
           ...input,
+          shellEnvironment,
           pinnedRuntime: wslRuntimeArchive.pinned,
         }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
