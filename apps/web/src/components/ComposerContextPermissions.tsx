@@ -1,14 +1,9 @@
-import type { EnvironmentId, ProviderInstanceId, RuntimeMode } from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { shortcutLabelForCommand } from "../keybindings";
 import { useManagedPolicy } from "../state/managedPolicy";
-import {
-  RuntimeModeLimitsTargetContext,
-  runtimeModeLimitsTarget,
-  useProviderRuntimeModeLimits,
-} from "../state/runtimeModeLimits";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { ComposerControl } from "./chat/ComposerControl";
 import { ComposerPermissionsSection } from "./chat/ComposerFooterControls";
@@ -26,9 +21,6 @@ export function ComposerContextPermissions(props: {
   environmentId: EnvironmentId | null;
   runtimeMode: RuntimeMode;
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
-  /** The one provider this draft sends to and its folder; undefined for a multi-model send. */
-  instanceId: ProviderInstanceId | undefined;
-  cwd: string | null;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
   const gt = useGT();
@@ -41,13 +33,7 @@ export function ComposerContextPermissions(props: {
     props.runtimeMode,
     props.supportedRuntimeModes,
   );
-  const limitsFor = runtimeModeLimitsTarget(props.environmentId, props.instanceId, props.cwd);
-  const options = resolveRuntimeModeOptions(
-    modes,
-    useManagedPolicy(props.environmentId),
-    messages,
-    useProviderRuntimeModeLimits(limitsFor),
-  );
+  const options = resolveRuntimeModeOptions(modes, useManagedPolicy(props.environmentId), messages);
   const composerMenuProps = useComposerMenuProps();
   const { icon: Icon } = runtimeModeConfig[mode];
   const label = messages(runtimeModeConfig[mode].label);
@@ -77,13 +63,11 @@ export function ComposerContextPermissions(props: {
         </TooltipPopup>
       </Tooltip>
       <MenuPopup side="top" align="end" {...composerMenuProps}>
-        <RuntimeModeLimitsTargetContext value={limitsFor}>
-          <ComposerPermissionsSection
-            runtimeMode={mode}
-            runtimeModeOptions={options}
-            onRuntimeModeChange={props.onRuntimeModeChange}
-          />
-        </RuntimeModeLimitsTargetContext>
+        <ComposerPermissionsSection
+          runtimeMode={mode}
+          runtimeModeOptions={options}
+          onRuntimeModeChange={props.onRuntimeModeChange}
+        />
       </MenuPopup>
     </Menu>
   );
