@@ -1320,7 +1320,9 @@ export function GeneralSettingsPanel() {
                 {telemetryRecipients.map((note) => (
                   <p
                     key={`recipient-${note.environmentId}`}
-                    className={note.blocked ? "text-warning-foreground" : undefined}
+                    className={
+                      note.blocked ? "wrap-anywhere text-warning-foreground" : "wrap-anywhere"
+                    }
                   >
                     {note.text}
                   </p>
@@ -1346,7 +1348,7 @@ export function GeneralSettingsPanel() {
           control={
             <Switch
               checked={settings.telemetryEnabled}
-              // Turning off stays available when the recipient is unknown.
+              // Missing disclosures must never prevent opting out.
               disabled={telemetryEnableBlocked && !settings.telemetryEnabled}
               onCheckedChange={(checked) => {
                 const next = Boolean(checked);

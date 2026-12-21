@@ -1,6 +1,10 @@
-// T3 ingest retains events and forwards to PostHog; UUIDs deduplicate retries there.
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { type ClientOs, isTelemetrySending, type ServerTelemetryStatus } from "@t3tools/contracts";
+import {
+  type ClientOs,
+  isTelemetrySending,
+  type ServerTelemetryStatus,
+  TelemetryRecipientDetails,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -15,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -68,10 +73,15 @@ const nonEmptyString = (name: string) =>
     Config.map(Option.filter((value) => value.trim() !== "")),
   );
 
+const decodeRecipientDetails = Schema.decodeUnknownOption(TelemetryRecipientDetails);
+
 // No built-in destination: an unconfigured fork must never fall back to upstream ingest.
 const TelemetryEnvConfig = Config.all({
   posthogKey: nonEmptyString("T3CODE_POSTHOG_KEY"),
   posthogHost: nonEmptyString("T3CODE_POSTHOG_HOST"),
+  operator: Config.String("T3CODE_TELEMETRY_OPERATOR").pipe(Config.option),
+  retention: Config.String("T3CODE_TELEMETRY_RETENTION").pipe(Config.option),
+  transfers: Config.String("T3CODE_TELEMETRY_TRANSFERS").pipe(Config.option),
   enabled: Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.option),
   flushBatchSize: Config.Number("T3CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
   maxBufferedEvents: Config.Number("T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
@@ -122,7 +132,6 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
 }
 
 /** @public */
-/** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   // Every client receives the status, so it carries the host, never a path or credentials.
@@ -130,12 +139,21 @@ export const make = Effect.gen(function* () {
     onNone: () => null,
     onSome: (value) => (URL.canParse(value) ? new URL(value).host || null : null),
   });
+  const details = decodeRecipientDetails({
+    operator: Option.getOrUndefined(telemetryConfig.operator),
+    retention: Option.getOrUndefined(telemetryConfig.retention),
+    transfers: Option.getOrUndefined(telemetryConfig.transfers),
+  });
+  const recipient = {
+    recipientHost,
+    ...(recipientHost && Option.isSome(details) ? { recipientDetails: details.value } : {}),
+  };
   if (Option.isNone(telemetryConfig.posthogKey) || Option.isNone(telemetryConfig.posthogHost)) {
     yield* Effect.logInfo("Telemetry disabled: T3CODE_POSTHOG_KEY or T3CODE_POSTHOG_HOST is unset");
     return AnalyticsService.of({
       record: constant(Effect.void),
       flush: Effect.void,
-      status: Effect.succeed({ source: "unconfigured", recipientHost }),
+      status: Effect.succeed({ source: "unconfigured", ...recipient }),
       recordOwners: constant(Effect.void),
     });
   }
@@ -173,7 +191,7 @@ export const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => false),
             ),
     });
-    return { ...resolved, recipientHost };
+    return { ...resolved, ...recipient };
   });
   const telemetryEnabled = Effect.gen(function* () {
     const current = yield* status;

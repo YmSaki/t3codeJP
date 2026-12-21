@@ -168,8 +168,8 @@ export function telemetryOverrideNotes(
 }
 
 /**
- * Where each target sends usage data. A target whose recipient is unknown blocks turning usage
- * data on, since the switch writes every target at once.
+ * Where each target sends usage data. Every target needs a complete disclosure
+ * before opt-in, since the switch writes every target at once.
  */
 export function telemetryRecipientNotes(
   targets: ReadonlyArray<TelemetryTarget>,
@@ -177,21 +177,42 @@ export function telemetryRecipientNotes(
 ): Array<{ readonly environmentId: string; readonly text: string; readonly blocked: boolean }> {
   return targets.map(({ environmentId, label, config }) => {
     const host = telemetryRecipientHost(config?.telemetry);
-    const text =
-      host !== undefined
-        ? resolve(msg("Usage data destination: {host}.", { host }))
-        : config?.telemetry?.recipientHost === null
+    const details = config?.telemetry?.recipientDetails;
+    let text: string;
+    if (!host) {
+      text =
+        config?.telemetry?.recipientHost === null
           ? resolve(msg("Usage data can't be turned on until T3CODE_POSTHOG_HOST is set."))
           : resolve(
               msg("This server doesn't report where usage data goes. Update it to turn it on."),
             );
+    } else if (!details) {
+      text = resolve(
+        msg(
+          "Usage data destination: {host}. To enable sharing here, ask the administrator to specify the operator, retention policy and third-party transfers.",
+          { host },
+        ),
+      );
+    } else {
+      text = resolve(
+        msg(
+          "Usage data destination: {host}. Operator: {operator}. Retention: {retention}. Third-party transfers: {transfers}.",
+          {
+            host,
+            operator: details.operator,
+            retention: details.retention,
+            transfers: details.transfers,
+          },
+        ),
+      );
+    }
     return {
       environmentId,
       text:
         targets.length > 1
           ? resolve(msg("{environment}: {reason}", { environment: label, reason: text }))
           : text,
-      blocked: host === undefined,
+      blocked: !host || !details,
     };
   });
 }

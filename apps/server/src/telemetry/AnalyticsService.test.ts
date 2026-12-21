@@ -433,13 +433,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           sent: true,
         },
         {
-          env: { T3CODE_POSTHOG_HOST: "https://user:secret@ingest.example.com:8443/proxy" },
+          env: {
+            T3CODE_POSTHOG_HOST: "https://user:secret@ingest.example.com:8443/proxy",
+            T3CODE_TELEMETRY_OPERATOR: " Example Corp ",
+            T3CODE_TELEMETRY_RETENTION: "30 days",
+            T3CODE_TELEMETRY_TRANSFERS: "None",
+          },
           saved: true,
           status: {
             source: "environment",
             enabled: true,
             recipientHost: "ingest.example.com:8443",
+            recipientDetails: { operator: "Example Corp", retention: "30 days", transfers: "None" },
           },
+          sent: true,
+        },
+        {
+          env: {
+            T3CODE_TELEMETRY_OPERATOR: "Example Corp",
+            T3CODE_TELEMETRY_RETENTION: "30 days",
+            T3CODE_TELEMETRY_TRANSFERS: "   ",
+          },
+          saved: false,
+          status: { source: "environment", enabled: true, recipientHost: "localhost" },
           sent: true,
         },
         {
