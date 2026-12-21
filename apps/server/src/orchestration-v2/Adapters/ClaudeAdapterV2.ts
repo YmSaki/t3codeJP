@@ -13378,13 +13378,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
             .pipe(Effect.orElseSucceed(() => turnInput.runtimePolicy.cwd));
-          const openQueryRuntime = queryRunner.open({
-            threadId: turnInput.threadId,
-            providerSessionId: input.providerSessionId,
-            options: queryOptions,
-            ...(turnInput.resume ? { resume: true } : {}),
-            onStartupPhase: reportStartupPhase,
-          }).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
+          const openQueryRuntime = queryRunner
+            .open({
+              threadId: turnInput.threadId,
+              providerSessionId: input.providerSessionId,
+              options: queryOptions,
+              ...(turnInput.resume ? { resume: true } : {}),
+              onStartupPhase: reportStartupPhase,
+            })
+            .pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
           // The SDK spawns the CLI per turn, so only the open waits for a provider update.
           const querySession = yield* (
             adapterOptions.installationGate === undefined

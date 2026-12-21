@@ -1348,7 +1348,7 @@ mod tests {
     #[test]
     fn reads_the_memory_pressure_level_only_on_macos() {
         let command: Command = serde_json::from_str(
-            r#"{"version":3,"type":"memoryPressure","requestId":"pressure-1"}"#,
+            r#"{"version":4,"type":"memoryPressure","requestId":"pressure-1"}"#,
         )
         .unwrap();
         assert!(
