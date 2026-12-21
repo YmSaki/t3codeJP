@@ -131,6 +131,7 @@ describe("web runtime relay telemetry policy", () => {
         if ("reconnect" in scenario && scenario.reconnect) {
           const { policyDenied } = scenario.reconnect;
           const config = (enabled: boolean, denied = false) => ({
+            observability: { relayTracingAllowed: true },
             settings: { telemetryEnabled: enabled },
             managedPolicy: {
               organization: "Example",
@@ -186,6 +187,7 @@ describe("web runtime relay telemetry policy", () => {
             sessionGeneration,
             connection: { phase: "connected" },
             serverConfig: {
+              observability: { relayTracingAllowed: true },
               settings: { telemetryEnabled: enabled },
               managedPolicy: {
                 organization: "Example",

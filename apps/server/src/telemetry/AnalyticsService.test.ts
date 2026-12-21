@@ -206,6 +206,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.record("test.opted-out");
           yield* analytics.flush;
           env.T3CODE_TELEMETRY_ENABLED = "true";
+          env.DO_NOT_TRACK = "1";
+          yield* analytics.record("test.denied-by-shell");
+          yield* analytics.flush;
+          delete env.DO_NOT_TRACK;
+          yield* analytics.record("agent.feedback", { trace: "private conversation" });
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
@@ -403,11 +408,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       };
       const cases: ReadonlyArray<{
         readonly env: Readonly<Record<string, string | boolean | undefined>>;
+        readonly host?: NodeJS.ProcessEnv;
         readonly saved: boolean;
         readonly policy?: ManagedPolicyDocument;
         readonly status: ServerTelemetryStatus;
         readonly sent: boolean;
       }> = [
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          host: { GITHUB_ACTIONS: "true" },
+          saved: true,
+          status: { source: "environment", enabled: false, recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: true },
+          host: { CI: "1", DO_NOT_TRACK: "yes" },
+          saved: true,
+          status: { source: "environment", enabled: false, recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: true },
+          host: { CI: "1" },
+          saved: false,
+          status: { source: "environment", enabled: true, recipientHost: "localhost" },
+          sent: true,
+        },
         {
           env: { T3CODE_TELEMETRY_ENABLED: undefined },
           saved: true,
@@ -478,7 +505,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           sent: false,
         },
       ];
-      for (const { env, saved, policy, status, sent } of cases) {
+      for (const { env, saved, policy, status, sent, host } of cases) {
         let sends = 0;
         const client = HttpClient.make((request) => {
           sends += 1;
@@ -497,7 +524,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
               ),
             ),
           ),
-          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.Environment, host ?? {}),
         );
         assert.deepEqual(reported, status);
         assert.equal(sends > 0, sent, JSON.stringify(status));

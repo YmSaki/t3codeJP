@@ -3,6 +3,7 @@ import type { ServerTelemetryStatus } from "@t3tools/contracts";
 export interface TelemetryStatusInput {
   /** A managed policy can switch analytics off over the environment, never on. */
   readonly policyAllows: boolean;
+  readonly environmentBlocks: boolean;
   /** `T3CODE_TELEMETRY_ENABLED` as the server started with it. */
   readonly startupPreference: boolean | undefined;
   /** The desktop app started the server before reading the login shell's environment. */
@@ -14,7 +15,8 @@ export interface TelemetryStatusInput {
 
 export function resolveTelemetryStatus(input: TelemetryStatusInput): ServerTelemetryStatus {
   if (!input.policyAllows) return { source: "policy" };
-  if (input.startupPreference === false) return { source: "environment", enabled: false };
+  if (input.environmentBlocks || input.startupPreference === false)
+    return { source: "environment", enabled: false };
   // A cached PATH does not establish consent from the current login shell.
   if (input.startedBeforeShellDiscovery && input.shellDiscoveryPending)
     return { source: "pending" };

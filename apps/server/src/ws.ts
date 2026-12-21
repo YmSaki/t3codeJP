@@ -2,6 +2,7 @@ import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/con
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -2001,6 +2002,9 @@ export const layerWsRpc = (
                 }
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
+            relayTracingAllowed:
+              serverSettings.managedPolicy?.limits?.telemetry !== false &&
+              isRelayTracingEnabled(yield* HostProcess.Environment, "browser"),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined

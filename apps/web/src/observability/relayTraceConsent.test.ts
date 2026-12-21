@@ -7,6 +7,7 @@ type Environment = {
   readonly phase: "connected" | "reconnecting" | "connecting";
   readonly telemetryEnabled: boolean | null;
   readonly policyAllowsTelemetry?: boolean;
+  readonly relayTracingAllowed?: boolean | null;
 };
 
 const resolve = (environments: Record<string, Environment>) =>
@@ -20,6 +21,10 @@ const resolve = (environments: Record<string, Environment>) =>
             environment.telemetryEnabled === null
               ? null
               : {
+                  observability:
+                    environment.relayTracingAllowed === null
+                      ? {}
+                      : { relayTracingAllowed: environment.relayTracingAllowed ?? true },
                   settings: { telemetryEnabled: environment.telemetryEnabled },
                   ...(environment.policyAllowsTelemetry === undefined
                     ? {}
@@ -73,6 +78,15 @@ describe("resolveBrowserRelayTraceConsent", () => {
         allowed: { phase: "connected", telemetryEnabled: true, policyAllowsTelemetry: true },
       },
       allowed: ["allowed"],
+      accountLevel: false,
+    },
+    {
+      name: "a server veto or an older server without a relay policy cannot grant consent",
+      environments: {
+        denied: { phase: "connected", telemetryEnabled: true, relayTracingAllowed: false },
+        older: { phase: "connected", telemetryEnabled: true, relayTracingAllowed: null },
+      },
+      allowed: [],
       accountLevel: false,
     },
     {

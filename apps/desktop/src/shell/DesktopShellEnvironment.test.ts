@@ -131,11 +131,13 @@ function runShellEnvironment(input: {
   readonly failure?: PlatformError.PlatformError;
   readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
 }) {
+  // The mocked shell environment omits the Windows variables used by os.tmpdir().
+  const directory = NodeOS.tmpdir();
   const layerEnvironment = Layer.effect(
     DesktopEnvironment.DesktopEnvironment,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped());
+      const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped({ directory }));
       return DesktopEnvironment.DesktopEnvironment.of({
         platform: input.platform,
         stateDir,
@@ -465,6 +467,7 @@ describe("DesktopShellEnvironment", () => {
             SSL_CERT_FILE: "/cached/cert.pem",
             SSL_CERT_DIR: "/cached/certs",
             T3CODE_TELEMETRY_ENABLED: "false",
+            DO_NOT_TRACK: "1",
             SSH_AUTH_SOCK: "/stale.sock",
             NODE_OPTIONS: "--bad",
           },
@@ -506,6 +509,7 @@ describe("DesktopShellEnvironment", () => {
         assert.equal(env.SSL_CERT_FILE, "");
         assert.equal(env.SSL_CERT_DIR, "/cached/certs");
         assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
+        assert.equal(env.DO_NOT_TRACK, "1");
         assert.equal(env.SSH_AUTH_SOCK, "/current.sock");
         assert.isUndefined(env.NODE_OPTIONS);
         assert.equal(yield* fs.readFileString(cachePath), contents);
@@ -995,6 +999,8 @@ describe("DesktopShellEnvironment", () => {
             ? envOutput({
                 PATH: "C:\\Profile\\Node;C:\\Windows\\System32",
                 FNM_DIR: "C:\\Users\\testuser\\AppData\\Roaming\\fnm",
+                DO_NOT_TRACK: "1",
+                T3CODE_TELEMETRY_ENABLED: "false",
                 FNM_MULTISHELL_PATH: "C:\\Users\\testuser\\AppData\\Local\\fnm_multishells\\123",
               })
             : envOutput({ PATH: 'C:\\Custom\\Bin;C:";C:\\Windows\\System32' });
@@ -1018,6 +1024,8 @@ describe("DesktopShellEnvironment", () => {
           "C:",
         ].join(";"),
       );
+      assert.equal(env.DO_NOT_TRACK, "1");
+      assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
       assert.equal(env.FNM_DIR, "C:\\Users\\testuser\\AppData\\Roaming\\fnm");
       assert.equal(
         env.FNM_MULTISHELL_PATH,

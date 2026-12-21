@@ -156,6 +156,7 @@ send prompts, authentication material, raw provider payloads, user-assigned devi
 names, or conversation identifiers. Client metadata is best effort; invalid values
 must not reject a connection. PostHog person profiles remain disabled.
 
-Dev-runner servers default telemetry to off, and the CI archive smoke test turns it off.
+Dev-runner servers default telemetry to off. On CI a saved setting cannot opt the runner in.
+An explicit `T3CODE_TELEMETRY_ENABLED=true` can, unless blocked by policy or `DO_NOT_TRACK=1`.
 To test analytics from a dev server, configure both PostHog values and set
 `T3CODE_TELEMETRY_ENABLED=true`. Relay tracing has a separate exporter configuration.

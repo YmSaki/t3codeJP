@@ -1548,6 +1548,7 @@ export const make = Effect.gen(function* () {
                       error.accessHint === undefined
                         ? `${project.repository} could not be read.`
                         : `${project.repository} could not be read. ${error.accessHint}`,
+                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
                 truncated: false,

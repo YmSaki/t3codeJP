@@ -387,6 +387,36 @@ describe("OtelEnvironment", () => {
 });
 
 describe("isRelayTracingEnabled", () => {
+  it("lets browsers use saved consent only when the host permits it", () => {
+    const allowed = (env: Record<string, string>) =>
+      OtelEnvironment.isRelayTracingEnabled(env, "browser");
+    assert.isTrue(allowed({}));
+    assert.isTrue(allowed({ CI: "false", GITHUB_ACTIONS: "0" }));
+    assert.isTrue(allowed({ CI: "1", T3CODE_TELEMETRY_ENABLED: "true" }));
+    for (const env of [
+      { CI: "1" },
+      { JENKINS_URL: "https://ci.example" },
+      { T3CODE_TELEMETRY_ENABLED: "false" },
+      { T3CODE_TELEMETRY_ENABLED: "invalid" },
+      { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" },
+      { DO_NOT_TRACK: "1" },
+      { OTEL_SDK_DISABLED: "true" },
+    ] as const)
+      assert.isFalse(allowed(env));
+  });
+  it("honors DO_NOT_TRACK even with explicit opt-in", () => {
+    for (const DO_NOT_TRACK of ["1", " On ", "YES", "y", "true"]) {
+      assert.isFalse(
+        OtelEnvironment.isRelayTracingEnabled({ T3CODE_TELEMETRY_ENABLED: "true", DO_NOT_TRACK }),
+      );
+    }
+    assert.isTrue(
+      OtelEnvironment.isRelayTracingEnabled({
+        T3CODE_TELEMETRY_ENABLED: "true",
+        DO_NOT_TRACK: "0",
+      }),
+    );
+  });
   it("defaults off and respects the T3CODE SDK override of the standard kill switch when enabled", () => {
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({}));
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "true" }));
