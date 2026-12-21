@@ -12,11 +12,14 @@ import {
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
 import { PreviewError, previewFailure } from "./previewFailure";
+import { bytesSource, httpByteSource, listDiskImage, type DiskImageListing } from "./diskImage";
 
 let database: Database | null = null;
 let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
+let diskImage: DiskImageListing | null = null;
+let diskImageEntries: Promise<unknown> = Promise.resolve();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -156,6 +159,15 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 async function handle(input: BinaryWorkerRequest) {
+  if (input.type === "entry" && diskImage) {
+    // Reads finish out of order, but the viewer matches replies to requests by arrival order.
+    const image = diskImage;
+    const read = diskImageEntries.then(() => image.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES));
+    diskImageEntries = read.catch(() => undefined);
+    const bytes = await read;
+    reply({ type: "entry", path: input.path, bytes });
+    return;
+  }
   if (input.type === "entry") {
     const bytes = files.get(input.path);
     if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
@@ -193,6 +205,17 @@ async function handle(input: BinaryWorkerRequest) {
       rows:
         result?.values.map((row) => row.map((cell) => (cell === null ? "NULL" : String(cell)))) ??
         [],
+    });
+    return;
+  }
+  if ("src" in input) {
+    const source = await httpByteSource(input.src, BINARY_PREVIEW_MAX_BYTES);
+    diskImage = await listDiskImage(source);
+    reply({
+      type: "archive",
+      entries: diskImage.entries,
+      volume: diskImage.volume,
+      sizeBytes: source.size,
     });
     return;
   }
@@ -251,6 +274,14 @@ async function handle(input: BinaryWorkerRequest) {
           entries = [{ path, size: bytes.length, directory: false, modified: null }];
         }
       }
+    } else if (
+      input.bytes.byteLength >= 512 &&
+      new DataView(input.bytes, input.bytes.byteLength - 512).getUint32(0) === 0x6b6f6c79
+    ) {
+      // A disk image whose name did not say so ends in a UDIF "koly" trailer.
+      diskImage = await listDiskImage(bytesSource(new Uint8Array(input.bytes)));
+      reply({ type: "archive", entries: diskImage.entries, volume: diskImage.volume });
+      return;
     } else entries = tarEntries(new Uint8Array(input.bytes));
     reply({ type: "archive", entries });
   }
