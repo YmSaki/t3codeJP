@@ -3014,7 +3014,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           role: "Viewer",
         },
       ],
-      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      sign: path.join(repoRoot, "scripts/sign-macos.ts"),
+      ...(signed
+        ? {}
+        : { identity: "-", timestamp: "none", notarize: false, preAutoEntitlements: false }),
       ...(macSigning
         ? {
             entitlements: macSigning.entitlementsPath,
@@ -4125,11 +4128,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   let macSigning: MacSigningFiles | undefined;
   let macWebAuthn: MacWebAuthnEntitlements | undefined;
-  if (options.platform === "mac" && options.signed) {
-    const passkeySigning = yield* Effect.try({
-      try: () => resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot })),
-      catch: MacPasskeySigningConfigurationResolutionError.fromCause,
-    });
+  if (options.platform === "mac") {
+    const passkeySigning = options.signed
+      ? yield* Effect.try({
+          try: () => resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot })),
+          catch: MacPasskeySigningConfigurationResolutionError.fromCause,
+        })
+      : undefined;
     const entitlementsPath = path.join(stageAppDir, "entitlements.mac.plist");
     macSigning = { entitlementsPath };
     if (passkeySigning) {

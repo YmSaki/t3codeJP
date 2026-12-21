@@ -489,7 +489,7 @@ try {
   assertOfficial();
 
   const upgradedApp = install(candidate, "1.0.1", oldApp);
-  native("upgraded", upgradedApp, forkHome);
+  native("upgraded", upgradedApp, forkHome, ["--replacement"]);
   NodeAssert.deepEqual(snapshot(forkHome), business);
   verifySettings(forkHome);
   assertOfficial();
@@ -500,7 +500,7 @@ try {
     errorOnExist: true,
     force: false,
   });
-  native("custom-home", upgradedApp, customHome, ["--home-dir", customHome]);
+  native("custom-home", upgradedApp, customHome, ["--replacement", "--home-dir", customHome]);
   NodeAssert.deepEqual(snapshot(customHome), business);
   verifySettings(customHome);
   NodeAssert.deepEqual(
