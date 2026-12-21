@@ -1,3 +1,4 @@
+import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
@@ -46,8 +47,14 @@ const PIXEL =
 const iconServer = Effect.acquireRelease(
   Effect.promise(
     () =>
-      new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
+      new Promise<{
+        readonly url: string;
+        readonly requests: () => number;
+        readonly close: () => void;
+      }>((resolve) => {
+        let count = 0;
         const server = NodeHttp.createServer((request, response) => {
+          count++;
           let body = "";
           request.on("data", (chunk) => (body += chunk));
           request.on("end", () => {
@@ -84,7 +91,11 @@ const iconServer = Effect.acquireRelease(
         });
         server.listen(0, "127.0.0.1", () => {
           const { port } = server.address() as { port: number };
-          resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => server.close() });
+          resolve({
+            requests: () => count,
+            url: `http://127.0.0.1:${port}/mcp`,
+            close: () => server.close(),
+          });
         });
       }),
   ),
@@ -93,9 +104,10 @@ const iconServer = Effect.acquireRelease(
 
 it.effect("asks a signed-in server for its advertised icon, and falls back to its favicon", () =>
   Effect.gen(function* () {
-    const { url } = yield* iconServer;
+    const { url, requests } = yield* iconServer;
     const icons = yield* McpServerIcons.McpServerIcons;
     assert.strictEqual(yield* icons.iconFor(url), undefined);
+    assert.strictEqual(requests(), 0);
     yield* (yield* ServerSettingsService).updateSettings({ mcpServerIconsEnabled: true });
     assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer t3-token" }), PIXEL);
     assert.strictEqual(
@@ -104,7 +116,8 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
     );
   }).pipe(
     Effect.scoped,
-    Effect.provide(McpServerIcons.layer),
-    Effect.provide(ServerSettingsService.layerTest()),
+    Effect.provide(
+      McpServerIcons.layer.pipe(Layer.provideMerge(ServerSettingsService.layerTest())),
+    ),
   ),
 );

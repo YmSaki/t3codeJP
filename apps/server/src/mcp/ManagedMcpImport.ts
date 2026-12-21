@@ -49,7 +49,7 @@ export const planManagedMcpImport = (
       continue;
     }
     if (replaced.has(server.name)) {
-      skipped.push({ name: server.name, reason: "T3 Code already manages this server." });
+      skipped.push({ name: server.name, reason: "T3CodeJP already manages this server." });
       continue;
     }
     const id = managedIdFor(server.name, taken);
@@ -92,7 +92,7 @@ export const layer = Layer.effect(
           const instance = yield* registry.getInstance(providerInstanceId);
           if (instance === undefined) return yield* fail("This provider is not available.");
           if (instance.nativeMcpServers === undefined) {
-            return yield* fail("T3 Code can't replace this provider's MCP servers yet.");
+            return yield* fail("T3CodeJP can't replace this provider's MCP servers yet.");
           }
           const native = yield* instance.nativeMcpServers.pipe(
             Effect.mapError((cause) => fail(cause.detail)),

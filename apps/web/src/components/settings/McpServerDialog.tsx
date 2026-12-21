@@ -175,7 +175,7 @@ function McpServerForm({
         </DialogTitle>
         <DialogDescription>
           {mode.kind === "import" ? (
-            <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
+            <T>Every agent gets it from T3CodeJP. The agent's own config stays as it is.</T>
           ) : (
             <T>Every agent in this environment gets it.</T>
           )}
@@ -264,7 +264,9 @@ function McpServerForm({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => update({ variables: [...draft.variables, newVariableDraft()] })}
+                onClick={() =>
+                  update({ variables: [...draft.variables, newVariableDraft(draft.variables)] })
+                }
               >
                 <PlusIcon aria-hidden />
                 {http ? <T>Add header</T> : <T>Add variable</T>}
@@ -319,12 +321,12 @@ function McpServerForm({
                 {draft.oauth.manual ? (
                   <T>
                     Use a client you registered with the server, for servers such as Google's that
-                    don't let T3 Code register one.
+                    don't let T3CodeJP register one.
                   </T>
                 ) : (
                   <T>
-                    T3 Code registers a client itself when the server signs in with OAuth and allows
-                    it.
+                    T3CodeJP registers a client itself when the server signs in with OAuth and
+                    allows it.
                   </T>
                 )}
               </p>
@@ -445,7 +447,7 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
     switch (problem.field) {
       case "name":
         return problem.reason === "taken" ? (
-          <T>T3 Code already has a server with this name.</T>
+          <T>T3CodeJP already has a server with this name.</T>
         ) : (
           <T>Use lowercase letters, digits, - and _, starting with a letter.</T>
         );

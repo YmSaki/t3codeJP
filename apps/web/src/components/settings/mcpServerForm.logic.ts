@@ -42,9 +42,8 @@ export interface McpOAuthDraft {
   readonly tokenEndpoint: string;
 }
 
-let nextVariableId = 0;
-export const newVariableDraft = (): McpVariableDraft => ({
-  id: nextVariableId++,
+export const newVariableDraft = (variables: readonly McpVariableDraft[]): McpVariableDraft => ({
+  id: (variables.at(-1)?.id ?? -1) + 1,
   name: "",
   value: "",
   sensitive: true,
@@ -53,8 +52,8 @@ export const newVariableDraft = (): McpVariableDraft => ({
 export function draftOf(name: string, transport?: McpServerTransport): McpServerDraft {
   const variables = (
     transport === undefined ? [] : transport.type === "stdio" ? transport.env : transport.headers
-  ).map((variable) => ({
-    id: nextVariableId++,
+  ).map((variable, id) => ({
+    id,
     name: variable.name,
     value: variable.value,
     sensitive: variable.sensitive,
@@ -195,6 +194,9 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
       ? {
           type: "stdio",
           command: draft.command.trim(),
+          ...(previous?.transport.type === "stdio" && previous.transport.cwd !== undefined
+            ? { cwd: previous.transport.cwd }
+            : {}),
           // Lines can't hold an empty argument or a line break, so untouched ones stay as saved.
           args:
             draft.savedArgs !== undefined && draft.args === draft.savedArgs.join("\n")
@@ -211,5 +213,5 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
             return oauth === undefined ? {} : { oauth };
           })(),
         };
-  return { enabled: previous?.enabled ?? true, transport };
+  return { ...previous, enabled: previous?.enabled ?? true, transport };
 }

@@ -711,9 +711,9 @@ function McpGatewayServerRow({
             <AlertDialogTitle>{gt("Remove {server}?", { server: server.name })}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+                <T>Agents stop getting it from T3CodeJP, and T3CodeJP signs out of it.</T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>Agents stop getting it from T3CodeJP.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -900,7 +900,7 @@ function AgentMcpServerRows({
       title={gt("Found in your agents")}
       description={
         <T>
-          Servers from your agents' own configs. Adding one copies it to T3 Code without changing
+          Servers from your agents' own configs. Adding one copies it to T3CodeJP without changing
           their files.
         </T>
       }
@@ -937,20 +937,19 @@ function AgentMcpServerRows({
     );
   }
   const names = new Set(Object.keys(configs));
+  const candidates = query.data.servers.filter(
+    (server) => !server.sources.some((source) => IMPORTABLE_DRIVERS.has(source.driver)),
+  );
   // The agents found, once each, in the order they first appear.
   const agents = [
     ...new Map(
-      query.data.servers
-        .flatMap((server) => server.sources)
-        .map((source) => [source.driver, source]),
+      candidates.flatMap((server) => server.sources).map((source) => [source.driver, source]),
     ).values(),
   ];
   const shown = agents.some((source) => source.driver === agentFilter) ? agentFilter : "all";
   const servers = sortAgentMcpServers(
-    query.data.servers.filter(
-      (server) =>
-        !server.sources.some((source) => IMPORTABLE_DRIVERS.has(source.driver)) &&
-        (shown === "all" || server.sources.some((source) => source.driver === shown)),
+    candidates.filter(
+      (server) => shown === "all" || server.sources.some((source) => source.driver === shown),
     ),
     configs,
   );
@@ -1077,7 +1076,7 @@ function AgentMcpServerRows({
                     label={gt("Already in T3CodeJP.")}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                    <T context="agent MCP server already added to T3 Code">Added</T>
+                    <T context="agent MCP server already added to T3CodeJP">Added</T>
                   </SharedTooltipTrigger>
                 ) : unsupported ? (
                   <SharedTooltipTrigger
@@ -1101,7 +1100,7 @@ function AgentMcpServerRows({
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                     >
-                      <T context="verb, adds an agent's MCP server to T3 Code">Add</T>
+                      <T context="verb, adds an agent's MCP server to T3CodeJP">Add</T>
                     </Button>
                   </EditControl>
                 )}

@@ -3952,7 +3952,7 @@ const make = Effect.gen(function* () {
         return yield* failure("capability_denied", "Force stop requires an external MCP client.");
       }
       const { limits, target } = yield* loadScopedThread(scope, input.threadId, []);
-      yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+      yield* assertTargetWithinLimits(limits, target.thread);
       const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
       return yield* threadManagement
         .forceStopThread({ threadId: input.threadId, runId: input.runId })
@@ -3962,11 +3962,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const refusal = yield* Ref.get(refused);
               if (refusal !== undefined) {
-                yield* assertTargetWithinLimits(
-                  limits,
-                  { ...refusal, id: refusal.threadId },
-                  scope.client,
-                );
+                yield* assertTargetWithinLimits(limits, { ...refusal, id: refusal.threadId });
               }
               return yield* failure(
                 error.reason === "superseded" ? "thread_not_interruptible" : "orchestration_error",

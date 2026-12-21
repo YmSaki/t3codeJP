@@ -3203,6 +3203,14 @@ it.effect.each([
         );
 
         // The first run's provider never confirms the stop; the follow-up's turn ends normally.
+        const waiting = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "run.updated" && event.payload.status === "waiting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
         yield* Queue.offer(eventQueues.get(providerSessionId)!, {
           type: "turn.terminal",
           driver,
@@ -3213,6 +3221,7 @@ it.effect.each([
           failure: null,
           threadDisposition: "reusable",
         });
+        yield* Fiber.join(waiting);
         yield* worker.drain();
         yield* TestClock.adjust("31 minutes");
         assert.equal(

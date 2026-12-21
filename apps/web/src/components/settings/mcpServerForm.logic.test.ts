@@ -37,6 +37,12 @@ describe("MCP server form", () => {
     const args = ["--label", "", "two\nlines"];
     const draft = draftOf("notes", { type: "stdio", command: "notes-mcp", args, env: [] });
     expect(configOf(draft).transport).toMatchObject({ args });
+    const migrated = {
+      enabled: false,
+      relay: { id: "Notes", environment: [] },
+      transport: { type: "stdio", command: "notes-mcp", args, env: [], cwd: "/notes" },
+    } as const;
+    expect(configOf(draft, migrated)).toEqual(migrated);
     expect(configOf({ ...draft, args: "--label\nnew" }).transport).toMatchObject({
       args: ["--label", "new"],
     });

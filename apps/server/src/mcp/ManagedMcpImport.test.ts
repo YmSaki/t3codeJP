@@ -29,7 +29,7 @@ describe("planManagedMcpImport", () => {
     assert.deepStrictEqual(result, {
       imported: ["github-2", "mcp-1password-tools", "a".repeat(24)],
       skipped: [
-        { name: "docs", reason: "T3 Code already manages this server." },
+        { name: "docs", reason: "T3CodeJP already manages this server." },
         { name: "remote", reason: "It signs in with OAuth." },
       ],
     });
