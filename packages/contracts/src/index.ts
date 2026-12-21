@@ -90,3 +90,5 @@ export * from "./sessionMonitor.ts";
 export * from "./worklog.ts";
 export * from "./selfHost.ts";
 export * from "./kanban.ts";
+
+export * from "./readAloud.ts";
