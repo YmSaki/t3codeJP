@@ -1,12 +1,20 @@
 // @effect-diagnostics nodeBuiltinImport:off - builds the environment for plain Node smoke scripts.
 import * as NodePath from "node:path";
 
-// A fresh CLI creates its secret store key through the Secret Service on this bus on Linux, so it
-// is the one host variable the isolated smoke runs pass on.
+// A fresh Linux CLI creates its secret store key through the Secret Service on this bus.
 export const sessionBusEnv = (hostEnv: NodeJS.ProcessEnv) =>
   hostEnv.DBUS_SESSION_BUS_ADDRESS === undefined
     ? {}
     : { DBUS_SESSION_BUS_ADDRESS: hostEnv.DBUS_SESSION_BUS_ADDRESS };
+
+export const windowsSmokeEnv = (home: string, systemRoot: string, arch: string) => ({
+  SystemRoot: systemRoot,
+  WINDIR: systemRoot,
+  PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  PROCESSOR_ARCHITECTURE: arch === "arm64" ? "ARM64" : "AMD64",
+  APPDATA: NodePath.join(home, "AppData/Roaming"),
+  LOCALAPPDATA: NodePath.join(home, "AppData/Local"),
+});
 
 // Credentials, provider homes, NODE_OPTIONS, and all ambient T3 variables are deliberately absent.
 export const distributionEnv = (
@@ -25,8 +33,6 @@ export const distributionEnv = (
   PATH: `${input.binDir}${NodePath.delimiter}${input.systemPath}`,
   HOME: input.home,
   USERPROFILE: input.home,
-  APPDATA: NodePath.join(input.home, "AppData/Roaming"),
-  LOCALAPPDATA: NodePath.join(input.home, "AppData/Local"),
   XDG_CONFIG_HOME: NodePath.join(input.home, ".config"),
   XDG_DATA_HOME: NodePath.join(input.home, ".local/share"),
   XDG_CACHE_HOME: NodePath.join(input.home, ".cache"),
@@ -44,13 +50,6 @@ export const distributionEnv = (
   NO_COLOR: "1",
   TERM: "dumb",
   CI: "true",
-  ...(input.platform === "win32"
-    ? {
-        SystemRoot: input.systemRoot,
-        WINDIR: input.systemRoot,
-        PATHEXT: ".COM;.EXE;.BAT;.CMD",
-        PROCESSOR_ARCHITECTURE: input.arch === "arm64" ? "ARM64" : "AMD64",
-      }
-    : {}),
+  ...(input.platform === "win32" ? windowsSmokeEnv(input.home, input.systemRoot, input.arch) : {}),
   ...sessionBusEnv(hostEnv),
 });
