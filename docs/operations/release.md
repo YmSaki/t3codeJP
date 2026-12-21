@@ -40,6 +40,11 @@ publication after checking the fork's branding, installation and update paths, a
 signatures. Release assets are written using the workflow token. Disabling publication
 again stops subsequent publication and scheduled builds.
 
+When GitHub has no macOS arm64 hosted runner free, the macOS job is cancelled after about 15
+minutes with "not acquired by Runner" and the release is skipped.
+`.github/workflows/fork-release-retry.yml` re-runs the failed jobs of such a run, at most
+twice, and leaves runs that failed for any other reason alone.
+
 ### Unsigned desktop releases
 
 The repository variable `T3CODEJP_RELEASE_SIGNING_MODE` controls publisher signing for
