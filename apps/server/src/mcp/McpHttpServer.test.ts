@@ -841,8 +841,9 @@ it.effect(
       const linkTool = server.tools.find(({ tool }) => tool.name === "link_pull_request");
       expect(linkTool?.tool.annotations?.idempotentHint).toBe(true);
       expect(linkTool?.tool.annotations?.openWorldHint).toBe(false);
-      expect(linkTool?.tool.description).toContain("Link a PR to this thread");
-      expect(linkTool?.tool.description).toContain("settles the thread on merge");
+      expect(linkTool?.tool.description).toContain(
+        "Link a PR here for status and settlement on merge.",
+      );
 
       const denied = yield* server
         .callTool({ name: "list_thread_pull_requests", arguments: {} })
