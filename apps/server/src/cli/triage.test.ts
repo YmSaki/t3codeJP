@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import { assert, it } from "@effect/vitest";
 import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -186,7 +187,13 @@ it.live("a failed agent launch points at the prompt it could not run", () =>
     assert.include(output, "set CODEX_HOME to a folder on another drive");
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        SecretStorePlatform.layerMemory(),
+        NetService.layer,
+        TestConsole.layer,
+      ),
     ),
   ),
 );

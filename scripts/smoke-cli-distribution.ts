@@ -24,6 +24,9 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 
+import { distributionEnv, readinessSeconds } from "./lib/cli-smoke-env.ts";
+import { prepareSmokeHome, seedMacUpdateKey } from "./lib/mac-smoke-keychain.ts";
+
 const decodeDescriptor = Schema.decodeUnknownSync(
   Schema.toCodecJson(ExecutionEnvironmentDescriptor),
 );
@@ -196,39 +199,10 @@ const systemPath =
         NodePath.delimiter,
       )
     : "/usr/bin:/bin:/usr/sbin:/sbin";
-// Credentials, provider homes, NODE_OPTIONS, and all ambient T3 variables are deliberately absent.
-const env: NodeJS.ProcessEnv = {
-  PATH: `${binDir}${NodePath.delimiter}${systemPath}`,
-  HOME: home,
-  USERPROFILE: home,
-  APPDATA: NodePath.join(home, "AppData/Roaming"),
-  LOCALAPPDATA: NodePath.join(home, "AppData/Local"),
-  XDG_CONFIG_HOME: NodePath.join(home, ".config"),
-  XDG_DATA_HOME: NodePath.join(home, ".local/share"),
-  XDG_CACHE_HOME: NodePath.join(home, ".cache"),
-  XDG_STATE_HOME: NodePath.join(home, ".local/state"),
-  TMPDIR: tempDir,
-  TMP: tempDir,
-  TEMP: tempDir,
-  T3CODE_HOME: t3Home,
-  T3CODE_INSTALL_BIN_DIR: binDir,
-  T3CODE_TELEMETRY_ENABLED: "false",
-  T3CODE_DISABLE_AUTO_UPDATE: "true",
-  T3CODE_DEV_SEED: "0",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: NodePath.join(home, ".gitconfig"),
-  NO_COLOR: "1",
-  TERM: "dumb",
-  CI: "true",
-  ...(platform === "win32"
-    ? {
-        SystemRoot: systemRoot,
-        WINDIR: systemRoot,
-        PATHEXT: ".COM;.EXE;.BAT;.CMD",
-        PROCESSOR_ARCHITECTURE: arch === "arm64" ? "ARM64" : "AMD64",
-      }
-    : {}),
-};
+const env = distributionEnv(
+  { platform, arch, home, t3Home, binDir, tempDir, systemRoot, systemPath },
+  process.env,
+);
 
 function start(command: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
   cancellation.signal.throwIfAborted();
@@ -797,14 +771,15 @@ async function ready(version: string, expected: ReturnType<typeof databaseSnapsh
       let credential: string | undefined;
       let ownedRuntime = false;
       let settled = false;
+      const timeout = Math.max(60, readinessSeconds(platform));
       const timer = setTimeout(
         () =>
           finish(
             new Error(
-              "serve did not publish its owned runtime record and bootstrap credential within 60 seconds.",
+              `serve did not publish its owned runtime record and bootstrap credential within ${String(timeout)} seconds.`,
             ),
           ),
-        60_000,
+        timeout * 1_000,
       );
       function finish(error?: unknown) {
         if (settled) return;
@@ -940,6 +915,7 @@ async function ready(version: string, expected: ReturnType<typeof databaseSnapsh
 }
 
 try {
+  const keychain = prepareSmokeHome(home, platform);
   decodeProofSettings(settings);
   baseline = await stagedRelease(values["baseline-dir"], BASELINE);
   candidate = await stagedRelease(values["candidate-dir"], CANDIDATE);
@@ -1004,8 +980,21 @@ try {
   const expected = databaseSnapshot();
   NodeAssert.equal(expected.threads.length, 2);
   NodeAssert.equal(expected.messages.length, 3);
+  if (keychain) {
+    const entry = candidate.archive.replace(/\.tar\.gz$/, "/t3");
+    NodeChildProcess.execFileSync("/usr/bin/tar", [
+      "-xzf",
+      NodePath.join(candidate.directory, candidate.archive),
+      "-C",
+      scratch,
+      entry,
+    ]);
+    seedMacUpdateKey(keychain, stateDir, [runtimeExe(BASELINE), NodePath.join(scratch, entry)]);
+  }
   phase = "baseline-ready";
   await ready(BASELINE, expected);
+  const masterKeyMetadata = NodePath.join(stateDir, "secrets/master-key.json");
+  const originalKey = await hashFile(masterKeyMetadata);
   checks.push("baseline backend, client, startup bootstrap and two threads / three messages");
   const baselineLauncherHash = await hashFile(launcher);
   for (const mode of ["missing", "corrupt"] as const) {
@@ -1064,6 +1053,12 @@ try {
   checks.push("unqualified update selected fork latest despite same-version upstream decoy");
   phase = "candidate-ready";
   await ready(CANDIDATE, expected);
+  NodeAssert.equal(
+    await hashFile(masterKeyMetadata),
+    originalKey,
+    "Update replaced the master key metadata.",
+  );
+  checks.push("baseline and candidate opened the same secret store");
   checks.push(
     "updated backend/client/bootstrap ready; all seeded conversation data and settings preserved",
   );

@@ -1,5 +1,6 @@
 import * as CodexErrors from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -234,7 +235,9 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
         }),
       ),
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-rescan-" })),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
+      ),
     ),
   ).pipe(Scope.provide(scope));
   const registry = yield* ProviderRegistry.ProviderRegistry.pipe(Effect.provide(services));
@@ -548,7 +551,9 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-update-state-" }),
       ),
       Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
+      ),
     ),
   ).pipe(Scope.provide(scope));
 });
@@ -1903,7 +1908,15 @@ it.layer(
             Effect.provide(
               ServerConfig.layerTest(process.cwd(), {
                 prefix: "t3-pi-model-cache-",
-              }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+              }).pipe(
+                Layer.provideMerge(
+                  Layer.mergeAll(
+                    NodeServices.layer,
+                    NodeCrypto.layer,
+                    SecretStorePlatform.layerMemory(),
+                  ),
+                ),
+              ),
             ),
           ),
       );
@@ -2063,7 +2076,15 @@ it.layer(
           Effect.provide(
             ServerConfig.layerTest(process.cwd(), {
               prefix: "t3-codex-retired-model-cache-",
-            }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            }).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  SecretStorePlatform.layerMemory(),
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -2141,7 +2162,15 @@ it.layer(
           Effect.provide(
             ServerConfig.layerTest(process.cwd(), {
               prefix: "t3-codex-probed-before-boot-",
-            }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            }).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  SecretStorePlatform.layerMemory(),
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -2678,7 +2707,13 @@ it.layer(
                   prefix: "t3-provider-registry-shared-workspace-scan-",
                 }),
               ),
-              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  SecretStorePlatform.layerMemory(),
+                ),
+              ),
             ),
           ).pipe(Scope.provide(scope));
 
@@ -2795,7 +2830,13 @@ it.layer(
                     prefix: "t3-provider-registry-path-",
                   }),
                 ),
-                Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                Layer.provideMerge(
+                  Layer.mergeAll(
+                    NodeServices.layer,
+                    NodeCrypto.layer,
+                    SecretStorePlatform.layerMemory(),
+                  ),
+                ),
               ),
             ),
           );
@@ -3105,7 +3146,13 @@ it.layer(
                 prefix: "t3-provider-registry-scan-cwd-",
               }),
             ),
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ).pipe(Scope.provide(scope));
 
@@ -3202,7 +3249,13 @@ it.layer(
                 prefix: "t3-provider-registry-unhealthy-workspace-",
               }),
             ),
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ).pipe(Scope.provide(scope));
 
@@ -3440,7 +3493,13 @@ it.layer(
                 prefix: "t3-provider-registry-shared-refresh-",
               }),
             ),
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ).pipe(Scope.provide(scope));
 
@@ -3553,7 +3612,13 @@ it.layer(
                   prefix: "t3-provider-registry-retired-refresh-",
                 }),
               ),
-              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  SecretStorePlatform.layerMemory(),
+                ),
+              ),
             ),
           ).pipe(Scope.provide(scope));
 
@@ -3809,7 +3874,13 @@ it.layer(
               }),
             ),
             Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ).pipe(Scope.provide(scope));
 
@@ -4099,7 +4170,13 @@ it.layer(
                   prefix: "t3-provider-registry-opencode-authoritative-persist-",
                 }),
               ),
-              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  SecretStorePlatform.layerMemory(),
+                ),
+              ),
             ),
           ).pipe(Scope.provide(scope));
 
@@ -4204,7 +4281,13 @@ it.layer(
               }),
             ),
             Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ).pipe(Scope.provide(scope));
 
@@ -4333,7 +4416,9 @@ it.layer(
           Layer.provideMerge(
             Layer.succeed(ServerSettingsModule.ServerSettingsService, serverSettings),
           ),
-          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provideMerge(
+            ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), {
               prefix: "t3-provider-registry-",
@@ -4366,7 +4451,9 @@ it.layer(
               return beforeSpawn.pipe(Effect.andThen(spawner.spawn(command)));
             }),
           ),
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
+          ),
           Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
         );
         const runtimeServices = yield* Layer.build(layerProviderRegistry).pipe(
@@ -4459,7 +4546,9 @@ it.layer(
           Layer.provideMerge(
             Layer.succeed(ServerSettingsModule.ServerSettingsService, serverSettings),
           ),
-          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provideMerge(
+            ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), {
               prefix: "t3-provider-registry-",
@@ -4479,7 +4568,9 @@ it.layer(
           Layer.provideMerge(
             OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
           ),
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
+          ),
           Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
         );
         const runtimeServices = yield* Layer.build(layerProviderRegistry).pipe(
@@ -4565,7 +4656,10 @@ it.layer(
       const dependencies = yield* Layer.build(
         Layer.mergeAll(
           AntigravityInstallation.AntigravityInstallation.layer,
-          ServerSecretStore.layer,
+          ServerSecretStore.layer.pipe(
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provide(SecretStorePlatform.layerMemory()),
+          ),
           OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
         ).pipe(
           Layer.provideMerge(

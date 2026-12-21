@@ -1,45 +1,25 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   WebPushError,
   WebPushSubscriptionId,
   type WebPushSubscriptionKeys,
 } from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import migrate111 from "../persistence/Migrations/111_WebPushSubscriptions.ts";
 import * as WebPushService from "./WebPushService.ts";
 import * as WebPushStore from "./WebPushStore.ts";
+import { testLayer } from "./WebPushTestLayer.ts";
 
-const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-
-const sqliteLayer = it.layer(
-  Layer.mergeAll(
-    NodeSqliteClient.layer({ filename: ":memory:" }),
-    ServerSecretStore.layer.pipe(
-      Layer.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-web-push-test-" }).pipe(
-          Layer.provide(platformLayer),
-        ),
-      ),
-      Layer.provide(platformLayer),
-    ),
-  ),
-);
+const sqliteLayer = it.layer(testLayer());
 
 sqliteLayer("WebPushService", (it) => {
   it.effect(
     "delivers notifications, enforces quiet hours and debounce, and prunes 410 Gone endpoints",
     () =>
       Effect.gen(function* () {
-        yield* migrate111;
         const deliveries: Array<{
           readonly endpoint: string;
           readonly keys: WebPushSubscriptionKeys;

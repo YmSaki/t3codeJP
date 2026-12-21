@@ -74,6 +74,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
@@ -1820,7 +1821,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             ["provider-thread.rollback"],
           );
           const path = yield* Path.Path.pipe(
-            Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Effect.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           );
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -7445,6 +7452,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         const settingsLayer = ServerSettings.layer.pipe(
           Layer.provide(ServerSecretStore.layer),
+          Layer.provide(SecretStorePlatform.layerMemory()),
           Layer.provide(ManagedPolicy.layerTest()),
           Layer.provide(SqlitePersistence.layerMemory),
           Layer.provideMerge(
@@ -13394,7 +13402,9 @@ const layerScratchPromotionTest = ScratchThreadPromotion.layer.pipe(
       namedProjectsRoot: "/projects",
     }),
   ),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provide(
+    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
+  ),
   Layer.provideMerge(layerProjectDeletionTest),
 );
 

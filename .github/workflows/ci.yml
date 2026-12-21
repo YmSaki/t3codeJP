@@ -162,7 +162,7 @@ jobs:
         if: needs.changes.outputs.build != 'false'
 
       # Runs in the background while Vite+ installs; the step before the build waits for it.
-      # Xvfb is for the desktop launch check below.
+      # Xvfb and GNOME Keyring are for the desktop launch check below; the server needs a key store.
       - name: Start installing browser secret helper build libraries
         if: needs.changes.outputs.build != 'false'
         env:
@@ -174,7 +174,7 @@ jobs:
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
           apt_packages=(libsecret-1-dev pkg-config)
           if [[ "$DESKTOP_LAUNCH" != "false" ]]; then
-            apt_packages+=(xvfb)
+            apt_packages+=(xvfb dbus gnome-keyring)
           fi
           apt_source_args=()
           if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
@@ -249,8 +249,12 @@ jobs:
         timeout-minutes: 4
         run: |
           electron=$(node -p "require('./apps/desktop/node_modules/electron')")
-          xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
-            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+          # An unlocked Secret Service on a private session bus, as a desktop login provides.
+          dbus-run-session -- sh -c '
+            printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+              exec xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$0" --app apps/desktop \
+                --artifacts-dir "$RUNNER_TEMP/desktop-launch-check"
+          ' "$electron"
 
       - name: Upload desktop launch check
         if: ${{ !cancelled() && (steps.desktop_launch.outcome == 'success' || steps.desktop_launch.outcome == 'failure') }}
@@ -670,6 +674,18 @@ jobs:
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
 
+      # Tests that start the real server or CLI need a Secret Service for the secret store's key.
+      - name: Install a Secret Service
+        run: |
+          apt_sources=(/etc/apt/sources.list.d/ubuntu.sources)
+          if [[ -f /etc/apt/blacksmith-ubuntu-mirrors.txt ]]; then
+            apt_sources+=(/etc/apt/blacksmith-ubuntu-mirrors.txt)
+          fi
+          sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
+            "${apt_sources[@]}"
+          sudo apt-get update -o Acquire::Languages=none
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+
       # Preserve Vitest module cache for upstream per-file `test:cached` runs.
       - name: Restore Vitest module cache
         if: github.repository == 'pingdotgg/t3code'
@@ -685,14 +701,17 @@ jobs:
           T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
           T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH: ${{ runner.temp }}/thread-transfer-scenarios.json
         run: |
-          if [[ "${{ github.repository }}" == "pingdotgg/t3code" ]]; then
-            vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
-              --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
-              --verify-hits 1 apps/server
-          else
-            vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
-              --fileParallelism --maxWorkers=3 --pool=forks
-          fi
+          dbus-run-session -- bash -ec '
+            printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            if [[ "${{ github.repository }}" == "pingdotgg/t3code" ]]; then
+              vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
+                --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
+                --verify-hits 1 apps/server
+            else
+              vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+                --fileParallelism --maxWorkers=3 --pool=forks
+            fi
+          '
 
       - name: Save Vitest module cache
         if: github.repository == 'pingdotgg/t3code' && github.event_name == 'push'
@@ -813,7 +832,8 @@ jobs:
     name: Mobile Native Static Analysis
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
-    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-6vcpu-macos-27' || 'macos-26-intel' }}
+    # Homebrew's OpenJDK dependency for ktlint ships macOS bottles for Apple Silicon.
+    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-6vcpu-macos-27' || 'macos-15' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -831,7 +851,7 @@ jobs:
           save-pnpm-store: "false"
 
       - name: Install mobile native static analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+        run: brew bundle install --verbose --file apps/mobile/Brewfile
 
       - name: Lint mobile native sources
         run: node scripts/mobile-native-static-check.ts

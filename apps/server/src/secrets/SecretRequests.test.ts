@@ -85,10 +85,12 @@ const withService = <A, E>(
     readonly failedRecords?: number;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
     readonly afterCreate?: Effect.Effect<void>;
+    readonly seed?: ReadonlyArray<readonly [string, Uint8Array]>;
+    readonly getFails?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
-    const stored = new Map<string, Uint8Array>();
+    const stored = new Map<string, Uint8Array>(options.seed);
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     let secretStatus = "pending";
     let failedRecords = options.failedRecords ?? 0;
@@ -101,7 +103,12 @@ const withService = <A, E>(
         ServerSecretStore.ServerSecretStore,
         ServerSecretStore.ServerSecretStore.of({
           ...(options.directory === undefined ? {} : { directory: options.directory }),
-          get: (name) => Effect.yieldNow.pipe(Effect.as(Option.fromNullishOr(stored.get(name)))),
+          get: (name) =>
+            options.getFails
+              ? Effect.fail(
+                  new ServerSecretStore.SecretStoreKeyUnavailableError({ cause: "locked" }),
+                )
+              : Effect.yieldNow.pipe(Effect.as(Option.fromNullishOr(stored.get(name)))),
           set: (name, value) => Effect.sync(() => void stored.set(name, value)),
           create: (name, value) =>
             stored.has(name)
@@ -513,6 +520,29 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
     yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 1);
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("the sweep removes expired encrypted refs and keeps refs it cannot read", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-sweep-test-" });
+    const name = `secret-request-${"a".repeat(32)}`;
+    yield* fs.writeFile(path.join(directory, `${name}.enc`), Uint8Array.from([1]));
+    const expired = [
+      [
+        name,
+        new TextEncoder().encode(
+          JSON.stringify({ projectId, value: "v", savedAt: -24 * 60 * 60 * 1000 - 1 }),
+        ),
+      ],
+    ] as const;
+    const isStored = ({ stored }: { readonly stored: Map<string, Uint8Array> }) =>
+      Effect.succeed(stored.has(name));
+
+    assert.isTrue(yield* withService(isStored, { directory, seed: expired, getFails: true }));
+    assert.isFalse(yield* withService(isStored, { directory, seed: expired }));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

@@ -131,7 +131,7 @@ jobs:
         run: |
           sudo sed -i -e 's|http://|https://|g' -e 's/^Components: .*/Components: main universe/' \
             /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
-          apt_packages=(patchelf)
+          apt_packages=(patchelf libsecret-1-dev pkg-config build-essential dbus gnome-keyring)
           if [[ "$VALIDATE_UPDATE" == "true" ]]; then
             apt_packages+=(openssh-server)
           fi
@@ -193,7 +193,15 @@ jobs:
                 --output-dir "proof-inputs/$version"
             fi
             archive="$(find "$PWD/proof-inputs/$version" -maxdepth 1 -type f -name 't3-*' -print -quit)"
-            node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$version"
+            if [[ "$TARGET_PLATFORM" == linux ]]; then
+              # An unlocked Secret Service on a private session bus, as a desktop login provides.
+              dbus-run-session -- sh -c '
+                printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+                  exec node scripts/smoke-cli-archive.ts --archive "$0" --expect-version "$1"
+              ' "$archive" "$version"
+            else
+              node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$version"
+            fi
             if [[ "$VALIDATE_UPDATE" == true ]]; then
               cp scripts/install.sh scripts/install.ps1 "proof-inputs/$version/"
               PROOF_VERSION="$version" node --input-type=module <<'NODE'
@@ -250,9 +258,21 @@ jobs:
 
       - name: Prove fresh installation and CLI update
         if: inputs.validate_update
+        env:
+          TARGET_PLATFORM: ${{ inputs.platform }}
         run: |
-          node scripts/smoke-cli-distribution.ts --baseline-dir "$PWD/proof-inputs/1.0.0" \
-            --candidate-dir "$PWD/proof-inputs/1.0.1" --output-dir "$RUNNER_TEMP/cli-distribution-proof"
+          set -euo pipefail
+          if [[ "$TARGET_PLATFORM" == linux ]]; then
+            # An unlocked Secret Service on a private session bus, as a desktop login provides.
+            dbus-run-session -- sh -c '
+              printf ci | gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+                exec node scripts/smoke-cli-distribution.ts --baseline-dir "$0/1.0.0" \
+                  --candidate-dir "$0/1.0.1" --output-dir "$1"
+            ' "$PWD/proof-inputs" "$RUNNER_TEMP/cli-distribution-proof"
+          else
+            node scripts/smoke-cli-distribution.ts --baseline-dir "$PWD/proof-inputs/1.0.0" \
+              --candidate-dir "$PWD/proof-inputs/1.0.1" --output-dir "$RUNNER_TEMP/cli-distribution-proof"
+          fi
 
       - name: Prove installation over a real SSH connection
         if: inputs.validate_update && inputs.platform == 'linux'

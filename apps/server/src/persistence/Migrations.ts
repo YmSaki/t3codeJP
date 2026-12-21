@@ -126,6 +126,7 @@ import Migration0115 from "./Migrations/115_ProjectionThreadLastExecution.ts";
 import Migration0116 from "./Migrations/116_SessionMonitors.ts";
 import Migration0117 from "./Migrations/117_RepoMonitorRuleModelSelection.ts";
 import Migration0118 from "./Migrations/118_RepoMonitorPendingActions.ts";
+import Migration0119 from "./Migrations/119_SecretStoreEnvelopeFormat.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -247,9 +248,49 @@ const migrationEntries = [
   [116, "SessionMonitors", Migration0116],
   [117, "RepoMonitorRuleModelSelection", Migration0117],
   [118, "RepoMonitorPendingActions", Migration0118],
+  [119, "SecretStoreEnvelopeFormat", Migration0119],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+/** Recorded before the secret store changes format, so the service preflight refuses older builds. */
+export const SECRET_STORE_FORMAT_MIGRATION_ID = 119;
+
+export const isMigrationRecorded = Effect.fn("isMigrationRecorded")(function* (id: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const name = migrationEntries.find(([entryId]) => entryId === id)?.[1] ?? "";
+  const rows = yield* sql`
+    SELECT 1 FROM effect_sql_migrations WHERE migration_id = ${id} AND name = ${name}
+  `;
+  return rows.length > 0;
+});
+
+/**
+ * With `synchronous = NORMAL` a WAL commit can roll back on power loss. A complete checkpoint
+ * syncs the WAL and the database file, so what it reports as committed survives.
+ */
+export const checkpointDatabase = Effect.fn("checkpointDatabase")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const checkpoint = sql<{
+    readonly busy: number;
+    readonly log: number;
+    readonly checkpointed: number;
+  }>`PRAGMA wal_checkpoint(FULL)`.pipe(
+    Effect.map(([result]) => result ?? { busy: 1, log: 0, checkpointed: 0 }),
+  );
+  let result = yield* checkpoint;
+  // While another connection checkpoints, SQLite reports busy with log -1 at once and ignores
+  // busy_timeout. Wait out that lock in real time, as busy_timeout would, and not on Effect's clock.
+  for (let waited = 0; result.busy === 1 && result.log === -1 && waited < 5000; waited += 25) {
+    yield* Effect.callback<void>((resume) => {
+      // @effect-diagnostics-next-line globalTimersInEffect:off - An SQLite lock held by another connection.
+      const timer = setTimeout(() => resume(Effect.void), 25);
+      return Effect.sync(() => clearTimeout(timer));
+    });
+    result = yield* checkpoint;
+  }
+  return { ...result, complete: result.busy === 0 && result.log === result.checkpointed };
+});
 
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
