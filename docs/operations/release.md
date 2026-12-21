@@ -48,11 +48,14 @@ platform; `unsigned` signs none. To decide per platform, list `mac:<mode>` and
 `win:<mode>` separated by commas, such as `mac:unsigned` to keep Windows signed while
 macOS ships unsigned. A platform left out of the list stays `required`, and any other
 value fails preflight. The run still publishes the release, its updater manifests, and the
-Nightly pointer, but skips the Apple or Azure credential checks and the signature checks for
-the unsigned platforms. `validate_signing` is rejected while a platform the run ships is
+Nightly pointer, but skips the Apple or Azure credential checks for the unsigned platforms.
+`validate_signing` is rejected while a platform the run ships is
 `unsigned`; to validate Windows signing alone, dispatch it with `distribution=windows`.
 
-`mac:unsigned` skips only Apple code signing and notarization. A Stable or Nightly run that
+`mac:unsigned` uses ad hoc signing without Developer ID or notarization. The packager
+signs nested code before sealing the app. Before publishing, the release job checks the
+signature and resource seal of the app copied from the DMG and extracted from the ZIP,
+and launches the DMG copy. A Stable or Nightly run that
 ships any macOS app still signs its macOS update ZIPs, so preflight requires the
 `T3CODEJP_MAC_UPDATE_SIGNING_KEY` secret (see the updater notes below) and stops before any
 build when it is missing, even when Windows is the only platform being code-signed. A
@@ -62,10 +65,10 @@ Windows-only release has no macOS update feed and does not need the key.
   the SHA-512 in the updater manifest. An installation from a signed release only accepts
   updates signed by the same publisher, so do not switch a signed fork back to unsigned.
 - Linux: AppImage auto-update works and is checked against the SHA-512 in the manifest.
-- macOS: Gatekeeper blocks the first launch until the user allows it in System Settings.
-  Auto-update does not work, because Squirrel.Mac requires a Developer ID signature; users
-  must download new versions by hand. In-app passkeys are unavailable, because their
-  entitlements are applied only when signing.
+- macOS: Gatekeeper can still block the first launch of an internet download. Ad hoc
+  signatures do not authenticate a publisher. The desktop updater verifies the signed
+  update ZIP and replaces the app as described below. In-app passkeys require a
+  provisioning profile and are unavailable with ad hoc signing.
 
 ### Windows-only desktop releases
 

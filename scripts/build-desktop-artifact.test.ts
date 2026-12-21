@@ -676,6 +676,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("reserves ad hoc signing for macOS builds without a Developer ID", () =>
+    Effect.gen(function* () {
+      for (const signed of [false, true]) {
+        const config = yield* createBuildConfig("mac", "dmg", "1.0.0", signed, null, undefined);
+        const mac = config.mac as Record<string, unknown>;
+        if (signed) {
+          assert.isUndefined(mac.identity);
+          assert.isUndefined(mac.notarize);
+        } else {
+          assert.equal(mac.identity, "-");
+          assert.equal(mac.notarize, false);
+          assert.equal(mac.timestamp, "none");
+          assert.isUndefined(mac.provisioningProfile);
+        }
+      }
+    }),
+  );
+
   it.effect("declares Calendar access for hosted commands in macOS builds", () =>
     Effect.gen(function* () {
       for (const version of ["0.1.0", "0.1.1-nightly.20261019.1"]) {
@@ -2077,7 +2095,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 });
 
 it.live(
-  "requires a valid Developer ID signature and notarization for the expected macOS team",
+  "requires a sealed ad hoc signature or a notarized Developer ID signature for the expected macOS team",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2101,16 +2119,14 @@ it.live(
         )(workflow);
         const run =
           jobs.build.steps.find(({ run }) => run?.includes("smoke-desktop-app.ts"))?.run ?? "";
-        const signatureCheck = run.match(
-          /^([ \t]*)if .*inputs\.require_signing.*\n[\s\S]*?^\1fi$/m,
-        )?.[0];
+        const signatureCheck = run.match(/^([ \t]*)verify_mac_app\(\) \{\n[\s\S]*?^\1\}$/m)?.[0];
         assert.isDefined(signatureCheck);
         const shellOptions = run.split("\n", 1)[0];
         const stubs = String.raw`
 app="Fixture.app"
 codesign() {
   case "$1" in
-    --verify) return "$VERIFY_STATUS" ;;
+    --verify) [[ "$2 $3 $4" == "--deep --strict $app" ]] || return 92; return "$VERIFY_STATUS" ;;
     --display) printf '%s\n' "$SIGNATURE" >&2 ;;
     *) return 90 ;;
   esac
@@ -2134,7 +2150,22 @@ xcrun() {
           { name: "wrong team", signature: developerId + "\nTeamIdentifier=WRONG12345", exit: 1 },
           { name: "invalid signature", verify: 42, exit: 42 },
           { name: "missing ticket", staple: 43, exit: 43 },
-          { name: "optional signing", required: false, verify: 42, staple: 43, exit: 0 },
+          { name: "broken ad hoc signature", required: false, verify: 42, exit: 42 },
+          { name: "unsigned app", required: false, signature: "", exit: 1 },
+          { name: "wrong identity for ad hoc", required: false, exit: 1 },
+          {
+            name: "unsealed linker signature",
+            required: false,
+            signature: "Signature=adhoc",
+            exit: 1,
+          },
+          {
+            name: "ad hoc app without a ticket",
+            required: false,
+            signature: "Signature=adhoc\nSealed Resources version=2 rules=13 files=51",
+            staple: 43,
+            exit: 0,
+          },
         ];
         const platform = yield* HostProcess.Platform;
         const env = yield* HostProcess.Environment;
@@ -2154,6 +2185,7 @@ xcrun() {
             shellOptions,
             stubs,
             signatureCheck.replace(/\$\{\{\s*inputs\.require_signing\s*\}\}/g, String(required)),
+            'verify_mac_app "$app"',
           ].join("\n");
           const child = yield* spawner.spawn(
             ChildProcess.make(bash, ["--noprofile", "--norc", "-c", script], {
