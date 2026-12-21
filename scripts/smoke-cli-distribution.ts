@@ -24,7 +24,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 
-import { distributionEnv } from "./lib/cli-smoke-env.ts";
+import { distributionEnv, prepareSmokeHome, readinessSeconds } from "./lib/cli-smoke-env.ts";
 
 const decodeDescriptor = Schema.decodeUnknownSync(
   Schema.toCodecJson(ExecutionEnvironmentDescriptor),
@@ -770,14 +770,15 @@ async function ready(version: string, expected: ReturnType<typeof databaseSnapsh
       let credential: string | undefined;
       let ownedRuntime = false;
       let settled = false;
+      const timeout = Math.max(60, readinessSeconds(platform));
       const timer = setTimeout(
         () =>
           finish(
             new Error(
-              "serve did not publish its owned runtime record and bootstrap credential within 60 seconds.",
+              `serve did not publish its owned runtime record and bootstrap credential within ${String(timeout)} seconds.`,
             ),
           ),
-        60_000,
+        timeout * 1_000,
       );
       function finish(error?: unknown) {
         if (settled) return;
@@ -913,6 +914,7 @@ async function ready(version: string, expected: ReturnType<typeof databaseSnapsh
 }
 
 try {
+  prepareSmokeHome(home, platform);
   decodeProofSettings(settings);
   baseline = await stagedRelease(values["baseline-dir"], BASELINE);
   candidate = await stagedRelease(values["candidate-dir"], CANDIDATE);
