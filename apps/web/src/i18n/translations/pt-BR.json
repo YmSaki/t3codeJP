@@ -862,6 +862,7 @@
   "9f70c78508f05cc5": "Hoje à noite",
   "1b9d249ecc4cc532": "Amanhã",
   "f3e58d0c7a119551": "Na próxima semana",
+  "fd551a92f829316d": "Indefinidamente",
   "26dd8a65fa8bd045": "agora",
   "7ac52df3f6b0a072": "{minutes} min",
   "8ebe1f516687cb93": "{hours}h",
@@ -12771,6 +12772,7 @@
   "9c015d3d034316cb": "Use as setas para ajustar o valor em foco. Segure Shift para passos maiores. Use Home e End para o mínimo e o máximo. Pressione Tab para alternar entre saturação e brilho.",
   "8639d5532561f87f": "Fechar",
   "e1186ad82ee08b33": "Fechar",
+  "a4579e548b768663": "Mostrar barra lateral",
   "a1b11a1cf39c9dc9": "Redimensionar barra lateral",
   "c557090df5722838": "Alternar barra lateral",
   "bbde430e56272901": "Arraste para redimensionar a barra lateral",
@@ -13567,5 +13569,6 @@
   "f2b119bf02ae2558": "Redefinir a largura da pré-visualização HTML para o padrão",
   "7d7f65967cc821e3": "Largura da pré-visualização HTML",
   "dc8e85ea0364649c": "Igual ao chat (padrão)",
-  "9d5c7430a7ff76cf": "largo largura total em linha página renderizar gráfico painel artefato centralizado"
+  "9d5c7430a7ff76cf": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
+  "cf52a36d7e3addbc": "Dispensar aviso"
 }

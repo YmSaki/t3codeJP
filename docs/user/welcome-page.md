@@ -20,6 +20,8 @@ If T3 Code cannot read your saved settings, it shows **Could not read settings**
 Select **Retry** after storage becomes available. Setup does not replace
 unreadable settings with defaults.
 
+To import more projects, open **Settings → Projects → Import projects and their threads** and choose **Find projects** in the selected environment.
+
 ## Agents
 
 T3 Code lists the agents it found on the computer first, ready ones on top.

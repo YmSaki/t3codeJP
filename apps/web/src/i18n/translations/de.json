@@ -862,6 +862,7 @@
   "9f70c78508f05cc5": "Heute Abend",
   "1b9d249ecc4cc532": "Morgen",
   "f3e58d0c7a119551": "Nächste Woche",
+  "fd551a92f829316d": "Unbegrenzt",
   "26dd8a65fa8bd045": "jetzt",
   "7ac52df3f6b0a072": "{minutes} Min.",
   "8ebe1f516687cb93": "{hours} Std.",
@@ -12773,6 +12774,7 @@
   "9c015d3d034316cb": "Verwende die Pfeiltasten, um den fokussierten Wert anzupassen. Halte Shift für größere Schritte. Pos1 und Ende setzen Minimum und Maximum. Mit Tab wechselst du zwischen Sättigung und Helligkeit.",
   "8639d5532561f87f": "Schließen",
   "e1186ad82ee08b33": "Schließen",
+  "a4579e548b768663": "Seitenleiste einblenden",
   "a1b11a1cf39c9dc9": "Seitenleiste skalieren",
   "c557090df5722838": "Seitenleiste umschalten",
   "bbde430e56272901": "Ziehen, um die Seitenleiste zu skalieren",
@@ -13567,5 +13569,6 @@
   "f2b119bf02ae2558": "Breite der HTML-Vorschau auf Standard zurücksetzen",
   "7d7f65967cc821e3": "Breite der HTML-Vorschau",
   "dc8e85ea0364649c": "Wie Chat (Standard)",
-  "9d5c7430a7ff76cf": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert"
+  "9d5c7430a7ff76cf": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert",
+  "cf52a36d7e3addbc": "Hinweis ausblenden"
 }

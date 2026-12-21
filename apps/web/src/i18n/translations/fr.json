@@ -862,6 +862,7 @@
   "9f70c78508f05cc5": "Ce soir",
   "1b9d249ecc4cc532": "Demain",
   "f3e58d0c7a119551": "La semaine prochaine",
+  "fd551a92f829316d": "Indéfiniment",
   "26dd8a65fa8bd045": "maintenant",
   "7ac52df3f6b0a072": "{minutes} min",
   "8ebe1f516687cb93": "{hours} h",
@@ -12771,6 +12772,7 @@
   "9c015d3d034316cb": "Utilisez les flèches pour ajuster la valeur active. Maintenez Shift pour des pas plus grands. Utilisez Home et End pour le minimum et le maximum. Appuyez sur Tab pour passer de la saturation à la luminosité.",
   "8639d5532561f87f": "Fermer",
   "e1186ad82ee08b33": "Fermer",
+  "a4579e548b768663": "Afficher la barre latérale",
   "a1b11a1cf39c9dc9": "Redimensionner la barre latérale",
   "c557090df5722838": "Afficher ou masquer la barre latérale",
   "bbde430e56272901": "Faites glisser pour redimensionner la barre latérale",
@@ -13567,5 +13569,6 @@
   "f2b119bf02ae2558": "Réinitialiser la largeur des aperçus HTML à la valeur par défaut",
   "7d7f65967cc821e3": "Largeur des aperçus HTML",
   "dc8e85ea0364649c": "Comme la discussion (par défaut)",
-  "9d5c7430a7ff76cf": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré"
+  "9d5c7430a7ff76cf": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré",
+  "cf52a36d7e3addbc": "Masquer l’avis"
 }

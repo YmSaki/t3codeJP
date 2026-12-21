@@ -862,6 +862,7 @@
   "9f70c78508f05cc5": "I kväll",
   "1b9d249ecc4cc532": "I morgon",
   "f3e58d0c7a119551": "Nästa vecka",
+  "fd551a92f829316d": "Tills vidare",
   "26dd8a65fa8bd045": "nu",
   "7ac52df3f6b0a072": "{minutes} min",
   "8ebe1f516687cb93": "{hours} h",
@@ -12779,6 +12780,7 @@
   "9c015d3d034316cb": "Använd piltangenterna för att justera det fokuserade värdet. Håll ned Shift för större steg. Använd Home och End för minsta och högsta värde. Tryck Tab för att växla mellan mättnad och ljusstyrka.",
   "8639d5532561f87f": "Stäng",
   "e1186ad82ee08b33": "Stäng",
+  "a4579e548b768663": "Visa sidofältet",
   "a1b11a1cf39c9dc9": "Ändra storlek på sidofältet",
   "c557090df5722838": "Växla sidofält",
   "bbde430e56272901": "Dra för att ändra storlek på sidofältet",
@@ -13574,5 +13576,6 @@
   "f2b119bf02ae2558": "Återställ bredd för HTML-förhandsvisning till standard",
   "7d7f65967cc821e3": "Bredd för HTML-förhandsvisning",
   "dc8e85ea0364649c": "Samma som chatten (standard)",
-  "9d5c7430a7ff76cf": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad"
+  "9d5c7430a7ff76cf": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad",
+  "cf52a36d7e3addbc": "Avfärda meddelandet"
 }

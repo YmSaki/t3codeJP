@@ -132,9 +132,11 @@ const SCAN_LIMIT_MESSAGE = msg(
 export function WelcomePage({
   environmentId,
   onDone,
+  reviewProjects = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  readonly reviewProjects?: boolean;
 }) {
   const { environments } = useEnvironments();
   const gt = useGT();
@@ -308,6 +310,7 @@ export function WelcomePage({
                   <ProjectsSection
                     environmentId={environmentId}
                     scan={scans[0]}
+                    initiallyReviewing={reviewProjects}
                     projectImport={projectImport}
                     isImporting={isImporting}
                   />
@@ -900,16 +903,18 @@ function ProjectsSection({
   scan,
   projectImport,
   isImporting,
+  initiallyReviewing,
 }: {
   readonly environmentId: EnvironmentId;
   readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
   readonly projectImport: ReturnType<typeof useProjectImport>;
   readonly isImporting: boolean;
+  readonly initiallyReviewing: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { label: importSourcesLabel } = useImportSourcesLabel(environmentId);
-  const [reviewing, setReviewing] = useState(false);
+  const [reviewing, setReviewing] = useState(initiallyReviewing);
   const {
     canWrite,
     candidates,
