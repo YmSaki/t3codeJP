@@ -74,7 +74,13 @@ const make = Effect.gen(function* () {
       path,
       yield* HostProcess.HomeDirectory,
     );
-    if (parent === null) {
+    if (
+      parent === null ||
+      !(yield* fileSystem.stat(parent).pipe(
+        Effect.map((info) => info.type === "Directory"),
+        Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+      ))
+    ) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message:

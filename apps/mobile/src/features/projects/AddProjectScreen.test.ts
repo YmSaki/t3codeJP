@@ -118,7 +118,16 @@ vi.mock("../../state/entities", () => ({
       [
         "environment",
         {
-          environment: { platform: { os: "linux" }, capabilities: {} },
+          environment: {
+            platform: {
+              os:
+                NodePath.win32.isAbsolute(state.baseDirectory) &&
+                !NodePath.posix.isAbsolute(state.baseDirectory)
+                  ? "windows"
+                  : "linux",
+            },
+            capabilities: {},
+          },
           newProjectsRoot: state.newProjectsRoot,
           settings: { addProjectBaseDirectory: state.baseDirectory },
         },

@@ -668,7 +668,7 @@ it.live.each(["branch diverged", "worktree unavailable"] as const)(
         expect(failed.message).toContain(
           reason === "branch diverged"
             ? "commits the handed-off work lacks"
-            : "A checkout already sits where this one would go.",
+            : "This environment's worktree location is not usable.",
         );
         const here = yield* a.orchestrator.getThreadProjection(threadId);
         expect(here.thread.handoff).toMatchObject({ state: "failed" });

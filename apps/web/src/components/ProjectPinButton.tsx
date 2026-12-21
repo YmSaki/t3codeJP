@@ -56,6 +56,7 @@ export function ProjectPinButton(props: {
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.preventDefault()}
+        onMouseUp={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

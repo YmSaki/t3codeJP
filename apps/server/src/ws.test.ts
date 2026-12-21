@@ -209,13 +209,41 @@ import {
 } from "./ws.ts";
 
 const snapshotConfig = (fields: Partial<ServerConfig>) =>
-  ({ availableEditors: [], settings: {}, ...fields }) as unknown as ServerConfig;
+  ({
+    availableEditors: [],
+    settings: {},
+    environment: { label: "Desk" },
+    ...fields,
+  }) as unknown as ServerConfig;
 
 const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
   version: 1,
   type: "settingsUpdated",
   payload: { settings: settings as ServerConfig["settings"] },
 });
+
+it.effect("a renamed environment reaches connected clients in a fresh config snapshot", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({}),
+      Stream.make(settingsUpdated({ environmentName: "Studio" })),
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Stream.empty,
+      Effect.succeed("Studio"),
+    ).pipe(Stream.runCollect);
+    const renamed = events.find(
+      (event) => event.type === "snapshot" && event.config.environment.label === "Studio",
+    );
+    assert.equal(renamed?.type, "snapshot");
+    if (renamed?.type === "snapshot")
+      assert.equal(renamed.config.settings.environmentName, "Studio");
+  }),
+);
 
 it.effect("resends late editors without rolling back updates already sent", () =>
   Effect.gen(function* () {
