@@ -78,8 +78,8 @@ leave browser tracing off. Turning it on for one environment never traces anothe
 environment. Disconnected or reconnecting environments and connections awaiting
 live settings stay untraced, even if cached or previous settings were on. Operations without an
 environment ID, such as listing linked environments, are never traced, even if every connected
-environment consents. The browser cannot see the server's `T3CODE_TELEMETRY_ENABLED` value;
-turn off the environment's telemetry toggle to stop its browser traces.
+environment consents. To stop browser traces for an environment, turn off its telemetry toggle
+or set `T3CODE_TELEMETRY_ENABLED=false` on its server before startup.
 
 ## Mobile app diagnostics
 

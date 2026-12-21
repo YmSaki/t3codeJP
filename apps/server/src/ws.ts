@@ -366,8 +366,10 @@ export const withLateConfigDiscovery = <E, R>(
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
-  // Desktop shell discovery can set T3CODE_TELEMETRY_ENABLED after the snapshot.
-  telemetryChanges: Stream.Stream<ServerTelemetryStatus> = Stream.empty,
+  telemetryChanges: Stream.Stream<{
+    readonly telemetry: ServerTelemetryStatus;
+    readonly relayTracingAllowed: boolean;
+  }> = Stream.empty,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -401,7 +403,7 @@ export const withLateConfigDiscovery = <E, R>(
   );
 
   const lateTelemetry = telemetryChanges.pipe(
-    Stream.map((telemetry) => ({ type: "telemetryResolved" as const, telemetry })),
+    Stream.map((status) => ({ type: "telemetryResolved" as const, ...status })),
   );
 
   return Stream.merge(
@@ -437,10 +439,20 @@ export const withLateConfigDiscovery = <E, R>(
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "telemetryResolved": {
-            if (JSON.stringify(current.telemetry) === JSON.stringify(event.telemetry)) {
+            if (
+              current.observability.relayTracingAllowed === event.relayTracingAllowed &&
+              JSON.stringify(current.telemetry) === JSON.stringify(event.telemetry)
+            ) {
               return [current, []];
             }
-            const next = { ...current, telemetry: event.telemetry };
+            const next = {
+              ...current,
+              telemetry: event.telemetry,
+              observability: {
+                ...current.observability,
+                relayTracingAllowed: event.relayTracingAllowed,
+              },
+            };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -1927,6 +1939,14 @@ export const layerWsRpc = (
           ),
         );
 
+      // The shell can revoke relay tracing even when product analytics stays unconfigured.
+      const readTelemetry = Effect.gen(function* () {
+        const relayTracingAllowed =
+          serverSettings.managedPolicy?.limits?.telemetry !== false &&
+          isRelayTracingEnabled(yield* HostProcess.Environment, "browser");
+        return { relayTracingAllowed, telemetry: yield* analytics.status };
+      });
+
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -1965,6 +1985,7 @@ export const layerWsRpc = (
             : directEndpoints.resolve(),
         });
 
+        const { relayTracingAllowed, telemetry } = yield* readTelemetry;
         return {
           environment,
           auth,
@@ -2002,15 +2023,13 @@ export const layerWsRpc = (
                 }
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
-            relayTracingAllowed:
-              serverSettings.managedPolicy?.limits?.telemetry !== false &&
-              isRelayTracingEnabled(yield* HostProcess.Environment, "browser"),
+            relayTracingAllowed,
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
-          telemetry: yield* analytics.status,
+          telemetry,
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
@@ -3749,7 +3768,7 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
-                Stream.fromQueue(telemetryBuffer).pipe(Stream.mapEffect(() => analytics.status)),
+                Stream.fromQueue(telemetryBuffer).pipe(Stream.mapEffect(() => readTelemetry)),
               );
               return Stream.concat(
                 rpcInitialItems([

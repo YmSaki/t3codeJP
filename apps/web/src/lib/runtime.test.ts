@@ -54,7 +54,7 @@ describe("web runtime relay telemetry policy", () => {
       browserConsent: undefined,
     })),
     ...(["in-flight", "queued"] as const).flatMap((timing) =>
-      (["off", "policy-denied", "disconnected"] as const).map((reason) => ({
+      (["off", "policy-denied", "shell-denied", "disconnected"] as const).map((reason) => ({
         surface: `browser revocation ${reason} with A ${timing} and B on`,
         desktopBridge: undefined,
         environmentId: "B",
@@ -64,14 +64,16 @@ describe("web runtime relay telemetry policy", () => {
       })),
     ),
     ...(["in-flight", "queued"] as const).flatMap((timing) =>
-      (["off", "policy-denied", "disconnected", "session-replaced"] as const).map((reason) => ({
-        surface: `browser ${timing} revoked grant stays revoked after ${reason} then re-enable`,
-        desktopBridge: undefined,
-        environmentId: "B",
-        exports: true,
-        revocation: { timing, reason, restore: true },
-        browserConsent: undefined,
-      })),
+      (["off", "policy-denied", "shell-denied", "disconnected", "session-replaced"] as const).map(
+        (reason) => ({
+          surface: `browser ${timing} revoked grant stays revoked after ${reason} then re-enable`,
+          desktopBridge: undefined,
+          environmentId: "B",
+          exports: true,
+          revocation: { timing, reason, restore: true },
+          browserConsent: undefined,
+        }),
+      ),
     ),
     {
       surface: "browser fully revoked batch sends no HTTP request",
@@ -183,11 +185,16 @@ describe("web runtime relay telemetry policy", () => {
         }
         if ("revocation" in scenario && scenario.revocation) {
           const { timing, reason } = scenario.revocation;
-          const connected = (enabled: boolean, allowed = true, sessionGeneration = 1) => ({
+          const connected = (
+            enabled: boolean,
+            allowed = true,
+            sessionGeneration = 1,
+            relayTracingAllowed = true,
+          ) => ({
             sessionGeneration,
             connection: { phase: "connected" },
             serverConfig: {
-              observability: { relayTracingAllowed: true },
+              observability: { relayTracingAllowed },
               settings: { telemetryEnabled: enabled },
               managedPolicy: {
                 organization: "Example",
@@ -230,6 +237,7 @@ describe("web runtime relay telemetry policy", () => {
                       reason !== "off",
                       reason !== "policy-denied",
                       reason === "session-replaced" ? 2 : 1,
+                      reason !== "shell-denied",
                     ),
               ],
               [EnvironmentId.make("B"), connected(true)],
