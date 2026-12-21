@@ -237,6 +237,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     updatedAt: row.updated_at,
     endedAt: row.ended_at,
   });
+  const toListedRun = (row: WorkflowStore.RunSummaryRow) => {
+    const run = toRun(row);
+    return { ...run, result: listedResult(run.result, row.result_json) };
+  };
   const requireRun = Effect.fn("WorkflowEngine.requireRun")(function* (runId: string) {
     const row = yield* store.run(runId);
     if (row === undefined) return yield* new WorkflowRunNotFoundError({ runId });
@@ -1019,8 +1023,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
         const next = new Map<string, WorkflowRunProgress | undefined>();
         const runs = rows.map((row) => {
-          const full = toRun(row);
-          const run = { ...full, result: listedResult(full.result, row.result_json) };
+          const run = toListedRun(row);
           const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
           next.set(row.run_id, progress);
           return progress === undefined ? run : { ...run, progress };
@@ -1379,7 +1382,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (!cancelled || !stopNow) return;
     // What this run invoked was part of it.
     yield* Effect.forEach(
-      yield* store.children(runId),
+      yield* store.children(runId, "unfinished"),
       (child) => Effect.ignore(cancel(child.run_id, reason)),
       { discard: true },
     );
@@ -1467,10 +1470,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
+      const children = yield* store.children(runId, "all");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
         questions: yield* questionsOf(yield* store.requestsOf([runId])),
+        ...(children.length === 0 ? {} : { children: children.map(toListedRun) }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,
