@@ -312,9 +312,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
-  const linksEnabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
+  const capabilities = serverSettings.getSettings.pipe(
+    Effect.map((settings) => ({ linkedEnvironments: settings.linkedEnvironmentsEnabled, workflows: settings.workflowsEnabled })),
+    Effect.orElseSucceed(() => ({ linkedEnvironments: false, workflows: false })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const computer = yield* Effect.serviceOption(DesktopComputerChannel.DesktopComputerChannel);
@@ -389,7 +389,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const linkedEnvironments = yield* linksEnabled;
+    const { linkedEnvironments, workflows } = yield* capabilities;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     const forge =
@@ -400,6 +400,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return {
       ...limited,
       linkedEnvironments,
+      workflows,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(Option.isSome(computer) && computer.value.enabled() ? { computerUse: true } : {}),
@@ -1761,7 +1762,7 @@ export const makeMilestoneEventsLayer = (transport: ReturnType<typeof McpWebhook
         McpInvocationContext.hiddenFromThreads,
       );
       for (const options of yield* MilestoneEvents.make) {
-        yield* McpServer.registerEvent({ ...options, annotations });
+        yield* McpServer.registerEvent({ ...options, annotations: options.name.startsWith("workflow.") ? Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessWorkflowEvents) : annotations });
       }
     }),
   ).pipe(
