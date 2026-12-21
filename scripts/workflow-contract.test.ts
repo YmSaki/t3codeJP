@@ -279,6 +279,8 @@ describe("workflow contracts", () => {
       "quality CHECKOUT_REF": planned,
       "desktop ref": planned,
       "desktop > build CHECKOUT_REF": planned,
+      "mac_build ref": planned,
+      "mac_build > build CHECKOUT_REF": planned,
       "cli ref": planned,
       "cli > build CHECKOUT_REF": planned,
       "collect CHECKOUT_REF": planned,

@@ -41,7 +41,7 @@ signatures. Release assets are written using the workflow token. Disabling publi
 again stops subsequent publication and scheduled builds.
 
 When GitHub has no macOS arm64 hosted runner free, the macOS job is cancelled after about 15
-minutes with "not acquired by Runner" and the release is skipped.
+minutes with "not acquired by Runner" and the run fails; a release that ships macOS is skipped.
 `.github/workflows/fork-release-retry.yml` re-runs the failed jobs of such a run, at most
 twice, and leaves runs that failed for any other reason alone.
 
@@ -101,6 +101,12 @@ The CLI installers and `t3 update` pick the newest release that has an archive f
 host, so macOS CLI installs skip it and keep the previous `all` release. It also lacks the macOS CLI archive that hosted Web deployment checks for, so preflight
 rejects a published Windows-only release while `T3CODEJP_WEB_PUBLISH=true`; keep it off
 while publishing Windows-only releases.
+
+A Windows-only run also builds the macOS arm64 app in the `Desktop macOS arm64 build only` job
+so a broken macOS build still shows up. That build is not launch-checked, verified, collected
+or published, and nothing waits for it: a failure or a missing macOS runner fails the run
+but not the release. Its DMG/ZIP stay as the `build-only-desktop-mac-arm64` Actions artifact.
+Set `T3CODEJP_RELEASE_DISTRIBUTION=windows` to make scheduled Nightlies work this way.
 
 `distribution=windows-mac-arm64` is the same release plus the macOS ARM64 DMG/ZIP, its
 `nightly-mac.yml` or `latest-mac.yml`, and the macOS ARM64 CLI archive. It ships every CLI
