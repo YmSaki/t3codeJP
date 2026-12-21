@@ -22,6 +22,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import * as Schema from "effect/Schema";
 
 import { distributionEnv, prepareSmokeHome, readinessSeconds } from "./lib/cli-smoke-env.ts";
@@ -347,6 +348,65 @@ async function stagedRelease(directory: string, version: string): Promise<Staged
     sha256: checksums.get(archive)!,
     metadata: { version, t3code: { databaseMigration: migration } },
   };
+}
+
+// Ad-hoc builds have distinct Keychain identities. CI cannot click Allow on upgrade,
+// so grant just these two binaries access to one synthetic key in the disposable home.
+function seedMacUpdateKey(
+  fixture: NonNullable<ReturnType<typeof prepareSmokeHome>>,
+  release: StagedRelease,
+) {
+  const entry = release.archive.replace(/\.tar\.gz$/, "/t3");
+  NodeChildProcess.execFileSync("/usr/bin/tar", [
+    "-xzf",
+    NodePath.join(release.directory, release.archive),
+    "-C",
+    scratch,
+    entry,
+  ]);
+  const binaries = [runtimeExe(BASELINE), NodePath.join(scratch, entry)];
+  const partitions = binaries.map((binary) => {
+    const signature = NodeChildProcess.spawnSync(
+      "/usr/bin/codesign",
+      ["-dv", "--verbose=4", binary],
+      {
+        encoding: "utf8",
+      },
+    );
+    const hash = /^CDHash=([0-9a-f]+)$/m.exec(signature.stderr)?.[1];
+    NodeAssert.ok(signature.status === 0 && hash, "Missing CLI code signature.");
+    return `cdhash:${hash}`;
+  });
+  const keyId = NodeCrypto.randomBytes(16).toString("hex");
+  const item = ["-s", `${PRODUCT_SLUG}.secret-store`, "-a", keyId];
+  const { security, keychain, password } = fixture;
+  security(
+    "add-generic-password",
+    ...item,
+    ...binaries.flatMap((binary) => ["-T", binary]),
+    "-w",
+    NodeCrypto.randomBytes(24).toString("base64"),
+    keychain,
+  );
+  security(
+    "set-generic-password-partition-list",
+    ...item,
+    "-S",
+    partitions.join(","),
+    "-k",
+    password,
+    keychain,
+  );
+  const directory = NodePath.join(stateDir, "secrets");
+  NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  NodeFS.writeFileSync(
+    NodePath.join(directory, "master-key.json"),
+    JSON.stringify({ version: 1, keyId }),
+    {
+      flag: "wx",
+      mode: 0o600,
+    },
+  );
 }
 
 async function listen(server: NodeNet.Server) {
@@ -914,7 +974,7 @@ async function ready(version: string, expected: ReturnType<typeof databaseSnapsh
 }
 
 try {
-  prepareSmokeHome(home, platform);
+  const keychain = prepareSmokeHome(home, platform);
   decodeProofSettings(settings);
   baseline = await stagedRelease(values["baseline-dir"], BASELINE);
   candidate = await stagedRelease(values["candidate-dir"], CANDIDATE);
@@ -979,8 +1039,11 @@ try {
   const expected = databaseSnapshot();
   NodeAssert.equal(expected.threads.length, 2);
   NodeAssert.equal(expected.messages.length, 3);
+  if (keychain) seedMacUpdateKey(keychain, candidate);
   phase = "baseline-ready";
   await ready(BASELINE, expected);
+  const masterKeyMetadata = NodePath.join(stateDir, "secrets/master-key.json");
+  const originalKey = await hashFile(masterKeyMetadata);
   checks.push("baseline backend, client, startup bootstrap and two threads / three messages");
   const baselineLauncherHash = await hashFile(launcher);
   for (const mode of ["missing", "corrupt"] as const) {
@@ -1039,6 +1102,12 @@ try {
   checks.push("unqualified update selected fork latest despite same-version upstream decoy");
   phase = "candidate-ready";
   await ready(CANDIDATE, expected);
+  NodeAssert.equal(
+    await hashFile(masterKeyMetadata),
+    originalKey,
+    "Update replaced the master key metadata.",
+  );
+  checks.push("baseline and candidate opened the same secret store");
   checks.push(
     "updated backend/client/bootstrap ready; all seeded conversation data and settings preserved",
   );

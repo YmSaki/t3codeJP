@@ -24,6 +24,7 @@ export function prepareSmokeHome(home: string, platform: string) {
   security("list-keychains", "-d", "user", "-s", keychain);
   security("default-keychain", "-d", "user", "-s", keychain);
   security("unlock-keychain", "-p", password, keychain);
+  return { keychain, password, security };
 }
 
 // Let the Windows ACL command report its own 60s timeout before stopping the server.
