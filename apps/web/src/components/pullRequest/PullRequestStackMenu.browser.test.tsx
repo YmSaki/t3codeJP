@@ -60,6 +60,10 @@ it.each([
         canMerge
         stale={false}
         canRebase
+        canAutoMerge={false}
+        preferAutoMerge={false}
+        autoMergeArmed={false}
+        canCancelAutoMerge={false}
         mergeMethod="squash"
         onActed={() => {}}
       />

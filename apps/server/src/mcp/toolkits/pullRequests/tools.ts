@@ -331,7 +331,7 @@ export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.T
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
-    "Link a PR to this thread. T3 shows its status and settles the thread on merge. For several PRs, use `link_pull_requests`.",
+    "Link a PR here for status and settlement on merge. For several use link_pull_requests.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -345,7 +345,7 @@ const LinkPullRequestTool = Tool.make("link_pull_request", {
 
 const LinkPullRequestsTool = Tool.make("link_pull_requests", {
   description:
-    "Link several PRs to a thread. Use it instead of one `link_pull_request` per PR. URLs that are not PRs come back in `invalidUrls`.",
+    "Batch link PRs instead of looping link_pull_request. Non-PR URLs return in invalidUrls.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
@@ -696,6 +696,11 @@ const ListPullRequestsTool = Tool.make("pull_request_list", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
+const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(25),
+);
+
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description: "Push this thread's branch, then open its PR and link it, or return its open PR.",
   parameters: Schema.Struct({
@@ -704,6 +709,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
+    labels: Schema.optional(UpdateNames),
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,
@@ -715,11 +721,6 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
-
-const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(25),
-);
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
   description:
@@ -814,7 +815,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     ),
     stack: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Merge this PR and every open stack layer below it at once. Not with auto.",
+        description: "Merge this PR and every open stack layer below it at once.",
       }),
     ),
   }),
