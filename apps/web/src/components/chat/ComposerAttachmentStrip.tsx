@@ -7,16 +7,8 @@ import type {
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  CircleAlertIcon,
-  FileIcon,
-  FolderIcon,
-  ImageIcon,
-  PaperclipIcon,
-  PlayIcon,
-  XIcon,
-} from "lucide-react";
-import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
+import { CircleAlertIcon, ImageIcon, PlayIcon, XIcon } from "lucide-react";
+import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import {
   type ComposerFileAttachment,
@@ -45,7 +37,7 @@ import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
@@ -752,107 +744,5 @@ export function ComposerQueuedAttachmentRow({
         </div>
       ))}
     </div>
-  );
-}
-
-// Kept outside the composer footer: on mobile the picker blurs the editor and the
-// footer unmounts, and a detached input never delivers its change event.
-export function ComposerAttachInput({
-  ref,
-  addComposerAttachments,
-  focusComposer,
-}: {
-  readonly ref: Ref<HTMLInputElement>;
-  readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
-  readonly focusComposer: () => void;
-}) {
-  return (
-    <input
-      ref={ref}
-      type="file"
-      multiple
-      className="hidden"
-      onChange={(event) => {
-        const files = Array.from(event.currentTarget.files ?? []);
-        event.currentTarget.value = "";
-        // Inserting a chip refocuses the editor after the draft renders;
-        // focusing synchronously here would report the editor's stale text
-        // over the prompt that was just written.
-        void addComposerAttachments(files).then((inserted) => {
-          if (!inserted) focusComposer();
-        });
-      }}
-    />
-  );
-}
-
-export function ComposerAttachButton({
-  onOpenPicker,
-  onPickFolder,
-}: {
-  readonly onOpenPicker: () => void;
-  /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
-  readonly onPickFolder?: (() => void) | undefined;
-}) {
-  const gt = useGT();
-  // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
-  const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined) {
-    return (
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={onOpenPicker}
-            aria-label={gt("Attach files")}
-          />
-        }
-        label={
-          <>
-            <T>Attach files</T>
-          </>
-        }
-      >
-        {icon}
-      </SharedTooltipTrigger>
-    );
-  }
-  return (
-    <Menu>
-      <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={gt("Attach files or a folder")}
-              />
-            }
-          />
-        }
-        label={
-          <>
-            <T>Attach files or a folder</T>
-          </>
-        }
-      >
-        {icon}
-      </SharedTooltipTrigger>
-      <MenuPopup align="start" {...composerFloatingLayerProps}>
-        <MenuItem onClick={onOpenPicker}>
-          <FileIcon />
-          <T context="attach menu item, opens a file picker">Files…</T>
-        </MenuItem>
-        <MenuItem onClick={onPickFolder}>
-          <FolderIcon />
-          <T context="attach menu item, opens a folder picker">Folder…</T>
-        </MenuItem>
-      </MenuPopup>
-    </Menu>
   );
 }

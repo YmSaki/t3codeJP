@@ -27,7 +27,7 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       if (!httpBaseUrl) throw new Error(gt("Reconnect to the environment and try again."));
       const result = await createUrl({
         environmentId,
-        input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
+        input: { resource: { _tag: "draft-workspace-file", cwd, path } },
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);

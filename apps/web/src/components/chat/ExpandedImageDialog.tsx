@@ -341,22 +341,24 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 <SnapShotContentsButton source={item.source} side="top" />
               ) : null}
               {item.edit && !isVideo ? (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      ref={editButtonRef}
-                      aria-label={gt("Draw on image")}
-                      aria-pressed={editing}
-                      disabled={showingAccessibilityDetails || editStatus.saving}
-                      onClick={() => (editing ? cancelEdit() : setEditing(true))}
-                      size="icon-micro"
-                      variant={editing ? "default" : "overlay"}
-                    />
-                  }
-                  label={gt("Draw on image")}
-                >
-                  <PencilIcon className="size-3" aria-hidden="true" />
-                </SharedTooltipTrigger>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        ref={editButtonRef}
+                        aria-label={gt("Draw on image")}
+                        aria-pressed={editing}
+                        disabled={showingAccessibilityDetails || editStatus.saving}
+                        onClick={() => (editing ? cancelEdit() : setEditing(true))}
+                        size="icon-micro"
+                        variant={editing ? "default" : "overlay"}
+                      />
+                    }
+                  >
+                    <PencilIcon className="size-3" aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipPopup>{gt("Draw on image")}</TooltipPopup>
+                </Tooltip>
               ) : null}
               {item.onCopySnapshot && (
                 <div className="-my-1.5">

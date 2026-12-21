@@ -257,7 +257,7 @@ export default function BinaryViewer(props: {
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
           <span className="min-w-0 flex-1 truncate">
-            {selectedPath ?? (folder || archive.volume || gt`Archive contents`)}
+            {selectedPath ?? (folder || archive.volume || gt("Archive contents"))}
           </span>
           <span className="shrink-0 text-muted-foreground">
             {entriesLabel(archive.entries.length, gt)}
@@ -383,35 +383,31 @@ export default function BinaryViewer(props: {
                           else {
                             setSelectedPath(item.path);
                             setEntry(null);
-                            send({ type: "entry", path: item.path });
+                            send({ type: "entry", path: item.entryPath });
                           }
-                        });
-                        archiveHeaderRef.current
-                          ?.querySelector<HTMLElement>("button:not(:disabled)")
-                          ?.focus({ preventScroll: true });
-                      }}
-                    >
-                      {item.directory ? (
-                        <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
-                      )}
-                      <span className="truncate">{item.path.slice(folder.length)}</span>
-                      {item.link ? (
-                        <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
-                          → {item.link}
-                        </span>
-                      ) : null}
-                    </button>
-                  </td>
-                  <td className="w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
-                    {formatAttachmentSize(item.size, messages, locale)}
-                  </td>
-                  <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
-                    {formatArchiveModifiedDate(item.modified, locale)}
-                  </td>
-                </tr>
-              ))}
+                        }}
+                      >
+                        {item.directory ? (
+                          <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                        ) : (
+                          <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+                        )}
+                        <span className="truncate">{item.path.slice(folder.length)}</span>
+                        {item.link ? (
+                          <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
+                            → {item.link}
+                          </span>
+                        ) : null}
+                      </button>
+                    </td>
+                    <td className="w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                      {formatAttachmentSize(item.size, messages)}
+                    </td>
+                    <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
+                      {item.modified ? new Date(item.modified).toLocaleDateString() : "-"}
+                    </td>
+                  </tr>
+                ))}
             </tbody>
           </table>
           {children.size === 0 ? (

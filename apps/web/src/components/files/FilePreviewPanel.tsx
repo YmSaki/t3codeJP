@@ -1526,7 +1526,7 @@ export default function FilePreviewPanel({
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave =
     isPdf ||
-    showsLargeText ||
+    (file.data?.truncated && !isDocument && !draft && !isMarkdown && !isMermaid && !isHtml) ||
     (!isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file"));
   const handleSave =
     downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave

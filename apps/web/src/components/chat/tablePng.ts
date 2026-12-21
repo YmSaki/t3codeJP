@@ -1,4 +1,4 @@
-import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
+import { type Canvas2D, createCanvas } from "~/lib/imageCompression";
 import { encodeCanvas } from "~/lib/imageCompression";
 
 /*

@@ -11,7 +11,7 @@ import { EraserIcon, MoveUpRightIcon, PencilIcon, TypeIcon, Undo2Icon } from "lu
 import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
 import { isContextMenuOpen } from "../../contextMenuFallback";
-import { createCanvas, readImageColorSpace } from "../../lib/imageCanvas";
+import { createCanvas, readImageColorSpace } from "../../lib/imageCompression";
 import { encodeCanvas } from "../../lib/imageCompression";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -240,7 +240,7 @@ async function flattenAnnotatedImage(
       target.mimeType === "image/jpeg" || target.mimeType === "image/webp"
         ? target.mimeType
         : "image/png";
-    const blob = await encodeCanvas(surface.canvas, colorSpace, 0.92, mimeType);
+    const blob = await encodeCanvas(surface.canvas, 0.92, mimeType);
     if (!blob) return null;
     return new File([blob], annotatedFileName(target.name, mimeType), {
       type: mimeType,

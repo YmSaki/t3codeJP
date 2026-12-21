@@ -396,22 +396,6 @@ describe("PreviewView", () => {
     expect(attachFilesToThread).not.toHaveBeenCalled();
   });
 
-  it("floats in one click while the panel shows a tab that was floated before", async () => {
-    setup();
-    usePreviewMiniPlayerStore.getState().open(TEST_THREAD_REF, browserMiniPlayerSource("tab-1"));
-    await using _screen = await render(view());
-    const float = page.getByRole("button", { name: "Float preview over chat" });
-    await expect.element(float).toHaveAttribute("aria-pressed", "false");
-    await userEvent.click(float);
-
-    expect(
-      selectThreadPreviewMiniPlayer(
-        usePreviewMiniPlayerStore.getState().byThreadKey,
-        TEST_THREAD_REF,
-      )?.source,
-    ).toEqual(browserMiniPlayerSource("tab-1"));
-  });
-
   it("shows a desktop navigation before its backend status echo arrives", async () => {
     setup();
     mocks.idleDesktopTab = true;

@@ -39,7 +39,6 @@ it("saves the host file through an attachment asset URL, and only with file acce
         _tag: "draft-workspace-file",
         cwd: "/repo",
         path: "/repo/dist/a.zip",
-        disposition: "attachment",
       },
     },
   });

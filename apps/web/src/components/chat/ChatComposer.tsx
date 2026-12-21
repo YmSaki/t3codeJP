@@ -3040,7 +3040,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const addComposerFoldersStable = useStableCallback(addComposerFolders);
 
-
   // A synchronous IPC read on desktop; the setting only changes with a restart, so read it once.
   const [localEnvironmentDisabledAtMount] = useState(isLocalEnvironmentDisabled);
   const preparedConnection = usePreparedConnection(environmentId);
@@ -3715,6 +3714,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentId={environmentId}
         cwd={folderSearchCwd}
         plugins={composerPlugins}
+        onPickFolder={
+          showComposerAttachAction && canPickLocalFolder ? pickComposerFolderStable : undefined
+        }
         attachFiles={showComposerAttachAction ? addComposerAttachments : null}
         onFolder={(path) => {
           insertComposerTextStable(`${serializeComposerFileLink(path)} `, "cursor", {
@@ -3729,12 +3731,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         focusComposer={focusComposer}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      onOpenPicker={() => composerAttachInputRef.current?.click()}
-      onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-    />
-  ) : null;
   return (
     <form
       ref={composerFormRef}
