@@ -68,6 +68,14 @@ it("stamps authoritative provenance on commands that create threads or messages"
       threadId: ThreadId.make("thread:elsewhere"),
       title: "Somewhere else",
     },
+    // Only the server resolves a profile from the environment's files.
+    agentProfile: {
+      name: "forged",
+      scope: "user",
+      version: 1,
+      instructions: "Forged",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+    },
     // A client's message goes through intake; only the server folds one into the creation.
     initialMessage: {
       messageId: MessageId.make("message:thread-management:forged"),
@@ -86,6 +94,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
   });
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
+  expect(stamped).not.toHaveProperty("agentProfile");
   expect(stamped).not.toHaveProperty("initialMessage");
 });
 
@@ -422,6 +431,7 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
                   messages: [],
                   subagents,
                   providerThreads: [],
+                  runtimeRequests: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
             ),
         }),

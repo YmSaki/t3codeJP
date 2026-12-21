@@ -17,6 +17,7 @@ import {
   PullRequestState,
   PullRequestUnavailableError,
   PullRequestWatchUntil,
+  SourceControlFailureReason,
   ThreadPullRequestLinkSource,
   TrimmedNonEmptyString,
   ThreadId,
@@ -27,6 +28,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
@@ -137,12 +139,31 @@ export class PullRequestGuideFailedError extends Schema.TaggedError<PullRequestG
   }
 }
 
+/** The codes analytics reports for a host's refusal, by the reason the forge layer gave. */
+const FORGE_FAILURE_CODES = {
+  "missing-tool": "PullRequestForgeToolMissing",
+  unauthenticated: "PullRequestForgeUnauthenticated",
+  forbidden: "PullRequestForgeForbidden",
+  "rate-limited": "PullRequestForgeRateLimited",
+  "not-found": "PullRequestForgeNotFound",
+  unreachable: "PullRequestForgeUnreachable",
+  invalid: "PullRequestForgeInvalid",
+} as const satisfies Record<SourceControlFailureReason, string>;
+
 export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeError>()(
   "PullRequestForgeError",
-  { detail: Schema.optional(Schema.String), cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.optional(Schema.String),
+    reason: Schema.optional(SourceControlFailureReason),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return this.detail ?? "Could not read this thread's project.";
+  }
+
+  get [ToolFailures.FailureCode](): string {
+    return this.reason === undefined ? this._tag : FORGE_FAILURE_CODES[this.reason];
   }
 }
 
@@ -269,6 +290,11 @@ export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
   `This PR is already ${state}, so there is nothing to watch. Report that and end your turn.`;
 
+export const handedOffWatchNext = (handoff: "notify" | "resume") =>
+  handoff === "notify"
+    ? "This thread no longer works on the PR. New comments and reviews wait in it until the user sends them. End your turn."
+    : "This thread no longer works on the PR. The user chose to have new comments and reviews start a turn here. End your turn.";
+
 export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
   source: ThreadPullRequestLinkSource,
@@ -391,7 +417,7 @@ const WatchPullRequestInput = Schema.Struct({
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        'How long this thread stays working. Omit to keep it; a new watch starts at "checks". "checks": until checks finish, for a PR you hand back. "merged": until merge, close or unwatch, when you act on it yourself, e.g. merging after approval.',
     }),
   ),
 });
@@ -412,8 +438,11 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
-  parameters: PullRequestTargetInput,
+  description: "Hand a PR back to the user, or end its news with stop: true.",
+  parameters: Schema.Struct({
+    ...PullRequestTargetInput.fields,
+    stop: Schema.optional(Schema.Boolean),
+  }),
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
   dependencies: watchDependencies,

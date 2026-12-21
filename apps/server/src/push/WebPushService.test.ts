@@ -4,24 +4,22 @@ import {
   WebPushSubscriptionId,
   type WebPushSubscriptionKeys,
 } from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
-import migrate111 from "../persistence/Migrations/111_WebPushSubscriptions.ts";
 import * as WebPushService from "./WebPushService.ts";
 import * as WebPushStore from "./WebPushStore.ts";
+import { testLayer } from "./WebPushTestLayer.ts";
 
-const sqliteLayer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
+const sqliteLayer = it.layer(testLayer());
 
 sqliteLayer("WebPushService", (it) => {
   it.effect(
     "delivers notifications, enforces quiet hours and debounce, and prunes 410 Gone endpoints",
     () =>
       Effect.gen(function* () {
-        yield* migrate111;
         const deliveries: Array<{
           readonly endpoint: string;
           readonly keys: WebPushSubscriptionKeys;

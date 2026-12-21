@@ -4,6 +4,7 @@ import { resolveTelemetryStatus, type TelemetryStatusInput } from "./telemetrySt
 
 const unmanaged: TelemetryStatusInput = {
   policyAllows: true,
+  environmentBlocks: false,
   startupPreference: undefined,
   startedBeforeShellDiscovery: false,
   shellDiscoveryPending: false,

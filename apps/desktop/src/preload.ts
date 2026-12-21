@@ -103,6 +103,9 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }
 
+// This preference takes effect on relaunch. Avoid synchronous IPC on every render.
+let officialConnect: boolean | null | undefined;
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   getAppBranding: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
@@ -156,6 +159,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
+  getOfficialConnectEnabled: () => {
+    if (officialConnect === undefined) {
+      const enabled = ipcRenderer.sendSync(IpcChannels.GET_OFFICIAL_CONNECT_CHANNEL);
+      officialConnect = typeof enabled === "boolean" ? enabled : null;
+    }
+    return officialConnect;
+  },
+  setOfficialConnectEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_OFFICIAL_CONNECT_CHANNEL, enabled),
   getLocalEnvironmentEnabled: () =>
     ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
   setLocalEnvironmentEnabled: (enabled) =>
@@ -247,6 +259,26 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.PICK_PROJECT_FAVICON_CHANNEL, initialPath),
   pickThemeFiles: () => ipcRenderer.invoke(IpcChannels.PICK_THEME_FILES_CHANNEL, undefined),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),
+  windowCapture: {
+    list: () => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_LIST_CHANNEL),
+    approve: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_APPROVE_CHANNEL, id),
+    stop: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_CAPTURE_STOP_CHANNEL, id),
+    approveInput: (id) => ipcRenderer.invoke(IpcChannels.WINDOW_INPUT_APPROVE_CHANNEL, id),
+    claimInputAction: (id) => ipcRenderer.sendSync(IpcChannels.WINDOW_INPUT_CLAIM_CHANNEL, id),
+    finishInputAction: (reply) =>
+      ipcRenderer.invoke(IpcChannels.WINDOW_INPUT_FINISH_CHANNEL, reply),
+    onInputAction: (listener) => {
+      const handler = (_event: unknown, request: Parameters<typeof listener>[0]) =>
+        listener(request);
+      ipcRenderer.on(IpcChannels.WINDOW_INPUT_ACTION_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.WINDOW_INPUT_ACTION_CHANNEL, handler);
+    },
+    onChanged: (listener) => {
+      const handler = (_event: unknown, shares: Parameters<typeof listener>[0]) => listener(shares);
+      ipcRenderer.on(IpcChannels.WINDOW_CAPTURE_CHANGED_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.WINDOW_CAPTURE_CHANGED_CHANNEL, handler);
+    },
+  },
   showContextMenu: (items, position, source) =>
     ipcRenderer.invoke(IpcChannels.CONTEXT_MENU_CHANNEL, {
       items,

@@ -94,6 +94,7 @@ const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, 
     displayName: undefined,
     environment: [],
     enabled,
+    usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
 
@@ -381,7 +382,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     "opencode v2.2.4",
     "opencode v2.2.5",
     "opencode v2.2.6",
-  ])("advertises native goal support only for supported OpenCode versions: %s", (version) =>
+  ])("advertises goal and child skill support by OpenCode version: %s", (version) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-goal-capability-" });
@@ -402,12 +403,17 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           runOpenCodeCommand: () => Effect.succeed({ stdout: version, stderr: "", code: 0 }),
         }),
       );
+      const skillPrefix =
+        instance.orchestrationAdapter.skillInvocationPrefix ?? Effect.die("absent");
+      // Before any probe the generation is unknown, so a delegated skill must be refused.
+      assert.isUndefined(yield* skillPrefix);
       yield* instance.snapshot.resolveMaintenance({ fresh: true });
       const capabilities = yield* instance.orchestrationAdapter.getCapabilities();
       assert.equal(
         capabilities.turns.supportsNativeGoals === true,
         version.endsWith("2.2.5") || version.endsWith("2.2.6"),
       );
+      assert.equal(yield* skillPrefix, version.startsWith("1.") ? undefined : "$");
     }),
   );
 
@@ -537,6 +543,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         assert.include(
           skills.map((skill) => skill.name),
           "plum",
+        );
+        // Skill delegation refreshes this same workspace scan before asking for the child's form.
+        assert.equal(
+          yield* instance.orchestrationAdapter.skillInvocationPrefix ?? Effect.die("absent"),
+          "$",
         );
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
@@ -1063,6 +1074,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       };
       const instance = yield* OpenCodeDriver.create({
         instanceId: ProviderInstanceId.make("opencode-usage-recovery"),
+        usageAccess: Effect.succeed(true),
         displayName: undefined,
         environment: [
           {
@@ -1149,7 +1161,10 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect("reads Go usage from a stored key when the local server has no Console workspace", () =>
+  it.effect.each([
+    { name: "reads Go usage from a stored key", usageAccess: true },
+    { name: "reads no Go key before usage access is allowed", usageAccess: false },
+  ])("$name when the local server has no Console workspace", ({ usageAccess }) =>
     Effect.gen(function* () {
       let goUsageReads = 0;
       const usageStarted = yield* Deferred.make<void>();
@@ -1194,6 +1209,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       };
       const instance = yield* OpenCodeDriver.create({
         instanceId: ProviderInstanceId.make("opencode-go-key-only"),
+        usageAccess: Effect.succeed(usageAccess),
         displayName: undefined,
         environment: [
           {
@@ -1220,6 +1236,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       yield* TestClock.adjust("5 seconds");
       const [snapshot] = Array.from(yield* Fiber.join(initial));
       assert.strictEqual(snapshot?.usageLimits?.unavailable, undefined);
+      if (!usageAccess) {
+        assert.strictEqual(snapshot?.usageLimits?.needsUsageAccess, true);
+        assert.strictEqual(goUsageReads, 0);
+        return;
+      }
       assert.deepStrictEqual(
         snapshot?.usageLimits?.windows.map((window) => window.kind),
         ["session", "weekly", "monthly"],

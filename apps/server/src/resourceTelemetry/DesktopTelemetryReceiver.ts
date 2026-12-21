@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
 
 import { eventVersion as messageVersion } from "./NativeTelemetryClient.ts";
+import { RefreshRelayTraceConsent } from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeBeforeSnapshotWithoutMutex } from "../utils/subscribeBeforeSnapshot.ts";
@@ -241,7 +242,9 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
         return false;
       });
     }
+    const refreshConsent = yield* RefreshRelayTraceConsent;
     applyShellEnvironment(environment, message.environment, platform);
+    refreshConsent();
     if (message.environment.NODE_EXTRA_CA_CERTS !== undefined) {
       yield* Effect.gen(function* () {
         const certificates = baseCertificates;
@@ -272,7 +275,10 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
         ),
       );
     }
-    if (message.discovered) delete environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+    if (message.discovered && environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1") {
+      delete environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+      refreshConsent();
+    }
   });
 }
 

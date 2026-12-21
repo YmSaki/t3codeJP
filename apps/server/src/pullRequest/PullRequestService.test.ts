@@ -149,6 +149,36 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
+it.effect("hands back the remarks each post made, so a watch can tell the thread's own", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          comment: () => Effect.succeed(["comment-1"]),
+          submitReview: () => Effect.succeed(["review-1", "review-1-line"]),
+          replyToThread: () => Effect.succeed(["reply-1"]),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    assert.deepStrictEqual(yield* service.comment({ ...ref, body: "Thanks." }), ["comment-1"]);
+    assert.deepStrictEqual(
+      yield* service.submitReview({
+        ...ref,
+        verdict: "comment",
+        body: "Looks good.",
+        comments: [],
+      }),
+      ["review-1", "review-1-line"],
+    );
+    assert.deepStrictEqual(
+      yield* service.replyToThread({ ...ref, threadId: "t1", body: "Done." }),
+      ["reply-1"],
+    );
+  }),
+);
+
 it.effect("refuses maintainer edits on a host without the capability", () =>
   Effect.gen(function* () {
     let writes = 0;
@@ -3264,7 +3294,14 @@ it.effect("asks on its own for a repository a search could not vouch for", () =>
           listChangeRequests: ({ repository }) => {
             separately.push(repository);
             return repository === "acme/docs"
-              ? Effect.fail(requestFailed)
+              ? Effect.fail(
+                  new PullRequestProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "listChangeRequests",
+                    reason: "rate-limited",
+                    detail: "HTTP 429",
+                  }),
+                )
               : Effect.succeed({ items: [], truncated: false, continues: true });
           },
           listChangeRequestsAcross: () =>
@@ -3285,6 +3322,7 @@ it.effect("asks on its own for a repository a search could not vouch for", () =>
         projectId: "p2" as ProjectId,
         projectTitle: "docs",
         message: "acme/docs could not be read.",
+        reason: "rate-limited",
       },
     ]);
     assert.deepStrictEqual(

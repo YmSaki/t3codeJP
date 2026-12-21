@@ -18,10 +18,10 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { HttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import {
@@ -37,6 +37,7 @@ import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failu
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+import * as SecretStorePlatform from "../../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
 const hostPlatform = HostProcess.Platform.defaultValue();
@@ -283,12 +284,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-antigravity-driver-config-",
 }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(
-    Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make(() => Effect.die("Unexpected quota request")),
-    ),
+    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
@@ -307,7 +304,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(McpProviderSessions.layer),
 );
 const layerTest = ProviderHostLive.layer.pipe(
-  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
   Layer.provideMerge(layerDeps),
 );
 
@@ -516,21 +513,26 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           (launch) => launch.command === h.first.executablePath,
         );
         expect(agentLaunches).toHaveLength(2);
-        expect(agentLaunches[1]?.environment).toMatchObject({
+        const threadEnvironment = {
           T3CODE_THREAD_ID: threadId,
           T3_ACP_MCP_ENDPOINT: endpoint,
           T3_ACP_MCP_AUTHORIZATION: "Bearer antigravity-thread-token",
           T3_ACP_MCP_NODE: process.execPath,
           T3_ACP_MCP_ENTRYPOINT: entrypoint,
-        });
+        };
+        expect(
+          Object.fromEntries(
+            Object.keys(threadEnvironment).map((name) => [
+              name,
+              agentLaunches[1]?.environment?.[name],
+            ]),
+          ),
+        ).toEqual(threadEnvironment);
         // Model refresh and sign-in launches are not part of a thread.
-        expect(agentLaunches[0]?.environment).toMatchObject({
-          T3CODE_THREAD_ID: "thread-antigravity-ambient",
-          T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:9/ambient",
-          T3_ACP_MCP_AUTHORIZATION: "Bearer ambient-token",
-          T3_ACP_MCP_NODE: "/ambient/node",
-          T3_ACP_MCP_ENTRYPOINT: "/ambient/entrypoint.mjs",
-        });
+        const reservedNames = Object.keys(agentLaunches[0]?.environment ?? {}).filter(
+          (name) => name === "T3CODE_THREAD_ID" || name.startsWith("T3_ACP_MCP_"),
+        );
+        expect(reservedNames).toEqual([]);
         yield* h.assertClosed;
       }),
   );

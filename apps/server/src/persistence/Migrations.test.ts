@@ -6,8 +6,14 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
-import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
+import {
+  checkpointDatabase,
+  hasPendingMigrations,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
@@ -131,19 +137,25 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("upgrades a database at exactly 54, then rechecks it without a write lock", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 54 });
-      assert.deepStrictEqual(yield* runMigrations(), v2Migrations);
-      assert.deepStrictEqual(yield* history, migrationManifest);
-      assert.isAbove(yield* v2TableCount, 0);
+  it.effect.each([54, 113, 114, 118, 119])(
+    "upgrades a database at exactly %s, then rechecks it without a write lock",
+    (id) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: id });
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([migrationId]) => migrationId > id),
+        );
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.isAbove(yield* v2TableCount, 0);
+        yield* sql`SELECT thread_id, started_at, state_json, updated_at FROM session_monitors`;
 
-      // query_only rejects BEGIN IMMEDIATE, which CLI startup would otherwise take on the live database.
-      yield* sql`PRAGMA query_only = ON`;
-      assert.deepStrictEqual(yield* runMigrations(), []);
-      assert.deepStrictEqual(yield* history, migrationManifest);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+        // query_only rejects BEGIN IMMEDIATE, which CLI startup would otherwise take on the live database.
+        yield* sql`PRAGMA query_only = ON`;
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* history, migrationManifest);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("drops the unused correlation index and keeps correlation values", () =>
@@ -262,6 +274,36 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
+
+it.effect("retries a busy checkpoint and flushes the pending WAL frames", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dbPath = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-" }),
+      "state.sqlite",
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* sql`CREATE TABLE t (value INTEGER)`;
+
+      // A concurrent checkpoint can finish before a probe observes its lock. Supply its busy
+      // result once, then let SQLite perform the actual checkpoint on the retry.
+      let first = true;
+      const result = yield* checkpointDatabase().pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement, make) => {
+          if (!first) return Effect.succeed(statement);
+          first = false;
+          return Effect.succeed(make`SELECT 1 AS busy, -1 AS log, -1 AS checkpointed`);
+        }),
+      );
+      assert.isTrue(result.complete);
+      assert.isAbove(result.log, 0);
+      assert.equal(result.checkpointed, result.log);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 // The npm launcher reads the highest migration id from these file names.
 it.effect("registers every migration file", () =>

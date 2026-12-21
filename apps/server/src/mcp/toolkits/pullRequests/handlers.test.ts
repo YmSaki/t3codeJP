@@ -5,6 +5,7 @@ import {
   ThreadId,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   type OrchestrationProjectShell,
   type PullRequestActionInput,
   type PullRequestDiffResult,
@@ -35,6 +36,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -57,6 +59,7 @@ import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequest
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { listThreadPullRequests } from "./handlers.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
@@ -182,6 +185,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const posts = yield* Ref.make<ReadonlyArray<unknown>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -197,7 +201,14 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
-    Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.mock(PullRequestWatchService.PullRequestWatchService)({
+      postAsThread: (_threadId, pullRequest, post) =>
+        post.pipe(
+          Effect.flatMap((remarkIds) =>
+            Ref.update(posts, (recorded) => [...recorded, { pullRequest, remarkIds }]),
+          ),
+        ),
+    }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
@@ -251,7 +262,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, posts, call };
 });
 
 describe("pull request toolkit handlers", () => {
@@ -1525,13 +1536,95 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reports the forge's reason for a failure as its code and keeps the message", () =>
+    Effect.gen(function* () {
+      const providerError = (reason: PullRequestProviderError["reason"]) =>
+        new PullRequestProviderError({
+          provider: SourceControlProviderKind.make("gitlab"),
+          operation: "getChangeRequest",
+          reason,
+          detail: "glab said no.",
+        });
+      const failed = (error: PullRequestOperationError | PullRequestUnavailableError) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            thread: branchThread,
+            pullRequests: { detail: () => Effect.fail(error) },
+          });
+          return yield* Effect.flip(harness.call("pull_request_read", {}));
+        });
+      const operation = (reason: PullRequestProviderError["reason"]) =>
+        new PullRequestOperationError({
+          operation: "detail",
+          detail: "glab said no.",
+          cause: providerError(reason),
+        });
+
+      const call: { code?: string } = {};
+      const limited = yield* failed(operation("rate-limited")).pipe(
+        Effect.provideService(ToolFailures.ToolCallFailure, call),
+      );
+      expect(call.code).toBe("PullRequestForgeRateLimited");
+      expect(ToolFailures.declaredFailureCode(limited)).toBe("PullRequestForgeRateLimited");
+      expect(limited.message).toBe("Pull request operation detail failed: glab said no.");
+      expect(
+        ToolFailures.declaredFailureCode(
+          yield* failed(
+            new PullRequestUnavailableError({
+              reason: "cli-unauthenticated",
+              cause: providerError("unauthenticated"),
+            }),
+          ),
+        ),
+      ).toBe("PullRequestForgeUnauthenticated");
+      // A cause the forge layer could not name stays in the general bucket.
+      expect(ToolFailures.declaredFailureCode(yield* failed(operation("failed")))).toBe(
+        "PullRequestForgeError",
+      );
+      expect(
+        ToolFailures.declaredFailureCode(
+          yield* failed(new PullRequestOperationError({ operation: "detail", detail: "No." })),
+        ),
+      ).toBe("PullRequestForgeError");
+
+      const list = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          list: () =>
+            Effect.succeed({
+              viewers: {},
+              providers: [],
+              entries: [],
+              errors: [
+                {
+                  projectId: PROJECT_ID,
+                  projectTitle: "t3code",
+                  message: "t3tools/t3code could not be read.",
+                  reason: "rate-limited",
+                },
+              ],
+              truncated: false,
+              nextCursors: {},
+            }),
+        },
+      });
+      const unlisted = yield* Effect.flip(list.call("pull_request_list", {}));
+      expect(ToolFailures.declaredFailureCode(unlisted)).toBe("PullRequestForgeRateLimited");
+      expect(unlisted.message).toBe("t3tools/t3code could not be read.");
+    }),
+  );
+
   it.effect("replies to and resolves a review thread, and refuses resolving without one", () =>
     Effect.gen(function* () {
       const calls: Array<string> = [];
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
-          replyToThread: (input) => Effect.sync(() => calls.push(`reply ${input.threadId}`)),
+          replyToThread: (input) =>
+            Effect.sync(() => {
+              calls.push(`reply ${input.threadId}`);
+              return [`reply-to-${input.threadId}`];
+            }),
           setThreadResolution: (input) =>
             input.threadId === "locked-thread"
               ? Effect.fail(
@@ -1550,6 +1643,10 @@ describe("source control tools", () => {
       });
       expect(result).toMatchObject({ replied: true, resolved: true });
       expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
+      // Only the reply the host made is the thread's own, so anything else posted then arrives.
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        { pullRequest: { number: 42 }, remarkIds: ["reply-to-open-thread"] },
+      ]);
       const partial = yield* harness
         .call("pull_request_respond", {
           reviewThreadId: "locked-thread",
@@ -1586,7 +1683,11 @@ describe("source control tools", () => {
         thread: branchThread,
         pullRequests: {
           diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
-          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+          submitReview: (input) =>
+            Effect.sync(() => {
+              reviews.push(input);
+              return ["review-1", "review-1-comment-1", "review-1-comment-2"];
+            }),
         },
       });
       yield* harness.call("pull_request_review", {
@@ -1610,6 +1711,12 @@ describe("source control tools", () => {
             },
             { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
           ],
+        },
+      ]);
+      expect(yield* Ref.get(harness.posts)).toMatchObject([
+        {
+          pullRequest: { number: 42 },
+          remarkIds: ["review-1", "review-1-comment-1", "review-1-comment-2"],
         },
       ]);
 

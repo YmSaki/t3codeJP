@@ -11,7 +11,13 @@ not publish an npm package, AUR packages, a marketing site, or Discord announcem
 
 Publication is disabled unless the repository variable `T3CODEJP_RELEASE_PUBLISH` is
 `true`. With it unset, scheduled runs skip and manual runs retain validated Actions
-artifacts without creating a GitHub Release. By default, Stable and Nightly desktop releases
+artifacts without creating a GitHub Release. For `nightly` and `stable` releases, preflight
+checks `ci.yml` (`push` on `main`) on the exact target commit and skips duplicate `quality`
+jobs (`run_quality=false`) only when every job in the Main CI equivalence contract succeeded
+(`Changes`, `Lint`, `Build and Typecheck`, `Rust`, `Release Smoke`, `Test`/`Test 2`/`Test Mobile`,
+`Test Web*`, `Test Server*`, and `Check`, with only `Mobile Native Static Analysis` allowed to skip).
+`preview` dispatches, unverified or incomplete runs, API errors (fail closed), and manual
+runs with `force_quality=true` run the full `quality` matrix. By default, Stable and Nightly desktop releases
 require macOS Developer ID signing and notarization and Windows Azure Trusted Signing (see
 [Unsigned desktop releases](#unsigned-desktop-releases) for the explicit per-platform
 exception). Preflight checks only the credentials of the platforms the release signs. Set the
@@ -36,30 +42,34 @@ again stops subsequent publication and scheduled builds.
 
 ### Unsigned desktop releases
 
-The repository variable `T3CODEJP_RELEASE_SIGNING_MODE` selects which desktop platforms
-Stable and Nightly releases publish unsigned. Unset, empty, or `required` signs every
-platform; `unsigned` signs none. To decide per platform, list `mac:<mode>` and
-`win:<mode>` separated by commas, such as `mac:unsigned` to keep Windows signed while
-macOS ships unsigned. A platform left out of the list stays `required`, and any other
+The repository variable `T3CODEJP_RELEASE_SIGNING_MODE` controls publisher signing for
+Stable and Nightly releases. Unset, empty, or `required` requires publisher signing on
+both Windows and macOS. Use `unsigned` to skip publisher signing on both. To decide per
+platform, list `mac:<mode>` and `win:<mode>` separated by commas, such as `mac:unsigned`
+to keep Windows signed while macOS uses ad hoc signing.
+A platform left out of the list stays `required`, and any other
 value fails preflight. The run still publishes the release, its updater manifests, and the
-Nightly pointer, but skips the Apple or Azure credential checks and the signature checks for
-the unsigned platforms. `validate_signing` is rejected while a platform the run ships is
+Nightly pointer, but skips the Apple or Azure credential checks for the unsigned platforms.
+`validate_signing` is rejected while a platform the run ships is
 `unsigned`; to validate Windows signing alone, dispatch it with `distribution=windows`.
 
-`mac:unsigned` skips only Apple code signing and notarization. A Stable or Nightly run that
+`mac:unsigned` uses ad hoc signing without Developer ID or notarization. The packager
+signs nested code before sealing the app. Before publishing, the release job checks the
+signature and resource seal of the app copied from the DMG and extracted from the ZIP,
+and launches the DMG copy. A Stable or Nightly run that
 ships any macOS app still signs its macOS update ZIPs, so preflight requires the
 `T3CODEJP_MAC_UPDATE_SIGNING_KEY` secret (see the updater notes below) and stops before any
-build when it is missing, even when Windows is the only platform being code-signed. A
+build when it is missing, even when macOS uses ad hoc signing. A
 Windows-only release has no macOS update feed and does not need the key.
 
 - Windows: installs show a SmartScreen warning. Auto-update works and is checked against
   the SHA-512 in the updater manifest. An installation from a signed release only accepts
   updates signed by the same publisher, so do not switch a signed fork back to unsigned.
 - Linux: AppImage auto-update works and is checked against the SHA-512 in the manifest.
-- macOS: Gatekeeper blocks the first launch until the user allows it in System Settings.
-  Auto-update does not work, because Squirrel.Mac requires a Developer ID signature; users
-  must download new versions by hand. In-app passkeys are unavailable, because their
-  entitlements are applied only when signing.
+- macOS: Gatekeeper can still block the first launch of an internet download. Ad hoc
+  signatures do not authenticate a publisher. The desktop updater verifies the signed
+  update ZIP and replaces the app as described below. In-app passkeys require a
+  provisioning profile and are unavailable with ad hoc signing.
 
 ### Windows-only desktop releases
 
@@ -74,7 +84,7 @@ A Windows-only run is a desktop release with the same channels, publication swit
 (`T3CODEJP_RELEASE_PUBLISH`), Stable promotion, and signing mode as `all`. Because it
 ships no macOS app, it needs only the Azure Trusted Signing secrets when Windows is
 signed. It builds Windows x64/ARM64 and the Linux x64/ARM64 CLI archives that Windows
-embeds as its WSL runtime.
+downloads as its WSL runtime.
 The release contains the two installers, their blockmaps and merged `latest.yml` or
 `nightly.yml` (Stable and Nightly only), the Windows and Linux CLI archives, installer
 scripts, `t3code-release.json`, and `SHA256SUMS`.
@@ -122,8 +132,15 @@ Manual stable promotion uses a published fork nightly on `main`, rather than whi
 commit happens to be newest when stable ships. An explicit stable tag identifies the
 commit to build. Preview is the default manual channel. Its unsigned builds stay in a
 draft with no update feed or updater manifests when publication is enabled. Otherwise
-its files remain Actions artifacts. Never publish a preview draft by hand. Scheduled nightlies
-keep the upstream new-commit and six-hour publication-gap checks.
+its files remain Actions artifacts. Never publish a preview draft by hand.
+
+The fork checks for a Nightly at **00:00, 06:00, 12:00 and 18:00 JST**.
+At each slot it builds the scheduled `main` commit if it contains a PR merged into
+`main` since the latest published fork Nightly. A direct push alone leaves the next
+slot idle. Several merges share one build, including a merge followed by a direct
+push. Before the first Nightly, the candidate must already contain a merged PR.
+Queued runs check publication after taking the release lock. A build that fails
+before publication leaves its merges eligible at the next slot.
 
 ### Standalone CLI releases
 
@@ -173,8 +190,8 @@ supported platforms. Release builds use these distribution paths:
 | Mobile             | iOS and Android                                     | Requires separate fork app identifiers, signing, store/EAS projects, and OTA configuration |
 
 There is no macOS x64 CLI archive; this matches upstream's Node single-executable
-restriction. A Windows build must embed the Linux CLI archive of the same version and
-architecture for WSL. Publish neither desktop update metadata nor a hosted client
+restriction. A Windows build must pin the Linux CLI archive of the same version and
+architecture for WSL, and that archive must be attached to the same release. Publish neither desktop update metadata nor a hosted client
 until every corresponding server archive, checksum, and platform smoke check is ready.
 Installer scripts are release assets from that same source revision. Setup commands
 use the client's exact version instead of a mutable script on `main`.
@@ -524,14 +541,32 @@ Windows packages the bundled server and only its runtime-external/native
 dependency closure in `resources/server.asar`. Native modules and helper
 executables declared as unpacked by that archive must be present at the matching
 paths below `resources/server.asar.unpacked`. The Windows-native backend reads
-the archive in place through Electron. Packaged Windows builds also ship
-`resources/wsl-runtime.tar.gz` plus its SHA-256 sidecar: the Linux CLI archive
-(`t3-<version>-linux-<arch>.tar.gz`, the same arch as the Windows host) built
-by the Linux desktop job and handed to the Windows desktop build as
-`--wsl-runtime`, copied in verbatim so WSL runs the exact bytes a Linux user
-downloads. WSL verifies and extracts that archive
-into `~/.t3/wsl-runtime/sha256-<archive-digest>` inside the selected distro,
-then reuses it for later launches of the same update.
+the archive in place through Electron. Packaged Windows builds do not carry the
+WSL runtime; they ship `resources/wsl-runtime.json`, which pins the version,
+arch, SHA-256 and size of the Linux CLI archive
+(`t3-<version>-linux-<arch>.tar.gz`, the same arch as the Windows host) built by
+the Linux desktop job and handed to the Windows desktop build as
+`--wsl-runtime`. The installer signature therefore covers the digest, so the app
+trusts no checksum fetched at runtime. On the first WSL launch the app looks for
+a ready runtime in the distro, then for the archive in `<T3 home>\wsl-runtime\`
+(the download cache, and where users pre-stage it offline), and otherwise
+downloads it from this fork's release for that version (or the
+`T3CODE_RELEASE_BASE_URL` mirror), never from upstream. A download is renamed to
+its final name only after its digest and size match; a failed, timed-out or
+cancelled download removes only its own `.partial` file, so an update that
+cannot fetch or deploy its archive leaves archives of other versions in place
+for an offline rollback. WSL extracts the verified archive into
+`~/.t3/wsl-runtime/sha256-<archive-digest>` inside the selected distro, which
+keeps that runtime and the newest previous one; only after that deployment
+succeeds are archives of other versions removed, so a rollback to the previous
+version in that distro needs no archive. Unpackaged builds and builds without
+the manifest never download a runtime.
+
+Each Windows desktop artifact also carries `wsl-runtime.sha256`, the digest it
+pinned, and release collection refuses to publish when it differs from the
+`t3-<version>-linux-<arch>.tar.gz` being released. Rebuilding a Linux CLI
+archive (for example by rerunning only its job) therefore also requires
+rebuilding the same-arch Windows installer.
 
 Windows keeps JavaScript and package metadata inside `app.asar` and unpacks only
 native libraries and helper executables. Avoid enabling whole-package smart
@@ -547,10 +582,11 @@ break:
 - On same-architecture Windows builds, the packaged primary cannot load the fff
   native library from inside `server.asar` through its `.unpacked` sibling.
 - The isolated, extracted sidecar cannot load the server entry with plain Node.
-- A Windows build given `--wsl-runtime` omits the WSL archive or SHA-256
-  sidecar, or the sidecar digest does not match the emitted archive.
-- The emitted WSL archive is not a Linux CLI release archive: it must unpack to
-  a single `t3-<version>-linux-<arch>` directory holding `t3`, `client/`, and
+- A Windows package carries `wsl-runtime.tar.gz` or its sidecar.
+- A Windows build given `--wsl-runtime` omits `wsl-runtime.json`, or its
+  manifest names another version or architecture.
+- The `--wsl-runtime` archive is not a Linux CLI release archive: it must unpack
+  to a single `t3-<version>-linux-<arch>` directory holding `t3`, `client/`, and
   `node_modules/` with the Linux node-pty binary, and must not carry a loose
   server bundle (`bin.mjs`).
 - The external Windows resource monitor is absent.

@@ -310,6 +310,20 @@ export function RightPanelSurfaceContent(props: {
                 });
               }
             }}
+            onOpenDelegatedTask={(task) => {
+              if (task.threadId === null) return;
+              if (task.environmentId === props.environmentId) {
+                useRightPanelStore.getState().openThread(threadRef, task.threadId);
+              } else {
+                useRightPanelStore.getState().openLinkedThread(threadRef, {
+                  viaEnvironmentId: props.environmentId,
+                  environmentId: task.environmentId,
+                  threadId: task.threadId,
+                  label: task.label ?? task.environmentId,
+                  title: task.title ?? task.threadId,
+                });
+              }
+            }}
           />
         </Suspense>
       );
@@ -350,7 +364,7 @@ export function RightPanelSurfaceContent(props: {
             threadRef={threadRef}
             key={surface.id}
             surface={surface}
-            visible={visible}
+            visible={visible && props.activeSurfaceId === surface.id}
             onDismissSetup={() => {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);

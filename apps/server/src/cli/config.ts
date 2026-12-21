@@ -1,3 +1,4 @@
+import { canUseDesktopDeviceAuth } from "../cloud/publicConfig.ts";
 import * as NetService from "@t3tools/shared/Net";
 import {
   OtlpHeadersFromString,
@@ -397,6 +398,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const desktopAppUpdate = bootstrap?.desktopAppUpdate;
   const desktopBrowserFd = bootstrap?.desktopBrowserFd;
   const desktopBrowserControlFd = bootstrap?.desktopBrowserControlFd;
+  const desktopComputerFd = bootstrap?.desktopComputerFd;
+  const desktopComputerControlFd = bootstrap?.desktopComputerControlFd;
+  const desktopWindowCaptureFd = bootstrap?.desktopWindowCaptureFd;
+  const desktopWindowCaptureControlFd = bootstrap?.desktopWindowCaptureControlFd;
   const resourceMonitorPath = bootstrap?.resourceMonitorPath;
   const autoBootstrapProjectFromCwd = Option.getOrElse(
     resolveOptionPrecedence(
@@ -524,6 +529,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     noBrowser,
     startupPresentation,
     desktopBootstrapToken,
+    ...(bootstrap?.officialConnectEnabled === true && canUseDesktopDeviceAuth
+      ? { officialConnectEnabled: true }
+      : {}),
     ...(desktopBootstrapSecret === undefined ? {} : { desktopBootstrapSecret }),
     ...(shellEnvironmentPrepared === undefined ? {} : { shellEnvironmentPrepared }),
     desktopTelemetryFd,
@@ -531,6 +539,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(desktopAppUpdate === undefined ? {} : { desktopAppUpdate }),
     desktopBrowserFd,
     desktopBrowserControlFd,
+    desktopComputerFd,
+    desktopComputerControlFd,
+    desktopWindowCaptureFd,
+    desktopWindowCaptureControlFd,
     resourceMonitorPath,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,

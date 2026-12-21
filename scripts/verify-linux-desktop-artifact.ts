@@ -63,10 +63,15 @@ try {
   const page = await app.firstWindow({ timeout: 60_000 });
   await page.locator("#root").waitFor({ state: "visible", timeout: 60_000 });
   if (!values.fresh) {
+    // The initial draft navigation can still replace the route after the sidebar appears.
+    if (!values.official) {
+      await page.getByTestId("composer-editor").waitFor({ timeout: 60_000 });
+    }
     const thread = page.locator("li[data-thread-item]", { hasText: "Release launch check" });
-    await thread.waitFor({ timeout: 60_000 });
-    await thread.click();
-    await page.getByText("The release opens and shows this thread.").waitFor({ timeout: 60_000 });
+    await thread.getByText("Release launch check", { exact: true }).click({ timeout: 60_000 });
+    await page
+      .getByText("The release opens and shows this thread.", { exact: true })
+      .waitFor({ timeout: 60_000 });
   }
   const metadata = await app.evaluate(({ app: electronApp, BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];

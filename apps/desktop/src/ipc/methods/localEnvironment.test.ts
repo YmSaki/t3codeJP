@@ -16,6 +16,8 @@ import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import {
   getHostEnvironmentId,
   getLocalEnvironmentEnabled,
+  getOfficialConnectEnabled,
+  setOfficialConnectEnabled,
   setLocalEnvironmentEnabled,
 } from "./localEnvironment.ts";
 
@@ -83,6 +85,13 @@ describe("local environment IPC", () => {
         "localEnvironmentEnabled=false",
         "localEnvironmentEnabled=true",
       ]);
+      assert.isFalse(yield* getOfficialConnectEnabled.handler());
+      yield* setOfficialConnectEnabled.handler(true);
+      yield* setOfficialConnectEnabled.handler(true);
+      assert.isTrue(yield* getOfficialConnectEnabled.handler());
+      yield* setOfficialConnectEnabled.handler(false);
+      assert.isFalse(yield* getOfficialConnectEnabled.handler());
+      assert.lengthOf(relaunchReasons, 4);
     }).pipe(Effect.provide(layer));
   });
 });

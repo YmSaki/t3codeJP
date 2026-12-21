@@ -16,6 +16,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { readinessSeconds, sessionBusEnv, windowsSmokeEnv } from "./lib/cli-smoke-env.ts";
+import { prepareSmokeHome } from "./lib/mac-smoke-keychain.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -56,6 +58,34 @@ const runExecutable = Effect.fn("runExecutable")(function* (
     { concurrency: "unbounded" },
   );
   return { stdout, stderr, exitCode };
+});
+
+export const serveOptions = (
+  contentDir: string,
+  home: string,
+  scratch: string,
+  hostEnv: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  arch: NodeJS.Architecture,
+) => ({
+  cwd: contentDir,
+  env: {
+    PATH: "",
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: scratch,
+    TMP: scratch,
+    TEMP: scratch,
+    T3CODE_HOME: home,
+    // The archive has a release channel built in, so its events would
+    // look like a real new install.
+    T3CODE_TELEMETRY_ENABLED: "false",
+    ...(platform === "win32"
+      ? windowsSmokeEnv(home, hostEnv.SystemRoot ?? hostEnv.windir ?? "C:\\Windows", arch)
+      : {}),
+    ...sessionBusEnv(hostEnv),
+  },
+  extendEnv: false,
 });
 
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
@@ -147,25 +177,26 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const net = yield* NetService.NetService;
   const port = yield* net.findAvailablePort(47700);
   const home = path.join(scratch, "home");
+  yield* Effect.try({
+    try: () => prepareSmokeHome(home, platform),
+    catch: (cause) =>
+      new CliArchiveSmokeError({
+        step: "preparing the isolated keychain",
+        detail: cause instanceof Error ? cause.message : "security failed",
+      }),
+  });
   const server = yield* spawner.spawn(
     ChildProcess.make(
       executable,
       ["serve", "--host", "127.0.0.1", "--port", String(port), "--no-browser"],
-      {
-        cwd: contentDir,
-        env: {
-          PATH: "",
-          HOME: home,
-          USERPROFILE: home,
-          TMPDIR: scratch,
-          TEMP: scratch,
-          T3CODE_HOME: home,
-          // The archive has a release channel built in, so its events would
-          // look like a real new install.
-          T3CODE_TELEMETRY_ENABLED: "false",
-        },
-        extendEnv: false,
-      },
+      serveOptions(
+        contentDir,
+        home,
+        scratch,
+        process.env,
+        platform,
+        yield* HostProcess.Architecture,
+      ),
     ),
   );
   const output = yield* Effect.forkScoped(
@@ -182,11 +213,15 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     while (!(yield* probe)) {
       yield* Effect.sleep(Duration.millis(250));
     }
-    return true;
+    return undefined;
   });
-  const ready = yield* pollUntilReady.pipe(
-    Effect.timeout(Duration.seconds(30)),
-    Effect.orElseSucceed(() => false),
+  const timeout = readinessSeconds(platform);
+  const failure = yield* pollUntilReady.pipe(
+    Effect.raceFirst(
+      server.exitCode.pipe(Effect.map((code) => `server exited with ${String(code)}`)),
+    ),
+    Effect.timeout(Duration.seconds(timeout)),
+    Effect.orElseSucceed(() => `no 200 from / within ${String(timeout)}s`),
   );
   yield* server.kill({ killSignal: "SIGTERM" }).pipe(Effect.ignore);
   yield* server.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
@@ -194,10 +229,10 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     Effect.timeout(Duration.seconds(5)),
     Effect.orElseSucceed(() => ["", ""] as const),
   );
-  if (!ready) {
+  if (failure !== undefined) {
     return yield* new CliArchiveSmokeError({
       step: "serving from the extracted archive",
-      detail: `no 200 from / within 30s\n${stdout}${stderr}`,
+      detail: `${failure}\n${stdout}${stderr}`,
     });
   }
   yield* Effect.log(

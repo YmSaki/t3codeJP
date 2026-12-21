@@ -40,6 +40,7 @@ export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
 export interface DeviceTabTarget {
+  remote?: { environmentId: EnvironmentId; sessionId: ThreadId; label: string };
   hostId: string;
   deviceId: string;
   platform: "ios" | "android";
@@ -863,13 +864,22 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
+            const prefix = target.remote
+              ? `remote:${encodeURIComponent(target.remote.environmentId)}:`
+              : "";
             const id =
-              `device:${encodeURIComponent(target.hostId)}:${encodeURIComponent(target.deviceId)}` as const;
+              `device:${prefix}${encodeURIComponent(target.hostId)}:${encodeURIComponent(target.deviceId)}` as const;
             if (automatic && current.dismissedDeviceSurfaceIds?.includes(id)) return current;
             const surface: RightPanelSurface = { id, kind: "device", target };
             const existing = current.surfaces.find((entry) => entry.id === id);
             const surfaces = existing
-              ? current.surfaces.filter((entry) => entry.id !== "device")
+              ? current.surfaces
+                  .filter((entry) => entry.id !== "device")
+                  .map((entry) =>
+                    target.remote && entry.kind === "device" && entry.id === id
+                      ? { ...entry, target }
+                      : entry,
+                  )
               : current.surfaces.map((entry) => (entry.id === "device" ? surface : entry));
             return upsertSurface(
               {

@@ -1,3 +1,4 @@
+import { SECURITY_POLICY_URL, SECURITY_REPORT_URL } from "@t3tools/shared/productIdentity";
 import type { APIRoute } from "astro";
 
 import { absoluteUrl } from "../../lib/seo";
@@ -8,10 +9,10 @@ const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 export const GET: APIRoute = () => {
   const body = [
-    "Contact: mailto:security@t3.codes",
-    `Policy: ${absoluteUrl("/security-policy")}`,
+    `Contact: ${SECURITY_REPORT_URL}`,
+    `Policy: ${SECURITY_POLICY_URL}`,
     `Canonical: ${absoluteUrl("/.well-known/security.txt")}`,
-    "Preferred-Languages: en",
+    "Preferred-Languages: ja, en",
     `Expires: ${new Date(Date.now() + ONE_YEAR_MS).toISOString()}`,
     "",
   ].join("\n");

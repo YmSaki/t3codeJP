@@ -28,6 +28,7 @@ import { decodeRelayJwt, RELAY_LINK_PROOF_TYP, verifyRelayJwt } from "@t3tools/s
 import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -111,10 +112,12 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
       HttpClient.make(() => Effect.die("Unexpected relay call")),
     ),
   ]),
-  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
   Layer.provide(layerConfig),
   Layer.provideMerge(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
+  ),
 );
 
 const responseJson = (response: Response) => Effect.promise(() => response.json());
@@ -228,8 +231,26 @@ describe("link proof over a non-loopback transport", () => {
       expect(yield* linkableHere(desktop)).toBe(true);
       const remote = yield* pair(["relay:read", "relay:write", "relay:configure"]);
       expect(yield* linkableHere(remote)).toBe(true);
+      const discover = (token: string) =>
+        post(
+          "/api/connect/desktop-device",
+          { action: "discover" },
+          { authorization: `Bearer ${token}` },
+        );
+      expect((yield* discover(remote)).status).toBe(403);
+      const controller = yield* pair(["relay:configure", "orchestration:operate"]);
+      expect(
+        (yield* post(
+          "/api/connect/desktop-device-control",
+          { threadId: "windows", grantId: "b8def209-b090-40e5-af26-155853cf711b" },
+          { authorization: `Bearer ${controller}` },
+        )).status,
+      ).toBe(403);
+      expect(yield* responseJson(yield* discover(desktop))).toEqual({ status: "unavailable" });
       expect(yield* linkableHere(yield* pair(["relay:read", "relay:write"]))).toBe(false);
       expect(yield* linkableHere(yield* pair(["relay:read", "relay:configure"]))).toBe(false);
+      const noRead = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:configure relay:write");
+      expect((yield* discover(noRead)).status).toBe(403);
     }),
   );
 

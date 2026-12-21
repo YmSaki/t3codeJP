@@ -19,17 +19,7 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
   readonly imports: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly reason: string;
   readonly tracking?: Tracking;
-}> = [
-  {
-    edge: "@t3tools/provider-pi -> @t3tools/client-runtime",
-    imports: {
-      "packages/provider-pi/src/server/adapter.test.ts -> ../../../client-runtime/src/work-log/itemDetail.ts":
-        ["turnItemOutputText"],
-    },
-    reason:
-      "An adapter test reaches client-runtime internals by relative path; adapters must not depend on the client runtime.",
-  },
-];
+}> = [];
 
 const MARKETING = "Upstream marketing site content; the fork has no site of its own yet.";
 const HOSTED = "Upstream hosted web app, relay, or sign-in endpoint (fork isolation).";
@@ -133,12 +123,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "apps/marketing/src/pages/.well-known/security.txt.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
     file: "apps/marketing/src/pages/404.astro",
     refs: { "t3.codes": 2 },
     reason: MARKETING,
@@ -169,18 +153,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "apps/marketing/src/pages/privacy-policy.astro",
-    refs: { "app.t3.codes": 3, "t3.codes": 4 },
-    reason: MARKETING,
-    tracking: ["#57", "#137"],
-  },
-  {
-    file: "apps/marketing/src/pages/security-policy.astro",
-    refs: { "app.t3.codes": 2, "t3.codes": 6 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
     file: "apps/marketing/src/pages/terms-of-service.astro",
     refs: { "app.t3.codes": 3, "t3.codes": 4 },
     reason: MARKETING,
@@ -193,12 +165,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "apps/mobile/src/features/settings/lib/legal-document-url.ts",
-    refs: { "t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#57", "#137"],
-  },
-  {
     file: "apps/server/src/policy/policyTemplates.ts",
     refs: { "app.t3.codes": 1 },
     reason: HOSTED,
@@ -209,18 +175,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     refs: { "t3.codes": 1 },
     reason: BRAND,
     tracking: ["#137"],
-  },
-  {
-    file: "apps/server/src/triage/TriageService.ts",
-    refs: { "app.t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#71"],
-  },
-  {
-    file: "apps/server/src/triage/triagePrompt.ts",
-    refs: { "app.t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#71"],
   },
   {
     file: "apps/web/src/branding.ts",
@@ -259,10 +213,12 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
       "latest.app.t3.codes": 1,
       "nightly.app.t3.codes": 1,
       "pingdotgg/t3code": 1,
-      "t3.codes": 2,
+      "accounts.t3.codes": 1,
+      "clerk.t3.codes": 1,
+      "relay.t3.codes": 1,
+      "t3.codes": 4,
     },
-    reason:
-      "Names upstream targets to reject them in fork configuration and allow pasted upstream links.",
+    reason: "Reject upstream overrides. Allow pasted links and the fixed desktop Connect opt-in.",
     tracking: ["#103", "#125"],
   },
   {

@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
-import { resolveComposerPlugins } from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderPluginsForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   serializeComposerFileLink,
   serializeComposerPluginMention,
@@ -130,6 +130,7 @@ import {
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
+import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 import {
   useThreadSettingsSheetPresentation,
   type NavigationWithFinishTransitioning,
@@ -310,6 +311,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
+    runtimeMode: draftRuntimeMode,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
   const hasContent =
@@ -847,6 +849,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
+          <View className="gap-1 px-4 py-1">
+            <Text className="text-xs text-foreground-secondary">
+              {props.projectCwd} · {props.environmentLabel ?? props.environmentId}
+            </Text>
+            <Text className="text-xs text-foreground-secondary">
+              {gt("Permissions: {mode}", {
+                mode: messages(
+                  RUNTIME_MODE_CHOICES.find(
+                    (choice) =>
+                      choice.mode === (draftRuntimeMode ?? props.selectedThread.runtimeMode),
+                  )!.label,
+                ),
+              })}
+            </Text>
+          </View>
           {isExpanded ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
@@ -883,7 +900,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 references={{
                   environmentId: props.environmentId,
                   cwd: projectCwd,
-                  plugins: resolveComposerPlugins(selectedProviderStatus, projectCwd),
+                  plugins: resolveProviderPluginsForCwd(selectedProviderStatus, projectCwd),
                   onFolder: (path) => addFromComposerMenu(serializeComposerFileLink(path)),
                   onPlugin: (plugin) => addFromComposerMenu(serializeComposerPluginMention(plugin)),
                 }}

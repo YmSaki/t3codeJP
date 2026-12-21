@@ -30,6 +30,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
+import { layerDelegationIsolation } from "../../pm/PmService.testkit.ts";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import { McpSchema, McpServer } from "effect/ai";
@@ -42,9 +43,11 @@ import {
   OrchestratorProviderSelectionBusyError,
 } from "../../orchestration-v2/Orchestrator.ts";
 
+import * as SecretStorePlatform from "../../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as CheckpointDiffQuery from "../../checkpointing/CheckpointDiffQuery.ts";
 import * as ServerConfig from "../../config.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -70,7 +73,10 @@ import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 
+const layerSecretStore = ServerSecretStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+  Layer.provide(layerDelegationIsolation()),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -394,7 +400,13 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-html-render-" })),
         Layer.provide(
           DocumentText.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ),
         Layer.provide(FetchHttpClient.layer),
@@ -803,6 +815,7 @@ it.effect("an outside MCP client can list changed files with thread read access"
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
             Layer.mock(ProjectService.ProjectService)({}),
             Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            layerDelegationIsolation(),
             Layer.mock(SecretRequests.SecretRequests)({}),
           ),
         ),
@@ -1564,11 +1577,17 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
       McpHttpServer.layerAttachmentToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(layerSecretStore))),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
         Layer.provide(
           DocumentText.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ),
         Layer.provide(NodeCrypto.layer),
@@ -1658,11 +1677,17 @@ it.effect.each([
             sendToThread: () => Effect.fail(refusal),
           }),
         ),
-        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(layerSecretStore))),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
         Layer.provide(
           DocumentText.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                SecretStorePlatform.layerMemory(),
+              ),
+            ),
           ),
         ),
         Layer.provide(NodeCrypto.layer),

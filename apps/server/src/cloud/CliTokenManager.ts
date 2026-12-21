@@ -32,6 +32,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cloudCliAuthorityConfig,
+  desktopDeviceAuthority,
   hostedAppUrlConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
@@ -43,7 +44,7 @@ import {
   connectAuthorityMismatch,
 } from "./connectAuthority.core.ts";
 
-const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
+export const DESKTOP_DEVICE_TOKEN_SECRET = "cloud-desktop-device-token";
 const CLOUD_CLI_OAUTH_CALLBACK_TIMEOUT = Duration.minutes(10);
 const CLOUD_CLI_OAUTH_REFRESH_EARLY_MS = Duration.toMillis(Duration.minutes(5));
 const DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
@@ -146,6 +147,8 @@ const StoredCliTokenJson = Schema.fromJsonString(Schema.Union([BoundCliToken, Cl
 const decodeStoredCliToken = Schema.decodeUnknownEffect(StoredCliTokenJson);
 const isBoundCliToken = Schema.is(BoundCliToken);
 const encodeBoundCliToken = Schema.encodeEffect(BoundCliTokenJson);
+
+export type CliCredentialStatus = "missing" | "usable" | "unconfigured" | ConnectAuthorityMismatch;
 
 /** A CLI token together with the only relay it may be sent to. */
 export interface AuthorizedCliCredential {
@@ -328,7 +331,8 @@ export class CloudCliTokenManager extends Context.Service<
     readonly getExistingForRelay: (
       expectedRelayOrigin: string,
     ) => Effect.Effect<Option.Option<AuthorizedCliCredential>, CloudCliTokenManagerError>;
-    readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
+    /** Whether a stored sign-in may be used now, decided without refreshing or sending it. */
+    readonly credentialStatus: Effect.Effect<CliCredentialStatus, CloudCliTokenManagerError>;
     readonly loginHeadless: (
       showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void>,
     ) => Effect.Effect<CliOAuthToken, CloudCliTokenManagerError>;
@@ -524,7 +528,9 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
 );
 
 /** @public */
-export const make = Effect.gen(function* () {
+export const makeTokenManager = Effect.fn("cloud.cli_token.make")(function* (desktop: boolean) {
+  const tokenKey = desktop ? DESKTOP_DEVICE_TOKEN_SECRET : "cloud-cli-oauth-token";
+  const authorityConfig = desktop ? desktopDeviceAuthority : cloudCliAuthorityConfig;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
@@ -541,16 +547,16 @@ export const make = Effect.gen(function* () {
     authority: ConnectAuthority,
   ) {
     const encoded = yield* encodeBoundCliToken({ ...token, version: 2, binding: authority });
-    yield* secrets.set(CLOUD_CLI_OAUTH_TOKEN_SECRET, stringToBytes(encoded));
+    yield* secrets.set(tokenKey, stringToBytes(encoded));
     return token;
   });
 
   const clear = secrets
-    .remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)
+    .remove(tokenKey)
     .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })));
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
-    const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
+    const encoded = yield* secrets.get(tokenKey);
     if (Option.isNone(encoded)) return Option.none();
     return Option.some(yield* decodeStoredCliToken(bytesToString(encoded.value)));
   });
@@ -639,7 +645,7 @@ export const make = Effect.gen(function* () {
   ) {
     const stored = yield* read();
     if (Option.isNone(stored)) return Option.none<AuthorizedCliCredential>();
-    const { oauth, authority } = yield* cloudCliAuthorityConfig;
+    const { oauth, authority } = yield* authorityConfig;
     if (expectedRelayOrigin !== undefined && expectedRelayOrigin !== authority.relayOrigin) {
       return Option.none<AuthorizedCliCredential>();
     }
@@ -683,11 +689,19 @@ export const make = Effect.gen(function* () {
       ),
   );
   const getExisting = getExistingForRelay();
-  const hasCredential = semaphore.withPermits(1)(
-    read().pipe(
-      Effect.map(Option.isSome),
-      Effect.mapError((cause) => new CloudCliCredentialReadError({ cause })),
-    ),
+  const credentialStatus = semaphore.withPermits(1)(
+    Effect.gen(function* () {
+      const stored = yield* read();
+      if (Option.isNone(stored)) return "missing" as const;
+      const current = yield* cloudCliAuthorityConfig.pipe(Effect.option);
+      if (Option.isNone(current)) return "unconfigured" as const;
+      return (
+        connectAuthorityMismatch(
+          isBoundCliToken(stored.value) ? stored.value.binding : undefined,
+          current.value.authority,
+        ) ?? ("usable" as const)
+      );
+    }).pipe(Effect.mapError((cause) => new CloudCliCredentialReadError({ cause }))),
   );
   const get = semaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -697,7 +711,7 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(existing)) {
         return { _tag: "Authorized", token: existing.value.token } as const;
       }
-      const { oauth, authority } = yield* cloudCliAuthorityConfig;
+      const { oauth, authority } = yield* authorityConfig;
       const authorization = yield* Effect.scoped(login(oauth));
       return authorization._tag === "Authorized"
         ? ({
@@ -717,7 +731,7 @@ export const make = Effect.gen(function* () {
   ) {
     return yield* semaphore.withPermits(1)(
       Effect.gen(function* () {
-        const { oauth, authority } = yield* cloudCliAuthorityConfig;
+        const { oauth, authority } = yield* authorityConfig;
         const { token } = yield* deviceAuthorizationLogin(oauth, showPrompt);
         return yield* persist(token, authority);
       }).pipe(
@@ -733,10 +747,10 @@ export const make = Effect.gen(function* () {
     get,
     getExisting,
     getExistingForRelay,
-    hasCredential,
+    credentialStatus,
     loginHeadless,
     clear,
   });
 });
 
-export const layer = Layer.effect(CloudCliTokenManager, make);
+export const layer = Layer.effect(CloudCliTokenManager, makeTokenManager(false));

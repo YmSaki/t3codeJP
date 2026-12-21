@@ -3,7 +3,70 @@
 Connect a phone, browser, or another desktop app to T3 Code running on a different
 machine. That machine must stay running and reachable while you work.
 
+## Use a phone away from home with Tailscale
+
+In T3CodeJP, hosted web ([#49](https://github.com/YmSaki/t3codeJP/issues/49))
+and upstream T3 Connect ([#77](https://github.com/YmSaki/t3codeJP/issues/77))
+are disabled by default. The fork's native mobile app is not yet distributed
+([#50](https://github.com/YmSaki/t3codeJP/issues/50)). The current supported path
+from a phone is the bundled web client over Tailscale:
+
+1. Join your PC and phone to the same tailnet. Enable MagicDNS and
+   [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
+   for that tailnet.
+2. On the PC, set up **Settings → Environments → Share this PC → Tailscale
+   HTTPS**. Then create a pairing link for the Tailscale HTTPS address in
+   **Settings → Sharing & access** to show its QR code, or run
+   `t3 pair --tailscale` for an already-running server. See
+   [Tailscale HTTPS](#tailscale-https) for prerequisites and how to turn it off.
+3. Scan the QR code with your phone's camera and open the pairing URL in its
+   browser. This opens the web client bundled with your PC's server.
+4. When away from home, turn on Tailscale on your phone and reopen that web
+   client. Keep the PC and its T3CodeJP server running and connected to Tailscale.
+
+Tailscale HTTPS keeps this route private to your tailnet. Direct exposure through
+public HTTPS, such as a reverse proxy or Cloudflare Tunnel, is not recommended:
+protection against unauthorized pairing relies solely on the pairing token,
+without the tailnet's access restriction. Treat pairing URLs as passwords.
+
+Native FCM/APNs push notifications through Relay are unavailable in this fork
+([#77](https://github.com/YmSaki/t3codeJP/issues/77)). Web Push over Tailscale
+HTTPS is expected to work, but real-device verification on Android and an iOS
+Home Screen web app (PWA) is still pending. Do not rely on it for notifications
+yet.
+
 ## T3 Connect
+
+### Official T3 Connect in T3CodeJP desktop
+
+Official T3 Connect is off by default. On the host, open **Settings → Sharing & access**
+for the local environment. Turn on **Official T3 Connect** and confirm the restart.
+Restarting stops local agents and terminals. Return to **Sharing & access** and
+choose **Get device code** under **Share this computer**. If prompted, confirm
+installation of the relay client. Choose **Open verification page** and enter the
+code on the T3 Tools site. Only approve a request you started on this computer.
+Keep the desktop app running and sign in to the same account on your phone.
+Choose **Disconnect** to stop sharing and remove the saved authorization.
+
+To connect from another T3CodeJP desktop, sign in to the same account with a
+device code on both computers. Open **Settings → Environments**. Select the
+dashed **+ T3 Connect** route on the map, or choose **Connect** for a new
+computer in the list. If you already use LAN, the map shows both routes on the
+same computer. The address is filled in for you. For the first connection, enter a pairing code from the
+other computer's **Settings → Sharing & access** with the permissions you want
+to grant. Use **Refresh** if you just added a computer. Disconnecting from
+T3 Connect clears the discovered list. Remove saved pairings separately in
+**Environments**.
+
+T3CodeJP is an unofficial client. The [terms](https://t3.codes/terms-of-service)
+and [privacy policy](https://t3.codes/privacy-policy) of T3 Tools apply to its service.
+Turning off **Official T3 Connect** disconnects the local environment and restarts the
+app. If the computer is still listed on the account, remove it in the account settings.
+
+Builds configured with a private Connect deployment use that deployment exclusively.
+The desktop preference does not enable the official service on a standalone CLI host.
+
+### Connecting an environment
 
 T3 Connect makes an environment available to your other devices without setting
 up router forwarding. In the desktop app on the host, open **Settings →
@@ -538,6 +601,10 @@ An agent can also hand a task to a linked machine with `delegate_task`: it runs
 there as an ordinary thread, in the project with the same repository (or the
 one `target.projectId` names), and this thread wakes with its result when it
 ends, as for any delegated task. It keeps following the task across restarts.
+With `isolation: "worktree"`, or a PM whose policy gives each worker a worktree,
+the task gets its own worktree there, started from that repository's default
+branch as the other machine fetches it. If that machine cannot fetch the default
+branch, the task is refused instead of running in the project's checkout.
 If the other machine revokes the link, or the link is removed here, the task
 fails with that reason.
 

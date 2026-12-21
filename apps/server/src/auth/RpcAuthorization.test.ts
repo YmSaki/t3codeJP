@@ -58,6 +58,9 @@ describe("RPC authorization scopes", () => {
   });
 
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverTriageReport)).toBe(
+      AuthSourceControlWriteScope,
+    );
     expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
       AuthOrchestrationOperateScope,
     );
@@ -78,6 +81,15 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalOperateScope);
     }
+  });
+
+  it("lets thread readers watch a session monitor but takes operate to start one, which runs a model", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.sessionMonitorSubscribe)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.sessionMonitorSet)).toBe(
+      AuthOrchestrationOperateScope,
+    );
   });
 
   it("lets thread readers observe and refresh checkout branches", () => {

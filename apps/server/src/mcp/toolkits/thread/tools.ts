@@ -129,13 +129,14 @@ const question = Schema.Struct({
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
+    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers` and an optional `rationale`; this cannot approve a permission request.",
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "read", "respond"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
     answers: Schema.optional(ProviderUserInputAnswers),
+    rationale: Schema.optional(TrimmedNonEmptyString),
   }),
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
@@ -254,6 +255,30 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const AskDelegatorTool = Tool.make("t3_ask_delegator", {
+  ...commandTool,
+  description:
+    "Ask the thread that delegated your task a question it must decide. Then end your turn; the task waits, and the answer arrives here as a message.",
+  parameters: Schema.Struct({
+    questions: Schema.NonEmptyArray(
+      Schema.Struct({
+        id: TrimmedNonEmptyString,
+        header: TrimmedNonEmptyString,
+        question: TrimmedNonEmptyString,
+        options: Schema.Array(
+          Schema.Struct({ label: TrimmedNonEmptyString, description: TrimmedNonEmptyString }),
+        ),
+        multiSelect: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  }),
+  success: Schema.Struct({ requestId: RuntimeRequestId }),
+})
+  // It writes only the caller's own question, so a plan-mode child can still ask.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.onlyForSubagents);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -263,4 +288,5 @@ export const ThreadToolkit = Toolkit.make(
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  AskDelegatorTool,
 );

@@ -75,6 +75,20 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
+export function canAutoApproveShell(
+  policy: Pick<
+    ProviderAdapterV2RuntimePolicy,
+    "runtimeMode" | "interactionMode" | "approvalPolicy" | "sandboxPolicy"
+  >,
+) {
+  return (
+    policy.runtimeMode === "full-access" &&
+    policy.interactionMode === "default" &&
+    policy.approvalPolicy === undefined &&
+    policy.sandboxPolicy === undefined
+  );
+}
+
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
   messageId: MessageId,
   text: Schema.String,
@@ -578,8 +592,11 @@ export interface ProviderAdapterV2TurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+  /** Delivered as quoted untrusted input only by the `APP_CONTEXT_DRIVERS` adapters; others drop it. */
   readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
 }
+
+export const APP_CONTEXT_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<
   ProviderAdapterV2TurnInput,
@@ -864,6 +881,11 @@ export class ProviderAdapterV2 extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+    /**
+     * The leading token a delegated child turn uses to run one of this instance's skills. Absent
+     * means `/`; succeeding with undefined means this runtime cannot run a skill in a child.
+     */
+    readonly skillInvocationPrefix?: Effect.Effect<"/" | "$" | undefined>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

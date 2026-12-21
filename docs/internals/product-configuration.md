@@ -23,7 +23,18 @@ Derive platform-specific settings (GitHub Releases, Electron builders, Expo/EAS 
 - Every external-service hostname (hosted Web, relay, the Clerk host in the publishable key, the mobile Clerk domain, passkey RP domains, and relay DNS zones) follows one rule in `productConfig.ts`: a canonical DNS name of two or more labels outside upstream hosts, with each label at most 63 bytes and the name at most 253. IP addresses in any notation, single-label names, and trailing dots fail; private DNS names and IDN A-labels (`xn--`) pass. Origin settings are URL-normalized first, so Unicode names become A-labels. Bare hostname settings are trimmed, must be ASCII before they are lowercased (some non-ASCII characters lowercase to ASCII), and are never IDN-converted. The rule checks syntax only; it does not make a host trusted for credentials.
 - Links separate generation from acceptance: `links.generate` is null without a hosted Web, and `links.accept` is the only place the upstream compatibility origins appear, so pasted upstream links still open. Provider-auth return targets use `links.authReturn`, which excludes them.
 - An unbuilt source tree resolves the empty configuration: no hosted Web, no Connect, upstream links accepted only.
-- Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. `scripts/release-smoke.ts` runs them from each workflow's sparse checkout.
+- Release preflights in [scripts/release](../../scripts/release) run before dependencies are installed, so they may import only `node:*` built-ins and relative files. [Workflow verification](./workflow-verification.md) runs them from each workflow's sparse checkout.
+
+### Desktop opt-in
+
+The desktop preference for official Connect defaults to off, including for older settings
+files. A desktop without a configured Connect deployment may select the fixed public
+authentication and relay pair in `productConfig.ts` after an explicit restart. The renderer
+reads the preference through desktop IPC and the bundled server receives it in the private
+bootstrap. A configured private deployment takes precedence. Only the desktop bootstrap session may start device authorization. The server uses
+the CLI device flow with a separate credential bound to the official issuer, client
+and relay. The embedded Clerk SDK stays disabled for this flow. No other product identity or hosted Web setting
+changes. Build and runtime overrides still reject upstream destinations.
 
 ### Runtime overrides
 
@@ -33,7 +44,7 @@ An empty or whitespace-only override counts as unset, so the built-in value appl
 
 ## Product identity
 
-- Shared product identity (product name, slug, desktop app ID, default home directory, and URL schemes) is owned by [productIdentity.ts](../../packages/shared/src/productIdentity.ts).
+- Shared product identity (product name, slug, desktop app ID, default home directory, URL schemes, and privacy policy URL) is owned by [productIdentity.ts](../../packages/shared/src/productIdentity.ts).
 - Generated platform manifests and build outputs (Electron, Expo, installers) are derived artifacts, never a second source of truth. Verify parity with the source definition in build or unit tests.
 - Never infer product identity, update targets, or isolation boundaries from UI display labels or Git repository names.
 
@@ -56,7 +67,7 @@ An empty or whitespace-only override counts as unset, so the built-in value appl
 
 ## Fork isolation and resolution
 
-- Keep T3CodeJP isolated from upstream T3 Code across data directories, app IDs, update feeds, and auth/connect endpoints.
+- Keep T3CodeJP isolated from upstream T3 Code across data directories, app IDs, update feeds, and auth/connect endpoints except for the explicit desktop opt-in above.
 - When required fork configuration is missing or unreachable, reject the boundary-crossing operation; never silently fall back to upstream endpoints or data locations.
 - When an optional capability (such as Connect, hosted Web, or OTA updates) is intentionally unconfigured, represent and handle it as an explicitly disabled valid state.
 - Absorb product differences at configuration resolution boundaries or adapters rather than spreading `isFork` checks through core logic or client components.

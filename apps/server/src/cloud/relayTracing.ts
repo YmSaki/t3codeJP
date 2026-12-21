@@ -1,32 +1,46 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   nodeProcessRuntimeAttributes,
   processServiceInstanceId,
 } from "@t3tools/shared/observability";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
 
-import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveRelayClientTracingConfig } from "./publicConfig.ts";
 
-const relayClientTracingConfig = resolveRelayClientTracingConfig();
+export class RefreshRelayTraceConsent extends Context.Reference<() => void>(
+  "t3/cloud/RefreshRelayTraceConsent",
+  { defaultValue: () => constVoid },
+) {}
 
 /** Relay traces leave the machine for T3 Connect, so a policy with `telemetry: false` stops them. */
-export const relayLayer = (
-  resource: Omit<RelayTracing.RelayClientTracingResource, "serviceInstanceId">,
-  tracingConfig = relayClientTracingConfig,
-) =>
+const relayLayer = (resource: Omit<RelayTracing.RelayClientTracingResource, "serviceInstanceId">) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
+      const env = yield* HostProcess.Environment;
       const policy = yield* ManagedPolicy.ManagedPolicy;
-      return RelayTracing.layer(
-        ManagedPolicy.deniedBy(policy, "telemetry") === undefined ? tracingConfig : null,
-        {
-          ...resource,
-          serviceInstanceId: processServiceInstanceId(config.otelEnvironment.resourceAttributes),
-        },
+      const config =
+        ManagedPolicy.deniedBy(policy, "telemetry") === undefined
+          ? resolveRelayClientTracingConfig(env)
+          : null;
+      const identity = { ...resource, serviceInstanceId: processServiceInstanceId() };
+      if (!config) return RelayTracing.layer(null, identity);
+
+      // Rotate the grant on re-enable so a later flush cannot revive a revoked batch.
+      let generation = 0;
+      let grant: string | false = false;
+      const refresh = () => {
+        if (!config.isEnabled()) grant = false;
+        else if (grant === false) grant = String(++generation);
+      };
+      refresh();
+      return Layer.merge(
+        RelayTracing.layer(config.destination, identity, { getConsent: () => grant }),
+        Layer.succeed(RefreshRelayTraceConsent, refresh),
       );
     }),
   );

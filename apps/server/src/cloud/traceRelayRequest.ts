@@ -20,9 +20,9 @@ export const traceAuthenticatedRelayRequest = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   authentication: { readonly startTime: bigint; readonly endTime: bigint },
 ): Effect.Effect<A, E, R | HttpServerRequest.HttpServerRequest> =>
-  Effect.all([RelayClientTracer, HttpServerRequest.HttpServerRequest]).pipe(
-    Effect.flatMap(([tracer, request]): Effect.Effect<A, E, R> => {
-      if (Option.isNone(tracer)) return effect;
+  Effect.all([RelayClientTracer, HttpServerRequest.HttpServerRequest, Tracer.Tracer]).pipe(
+    Effect.flatMap(([exporter, request, tracer]): Effect.Effect<A, E, R> => {
+      if (Option.isNone(exporter)) return effect;
       const parent = HttpTraceContext.fromHeaders(request.headers);
       const sampled = Option.isNone(parent) || parent.value.sampled;
       const startSpan = (
@@ -30,7 +30,7 @@ export const traceAuthenticatedRelayRequest = <A, E, R>(
         kind: Tracer.SpanKind,
         parent: Option.Option<Tracer.AnySpan>,
       ) =>
-        tracer.value.span({
+        tracer.span({
           name,
           parent,
           annotations: Context.empty(),
@@ -50,9 +50,9 @@ export const traceAuthenticatedRelayRequest = <A, E, R>(
         Effect.onExit((exit) =>
           Clock.currentTimeNanos.pipe(Effect.map((endTime) => span.end(endTime, exit))),
         ),
-        withRelayClientTracing,
       );
     }),
+    withRelayClientTracing,
   );
 
 export const traceLocalHandlerWork = withLocalTracing;

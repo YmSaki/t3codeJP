@@ -51,6 +51,10 @@ import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import {
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import { observeIntersection } from "../lib/observeIntersection";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
@@ -79,10 +83,14 @@ export function resolveSidebarRowAccessibility(input: {
   readonly title: string;
   readonly statusLabel: string | null;
   readonly projectDisplayName: string | null;
+  /** The provider and model the row's logo stands for, which is otherwise only an image. */
+  readonly providerLabel?: string | null;
   readonly isActive: boolean;
 }): { readonly label: string; readonly current: "page" | undefined } {
   return {
-    label: [input.title, input.statusLabel, input.projectDisplayName].filter(Boolean).join(", "),
+    label: [input.title, input.statusLabel, input.projectDisplayName, input.providerLabel]
+      .filter(Boolean)
+      .join(", "),
     current: input.isActive ? "page" : undefined,
   };
 }
@@ -693,42 +701,48 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** The "New thread in" picker opens unless there is one open project or none; then the current context decides. */
-export function shouldCreateNewThreadInCurrentProject(
-  shiftKey: boolean,
-  openProjectGroupCount: number,
-  projectGroupCount: number,
-): boolean {
-  return shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
-}
+export type NewThreadStart<TRef> =
+  | { readonly kind: "project"; readonly projectRef: TRef }
+  | { readonly kind: "current" }
+  | { readonly kind: "picker" };
 
 /**
- * A sidebar filtered to one project already says where the next thread belongs,
- * so New skips the picker there. A project grouped across environments keeps the
- * viewed thread's environment when that thread belongs to the group.
+ * Where the sidebar's New thread button and `chat.new` start. A sidebar filtered to
+ * one project names it, keeping the viewed thread's environment when that thread is
+ * a member; the folder sidebar has no filter. Otherwise a viewed project, Shift, or a
+ * single open project starts in the current context, and anything else picks.
  */
-export function resolveScopedNewThreadProjectRef<
+export function resolveNewThreadStart<
   TRef extends { readonly environmentId: string; readonly projectId: string },
 >(input: {
   shiftKey: boolean;
+  boringSidebar: boolean;
+  projectGroups: readonly { readonly archived: boolean }[];
   scopedProjectGroups: readonly {
     readonly environmentId: string;
     readonly id: string;
     readonly memberProjectRefs: readonly TRef[];
   }[];
   viewed: { readonly environmentId: string; readonly projectId: string } | null | undefined;
-}): TRef | null {
-  const [group, ...otherGroups] = input.scopedProjectGroups;
-  if (input.shiftKey || !group || otherGroups.length > 0) return null;
-  const memberAt = (environmentId: string, projectId: string) =>
-    group.memberProjectRefs.find(
-      (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
-    );
-  return (
-    (input.viewed && memberAt(input.viewed.environmentId, input.viewed.projectId)) ??
-    memberAt(group.environmentId, group.id) ??
-    null
-  );
+}): NewThreadStart<TRef> {
+  const [group, ...otherGroups] = input.boringSidebar ? [] : input.scopedProjectGroups;
+  if (!input.shiftKey && group && otherGroups.length === 0) {
+    const memberAt = (environmentId: string, projectId: string) =>
+      group.memberProjectRefs.find(
+        (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
+      );
+    const projectRef =
+      (input.viewed && memberAt(input.viewed.environmentId, input.viewed.projectId)) ??
+      memberAt(group.environmentId, group.id);
+    if (projectRef) return { kind: "project", projectRef };
+  }
+  const openProjectGroupCount = input.projectGroups.filter((group) => !group.archived).length;
+  return input.viewed ||
+    input.shiftKey ||
+    openProjectGroupCount === 1 ||
+    input.projectGroups.length === 0
+    ? { kind: "current" }
+    : { kind: "picker" };
 }
 
 export function orderItemsByPreferredIds<TItem, TId>(input: {
@@ -933,6 +947,27 @@ export function resolveSidebarFolderDot(
 }
 
 /**
+ * The shortcut block above the thread list. `needsUser` holds threads waiting on an approval
+ * or an answer; `working` holds what `isWorking` accepts, which includes threads that only
+ * wait on background work. Each is ordered by the user's latest message.
+ */
+export function selectSidebarOngoingThreads<
+  T extends SidebarThreadStatusInput & Parameters<typeof sortWorkingThreadsBySend>[0][number],
+>(threads: readonly T[], isWorking: (thread: T) => boolean): { needsUser: T[]; working: T[] } {
+  const needsUser: T[] = [];
+  const working: T[] = [];
+  for (const thread of threads) {
+    const status = resolveSidebarThreadStatus(thread);
+    if (status === "approval" || status === "input") needsUser.push(thread);
+    else if (isWorking(thread)) working.push(thread);
+  }
+  return {
+    needsUser: sortWorkingThreadsBySend(needsUser),
+    working: sortWorkingThreadsBySend(working),
+  };
+}
+
+/**
  * Keys the old per-project sidebar saved folder open state under, most
  * specific first, for `resolveProjectExpanded`. Boring folders read and write
  * the same keys, so a legacy user's closed folders stay closed after regrouping.
@@ -1034,10 +1069,7 @@ export function firstValidTimestampMs(
 }
 
 export { sortActiveThreadsByOrderKey as sortThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
-export {
-  sortInboxThreadsByReturn,
-  sortWorkingThreadsBySend,
-} from "@t3tools/client-runtime/state/thread-inbox";
+export { sortInboxThreadsByReturn, sortWorkingThreadsBySend };
 
 export { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";

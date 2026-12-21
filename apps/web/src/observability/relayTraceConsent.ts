@@ -13,6 +13,7 @@ interface ConsentInput {
   readonly sessionGeneration?: number;
   readonly connection: { readonly phase: string };
   readonly serverConfig: {
+    readonly observability: { readonly relayTracingAllowed?: boolean };
     readonly settings: Pick<ServerSettings, "telemetryEnabled">;
     readonly managedPolicy?: ManagedPolicySummary | undefined;
   } | null;
@@ -29,6 +30,7 @@ export function resolveBrowserRelayTraceConsent(
     const config = presentation.serverConfig;
     const consents =
       config?.settings.telemetryEnabled === true &&
+      config.observability.relayTracingAllowed === true &&
       config.managedPolicy?.limits?.telemetry !== false;
     if (consents) {
       environments.add(environmentId);

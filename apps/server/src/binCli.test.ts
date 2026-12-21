@@ -5,8 +5,10 @@ import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -91,6 +93,7 @@ it.live("keeps migration warnings out of JSON thread output", () =>
       }),
     });
 
+    const sessionBus = yield* Config.String("DBUS_SESSION_BUS_ADDRESS").pipe(Config.option);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const child = yield* spawner.spawn(
       ChildProcess.make(
@@ -105,7 +108,16 @@ it.live("keeps migration warnings out of JSON thread output", () =>
           "--base-dir",
           root,
         ],
-        { env: { T3CODE_HOME: root } },
+        {
+          env: {
+            T3CODE_HOME: root,
+            // The CLI reads its secrets through the Secret Service on this session bus on Linux.
+            ...Option.match(sessionBus, {
+              onNone: () => ({}),
+              onSome: (address) => ({ DBUS_SESSION_BUS_ADDRESS: address }),
+            }),
+          },
+        },
       ),
     );
     const { stdout, stderr, exitCode } = yield* Effect.all(
@@ -116,7 +128,7 @@ it.live("keeps migration warnings out of JSON thread output", () =>
       },
       { concurrency: "unbounded" },
     );
-    assert.strictEqual(Number(exitCode), 0, stderr);
+    assert.strictEqual(Number(exitCode), 0, `${stdout}${stderr}`);
     assert.deepStrictEqual(JSON.parse(stdout), []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

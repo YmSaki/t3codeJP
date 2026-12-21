@@ -13,6 +13,8 @@ import { getClientSettings, setClientSettings } from "./methods/clientSettings.t
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
   getHostEnvironmentId,
+  getOfficialConnectEnabled,
+  setOfficialConnectEnabled,
   getLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled,
 } from "./methods/localEnvironment.ts";
@@ -81,6 +83,7 @@ import {
 import * as PreviewIpc from "./methods/preview.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
+import * as WindowCaptureIpc from "./methods/windowCapture.ts";
 import {
   completeLegacyLocalStorage,
   takeLegacyLocalStorage,
@@ -101,6 +104,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(AppActivationIpc.setReady);
   yield* ipc.handle(AppActivationIpc.complete);
   yield* ipc.handle(WebLinksIpc.setReady);
+  yield* ipc.handle(WindowCaptureIpc.listWindowShares);
+  yield* ipc.handle(WindowCaptureIpc.approveWindowShare);
+  yield* ipc.handle(WindowCaptureIpc.stopWindowShare);
+  yield* ipc.handle(WindowCaptureIpc.approveWindowInput);
+  yield* ipc.handleSync(WindowCaptureIpc.claimInputAction);
+  yield* ipc.handle(WindowCaptureIpc.finishInputAction);
 
   yield* ipc.handleSync(takeLegacyLocalStorage);
   yield* ipc.handle(completeLegacyLocalStorage);
@@ -111,6 +120,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handleSync(getPrimaryPasteEnabled);
   yield* ipc.handleSync(getWindowFullscreenState);
   yield* ipc.handleSync(getLocalEnvironmentBootstraps);
+  yield* ipc.handleSync(getOfficialConnectEnabled);
+  yield* ipc.handle(setOfficialConnectEnabled);
   yield* ipc.handleSync(getLocalEnvironmentEnabled);
   yield* ipc.handle(setLocalEnvironmentEnabled);
   yield* ipc.handle(getHostEnvironmentId);

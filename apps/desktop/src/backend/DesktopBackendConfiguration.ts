@@ -22,11 +22,14 @@ import { SERVER_NODE_ENGINE_RANGE } from "../serverNodeEngineRange.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopWindowCapture from "../windowCapture/DesktopWindowCapture.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
+import { officialConnectEnabled } from "../app/desktopConnect.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import * as DesktopWslRuntimeArchive from "../wsl/DesktopWslRuntimeArchive.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
 
 export class DesktopBackendObservabilitySettingsReadError extends Schema.TaggedError<DesktopBackendObservabilitySettingsReadError>()(
@@ -89,6 +92,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "T3CODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
   "T3CODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
   "T3CODE_OTEL_SDK_DISABLED",
@@ -136,18 +140,20 @@ const mergeWslEnv = (
   existingWslEnv: string | undefined,
   forwardedEnvNames: ReadonlyArray<string>,
 ): string | undefined => {
-  const existing = existingWslEnv?.trim() ?? "";
-
-  const seenNames = new Set(
-    existing
-      .split(":")
-      .map((entry) => getWslEnvEntryName(entry.trim()))
-      .filter((name) => name.length > 0),
-  );
+  const entries = (existingWslEnv?.trim() ?? "").split(":");
+  const seenNames = new Set(entries.map((entry) => getWslEnvEntryName(entry.trim())));
 
   const additions = forwardedEnvNames.filter((name) => !seenNames.has(name));
 
-  // Preserve empty segments and duplicates in the user's WSLENV; only append required variables.
+  // A /w or path modifier can suppress or alter the opt-out in the Linux child.
+  const existing = entries
+    .map((entry) =>
+      forwardedEnvNames.includes("DO_NOT_TRACK") &&
+      getWslEnvEntryName(entry.trim()) === "DO_NOT_TRACK"
+        ? "DO_NOT_TRACK"
+        : entry,
+    )
+    .join(":");
   const parts = [existing, ...additions].filter((part) => part.length > 0);
   return parts.length > 0 ? parts.join(":") : undefined;
 };
@@ -240,6 +246,7 @@ const readBackendObservabilitySettings = Effect.gen(function* () {
 });
 
 interface SharedBootstrapInput {
+  readonly officialConnectEnabled: boolean;
   readonly bootstrapToken: string;
   readonly bootstrapSecret: string;
   readonly observabilitySettings: BackendObservabilitySettings;
@@ -305,23 +312,55 @@ interface WslPreflightFailure {
 }
 
 const WSL_TRANSIENT_PREFLIGHT_RETRY_LIMIT = 12;
-const WSL_RUNTIME_ARCHIVE_NAME = "wsl-runtime.tar.gz";
-const WSL_RUNTIME_ARCHIVE_HASH_NAME = `${WSL_RUNTIME_ARCHIVE_NAME}.sha256`;
-const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i;
-
-const parseWslRuntimeArchiveHash = (value: string): string | null => {
-  const trimmed = value.trim();
-  return SHA256_HEX_PATTERN.test(trimmed) ? trimmed.toLowerCase() : null;
-};
 
 type FailedNodePtyResult = Extract<
   DesktopWslEnvironment.EnsureWslNodePtyResult,
   { readonly ok: false }
 >;
 
+// Download only after the distro reports no ready cache, and only for its own architecture.
+const stagePinnedWslRuntime = Effect.fn("desktop.backendConfiguration.stagePinnedWslRuntime")(
+  function* (
+    distro: string,
+    pinned: DesktopWslRuntimeArchive.PinnedWslRuntime,
+    probe: { readonly t3Home: string | null; readonly arch: "x64" | "arm64" | null },
+  ): Effect.fn.Return<
+    DesktopWslEnvironment.PrepareWslRuntimeResult,
+    never,
+    DesktopWslEnvironment.DesktopWslEnvironment
+  > {
+    const wslEnv = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+    if (probe.arch !== pinned.arch) {
+      return {
+        ok: false,
+        reason: `this build installs the ${pinned.arch} Linux runtime, but the WSL distro runs on ${probe.arch ?? "an architecture T3CodeJP does not support"}.`,
+      };
+    }
+    const cached = yield* wslEnv.findRuntime(distro, pinned.runtimeId, probe.t3Home);
+    if (cached._tag === "Ready") return { ok: true, linuxAppRoot: cached.linuxAppRoot };
+    if (cached._tag === "Failed") return { ok: false, reason: cached.reason };
+    const archive = yield* pinned.acquire.pipe(
+      Effect.map((windowsPath) => ({ ok: true, windowsPath }) as const),
+      Effect.catchTags({
+        DesktopWslRuntimeArchiveError: (error) =>
+          Effect.succeed({ ok: false, reason: error.message } as const),
+      }),
+    );
+    if (!archive.ok) return archive;
+    const prepared = yield* wslEnv.prepareRuntime(
+      distro,
+      { windowsPath: archive.windowsPath, runtimeId: pinned.runtimeId, sha256: pinned.sha256 },
+      probe.t3Home,
+    );
+    // Older archives stay as an offline rollback until this version is deployed in WSL.
+    if (prepared.ok) yield* pinned.pruneOtherVersions;
+    return prepared;
+  },
+);
+
 const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(function* (input: {
   readonly distro: string | null;
-  readonly runtimeArchive: DesktopWslEnvironment.WslRuntimeArchive | null;
+  readonly pinnedRuntime: Option.Option<DesktopWslRuntimeArchive.PinnedWslRuntime>;
   readonly allowBuild: boolean;
 }): Effect.fn.Return<
   WslPreflightSuccess | WslPreflightFailure,
@@ -421,16 +460,13 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       fatal: true,
     }) as const;
 
-  if (input.runtimeArchive !== null) {
+  if (Option.isSome(input.pinnedRuntime)) {
+    const pinned = input.pinnedRuntime.value;
     // Staged runtimes bundle Node and node-pty; provider PATH discovery must not require them.
     // Probe first: the runtime cache lives under the login shell's T3CODE_HOME.
     const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
     if (stagedProbe.ok) {
-      const runtime = yield* wslEnv.prepareRuntime(
-        runningDistro,
-        input.runtimeArchive,
-        stagedProbe.t3Home,
-      );
+      const runtime = yield* stagePinnedWslRuntime(runningDistro, pinned, stagedProbe);
       if (runtime.ok) {
         yield* wslServerTree.cleanupLegacy;
         return {
@@ -440,7 +476,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
           runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/t3` },
           resolvedPath: stagedProbe.resolvedPath,
           t3Home: stagedProbe.t3Home,
-          runtimeId: input.runtimeArchive.runtimeId,
+          runtimeId: pinned.runtimeId,
         } as const;
       }
       stagedFailure = { reason: runtime.reason };
@@ -534,6 +570,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
+    const capture = yield* Effect.serviceOption(DesktopWindowCapture.DesktopWindowCapture);
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -543,6 +580,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       host: backendExposure.bindHost,
       desktopBootstrapToken: input.bootstrapToken,
       desktopBootstrapSecret: input.bootstrapSecret,
+      ...(input.officialConnectEnabled ? { officialConnectEnabled: true } : {}),
       shellEnvironmentPrepared: input.shellEnvironmentPrepared,
       tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
       tailscaleServePort: backendExposure.tailscaleServePort,
@@ -551,6 +589,11 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       desktopAppUpdate: input.desktopAppUpdate,
       desktopBrowserFd: 6,
       desktopBrowserControlFd: 7,
+      desktopComputerFd: 8,
+      desktopComputerControlFd: 9,
+      ...(Option.isSome(capture) && capture.value.available
+        ? { desktopWindowCaptureFd: 10, desktopWindowCaptureControlFd: 11 }
+        : {}),
       ...Option.match(input.resourceMonitorPath, {
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),
@@ -590,6 +633,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   input: SharedBootstrapInput & {
     readonly port: number;
     readonly distro: string | null;
+    readonly shellEnvironment: DesktopShellEnvironment.DesktopShellEnvironment["Service"];
+    readonly pinnedRuntime: Option.Option<DesktopWslRuntimeArchive.PinnedWslRuntime>;
   },
 ): Effect.fn.Return<
   DesktopBackendManager.DesktopBackendStartConfig,
@@ -601,8 +646,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 > {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const env = yield* HostProcess.Environment;
+  const host = yield* HostProcess.Environment;
 
   // wslhost loopback forwarding is unreliable on some Windows hosts; advertise the WSL IP instead.
   const wslBindHost = "0.0.0.0";
@@ -615,44 +659,16 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     host: wslBindHost,
     desktopBootstrapToken: input.bootstrapToken,
     desktopBootstrapSecret: input.bootstrapSecret,
+    ...(input.officialConnectEnabled ? { officialConnectEnabled: true } : {}),
     // PortSchema rejects 0 even when Tailscale Serve is disabled.
     tailscaleServeEnabled: false,
     tailscaleServePort: 443,
     ...buildObservabilityFragment(input.observabilitySettings),
   };
 
-  const archivePath = environment.path.join(environment.resourcesPath, WSL_RUNTIME_ARCHIVE_NAME);
-  const archiveHashPath = environment.path.join(
-    environment.resourcesPath,
-    WSL_RUNTIME_ARCHIVE_HASH_NAME,
-  );
-
-  const hasArchive = environment.isPackaged
-    ? yield* fileSystem.exists(archivePath).pipe(Effect.orElseSucceed(() => false))
-    : false;
-  const archiveHash = hasArchive
-    ? yield* fileSystem.readFileString(archiveHashPath).pipe(
-        Effect.map(parseWslRuntimeArchiveHash),
-        Effect.orElseSucceed(() => null),
-      )
-    : null;
-  if (hasArchive && archiveHash === null) {
-    yield* Effect.logWarning(
-      "Ignoring the WSL runtime archive because its SHA-256 identity is missing or invalid; launching from the mounted server tree instead.",
-      { hashPath: archiveHashPath },
-    );
-  }
-
   const preflight = yield* runWslPreflight({
     distro: input.distro,
-    runtimeArchive:
-      archiveHash === null
-        ? null
-        : {
-            windowsPath: archivePath,
-            runtimeId: `sha256-${archiveHash}`,
-            sha256: archiveHash,
-          },
+    pinnedRuntime: input.pinnedRuntime,
     allowBuild: !environment.isPackaged,
   });
 
@@ -671,6 +687,11 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
 
   const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
+  // WSL has no desktop telemetry pipe. Wait for the first profile probe and fail closed on a miss.
+  yield* input.shellEnvironment.awaitDiscovery;
+  const env = (yield* input.shellEnvironment.discoveryFinished)
+    ? host
+    : { ...host, DO_NOT_TRACK: "1" };
   const forwardedEnv: Record<string, string> = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
   const forwardedEnvNames: string[] = [DESKTOP_HOST_SCOPE_ENV];
   for (const name of WSL_FORWARDED_ENV_NAMES) {
@@ -770,6 +791,7 @@ export const make = Effect.gen(function* () {
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
+  const wslRuntimeArchive = yield* DesktopWslRuntimeArchive.DesktopWslRuntimeArchive;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopState = yield* DesktopState.DesktopState;
   const mac = yield* Mac.Mac;
@@ -809,6 +831,8 @@ export const make = Effect.gen(function* () {
     return {
       bootstrapToken,
       bootstrapSecret,
+      officialConnectEnabled:
+        officialConnectEnabled((yield* settings.get).officialConnectEnabled) === true,
       observabilitySettings,
       hostScope: yield* hostScope,
     } satisfies SharedBootstrapInput;
@@ -823,6 +847,8 @@ export const make = Effect.gen(function* () {
       ...shared,
       port: backendExposure.port,
       distro: persistedSettings.wslDistro,
+      shellEnvironment,
+      pinnedRuntime: wslRuntimeArchive.pinned,
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
@@ -895,7 +921,12 @@ export const make = Effect.gen(function* () {
     resolveWsl: Effect.fnUntraced(
       function* (input) {
         const shared = yield* sharedInputs;
-        return yield* resolveWslStartConfig({ ...shared, ...input }).pipe(
+        return yield* resolveWslStartConfig({
+          ...shared,
+          ...input,
+          shellEnvironment,
+          pinnedRuntime: wslRuntimeArchive.pinned,
+        }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
           Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),

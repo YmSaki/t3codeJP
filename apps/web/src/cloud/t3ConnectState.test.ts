@@ -1,7 +1,7 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cloudChangeReplacesLink } from "./t3ConnectState";
+import { cloudChangeReplacesLink, resolveCloudPublishPlan } from "./t3ConnectState";
 
 function linkState(input: {
   readonly linked: boolean;
@@ -20,6 +20,17 @@ function linkState(input: {
 }
 
 describe("cloudChangeReplacesLink", () => {
+  it("requests a fresh link when publishing resumes on a different relay", () => {
+    expect(
+      resolveCloudPublishPlan(
+        { ...linkState({ linked: true, tunnel: true }), linkSuspended: "relay_changed" },
+        undefined,
+        { managedTunnel: true, publish: true },
+        "https://new.example.test",
+        "user",
+      ),
+    ).toEqual({ replacesLink: true, relayUrl: "https://new.example.test" });
+  });
   it.each([
     {
       name: "linking a tunnel",
@@ -72,7 +83,12 @@ describe("cloudChangeReplacesLink", () => {
     },
   ])("$name → $expected", ({ state, tunnel, publish, expected }) => {
     expect(
-      cloudChangeReplacesLink(linkState(state), undefined, { managedTunnel: tunnel, publish }),
+      cloudChangeReplacesLink(
+        linkState(state),
+        undefined,
+        { managedTunnel: tunnel, publish },
+        "user",
+      ),
     ).toBe(expected);
   });
 });

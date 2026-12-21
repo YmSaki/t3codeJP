@@ -111,6 +111,7 @@ import * as WebPushService from "./push/WebPushService.ts";
 import * as MetaProjectService from "./metaProject/MetaProjectService.ts";
 import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmService from "./pm/PmService.ts";
+import * as SessionMonitorService from "./sessionMonitor/SessionMonitorService.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
 import * as ArtifactService from "./artifact/ArtifactService.ts";
 import * as RepoMonitorService from "./repoMonitor/RepoMonitorService.ts";
@@ -172,11 +173,13 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import * as SecretStorePlatform from "./auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ServerConfigModule from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -280,7 +283,17 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
 it.effect("resends the telemetry status each time desktop shell discovery changes it", () =>
   Effect.gen(function* () {
     const events = yield* withLateConfigDiscovery(
-      snapshotConfig({ telemetry: { source: "pending" } }),
+      snapshotConfig({
+        telemetry: { source: "pending" },
+        observability: {
+          logsDirectoryPath: "/logs",
+          localTracingEnabled: true,
+          otlpTracesEnabled: false,
+          otlpMetricsEnabled: false,
+          otlpLogsEnabled: false,
+          relayTracingAllowed: false,
+        },
+      }),
       Stream.empty,
       {
         resolveAvailableEditors: () => Effect.succeed([]),
@@ -290,9 +303,12 @@ it.effect("resends the telemetry status each time desktop shell discovery change
       { resolve: () => Effect.succeed([]) },
       // A fallback shell settles first; the user's own shell answers on a retry.
       Stream.make(
-        { source: "settings" } as const,
-        { source: "settings" } as const,
-        { source: "environment", enabled: false } as const,
+        { telemetry: { source: "settings" } as const, relayTracingAllowed: true },
+        { telemetry: { source: "settings" } as const, relayTracingAllowed: true },
+        {
+          telemetry: { source: "environment", enabled: false } as const,
+          relayTracingAllowed: false,
+        },
       ),
     ).pipe(Stream.runCollect);
 
@@ -899,6 +915,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WebPushService.WebPushService)({}),
   Layer.mock(MetaProjectService.MetaProjectService)({}),
   Layer.mock(PmService.PmService)({}),
+  Layer.mock(SessionMonitorService.SessionMonitorService)({}),
   Layer.mock(ThreadHandoffService.ThreadHandoffService)({}),
   Layer.mock(GithiveKanbanService.GithiveKanbanService)({}),
   Layer.mock(ArtifactService.ArtifactService)({}),
@@ -984,7 +1001,9 @@ const layerConfigSources = Layer.mergeAll(
       ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-config-subscription-test-" }),
     ),
   ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatform.layerMemory()),
+  ),
 );
 
 it.live.each([
@@ -1087,6 +1106,7 @@ it.effect.each([
   "direct-cached",
   "direct-failed",
   "direct-interrupted",
+  "shell-relay-opt-out",
   "shell-race",
   "shell-stale",
 ] as const)(
@@ -1121,11 +1141,14 @@ it.effect.each([
       const shellChanges = yield* PubSub.unbounded<void>();
       const shellSubscribed = yield* Deferred.make<void>();
       const staleBuffered = yield* Deferred.make<void>();
-      const shellRace = discovery === "shell-race" || discovery === "shell-stale";
+      const shellRace = discovery.startsWith("shell-");
+      const shellEnv: NodeJS.ProcessEnv =
+        discovery === "shell-race" ? { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {};
       let shellApplied = false;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        Layer.succeed(HostProcess.Environment, shellEnv),
         DesktopTelemetryReceiver.layerTest({
           shellEnvironmentChanges: Stream.concat(
             discovery === "shell-stale"
@@ -1144,12 +1167,14 @@ it.effect.each([
         }),
         Layer.mock(AnalyticsService.AnalyticsService)({
           status: Effect.gen(function* () {
+            if (discovery === "shell-relay-opt-out") return { source: "unconfigured" as const };
             if (discovery === "shell-stale")
               return { source: "environment" as const, enabled: shellApplied };
             if (discovery !== "shell-race")
               return { source: "environment" as const, enabled: false };
             if (shellApplied) return { source: "environment" as const, enabled: true };
             // Apply the shell environment after reading pending, before the stream is consumed.
+            delete shellEnv.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
             shellApplied = true;
             yield* PubSub.publish(shellChanges, undefined);
             return { source: "pending" as const };
@@ -1293,14 +1318,23 @@ it.effect.each([
       );
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
       assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
-      assert.deepEqual(
-        snapshot.config.telemetry,
-        discovery === "shell-stale"
-          ? { source: "environment", enabled: true }
-          : discovery === "shell-race"
-            ? { source: "pending" }
-            : { source: "environment", enabled: false },
-      );
+      if (discovery === "shell-relay-opt-out") {
+        assert.isTrue(snapshot.config.observability.relayTracingAllowed);
+        assert.deepEqual(snapshot.config.telemetry, { source: "unconfigured" });
+        shellEnv.DO_NOT_TRACK = "1";
+        yield* PubSub.publish(shellChanges, undefined);
+      } else {
+        if (discovery === "shell-race")
+          assert.isFalse(snapshot.config.observability.relayTracingAllowed);
+        assert.deepEqual(
+          snapshot.config.telemetry,
+          discovery === "shell-stale"
+            ? { source: "environment", enabled: true }
+            : discovery === "shell-race"
+              ? { source: "pending" }
+              : { source: "environment", enabled: false },
+        );
+      }
       const duringAck = yield* shellRace
         ? keybindings.getSnapshot
         : keybindings.upsertKeybindingRule({
@@ -1318,13 +1352,19 @@ it.effect.each([
         key: "mod+alt+z",
         command: "terminal.split",
       });
-      if (discovery === "shell-race") {
+      if (discovery === "shell-race" || discovery === "shell-relay-opt-out") {
         // The settings event is a sentinel: losing the shell notification fails by value,
         // without waiting for a notification that can no longer arrive.
         const updated = yield* Queue.take(responses);
         assert.equal(updated.type, "snapshot");
         if (updated.type !== "snapshot") return yield* Effect.die("Missing telemetry update");
-        assert.deepEqual(updated.config.telemetry, { source: "environment", enabled: true });
+        assert.equal(updated.config.observability.relayTracingAllowed, discovery === "shell-race");
+        assert.deepEqual(
+          updated.config.telemetry,
+          discovery === "shell-race"
+            ? { source: "environment", enabled: true }
+            : { source: "unconfigured" },
+        );
         yield* acknowledge;
       }
       const expectedSettings = (
@@ -1944,10 +1984,17 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
         })),
       );
     const responses = yield* Queue.unbounded<unknown>();
+    const sourcesStarted = yield* Deferred.make<void>();
+    const providersStarted = yield* Deferred.make<void>();
+    const releaseLimits = yield* Deferred.make<void>();
     const services = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.mock(ProviderRegistry.ProviderRegistry)({
         getProviders: Effect.succeed([provider]),
+        refreshUsageLimits: () =>
+          Deferred.succeed(providersStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseLimits)),
+          ),
         refreshWorkspaceSnapshot: (input) =>
           Effect.map(scan(input.scanCwd ?? input.cwd), (snapshot) => [
             { ...provider, workspaceSnapshots: [{ ...snapshot, cwd: input.cwd }] },
@@ -1987,7 +2034,12 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
           ),
         ),
       ),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({ current: Effect.succeed([]) }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({
+        current: Effect.succeed([]),
+        refresh: Deferred.succeed(sourcesStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseLimits)),
+        ),
+      }),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
@@ -2045,6 +2097,18 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
       ["finalize"],
       "the thread's removed worktree should list the project's skills",
     );
+
+    yield* server.write(0, {
+      _tag: "Request",
+      id: RpcMessage.RequestId("limits-only"),
+      tag: WS_METHODS.serverRefreshProviders,
+      payload: { limitsOnly: true },
+      headers: Headers.empty,
+    });
+    yield* Deferred.await(sourcesStarted);
+    yield* Deferred.await(providersStarted);
+    yield* Deferred.succeed(releaseLimits, undefined);
+    assert.deepEqual(yield* Queue.take(responses), { providers: [] });
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

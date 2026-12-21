@@ -3,6 +3,7 @@ import { hostedAppGenerateOrigin, hostedWeb } from "@t3tools/shared/hostedApp";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import {
+  OFFICIAL_CONNECT,
   parseDevelopmentOrigin,
   parseForkClerkHostname,
   parseForkOwnedOrigin,
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
+import { ServerConfig } from "../config.ts";
 import type { ConnectAuthority } from "./connectAuthority.core.ts";
 
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
@@ -122,7 +124,8 @@ export function resolveRelayClientTracingConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   fallback = buildTimeRelayClientTracing,
 ) {
-  if (!isRelayTracingEnabled(env)) {
+  const isEnabled = () => isRelayTracingEnabled(env);
+  if (env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" && !isEnabled()) {
     return null;
   }
 
@@ -132,7 +135,7 @@ export function resolveRelayClientTracingConfig(
   const tracesToken = env.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() || fallback.tracesToken;
   const normalizedTracesUrl = normalizeSecureUrl(tracesUrl);
   return normalizedTracesUrl && tracesDataset && tracesToken
-    ? { tracesUrl: normalizedTracesUrl, tracesDataset, tracesToken }
+    ? { destination: { tracesUrl: normalizedTracesUrl, tracesDataset, tracesToken }, isEnabled }
     : null;
 }
 
@@ -182,6 +185,13 @@ export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
 }
 
 const relayUrlConfig = makeRelayUrlConfig();
+
+/** The relay environment links may send to; `null` while none is validly configured. */
+export const resolveConfiguredRelayOrigin = Effect.gen(function* () {
+  const config = yield* ServerConfig;
+  if (config.officialConnectEnabled === true) return OFFICIAL_CONNECT.relayUrl;
+  return yield* relayUrlConfig.pipe(Effect.orElseSucceed((): string | null => null));
+});
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -297,6 +307,20 @@ export function makeCloudCliOAuthConfig({
   );
 }
 
+const { issuer, cliClientId: clientId, relayUrl: relayOrigin } = OFFICIAL_CONNECT;
+export const desktopDeviceAuthority = Config.succeed({
+  oauth: {
+    issuer,
+    clientId,
+    tokenEndpoint: `${issuer}/oauth/token`,
+    deviceAuthorizationEndpoint: `${issuer}/oauth/device_authorization`,
+    loopbackPort: CLOUD_CLI_OAUTH_LOOPBACK_PORT,
+    redirectUri: connectLoopbackRedirectUri(CLOUD_CLI_OAUTH_LOOPBACK_PORT),
+    scopes: CLOUD_CLI_OAUTH_SCOPES,
+  } satisfies CloudCliOAuthConfig,
+  authority: { issuer, clientId, relayOrigin } satisfies ConnectAuthority,
+});
+
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
 /** The current Connect authority: where a CLI credential may be refreshed and sent. */
@@ -352,5 +376,16 @@ export function resolveCloudPublicConfigStatus(
 }
 
 export const cloudPublicConfigStatus = resolveCloudPublicConfigStatus(process.env);
+
+export const canUseDesktopDeviceAuth =
+  cloudPublicConfigStatus._tag === "disabled" &&
+  ![
+    buildTimeRelayUrl,
+    buildTimeClerkPublishableKey,
+    buildTimeClerkCliOAuthClientId,
+    process.env.T3CODE_RELAY_URL,
+    process.env.T3CODE_CLERK_PUBLISHABLE_KEY,
+    process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID,
+  ].some((value) => value?.trim());
 
 export const hasCloudPublicConfig = cloudPublicConfigStatus._tag === "configured";

@@ -14,27 +14,94 @@ import {
   syncAutoSettleDaysField,
   type TelemetryTarget,
   telemetryOverrideNotes,
+  telemetryRecipientNotes,
 } from "./SettingsPanels.logic";
 
-describe("telemetryOverrideNotes", () => {
-  const target = (
-    savedEnabled: boolean,
-    telemetry: NonNullable<TelemetryTarget["config"]>["telemetry"],
-    label = "Laptop",
-  ): TelemetryTarget => ({
-    environmentId: label,
-    label,
-    savedEnabled,
-    config: {
-      ...(telemetry === undefined ? {} : { telemetry }),
-      managedPolicy: {
-        organization: "Example Corp",
-        lockedSettings: [],
-        limits: { telemetry: false },
-      },
+const target = (
+  savedEnabled: boolean,
+  telemetry: NonNullable<TelemetryTarget["config"]>["telemetry"],
+  label = "Laptop",
+): TelemetryTarget => ({
+  environmentId: label,
+  label,
+  savedEnabled,
+  config: {
+    ...(telemetry === undefined ? {} : { telemetry }),
+    managedPolicy: {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { telemetry: false },
     },
-  });
+  },
+});
 
+describe("telemetryRecipientNotes", () => {
+  const recipientDetails = { operator: "Example Corp", retention: "30 days", transfers: "None" };
+  it.each([
+    {
+      name: "known host with administrator disclosures",
+      targets: [
+        target(false, { source: "settings", recipientHost: "eu.i.posthog.com", recipientDetails }),
+      ],
+      notes: [
+        {
+          text: "Usage data destination: eu.i.posthog.com. Operator: Example Corp. Retention: 30 days. Third-party transfers: None.",
+          blocked: false,
+        },
+      ],
+    },
+    {
+      name: "no host configured",
+      targets: [target(false, { source: "unconfigured", recipientHost: null })],
+      notes: [
+        { text: "Usage data can't be turned on until T3CODE_POSTHOG_HOST is set.", blocked: true },
+      ],
+    },
+    {
+      name: "server too old to report the recipient",
+      targets: [target(false, { source: "settings" })],
+      notes: [
+        {
+          text: "This server doesn't report where usage data goes. Update it to turn it on.",
+          blocked: true,
+        },
+      ],
+    },
+    {
+      name: "server too old to report telemetry at all",
+      targets: [target(false, undefined)],
+      notes: [
+        {
+          text: "This server doesn't report where usage data goes. Update it to turn it on.",
+          blocked: true,
+        },
+      ],
+    },
+    {
+      name: "one host-only server blocks group opt-in",
+      targets: [
+        target(false, { source: "settings", recipientHost: "eu.i.posthog.com", recipientDetails }),
+        target(false, { source: "settings", recipientHost: "stats.example.org" }, "VPS"),
+      ],
+      notes: [
+        {
+          text: "Laptop: Usage data destination: eu.i.posthog.com. Operator: Example Corp. Retention: 30 days. Third-party transfers: None.",
+          blocked: false,
+        },
+        {
+          text: "VPS: Usage data destination: stats.example.org. To enable sharing here, ask the administrator to specify the operator, retention policy and third-party transfers.",
+          blocked: true,
+        },
+      ],
+    },
+  ])("$name", ({ targets, notes }) => {
+    expect(
+      telemetryRecipientNotes(targets).map(({ text, blocked }) => ({ text, blocked })),
+    ).toEqual(notes);
+  });
+});
+
+describe("telemetryOverrideNotes", () => {
   it.each([
     { name: "no override", targets: [target(true, { source: "settings" })], notes: [] },
     { name: "older server", targets: [target(true, undefined)], notes: [] },
@@ -61,7 +128,7 @@ describe("telemetryOverrideNotes", () => {
       name: "policy",
       targets: [target(true, { source: "policy" })],
       notes: [
-        "Example Corp turned off anonymous usage data. Contact your organization administrator to change this policy.",
+        "Example Corp turned off usage telemetry. Contact your organization administrator to change this policy.",
       ],
     },
     {
@@ -80,7 +147,7 @@ describe("telemetryOverrideNotes", () => {
       name: "one of several environments",
       targets: [target(true, { source: "settings" }), target(true, { source: "policy" }, "VPS")],
       notes: [
-        "VPS: Example Corp turned off anonymous usage data. Contact your organization administrator to change this policy.",
+        "VPS: Example Corp turned off usage telemetry. Contact your organization administrator to change this policy.",
       ],
     },
   ])("$name", ({ targets, notes }) => {

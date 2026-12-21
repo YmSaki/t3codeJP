@@ -278,9 +278,17 @@ describe("installRelayTelemetryEnabled", () => {
   it.effect("reads the desktop host opt-out before returning the renderer policy", () =>
     Effect.gen(function* () {
       assert.deepEqual(yield* relayTelemetryEnabled({ T3CODE_TELEMETRY_ENABLED: "false" }), {
-        beforeDiscovery: false,
+        beforeDiscovery: null,
         afterDiscovery: false,
       });
+      assert.deepEqual(
+        yield* relayTelemetryEnabled(
+          { T3CODE_TELEMETRY_ENABLED: "true", DO_NOT_TRACK: "1" },
+          undefined,
+          { DO_NOT_TRACK: undefined },
+        ),
+        { beforeDiscovery: null, afterDiscovery: true },
+      );
       // Undecided until the login shell is read, so the renderer asks again instead of opting out.
       assert.deepEqual(yield* relayTelemetryEnabled({}), {
         beforeDiscovery: null,

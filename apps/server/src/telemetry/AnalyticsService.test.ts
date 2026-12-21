@@ -190,7 +190,13 @@ const sendFor = (
     return batches;
   });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
+const testLayer = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  Layer.succeed(HostProcess.Environment, {}),
+);
+
+it.layer(testLayer)("AnalyticsService test", (it) => {
   it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
@@ -206,6 +212,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.record("test.opted-out");
           yield* analytics.flush;
           env.T3CODE_TELEMETRY_ENABLED = "true";
+          env.DO_NOT_TRACK = "1";
+          yield* analytics.record("test.denied-by-shell");
+          yield* analytics.flush;
+          delete env.DO_NOT_TRACK;
+          yield* analytics.record("agent.feedback", { trace: "private conversation" });
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
@@ -403,6 +414,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       };
       const cases: ReadonlyArray<{
         readonly env: Readonly<Record<string, string | boolean | undefined>>;
+        readonly host?: NodeJS.ProcessEnv;
         readonly saved: boolean;
         readonly policy?: ManagedPolicyDocument;
         readonly status: ServerTelemetryStatus;
@@ -410,37 +422,96 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       }> = [
         {
           env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          host: { GITHUB_ACTIONS: "true" },
           saved: true,
-          status: { source: "settings" },
+          status: { source: "environment", enabled: false, recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: true },
+          host: { CI: "1", DO_NOT_TRACK: "yes" },
+          saved: true,
+          status: { source: "environment", enabled: false, recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: true },
+          host: { CI: "1" },
+          saved: false,
+          status: { source: "environment", enabled: true, recipientHost: "localhost" },
+          sent: true,
+        },
+        {
+          env: { T3CODE_TELEMETRY_ENABLED: undefined },
+          saved: true,
+          status: { source: "settings", recipientHost: "localhost" },
           sent: true,
         },
         {
           env: { T3CODE_TELEMETRY_ENABLED: undefined },
           saved: false,
-          status: { source: "settings" },
+          status: { source: "settings", recipientHost: "localhost" },
           sent: false,
         },
         {
           env: { T3CODE_TELEMETRY_ENABLED: false },
           saved: true,
-          status: { source: "environment", enabled: false },
+          status: { source: "environment", enabled: false, recipientHost: "localhost" },
           sent: false,
         },
         {
           env: { T3CODE_TELEMETRY_ENABLED: true },
           saved: false,
-          status: { source: "environment", enabled: true },
+          status: { source: "environment", enabled: true, recipientHost: "localhost" },
           sent: true,
         },
-        { env: {}, saved: true, policy: deny, status: { source: "policy" }, sent: false },
+        {
+          env: {
+            T3CODE_POSTHOG_HOST: "https://user:secret@ingest.example.com:8443/proxy",
+            T3CODE_TELEMETRY_OPERATOR: " Example Corp ",
+            T3CODE_TELEMETRY_RETENTION: "30 days",
+            T3CODE_TELEMETRY_TRANSFERS: "None",
+          },
+          saved: true,
+          status: {
+            source: "environment",
+            enabled: true,
+            recipientHost: "ingest.example.com:8443",
+            recipientDetails: { operator: "Example Corp", retention: "30 days", transfers: "None" },
+          },
+          sent: true,
+        },
+        {
+          env: {
+            T3CODE_TELEMETRY_OPERATOR: "Example Corp",
+            T3CODE_TELEMETRY_RETENTION: "30 days",
+            T3CODE_TELEMETRY_TRANSFERS: "   ",
+          },
+          saved: false,
+          status: { source: "environment", enabled: true, recipientHost: "localhost" },
+          sent: true,
+        },
+        {
+          env: {},
+          saved: true,
+          policy: deny,
+          status: { source: "policy", recipientHost: "localhost" },
+          sent: false,
+        },
         {
           env: { T3CODE_POSTHOG_KEY: undefined },
           saved: true,
-          status: { source: "unconfigured" },
+          status: { source: "unconfigured", recipientHost: "localhost" },
+          sent: false,
+        },
+        {
+          env: { T3CODE_POSTHOG_HOST: undefined },
+          saved: true,
+          status: { source: "unconfigured", recipientHost: null },
           sent: false,
         },
       ];
-      for (const { env, saved, policy, status, sent } of cases) {
+      for (const { env, saved, policy, status, sent, host } of cases) {
         let sends = 0;
         const client = HttpClient.make((request) => {
           sends += 1;
@@ -459,7 +530,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
               ),
             ),
           ),
-          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.Environment, host ?? {}),
         );
         assert.deepEqual(reported, status);
         assert.equal(sends > 0, sent, JSON.stringify(status));
