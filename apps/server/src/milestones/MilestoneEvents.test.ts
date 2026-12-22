@@ -161,7 +161,7 @@ const serve = Effect.gen(function* () {
       ),
       receiver,
     ).pipe(
-      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(ServerSettings.layerTest({ workflowsEnabled: true })),
       Layer.provide(
         Layer.mock(SessionStore.SessionStore)({
           cookieName: "t3-session",
