@@ -2,7 +2,22 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import {
+  ProjectId,
+  TrimmedNonEmptyString,
+  NonNegativeInt,
+  PositiveInt,
+  RepoMonitorError,
+} from "@t3tools/contracts";
+import * as Monitor from "../repoMonitor/RepoMonitorService.ts";
+import * as MonitorStore from "../repoMonitor/RepoMonitorStore.ts";
+import {
+  withWorkflowDelivery,
+  parseGitHubWebhookEvent,
+} from "../repoMonitor/RepoMonitorRuntimeWiring.ts";
+import monitors from "../persistence/Migrations/109_RepoMonitors.ts";
+import selections from "../persistence/Migrations/117_RepoMonitorRuleModelSelection.ts";
+import pending from "../persistence/Migrations/118_RepoMonitorPendingActions.ts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -989,6 +1004,7 @@ const asTheServerReads = <A>(answer: () => A) =>
   );
 
 const fakeForge = () => {
+  const outage = { active: false };
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
@@ -1002,6 +1018,7 @@ const fakeForge = () => {
   return {
     open,
     openPullRequests,
+    outage,
     asked,
     comments,
     pullRequest,
@@ -1056,8 +1073,22 @@ const fakeForge = () => {
         list: (query) =>
           asTheServerReads(() => {
             asked.push(query);
-            return open;
+            return open.slice(0, query.limit);
           }),
+        listPage: (query) => {
+          if (outage.active)
+            return Effect.fail(new WorkflowForgeError({ reason: "tracker unavailable" }));
+          return asTheServerReads(() => {
+            const { cursors, ...filters } = query;
+            asked.push(filters);
+            const from = Number(cursors?.["scope"] ?? 0);
+            const to = from + (query.limit ?? 100);
+            return {
+              entries: open.slice(from, to),
+              cursors: to < open.length ? { scope: String(to) } : undefined,
+            };
+          });
+        },
         comment: (issue, body) =>
           asTheServerReads(
             () => void comments.push(`${"key" in issue ? issue.key : issue.url}: ${body}`),
@@ -2462,6 +2493,8 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
         yield* TestClock.adjust("2 minutes");
         // One the workflow turns down comes first, and does not hold back the one after it.
         forge.open.push({ ...issueAt("bad", "1970-01-01T00:00:30.000Z"), title: 5 } as never);
+        for (let i = 0; i < 100; i++)
+          forge.open.push(issueAt(String(i + 100), "1970-01-01T00:01:00.000Z"));
         forge.open.push(issueAt("2", "1970-01-01T00:01:00.000Z"));
         yield* workflows.repoOpened({
           kind: "issue_opened",
@@ -2508,6 +2541,86 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
           labels: ["bug"],
           query: undefined,
         });
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a transient Repo Monitor lookup failure is retried without a second run", () =>
+  Effect.gen(function* () {
+    const { boot, forge, database } = yield* harness();
+    const issue = issueAt("42", "1970-01-01T00:01:00.000Z");
+    forge.open.push(issue);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* Effect.gen(function* () {
+          yield* monitors.pipe(Effect.andThen(selections), Effect.andThen(pending));
+          const projectId = ProjectId.make("project-1");
+          let attempts = 0;
+          const service = yield* Monitor.make({
+            onActionTriggered: withWorkflowDelivery(
+              () =>
+                Effect.suspend(() =>
+                  ++attempts === 1
+                    ? Effect.fail(new RepoMonitorError({ message: "PM temporarily unavailable" }))
+                    : Effect.succeed({ dispatchedThreadId: null }),
+                ),
+              workflows.repoOpened,
+            ),
+          });
+          yield* service.upsertRule({
+            projectId,
+            name: TrimmedNonEmptyString.make("Triage"),
+            enabled: true,
+            eventKinds: ["issue_opened"],
+            filter: {},
+            actionKind: "notify_pm",
+            promptTemplate: TrimmedNonEmptyString.make("Triage {{issueKey}}"),
+            cooldownSec: NonNegativeInt.make(0),
+            maxTriggersPerHour: PositiveInt.make(20),
+          });
+          const event = parseGitHubWebhookEvent({
+            projectId,
+            githubEvent: "issues",
+            body: JSON.stringify({
+              action: "opened",
+              issue: {
+                number: 42,
+                title: "Issue 42",
+                html_url: issue.url,
+                user: { login: "alice" },
+              },
+            }),
+            receivedAt: "1970-01-01T00:01:00.000Z",
+          })!;
+          forge.open.unshift(
+            ...Array.from({ length: 100 }, (_, i) =>
+              issueAt(String(i + 100), "1970-01-01T00:02:00.000Z"),
+            ),
+          );
+          forge.outage.active = true;
+          yield* service.ingestWebhookEvent({ projectId, event, selfAccountLogins: [] });
+          assert.lengthOf(yield* service.retryPendingActions(projectId), 0);
+          assert.equal(attempts, 0);
+          forge.outage.active = false;
+          assert.lengthOf(yield* service.retryPendingActions(projectId), 0);
+          assert.equal(attempts, 1);
+          assert.lengthOf(yield* service.retryPendingActions(projectId), 1);
+          assert.lengthOf(yield* service.retryPendingActions(projectId), 0);
+          assert.equal(attempts, 2);
+        }).pipe(
+          Effect.provide(
+            MonitorStore.layer.pipe(
+              Layer.provideMerge(database),
+              Layer.provideMerge(NodeCrypto.layer),
+            ),
+          ),
+        );
+        const runs = (yield* workflows.list()).filter((run) => run.workflow === "triage");
+        assert.lengthOf(runs, 1);
+        yield* workflows.waitFor(runs[0]!.runId, status("completed"));
+        assert.deepStrictEqual(forge.comments, ["42: Looking at Issue 42."]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

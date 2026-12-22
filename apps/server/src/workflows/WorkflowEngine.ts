@@ -31,6 +31,7 @@ import { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   type PullRequestListCursors,
+  type IssueListCursors,
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
@@ -63,6 +64,7 @@ import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   type Issue,
+  type IssuePage,
   isSettled,
   type PullRequest,
   type PullRequestAddress,
@@ -143,6 +145,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     projectIdOf: plain(trackers.projectIdOf),
     issues: {
       list: plain(trackers.issues.list),
+      listPage: plain(trackers.issues.listPage),
       read: plain(trackers.issues.read),
       comment: plain(trackers.issues.comment),
       setState: plain(trackers.issues.setState),
@@ -516,15 +519,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           const lookup = Effect.gen(function* () {
             if ((yield* forge.projectIdOf(trigger.project)) !== event.projectId) return undefined;
             if (trigger.kind === "issues") {
-              const entries = yield* forge.issues.list({
-                project: trigger.project,
-                state: "all",
-                sort: "created",
-                limit: LOOK_AT_MOST,
-                labels: trigger.labels,
-                query: trigger.query,
-              });
-              return entries.find(match);
+              let cursors: IssueListCursors | undefined;
+              do {
+                const page: IssuePage = yield* forge.issues.listPage({
+                  cursors,
+                  project: trigger.project,
+                  state: "all",
+                  sort: "created",
+                  limit: LOOK_AT_MOST,
+                  labels: trigger.labels,
+                  query: trigger.query,
+                });
+                const entry = page.entries.find(match);
+                if (entry !== undefined) return entry;
+                cursors = page.cursors;
+              } while (cursors !== undefined);
+              return undefined;
             }
             let cursors: PullRequestListCursors | undefined;
             do {
@@ -558,9 +568,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     ),
                   ),
             ),
-            Effect.catch((error) =>
-              Effect.logWarning("Workflow event delivery failed", { key, error }),
-            ),
+            Effect.catchTags({
+              WorkflowInputError: (error) =>
+                Effect.logWarning("Workflow rejected event input", { key, error }),
+            }),
           );
         }
       }

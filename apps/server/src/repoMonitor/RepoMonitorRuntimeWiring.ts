@@ -250,6 +250,14 @@ export const withWorkflowDelivery =
     const { kind, url } = input.event;
     if ((kind !== "issue_opened" && kind !== "pr_opened") || !url) return dispatch(input);
     return deliver({ kind, url, projectId: input.rule.projectId }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new RepoMonitorError({
+            message: "Workflow delivery failed",
+            ruleId: input.rule.id,
+            cause,
+          }),
+      ),
       Effect.andThen(dispatch(input)),
     );
   };

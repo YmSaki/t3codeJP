@@ -1,3 +1,4 @@
+import type { WorkflowForgeError } from "./WorkflowForge.ts";
 import {
   type WorkflowCounts,
   type WorkflowHook,
@@ -214,7 +215,7 @@ export class Workflows extends Context.Service<
       readonly kind: "issue_opened" | "pr_opened";
       readonly projectId: string;
       readonly url: string;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<void, WorkflowError | WorkflowForgeError>;
     readonly sweep: Effect.Effect<void>;
   }
 >()("t3/workflows/Workflows") {}

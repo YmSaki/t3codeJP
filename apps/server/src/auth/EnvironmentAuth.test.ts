@@ -84,6 +84,10 @@ const requestMetadata = {
   ipAddress: "192.168.1.23",
 };
 
+it("labels a workflow answer without device metadata with the fork name", () => {
+  expect(EnvironmentAuth.clientSessionLabel(undefined)).toBe("T3CodeJP client");
+});
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "EnvironmentAuth.layer",
   (it) => {
