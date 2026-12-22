@@ -12,7 +12,7 @@ export const SpeechSynthesisProvider = Schema.Union([
   Schema.Literal("local"),
 ]);
 export type SpeechSynthesisProvider = typeof SpeechSynthesisProvider.Type;
-const READ_ALOUD_LABELS = {
+export const READ_ALOUD_LABELS = {
   off: "Off",
   system: "System voices",
   local: "Local model",
@@ -237,3 +237,11 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
     }
   }
 }
+
+export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5] as const;
+
+export const WORD_TIMING_MODEL_ID = "word-timing";
+
+export const speechSpeedAppliedByProvider = (catalog: SpeechSynthesisCatalog, model: string) =>
+  catalog.models.find((entry) => entry.id === model)?.speedAppliedByProvider ??
+  catalog.speedAppliedByProvider;

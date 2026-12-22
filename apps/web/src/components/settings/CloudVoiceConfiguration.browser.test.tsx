@@ -1,5 +1,9 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -7,38 +11,43 @@ import { render } from "../../../test/render";
 import "~/index.css";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
 vi.mock(import("../../state/session"), { spy: true });
-vi.mock("../../state/environments", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../state/environments")>()),
-  useEnvironments: () => ({
-    environments: [
-      {
-        environmentId: "voice-host",
-        label: "Laptop",
-        connection: { phase: "available" },
-        serverConfig: {
-          featureFlags: { secretProviders: true },
-          secretReferences: true,
-          settings: {
-            secretProviders: {
-              work: { kind: "one_password", label: "Work vault", config: { account: "work" } },
+vi.mock("../../state/environments", async (importOriginal) => {
+  const presentationById = new Map();
+  return {
+    ...(await importOriginal<typeof import("../../state/environments")>()),
+    useEnvironments: () => ({
+      presentationById,
+      environments: [
+        {
+          environmentId: "voice-host",
+          label: "Laptop",
+          connection: { phase: "available" },
+          serverConfig: {
+            featureFlags: { secretProviders: true },
+            secretReferences: true,
+            settings: {
+              secretProviders: {
+                work: { kind: "one_password", label: "Work vault", config: { account: "work" } },
+              },
+            },
+            environment: {
+              platform: { os: "linux", arch: "x64" },
+              capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
             },
           },
-          environment: {
-            platform: { os: "linux", arch: "x64" },
-            capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
-          },
         },
-      },
-    ],
-  }),
-}));
+      ],
+    }),
+  };
+});
 
-const id = EnvironmentId.make("voice-host");
 const grantKey = "t3code:voice-audio-grant:v1";
+const id = EnvironmentId.make("voice-host");
 
 async function withVoicePanel(
   route: (url: URL, request: RequestInfo | URL, init?: RequestInit) => Promise<Response> | null,
@@ -147,6 +156,170 @@ it("enables the chosen provider only after a successful setup", async () => {
   );
 });
 
+it("uses a provider's saved key without writing it, and turns dictation off", async () => {
+  chooseAudioDestination({ kind: "environment", environmentId: id });
+  await withVoicePanel(
+    (url) =>
+      url.pathname === "/api/voice/cloud/keys"
+        ? Promise.resolve(Response.json({ openai: false, xai: true }))
+        : null,
+    async (screen) => {
+      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      await destination.click();
+      await page.getByRole("option", { name: "Grok Voice Transcribe via Laptop" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Use Grok Voice Transcribe" })
+        .click();
+      await expect.element(destination).toHaveTextContent("Grok Voice Transcribe via Laptop");
+      await destination.click();
+      await page.getByRole("option", { name: "Off", exact: true }).click();
+      await expect.element(destination).toHaveTextContent("Off");
+    },
+  );
+});
+
+it("confirms a read-aloud provider in its key dialog, after the key lookup", async () => {
+  let finishLookup: () => void = () => {};
+  const lookup = new Promise<void>((resolve) => {
+    finishLookup = resolve;
+  });
+  const writes: unknown[] = [];
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({ readAloud: DEFAULT_READ_ALOUD_SETTINGS });
+  try {
+    await withVoicePanel(
+      (url, request, init) => {
+        if (url.pathname === "/api/voice/cloud/keys")
+          return lookup.then(() => Response.json({ openai: false, xai: false, openrouter: false }));
+        if (url.pathname === "/api/voice/cloud/xai/key")
+          return new Request(request, init).json().then((body) => {
+            writes.push(body);
+            return new Response(null, { status: 204 });
+          });
+        if (url.pathname === "/api/voice/synthesis/xai/models")
+          return Promise.resolve(
+            Response.json({
+              ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+              apiKeyProvider: "xai",
+              defaultModel: "server-default",
+              supportsModelSelection: true,
+              models: [{ id: "server-default", name: "Server default", voices: [] }],
+            }),
+          );
+        return null;
+      },
+      async (screen) => {
+        const provider = screen.getByRole("combobox", { name: "Read-aloud provider" });
+        const dialog = page.getByRole("dialog");
+        await provider.click();
+        await page.getByRole("option", { name: "Grok TTS via Laptop" }).click();
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(provider).toHaveTextContent("Off");
+        await provider.click();
+        await page.getByRole("option", { name: "Grok TTS via Laptop" }).click();
+        await expect.element(dialog.getByText(/Checking for an API key/)).toBeVisible();
+        await expect
+          .element(dialog.getByLabelText("xAI API key", { exact: true }))
+          .not.toBeInTheDocument();
+        finishLookup();
+        await dialog.getByLabelText("xAI API key", { exact: true }).fill("test-speech-key");
+        await dialog.getByRole("button", { name: "Save and enable" }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        expect(writes).toEqual([{ key: "test-speech-key" }]);
+        await expect.element(provider).toHaveTextContent("Grok TTS via Laptop");
+        await expect
+          .element(screen.getByRole("combobox", { name: "Read-aloud model" }))
+          .toHaveValue("Server default");
+      },
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});
+
+it("shows a catalog transport failure instead of empty model controls", async () => {
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({
+    readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "xai", environmentId: id },
+  });
+  try {
+    await withVoicePanel(
+      (url) =>
+        url.pathname === "/api/voice/synthesis/xai/models"
+          ? Promise.resolve(new Response(null, { status: 500 }))
+          : null,
+      async (screen) => {
+        await expect
+          .element(
+            screen.getByText(
+              "Could not load speech models. Check the selected environment and provider configuration.",
+            ),
+          )
+          .toBeVisible();
+        await expect
+          .element(screen.getByRole("combobox", { name: "Read-aloud model" }))
+          .not.toBeInTheDocument();
+      },
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});
+it("retries the selected Japanese engine without switching and shows the selected style and credit", async () => {
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({
+    readAloud: {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "local",
+      environmentId: id,
+      model: "voicevox",
+      voice: "77",
+    },
+  });
+  let ready = false;
+  try {
+    await withVoicePanel(
+      (url) =>
+        url.pathname === "/api/voice/synthesis/local/models"
+          ? Promise.resolve(
+              Response.json({
+                defaultModel: "aivis",
+                apiKeyProvider: null,
+                supportsModelSelection: true,
+                supportsVoiceSelection: true,
+                speedAppliedByProvider: true,
+                models: [
+                  { id: "aivis", name: "AivisSpeech", voices: [] },
+                  {
+                    id: "voicevox",
+                    name: "VOICEVOX",
+                    voices: ready ? ["77"] : [],
+                    voiceNames: ready ? { "77": "Example / Normal" } : {},
+                  },
+                ],
+              }),
+            )
+          : null,
+      async (screen) => {
+        await expect.element(screen.getByText(/VOICEVOX is unavailable on Laptop/)).toBeVisible();
+        await expect.element(screen.getByText(/Local model downloads are disabled/)).toBeVisible();
+        ready = true;
+        await screen.getByRole("button", { name: "Retry", exact: true }).click();
+        await expect.element(screen.getByText("VOICEVOX:Example")).toBeVisible();
+        await expect
+          .element(screen.getByRole("link", { name: "Engine terms" }))
+          .toHaveAttribute("href", "https://voicevox.hiroshiba.jp/term/");
+        expect(getClientSettings().readAloud.model).toBe("voicevox");
+        expect(getClientSettings().readAloud.voice).toBe("77");
+      },
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});
+
 it("keeps the active provider's grant when editing its key", async () => {
   chooseAudioDestination({ kind: "cloud", provider: "openai", environmentId: id });
   const grant = window.localStorage.getItem(grantKey);
@@ -169,29 +342,6 @@ it("keeps the active provider's grant when editing its key", async () => {
       await expect.element(dialog).not.toBeInTheDocument();
       expect(writes).toEqual([{ key: "replacement" }]);
       expect(window.localStorage.getItem(grantKey)).toBe(grant);
-    },
-  );
-});
-
-it("uses a provider's saved key without writing it, and turns dictation off", async () => {
-  chooseAudioDestination({ kind: "environment", environmentId: id });
-  await withVoicePanel(
-    (url) =>
-      url.pathname === "/api/voice/cloud/keys"
-        ? Promise.resolve(Response.json({ openai: false, xai: true }))
-        : null,
-    async (screen) => {
-      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await destination.click();
-      await page.getByRole("option", { name: "Grok Voice Transcribe via Laptop" }).click();
-      await page
-        .getByRole("dialog")
-        .getByRole("button", { name: "Use Grok Voice Transcribe" })
-        .click();
-      await expect.element(destination).toHaveTextContent("Grok Voice Transcribe via Laptop");
-      await destination.click();
-      await page.getByRole("option", { name: "Off", exact: true }).click();
-      await expect.element(destination).toHaveTextContent("Off");
     },
   );
 });

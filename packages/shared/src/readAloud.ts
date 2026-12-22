@@ -253,7 +253,7 @@ function fileParts(path: string, file: SpokenFile) {
 
 const WEB_URL =
   /^https?:\/\/(?:[^@/?#]*@)?(\[[0-9a-f.]*:[0-9a-f:.]*\]|[^/?#:[\]]+)(?::\d*)?(\/[^?#]*)?([?#].*)?$/i;
-// A host and one short path segment, such as `t3.codes/docs`, is read whole.
+// A host and one short path segment, such as `example.org/docs`, is read whole.
 const SHORT_URL = 32;
 
 /** A bare web address as words: a place on a code host, a short address, or else its host. */
@@ -866,3 +866,14 @@ const READ_ALOUD_LEVEL_GAIN = 8;
 export function readAloudLevel(meanSquare: number) {
   return Math.min(1, Math.sqrt(meanSquare) * READ_ALOUD_LEVEL_GAIN) || 0;
 }
+
+export function smoothReadAloudLevel(previous: number, target: number) {
+  return (
+    target +
+    (previous - target) * (target > previous ? READ_ALOUD_LEVEL_ATTACK : READ_ALOUD_LEVEL_RELEASE)
+  );
+}
+
+const READ_ALOUD_LEVEL_ATTACK = Math.exp(-READ_ALOUD_LEVEL_INTERVAL_MS / 75);
+
+const READ_ALOUD_LEVEL_RELEASE = Math.exp(-READ_ALOUD_LEVEL_INTERVAL_MS / 200);
