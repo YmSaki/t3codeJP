@@ -17,7 +17,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +29,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
+import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -39,13 +40,13 @@ import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject
 const TABS = [
   {
     value: "needs-you",
-    label: msg({ context: "tab, workflow runs waiting on the user" })`Needs you`,
+    label: msg("Needs you", { $context: "tab, workflow runs waiting on the user" }),
   },
-  { value: "running", label: msg({ context: "tab, workflow runs under way" })`Running` },
-  { value: "all", label: msg({ context: "tab, all workflow runs" })`All` },
+  { value: "running", label: msg("Running", { $context: "tab, workflow runs under way" }) },
+  { value: "all", label: msg("All", { $context: "tab, all workflow runs" }) },
 ] as const satisfies ReadonlyArray<{
   readonly value: WorkflowListTab;
-  readonly label: string | Msg;
+  readonly label: string;
 }>;
 
 const NOTHING: Record<WorkflowListTab, string> = {
@@ -173,7 +174,7 @@ function EnvironmentRuns(props: {
       )}
       {listed.length === 0 ? (
         <Text className="px-5 py-6 text-center text-sm text-foreground-muted">
-          {kind === null ? m(NOTHING[tab]) : gt`No questions of this kind wait on you.`}
+          {kind === null ? m(NOTHING[tab]) : gt("No questions of this kind wait on you.")}
         </Text>
       ) : (
         listed.map((node) => (
@@ -197,7 +198,9 @@ function EnvironmentRuns(props: {
           onPress={() => setShowSkipped(!showSkipped)}
         >
           <Text className="text-xs text-foreground-muted">
-            {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: visible.skipped }} skipped`}
+            {showSkipped
+              ? gt("Hide skipped")
+              : gt("Show {count} skipped", { count: visible.skipped })}
           </Text>
         </Pressable>
       ) : null}
@@ -222,7 +225,11 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
 
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
-  const { environments, isReady } = useEnvironments();
+  const { environments: connected, isReady } = useEnvironments();
+  const configs = useServerConfigs();
+  const environments = connected.filter(
+    (env) => configs.get(env.environmentId)?.settings.workflowsEnabled,
+  );
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
   const gt = useGT();
@@ -238,8 +245,8 @@ export function WorkflowsScreen() {
     return (
       <EmptyState
         variant="plain"
-        title={gt`No environment connected`}
-        detail={gt`Connect an environment to see its workflow runs.`}
+        title={gt("No environment connected")}
+        detail={gt("Connect an environment to see its workflow runs.")}
       />
     );
   }
@@ -301,8 +308,10 @@ export function WorkflowsScreen() {
         settled ? (
           <EmptyState
             variant="plain"
-            title={gt`No workflow runs yet`}
-            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
+            title={gt("No workflow runs yet")}
+            detail={gt(
+              "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
+            )}
           />
         ) : null
       ) : (
@@ -322,7 +331,7 @@ export function WorkflowsScreen() {
               contentContainerClassName="gap-2 px-5 pb-2"
             >
               <Chip
-                label={gt({ context: "filter, every kind of workflow question" })`All kinds`}
+                label={gt("All kinds", { $context: "filter, every kind of workflow question" })}
                 selected={kind === null}
                 onPress={() => pickKind(undefined)}
               />
@@ -331,7 +340,7 @@ export function WorkflowsScreen() {
                   key={candidate.kind}
                   label={`${
                     candidate.label ??
-                    gt({ context: "workflow questions that have no kind" })`Other`
+                    gt("Other", { $context: "workflow questions that have no kind" })
                   } ${candidate.count}`}
                   selected={kind === candidate.kind}
                   onPress={() => pickKind(candidate.kind)}

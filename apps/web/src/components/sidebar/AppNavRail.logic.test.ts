@@ -12,6 +12,8 @@ describe("resolveAppNavRailSection", () => {
     ["/env-1/thread-1", "home"],
     ["/draft/draft-1", "home"],
     ["/workspace/meta-1", "home"],
+    ["/workflows", "workflows"],
+    ["/workflows-old", "home"],
     ["/worklog", "worklog"],
     ["/plugins", "plugins"],
     ["/issues", "issues"],

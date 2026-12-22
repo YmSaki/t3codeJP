@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { MFunctionType as M } from "gt-i18n/types";
 import {
   type IssueRef,
   type PullRequestRef,
@@ -284,7 +284,7 @@ export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFall
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
   return section.triggers.length === 0
     ? resolve(msg("Started by hand"))
-    : resolve(msg`Starts on ${{ triggers: section.triggers.join(", ") }}`);
+    : resolve(msg("Starts on {triggers}", { triggers: section.triggers.join(", ") }));
 }
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
@@ -440,18 +440,18 @@ export function workflowRunState(
 } {
   const { run } = node;
   const input = {
-    word: resolve(msg({ context: "workflow run status: it waits on a person" })`Needs you`),
+    word: resolve(msg("Needs you", { $context: "workflow run status: it waits on a person" })),
     tone: "input",
   } as const;
   const working = {
-    word: resolve(msg({ context: "workflow run status" })`Working`),
+    word: resolve(msg("Working", { $context: "workflow run status" })),
     tone: "working",
   } as const;
   if (node.questions.length > 0) return input;
   switch (run.status) {
     case "paused":
       return {
-        word: resolve(msg({ context: "workflow run status" })`Paused`),
+        word: resolve(msg("Paused", { $context: "workflow run status" })),
         tone: "failed",
       };
     case "running":
@@ -461,29 +461,31 @@ export function workflowRunState(
       if (detail.startsWith("agent ")) return working;
       if (detail.startsWith("sleep ")) {
         return {
-          word: resolve(msg({ context: "workflow run status" })`Sleeping`),
+          word: resolve(msg("Sleeping", { $context: "workflow run status" })),
           tone: "quiet",
         };
       }
       if (detail.startsWith("queue ")) {
         return {
-          word: resolve(msg({ context: "workflow run status: it waits for a free place" })`Queued`),
+          word: resolve(
+            msg("Queued", { $context: "workflow run status: it waits for a free place" }),
+          ),
           tone: "quiet",
         };
       }
       // Something below it holds it up; say that, not that it idles.
       if (node.children.some(needsPerson)) return input;
-      return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
+      return { word: resolve(msg("Waiting", { $context: "workflow run status" })), tone: "quiet" };
     }
     case "completed":
-      return { word: resolve(msg({ context: "workflow run status" })`Done`), tone: "done" };
+      return { word: resolve(msg("Done", { $context: "workflow run status" })), tone: "done" };
     case "stopped":
-      return { word: resolve(msg({ context: "workflow run status" })`Stopped`), tone: "quiet" };
+      return { word: resolve(msg("Stopped", { $context: "workflow run status" })), tone: "quiet" };
     case "skipped":
-      return { word: resolve(msg({ context: "workflow run status" })`Skipped`), tone: "quiet" };
+      return { word: resolve(msg("Skipped", { $context: "workflow run status" })), tone: "quiet" };
     case "cancelled":
       return {
-        word: resolve(msg({ context: "workflow run status" })`Cancelled`),
+        word: resolve(msg("Cancelled", { $context: "workflow run status" })),
         tone: "quiet",
       };
   }
@@ -500,8 +502,8 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
     const more = node.questions.length - 1;
     const question = readWorkflowQuestion(asked).title;
     return more > 0
-      ? resolve(msg`Asks: ${{ question }} and ${{ more }} more`)
-      : resolve(msg`Asks: ${{ question }}`);
+      ? resolve(msg("Asks: {question} and {more} more", { question, more }))
+      : resolve(msg("Asks: {question}", { question }));
   }
   const below = flattenWorkflowRunNodes(node.children);
   const holding = below.find(
@@ -517,27 +519,27 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
         return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
       }
       if (detail.startsWith("agent ")) {
-        return resolve(msg`${{ step: detail.slice(6) }} is working`);
+        return resolve(msg("{step} is working", { step: detail.slice(6) }));
       }
       if (detail.startsWith("sleep ")) {
-        return resolve(msg`Sleeping at ${{ step: detail.slice(6) }}`);
+        return resolve(msg("Sleeping at {step}", { step: detail.slice(6) }));
       }
       if (detail.startsWith("queue ")) {
-        return resolve(msg`Queued for ${{ pool: detail.slice(6) }}`);
+        return resolve(msg("Queued for {pool}", { pool: detail.slice(6) }));
       }
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
-          ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
-          : resolve(msg`${{ count: open.length }} runs under way`);
+          ? resolve(msg("Runs {run}", { run: open[0]!.run.title }))
+          : resolve(msg("{count} runs under way", { count: open.length }));
       }
       return detail === ""
-        ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
-        : resolve(msg`Waiting for ${{ step: detail }}`);
+        ? resolve(msg("Waiting", { $context: "what a workflow run is doing now" }))
+        : resolve(msg("Waiting for {step}", { step: detail }));
     case "completed": {
       const line = workflowResultLines(run.result)[0];
       if (line === undefined) {
-        return resolve(msg({ context: "what a workflow run is doing now" })`Finished`);
+        return resolve(msg("Finished", { $context: "what a workflow run is doing now" }));
       }
       return firstLine(line.label === null ? line.value : `${line.label}: ${line.value}`);
     }
@@ -1008,10 +1010,10 @@ export function workflowStepTime(
     }
     // Round with toFixed first: Intl rounds 1.45 up to 1.5, where the column has always read 1.4.
     const seconds = format.format(Number((Math.max(ms, 100) / 1000).toFixed(1)));
-    return resolve(msg`${{ seconds }}s`);
+    return resolve(msg("{seconds}s", { seconds }));
   }
   const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return resolve(msg`${{ seconds }}s`);
+  if (seconds < 60) return resolve(msg("{seconds}s", { seconds }));
   return formatDuration(ms, resolve);
 }
 

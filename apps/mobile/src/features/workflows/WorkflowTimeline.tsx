@@ -12,7 +12,7 @@ import {
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowQuestion } from "@t3tools/contracts";
-import { useGT, useMessages, plural, part as gtPart } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
@@ -20,7 +20,7 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/cn";
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
@@ -327,30 +327,26 @@ export function WorkflowTimeline(props: {
     if (asks(beat))
       return props.question(beat) === null
         ? null
-        : gt({ context: "workflow run status: it waits on a person" })`Needs you`;
+        : gt("Needs you", { $context: "workflow run status: it waits on a person" });
     switch (beat.kind) {
       case "agent":
-        return gt`working`;
+        return gt("working");
       case "sleep":
-        return gt`sleeping`;
+        return gt("sleeping");
       case "wait":
-        return gt`waiting`;
+        return gt("waiting");
       case "queue":
         return beat.ahead === undefined || beat.ahead === 0
-          ? gt({ context: "a workflow step waits for a free place" })`queued, next in line`
-          : gt`${plural(
-              { count: beat.ahead },
-              {
-                one: gtPart`queued, ${{ count: beat.ahead }} ahead`,
-                other: gtPart`queued, ${{ count: beat.ahead }} ahead`,
-              },
-            )}`;
+          ? gt("queued, next in line", { $context: "a workflow step waits for a free place" })
+          : gt("{count, plural, one {queued, {count} ahead} other {queued, {count} ahead}}", {
+              count: beat.ahead,
+            });
       default:
-        return gt`under way`;
+        return gt("under way");
     }
   };
   const asideOf = (beat: WorkflowBeat): string | null => {
-    if (beat.status === "failed") return workflowOneLine(beat.detail ?? gt`failed`);
+    if (beat.status === "failed") return workflowOneLine(beat.detail ?? gt("failed"));
     if (beat.status === "running") return null;
     switch (beat.kind) {
       case "agent": {
@@ -361,14 +357,14 @@ export function WorkflowTimeline(props: {
         const answer = workflowAnswer(beat.result);
         if (answer !== null)
           return isOwnWorkflowAnswer(answer, props.sessionId)
-            ? gt`You answered ${{ choice: answer.choice }}`
+            ? gt("You answered {choice}", { choice: answer.choice })
             : answer.answeredBy === null
-              ? gt`Answered ${{ choice: answer.choice }}`
-              : gt`${{ who: answer.answeredBy }} answered ${{ choice: answer.choice }}`;
+              ? gt("Answered {choice}", { choice: answer.choice })
+              : gt("{who} answered {choice}", { who: answer.answeredBy, choice: answer.choice });
         const withdrawal = workflowWithdrawal(beat.result);
         return withdrawal === null
-          ? gt`nobody answered`
-          : gt`withdrawn by ${{ by: withdrawal.by }}`;
+          ? gt("nobody answered")
+          : gt("withdrawn by {by}", { by: withdrawal.by });
       }
       case "run": {
         const child = node.children.find(
@@ -445,7 +441,10 @@ export function WorkflowTimeline(props: {
             name={
               names.length <= 2
                 ? names.join(" · ")
-                : gt`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`
+                : gt("{names} and {count} more", {
+                    names: names.slice(0, 2).join(" · "),
+                    count: names.length - 2,
+                  })
             }
             aside={null}
             verb={null}
@@ -486,9 +485,9 @@ export function WorkflowTimeline(props: {
                         : "done"
               }
               palette={palette}
-              name={gt`${{ count: row.beats.length }} in parallel`}
+              name={gt("{count} in parallel", { count: row.beats.length })}
               aside={null}
-              verb={working ? gt`${{ count: running }} running` : null}
+              verb={working ? gt("{count} running", { count: running }) : null}
               time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
             />
             <BranchOut palette={palette} />
@@ -543,7 +542,7 @@ export function WorkflowTimeline(props: {
             palette={palette}
             name={asked.name}
             aside={null}
-            verb={gt({ context: "workflow run status: it waits on a person" })`Needs you`}
+            verb={gt("Needs you", { $context: "workflow run status: it waits on a person" })}
             verbTone="input"
             time={null}
           />
@@ -561,7 +560,7 @@ export function WorkflowTimeline(props: {
           <TimelineRow
             tone="failed"
             palette={palette}
-            name={gt({ context: "workflow run status" })`Paused`}
+            name={gt("Paused", { $context: "workflow run status" })}
             aside={null}
             verb={null}
             time={null}
@@ -583,10 +582,10 @@ export function WorkflowTimeline(props: {
           palette={palette}
           name={
             run.status === "stopped"
-              ? gt({ context: "how a workflow run ended" })`Stopped`
+              ? gt("Stopped", { $context: "how a workflow run ended" })
               : run.status === "skipped"
-                ? gt({ context: "how a workflow run ended" })`Skipped`
-                : gt({ context: "how a workflow run ended" })`Cancelled`
+                ? gt("Skipped", { $context: "how a workflow run ended" })
+                : gt("Cancelled", { $context: "how a workflow run ended" })
           }
           aside={run.detail}
           verb={null}

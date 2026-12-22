@@ -142,6 +142,7 @@ export function AndroidWorkspaceNavigation(props: {
           threads: gt("Chats", { $context: "navigation tab, list of chat threads" }),
           pullRequests: m(WORKSPACE_TAB_LABELS.pullRequests),
           issues: m(WORKSPACE_TAB_LABELS.issues),
+          workflows: m(WORKSPACE_TAB_LABELS.workflows),
           usage: m(WORKSPACE_TAB_LABELS.usage),
           settings: gt("Settings"),
           expandedPullRequests: gt("Pull requests"),

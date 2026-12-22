@@ -139,17 +139,17 @@ export function BeatCard(props: {
           )}
         >
           {running
-            ? gt({ context: "workflow step status" })`Working`
+            ? gt("Working", { $context: "workflow step status" })
             : beat.status === "failed"
-              ? gt({ context: "workflow step status" })`Failed`
-              : gt({ context: "workflow step status" })`Done`}
+              ? gt("Failed", { $context: "workflow step status" })
+              : gt("Done", { $context: "workflow step status" })}
         </Text>
       </View>
       {answer === null ? null : (
         <Text className="text-sm text-foreground">
           {answer.reason === null
-            ? gt`Answered ${{ choice: answer.choice }}`
-            : gt`Answered ${{ choice: answer.choice }}: ${{ reason: answer.reason }}`}
+            ? gt("Answered {choice}", { choice: answer.choice })
+            : gt("Answered {choice}: {reason}", { choice: answer.choice, reason: answer.reason })}
         </Text>
       )}
       {answer?.answeredAt == null ? null : (
@@ -181,8 +181,8 @@ export function BeatCard(props: {
       {withdrawal === null ? null : (
         <Text className="text-sm text-foreground">
           {withdrawal.reason === null
-            ? gt`Withdrawn by ${{ by: withdrawal.by }}.`
-            : gt`Withdrawn by ${{ by: withdrawal.by }}: ${{ reason: withdrawal.reason }}`}
+            ? gt("Withdrawn by {by}.", { by: withdrawal.by })
+            : gt("Withdrawn by {by}: {reason}", { by: withdrawal.by, reason: withdrawal.reason })}
         </Text>
       )}
       {child === null ? null : (
@@ -204,8 +204,8 @@ export function BeatCard(props: {
               size="compact"
               label={
                 running
-                  ? gt`Watch live`
-                  : gt({ context: "button, opens the agent's conversation" })`Transcript`
+                  ? gt("Watch live")
+                  : gt("Transcript", { $context: "button, opens the agent's conversation" })
               }
               onPress={() => opener?.(thread)}
             />
@@ -213,7 +213,7 @@ export function BeatCard(props: {
           {child === null ? null : (
             <Button
               size="compact"
-              label={gt`Open run`}
+              label={gt("Open run")}
               onPress={() => props.onOpenRun(child.runId)}
             />
           )}

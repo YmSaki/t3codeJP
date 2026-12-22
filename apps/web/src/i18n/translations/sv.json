@@ -397,6 +397,34 @@
   "476ca970255eaea4": "Länka den här miljön till T3 Connect för en publik URL.",
   "6b80f5b38a8f9950": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
   "c5a7b1d3891dd0b8": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",
+  "3669395daf36fd33": "Inte längre registrerat på den här servern",
+  "fe513cf316e796e3": "Körs som en del av andra arbetsflöden",
+  "ccf00b97925efab3": "Startas manuellt",
+  "421e585eb092b07b": "Startar vid {triggers}",
+  "7bd7c58592671384": "Behöver dig",
+  "834ca879c14c167b": "Arbetar",
+  "582d6df7dfab86fb": "Pausad",
+  "ea6583ce92507ee3": "Sover",
+  "7150557773b3818b": "I kö",
+  "7ea8cb8af281ce93": "Väntar",
+  "1347868f2523140e": "Klar",
+  "57d76c4614054271": "Stoppad",
+  "5c7344bd51d0b966": "Överhoppad",
+  "b2074e9bd23049a6": "Avbruten",
+  "5bb7401807ee2fb5": "Frågar: {question} och {more} till",
+  "9e4286183d5f9e34": "Frågar: {question}",
+  "474c18d001bd6717": "Ett steg misslyckades",
+  "d3890f4eb1508781": "Kör sina egna steg",
+  "3e7ced10c9482af0": "{step} arbetar",
+  "237e1bcb1cf1bdec": "Sover vid {step}",
+  "efbeb3993ee2c3f5": "Köar för {pool}",
+  "3f7b17ac5a20c8d2": "Kör {run}",
+  "0306f5f324b8aaa5": "{count} körningar pågår",
+  "e8fd779b84a202a2": "Väntar",
+  "b6d55657e1a027b8": "Väntar på {step}",
+  "e942562a42aede34": "Klar",
+  "26b2b9727fe11289": "Avslutad i förtid",
+  "ba392a6319fd43e0": "{seconds} s",
   "1bb995dcec481554": "Godkänn den här enheten på {host}. Den visar koden {verificationCode}.",
   "8696a33219944832": "Kunde inte skapa auktoriseringsbeviset för websocket.",
   "5678f133a8631f7d": "Din molninloggning har ändrats. Logga in igen för att auktorisera miljön.",
@@ -1134,7 +1162,6 @@
   "1def3827b7403ac6": "E-postmall",
   "9ed38458996c973a": "Slack-mall",
   "0eb8cb19daf61b59": "{ms} ms",
-  "ba392a6319fd43e0": "{seconds} s",
   "40bc7efea699741f": "{minutes} min {seconds} s",
   "93918bb7fbf62e92": "{hours} h {minutes} min {seconds} s",
   "d3a9046187e04d81": "{hours} h {seconds} s",
@@ -1773,6 +1800,8 @@
   "2e995206e087c3fc": "Försök svara när anslutningen eller den väntande inmatningen är löst.",
   "604ec3067171a0d7": "Konversation",
   "d6182a057ea12624": "Överordnad tråd",
+  "f2d8537c33cc55a5": "Steg i arbetsflödeskörningen",
+  "ba8337dca3232880": "Öppna körning",
   "30fa4a764d11ae42": "Kunde inte ladda ned {name}",
   "4952f87dc98191a7": "Bilagan är inte tillgänglig.",
   "2fd6d178493fb407": "Det gick inte att avbryta den aktuella omgången.",
@@ -1861,6 +1890,7 @@
   "57e875b79b98ab82": "Öppna ärenden",
   "8eb481476ecb27f7": "Open Kanban board",
   "f1db0a234c777a1d": "Använd T3 Code i en annan app (MCP)",
+  "6050f22f63e2bcb5": "Öppna arbetsflöden",
   "a0cc19e60dd99851": "Öppna användning",
   "793d8960f1775dde": "Open worklog",
   "20de2400b7474ea0": "Öppna plugins",
@@ -9855,6 +9885,8 @@
   "9ae293971d93c819": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "0aa5406ac4d7f7c7": "Gästlänkar",
   "f0e853acd2006d53": "Länkade miljöer",
+  "ef10c2dff987f3ea": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
+  "2dadb2359422121c": "Arbetsflöden",
   "13e86eb5d8287a71": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "d4b2a2ec812aafb0": "Föreslå nästa prompt",
   "462021fa6401b36f": "Agenter når HTTP MCP-servrar via T3CodeJP, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
@@ -11690,6 +11722,7 @@
   "d443390c4d2dcfd4": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
   "6826fa9579c22035": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
   "f10c06cba0cdf7fe": "beta länka en annan dator vps peer agenter arbetar där delegera",
+  "bc0b409d89ce086e": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "4a21cf825a2045b0": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
   "bc23d5fbad5766e7": "beta PR-bevakning GitHub kommentarer granskningar",
   "e3a49937c712def2": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
@@ -13654,6 +13687,434 @@
   "2cddd6095abc734a": "7 dagar",
   "53493056306708cf": "30 dagar",
   "c719359d18d37ad3": "90 dagar",
+  "0bd950151ddc6407": "Lämna utan att spara? Dina ändringar i filen går förlorade.",
+  "6914e22d357f0ad6": "Sparad och körs",
+  "aff389354a031d6f": "Filen på disken går inte att läsa in. Den senaste versionen som gick att läsa in körs vidare.",
+  "858effde748ab563": "Sparad, men den körs inte än.",
+  "ddb37138df660942": "Inte sparad. Inget ändrades på servern.",
+  "6ef4db489e40e39e": "Kunde inte spara",
+  "c89624a2e9af1793": "{name} är inte ansluten",
+  "b5a352a43adb4c17": "Dess arbetsflöden visas igen när den ansluter igen. Välj en annan miljö för att se dess körningar.",
+  "3dcedb736d20aae5": "Kunde inte läsa arbetsflödesfilerna",
+  "b09f4df8d76ae8ea": "Ta bort {file}? Arbetsflödena som den definierar kan inte längre startas.",
+  "b4535f5a03689d27": "{name} är inte ansluten. Det du skriver här finns kvar och kan sparas när den är tillbaka.",
+  "b54c78d85fd942ea": "Borttagen, men det som körs har inte hunnit ikapp än.",
+  "407c228d7da0b7df": "Inte borttagen. Inget ändrades på servern.",
+  "1a6aa10f3cc14fff": "De här filerna passar inte ihop. Det som kördes förut körs vidare.",
+  "259312516a1dbe6f": "Filnamn",
+  "2f48ab2aa0586853": "Definierar inga arbetsflöden",
+  "ba5adfa37b55b8c5": [
+    "Rad ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ":"
+  ],
+  "d94eb9ab3201b641": "Ta bort",
+  "84c900d1ae72adc6": "Spara",
+  "5912d817be03247a": "Filen ändrades på disken medan du redigerade. Om du sparar ersätts den ändringen.",
+  "0b1e6f5608826387": "Läs in filen och släng mina ändringar",
+  "f47b4c06aeb77c1c": "Läser in arbetsflödesfilerna…",
+  "4353bfd401d58f87": [
+    "Varje fil i",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "definierar arbetsflöden. En ändring i någon av dem plockas upp utan omstart."
+  ],
+  "0c165251a06f10f1": "Ny fil",
+  "8e97cf734b4463e7": "Skapa",
+  "2ec0d5108fd6cebe": "Inga arbetsflöden än. Skapa den första filen här, eller be en agent skriva en i den mappen.",
+  "5601350626e8cfe9": "Går inte att läsa in",
+  "45a94c724845ec1d": "Övrigt",
+  "5459bf696a187c26": "Kunde inte läsa in arbetsflödeskörningarna",
+  "d57c35d43b0f163a": "Den här körningen finns inte här",
+  "bb5cd4a72e39b7e8": "Länken säger inte vilken körning det kommer från.",
+  "b8dcbc93a2ca1861": "Körningen listar det inte längre.",
+  "b9aae2f7cdb1a379": "Inga arbetsflödeskörningar än",
+  "46d614fa7b4bf1e5": "Arbetsflödeskörningar",
+  "26cc9d5d6a5d67c0": "Frågor som väntar på dig",
+  "0eb8cb266fd0403f": "Filtrera körningar",
+  "10aea495f5b00340": "Filtrera frågor",
+  "b6409289e0c9a4dd": "Arbetsflöde",
+  "4ae2317927d033ad": "Alla arbetsflöden",
+  "dc7ebc7214a4b9c3": "Typ av fråga",
+  "e2131cbec8accfe3": "Alla typer",
+  "e26b47701bf45c70": "Ordning",
+  "f08fbafc9a2a03e8": "Läser in arbetsflödeskörningar",
+  "1c635faa2fb45b8b": "Har inte körts än.",
+  "0df06f7bd64a9469": "Ingen körning matchar filtret.",
+  "f25af5332ffc3734": "Inget väntar på dig.",
+  "e59d9a0a59f1b0d9": "Ingen fråga matchar filtret.",
+  "b3919d3efbfd83d4": "Körningar",
+  "dd3f019dd4a099fb": "Frågor",
+  "bc8249c8604ada98": "Stängd någon annanstans",
+  "e9c73afe0ad20f5f": "{count, plural, one {{count} körning} other {{count} körningar}}",
+  "7604475334656aa6": "{count} väntar på dig",
+  "53b6a1bb66a65417": "{count} väntar",
+  "b2bf57fe42cc5434": "{count} besvarade",
+  "156ff7b625287a1e": "Dölj överhoppade",
+  "69b985b97ab45e6b": "Visa överhoppade ({count})",
+  "c8586c9c1261ab13": "Den valda körningen",
+  "a559088e0da0767e": "Den valda frågan",
+  "e1a51ae051d128c9": "Tillbaka till listan",
+  "a3c43735e1a81498": "Skäl för {title}",
+  "5bf244763c85225f": "Motivering (r). Följer med svaret du väljer.",
+  "f65875fe4497803b": "Körningen",
+  "672a3dae06b39402": "Öppna på en egen sida",
+  "73f39f1745be3fa1": "Öppna på webben",
+  "1f84b83d649f21c7": "Länkat objekt",
+  "2328710fe097f7a5": "Inget här väntar på dig.",
+  "80125defb5fd0abb": "Kön är tom.",
+  "16359017ab76d4db": "{count} besvarade i den här sessionen. ",
+  "5457247628e5c492": "{count, plural, one {{count} till väntar utanför det här filtret.} other {{count} till väntar utanför det här filtret.}}",
+  "1ab50db28dbddd0d": "Kortkommandon",
+  "cae5c3205c01d062": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "En arbetsflödesfil har ett problem."
+    },
+    " ",
+    "Den senaste versionen som gick att läsa in körs vidare."
+  ],
+  "ed8ce6ebc73dc12d": "Öppna filen",
+  "145e1f7503ba3b2c": [
+    "Den här miljön har ingen körning med den länken.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Tillbaka till körningarna"
+    }
+  ],
+  "7934a79b6cf5cf3e": "Tillbaka till listan",
+  "783e616cb0476c17": [
+    "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett under",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Definitioner"
+    },
+    ", eller be en agent göra det.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Läs guiden"
+    }
+  ],
+  "4af0894e3bf41cce": "Läser in körningen…",
+  "5d8d278ff828102d": "Alla arbetsflöden",
+  "3b0f1659172107e4": "Alla typer",
+  "33f61ceb98a7f91d": "Äldsta först",
+  "fafb84c35e1cd95d": "Nyaste först",
+  "694f59372930958b": [
+    "ställd",
+    " ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    }
+  ],
+  "c98009be9a273b31": "Öppna körning",
+  "92b3fd4692be3196": "Frågan stängdes någon annanstans, så den kan inte besvaras här. Tryck på J för nästa.",
+  "c4b334f06c8d79cb": [
+    "Besvarad: ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    ". Körningen fortsätter utan dig."
+  ],
+  "10b6fe1c72ddc764": [
+    "Skickar ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    "…"
+  ],
+  "694c310b94370ab0": [
+    "Inte besvarad: ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    ". Inget ändrades; försök igen."
+  ],
+  "6f9f10d98470ca39": [
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " kräver en motivering. Skriv den och tryck sedan på"
+  ],
+  "87333af5e3839cb9": [
+    "Svara ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    "? Tryck på"
+  ],
+  "5dcc608130058a91": "Du kan läsa frågan men inte besvara den här.",
+  "5a67b54b4d3b5e88": "Välj med en siffra och bekräfta med Enter, eller klicka på ett alternativ.",
+  "2c88228dcf68136f": "Klicka på ett alternativ, eller tryck på Esc och välj med en siffra.",
+  "a0853e7a9b995cd3": "Tillbaka till beslutet",
+  "1513a15edb785f58": "Tillbaka till körningen",
+  "a9daa49a2cea608e": "Tillbaka till frågan",
+  "b46c8cabe10d10dc": "Vad körningen gjorde",
+  "6bc7d41e095831d3": "Visa alla",
+  "fab2b840662befd1": "tillbaka till beslutet",
+  "10adc9b6e0f77f91": "tillbaka till körningen",
+  "63b70a451c08e1aa": "tillbaka till listan",
+  "0bfd940ca0057c26": "scrolla",
+  "4150fabf1c2ab1e0": "dess kontroller",
+  "80c048a9aa342fd6": "flytta",
+  "ad54b42fb39e5444": "flytta mellan kontroller",
+  "88e1a60a5763ae49": "tryck",
+  "6ae2c21c8ce9a9be": "välj ett alternativ",
+  "ed21071d64e5b294": "bekräfta",
+  "de36e8073b449873": "avbryt",
+  "de83551dc1d3e27f": "öppna länkat objekt",
+  "0f2d3267c005ee86": "motivering",
+  "e5f0a740f34abf81": "öppna körning",
+  "b64bad46b0393fcc": "läs körningen",
+  "8779da9f65deb1b4": "filtrera",
+  "115c69de3202f664": "Öppna",
+  "a2bbf464a3be4882": "{count, plural, =1 {1:a försöket} =2 {2:a försöket} =3 {3:e försöket} other {försök {count}}}",
+  "0398ca6c1d24b92d": "i kö, näst på tur",
+  "0af6d5ffd5166214": "{count, plural, one {i kö, {count} före} other {i kö, {count} före}}",
+  "e39f89c909df4db0": "Kunde inte återuppta körningen",
+  "865f034346b82f47": "Avbryta {title}? Dess agenter stoppas och körningen kan inte återupptas.",
+  "6bc75632fd9c9136": "Kunde inte avbryta körningen",
+  "64e50329dcfdd5b0": "Klar",
+  "350162e7cc1ebea4": "Stoppad",
+  "0875cf506f4c6810": "Överhoppad",
+  "3cc43f1dbf3f8e0c": "Avbruten",
+  "ded70e75de6404ba": "Tillbaka till listan över körningar",
+  "2f4ed7dbd22be30d": "Avbryt körningen",
+  "614e5ad58a795fb5": "Stoppa",
+  "04b050b0329f0ac8": "tog {duration}",
+  "aff78e1774818ff4": "{duration} hittills",
+  "38eddd466439afc9": "Vad körningen rörde",
+  "156ec271d49ddd70": "Vad som hände",
+  "34f59bbbead0b97f": "{names} och {count} till",
+  "ac1556f6ce89a5ea": "{count} parallellt",
+  "e197c4963bacc746": "{count} körs",
+  "f5319ed9e18c0df1": "Frågar dig",
+  "882a25e9084ae1b2": "Pausad",
+  "9a03d8a9afc60387": "Steg hittills",
+  "2f2ae791afe01674": "väntar på ditt godkännande",
+  "24f8060c4ccdf928": "startar",
+  "30a5be40eb956663": "arbetar",
+  "dd7a1e58c2553933": "vaknar om {duration}",
+  "95cc952724dd7310": "vaknar strax",
+  "3cc34921c0128593": "körs",
+  "dc90739d391a5e67": "Du svarade {choice}",
+  "4e96712d839ccbff": "{who} svarade {choice}",
+  "e777db2880f53a46": "ingen svarade",
+  "201490988858b511": "återkallad av {by}",
+  "389f2563b5b763fd": "Snabba steg",
+  "99451a5d2d40440f": "Återkallad av {by}.",
+  "3ee30a50b70fffab": "Återkallad av {by}: {reason}",
+  "92e129bf413a1220": "återkallad",
+  "a41c8d758121ad81": "sov",
+  "9db248b770096984": "väntade",
+  "49be26a27dcb30e5": "köade",
+  "c76124517af28686": "har körts i {duration}",
+  "89102905bf09b0e8": "Följ live",
+  "bdf338cdff4118f0": "Transkript",
+  "811e7e992f9ff820": "kan inte fortsätta förrän dess arbetsflödesversion registreras igen",
+  "4d4cdf035e98dd57": "väntar på att du återupptar den",
+  "eb5b21dd224a5941": "försöker igen själv om {duration}",
+  "6ab3dfa749fde477": "försöker strax igen själv",
+  "44b6463aa70aa14c": "Varför den pausades",
+  "cf25e7169ab0eb7a": "Pausad vid {step}",
+  "56c48c1f220f2754": "Kunde inte svara på frågan",
+  "bfad234f016cfa3f": "Varför, i en mening. Det följer med vilket svar du än väljer.",
+  "004c41aff9c97873": "Körningar",
+  "4dc0c244a2419f6c": [
+    "Del av ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8c303e8335acb135": [
+    "startade",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8bffb377e2a6a7de": "dess version är inte längre registrerad",
+  "f92d9132f7b85d1a": "Läser in steg…",
+  "6ebc59f64c761a49": "Inget än.",
+  "19097cfb8f5a79cf": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " svarade",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "e7bbf693910057bf": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " svarade",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    ": ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    }
+  ],
+  "a759dccd157d7dae": [
+    "Du svarade",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "593b425188346781": [
+    "Du svarade",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    ": ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
+  ],
+  "3759768c5d342c22": [
+    "besvarad",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "c8eb9be36d4d51ad": [
+    "Tråd på ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
+  "bc1e0a2a0f1e9552": "Behöver dig",
+  "baafd874834e2074": "Gå till beslutet",
+  "a812f51e970740f1": [
+    "frågade",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ",
+    "· körningen väntar på dig"
+  ],
+  "02dfe6c63fd0b8a1": "Lägg till ett skäl",
+  "19abd94828a3bdbc": "Fråga agenten först",
+  "e114d37b32ab0dc7": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " kräver en anledning."
+  ],
+  "dee10c79335ff57d": "kan ha fastnat",
+  "290e0ab40b87dc17": "Brödsmulor för arbetsflöden",
+  "3169f10ddaa5a74b": "Miljö",
+  "9864ac5e60f70928": "Visning av arbetsflöden",
+  "91084b8368d44c54": "Definitioner",
+  "34ad53646f06ed80": "Arbetsflöden är avstängda",
+  "8f6589c9e0ac5d4e": "Ingen miljö ansluten",
+  "744127f8dfad7d22": "Anslut en miljö för att se dess arbetsflödeskörningar.",
+  "2d6107cb78382d08": "Arbetsflöden",
+  "16f7df687349b399": "Definitioner",
+  "bf25ea7a59cfa33d": "Behöver dig",
+  "ff20ebd6cbe36638": "Alla körningar",
+  "f0a212aadfe1257b": "Läser in redigeraren…",
+  "2400254d362de84d": "Läser in arbetsflödeskörningar…",
+  "20f194e003885e95": [
+    "Slå på dem för den här servern i",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Inställningar → Labs"
+    },
+    "."
+  ],
+  "c512071143a5ba32": "Den här tråden finns inte längre.",
+  "ed169d23683fb6ac": "Läser in tråden…",
   "a70223dd0654038b": "Previous day",
   "53b9fddbeb493c6a": "Next day",
   "6dc47c4304158044": "PM-tråd",
