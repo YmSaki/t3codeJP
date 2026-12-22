@@ -4,7 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import type { CheckpointStoreError } from "./Errors.ts";
-import type { VcsCheckpointOps, VcsCheckpointRange, VcsDiffCheckpointsInput } from "../vcs/VcsDriver.ts";
+import type {
+  VcsCheckpointOps,
+  VcsCheckpointRange,
+  VcsDiffCheckpointsInput,
+} from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 export interface CaptureCheckpointInput {

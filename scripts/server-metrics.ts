@@ -705,7 +705,10 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
   const project = path.join(directory, "project");
   yield* fs.makeDirectory(project);
   yield* fs.writeFileString(path.join(project, "README.md"), "# bench\n");
-  const env = { ...metricsEnvironment(hostEnvironment, environment.home, environment), ...options.forge?.env };
+  const env = {
+    ...metricsEnvironment(hostEnvironment, environment.home, environment),
+    ...options.forge?.env,
+  };
   for (const args of [
     // Loose refs on purpose: the soak writes them as files, which a reftable store would ignore.
     ["-c", "init.defaultRefFormat=files", "init", "-q", "-b", "main"],
@@ -1076,7 +1079,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
       }),
       synchronized,
     ),
-    yield* ready("VCS status", client.subscribeVcsStatus({ cwd: server.project, env }), () => true),
+    yield* ready("VCS status", client.subscribeVcsStatus({ cwd: server.project }), () => true),
     ...(yield* Effect.forEach(threadIds, (threadId) =>
       ready(
         `thread ${threadId}`,
@@ -1602,7 +1605,8 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
           // A busy repository under a web client: thousands of loose remote-tracking refs, more
           // arriving every turn as fetches and agent branches add them, so caches keyed by ref
           // state churn the way they do on a real checkout.
-          const head = (yield* run("git", ["rev-parse", "HEAD"], { cwd: server.project, env })).stdout;
+          const head = (yield* run("git", ["rev-parse", "HEAD"], { cwd: server.project, env }))
+            .stdout;
           // Under a remote with no config, so no fetch (or a host's fetch.prune) can delete them.
           const remotes = path.join(server.project, ".git", "refs", "remotes", "mirror");
           yield* fs.makeDirectory(remotes, { recursive: true });

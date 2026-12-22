@@ -70,9 +70,14 @@ interface FakePullRequest {
 }
 
 /** Serves the fake host until the scope closes. */
-export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(function* (env: NodeJS.ProcessEnv) {
-  const run = (program: string, args: ReadonlyArray<string>, options?: Parameters<typeof runCommand>[2]) =>
-    runCommand(program, args, { ...options, env: { ...env, ...options?.env } });
+export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(function* (
+  env: NodeJS.ProcessEnv,
+) {
+  const run = (
+    program: string,
+    args: ReadonlyArray<string>,
+    options?: Parameters<typeof runCommand>[2],
+  ) => runCommand(program, args, { ...options, env: { ...env, ...options?.env } });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-server-metrics-forge-" });

@@ -667,7 +667,7 @@ export const make = Effect.gen(function* () {
         cwd: input.cwd,
         ...(invocation.env === undefined ? {} : { env: invocation.env }),
         stdin: encodeCommands(input.commands),
-        timeoutMs: AZ_TIMEOUT_MS,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
         maxOutputBytes: input.commands.length * BATCH_OUTPUT_BYTES_PER_COMMAND,
       })
       .pipe(
