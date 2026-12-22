@@ -1,9 +1,7 @@
+import { writeComposerContextClipboard } from "../lib/composerContextClipboard";
+import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import {
-  collectComposerContextReferences,
-  formatComposerContextHref,
-  formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
+
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
@@ -370,31 +368,6 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           }),
         )
       : undefined;
-  const selectionClipboard = useMemo(() => {
-    const fragment = decodeComposerContextFragment(props.contextClipboardFragment);
-    if (!fragment) return undefined;
-    const references = collectComposerContextReferences(props.markdown);
-    const linkTextByUrl = Object.fromEntries(
-      references.flatMap((reference) => {
-        const record = fragment.records.find((entry) => entry.contextId === reference.contextId);
-        return record
-          ? [
-              [
-                formatComposerContextHref(reference.kind, reference.contextId),
-                formatComposerContextReference({ ...reference, label: record.label }),
-              ],
-            ]
-          : [];
-      }),
-    );
-    return {
-      linkTextByUrl,
-      htmlAttributes: {
-        "data-t3-context-fragment": encodeURIComponent(props.contextClipboardFragment!),
-      },
-      mimeTypes: { "app.t3.context-fragment": props.contextClipboardFragment! },
-    };
-  }, [props.contextClipboardFragment, props.markdown]);
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
     const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
@@ -477,17 +450,40 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCiteText
+            props.onCiteText || props.onReadFromSelection
               ? [
-                  {
-                    text: gt("Cite", { $context: "verb, quote selected text" }),
-                    icon: "quote.bubble",
-                    onPress: ({ text }) => props.onCiteText?.(text),
-                  },
+                  ...(props.onCiteText
+                    ? [
+                        {
+                          text: gt("Cite", { $context: "verb, quote selected text" }),
+                          icon: "quote.bubble",
+                          onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                        },
+                      ]
+                    : []),
+                  ...(props.onReadFromSelection
+                    ? [
+                        {
+                          text: gt("Read from here"),
+                          icon: "speaker.wave.2",
+                          onPress: ({
+                            text,
+                            selection,
+                          }: {
+                            text: string;
+                            selection: { start: number };
+                          }) => props.onReadFromSelection?.({ text, start: selection.start }),
+                        },
+                      ]
+                    : []),
                 ]
               : undefined
           }
-          selectionClipboard={selectionClipboard}
+          onSelectionCopy={(event) => {
+            const fragment = decodeComposerContextFragment(props.contextClipboardFragment);
+            if (fragment)
+              writeCopiedSelectionComposerContext(event, fragment, writeComposerContextClipboard);
+          }}
           selectionMenuConfig={selectionMenuConfig}
           selectionColor={props.textStyle.selectionColor}
           selectionHandleColor={props.textStyle.selectionHandleColor}
@@ -508,6 +504,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           linkContextMenuItems={linkContextMenuItems}
           linkPillContent={linkPillContent}
           accessibilityLabels={accessibilityLabels}
+          onTextPress={props.onTextPress}
+          highlights={props.highlights}
+          onRenderedTextChange={props.onRenderedTextChange}
+          onHighlightLayout={props.onHighlightLayout}
         />
       </View>
     );

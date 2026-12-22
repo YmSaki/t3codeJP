@@ -44,6 +44,7 @@ const classify = (dir: string): { readonly role: Role; readonly domain?: string 
   }
   if (dir.startsWith("packages/")) {
     if (base === "effect-acp" || base === "effect-codex-app-server") return { role: "protocol" };
+    if (base === "audio-cpp") return { role: "adapter", domain: "speech" };
     if (base === "contracts") return { role: "contracts" };
     if (base === "shared") return { role: "shared" };
     if (base === "client-runtime") return { role: "client-runtime" };
