@@ -99,6 +99,60 @@ const setup = Effect.fn("setup")(function* (
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
 
+it.effect("a partial write or failed rename leaves the previous workflow reloadable", () =>
+  Effect.gen(function* () {
+    let failure: "write" | "rename" = "write";
+    const path = yield* Path.Path;
+    const failures: string[] = [];
+    const denied = (target: string) =>
+      Effect.sync(() => failures.push(failure)).pipe(
+        Effect.andThen(
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: failure,
+              pathOrDescriptor: target,
+            }),
+          ),
+        ),
+      );
+    const { fileSystem, at, directory, runtime } = yield* setup((fs, folder) => ({
+      ...fs,
+      watch: () => Stream.never,
+      writeFileString: (target, source, options) => {
+        if (path.basename(target).includes(".check-") || failure !== "write")
+          return fs.writeFileString(target, source, options);
+        assert.equal(path.dirname(target), folder.path);
+        return fs
+          .writeFileString(target, source.slice(0, 12), options)
+          .pipe(Effect.andThen(denied(target)));
+      },
+      rename: (from, to) => (failure === "rename" ? denied(to) : fs.rename(from, to)),
+    }));
+    const before = yield* fileSystem.readFile(at("hold.ts"));
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      for (const stage of ["write", "rename"] as const) {
+        failure = stage;
+        const saved = yield* definitions.save("hold.ts", hold.replace("nobody", "someone"));
+        assert.isFalse(saved.changed);
+        assert.equal(failures.at(-1), stage);
+        assert.deepStrictEqual(yield* fileSystem.readFile(at("hold.ts")), before);
+        assert.deepStrictEqual(yield* fileSystem.readDirectory(directory), ["hold.ts"]);
+        const loaded = yield* WorkflowRuntime.loadDefinitions(
+          at("hold.ts"),
+          stage === "write" ? 101 : 102,
+        );
+        assert.deepStrictEqual(
+          loaded.map((definition) => definition.name),
+          ["hold"],
+        );
+      }
+    }).pipe(Effect.provide(runtime));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "every file in the folder defines workflows, and a saved file is verified before it runs",
   () =>

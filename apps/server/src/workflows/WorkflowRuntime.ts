@@ -15,6 +15,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -821,7 +822,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     const definitions = checked.definitions;
     const problems = yield* wouldBreak((files) => files.set(name, definitions));
     if (problems.length > 0) return refusal(problems);
-    const written = yield* fileSystem.writeFileString(file, source).pipe(Effect.result);
+    // Publish only complete source. A crash can leave a hidden staging file, never a truncated definition.
+    const temporary = path.join(directory, `.workflow-${SecureRandom.uuidV4Unsafe()}.tmp`);
+    const written = yield* fileSystem
+      .writeFileString(temporary, source, { flag: "wx", mode: 0o600 })
+      .pipe(
+        Effect.andThen(fileSystem.rename(temporary, file)),
+        Effect.onError(() => Effect.ignore(fileSystem.remove(temporary))),
+        Effect.result,
+      );
     if (written._tag === "Failure") {
       return refusal([{ message: `Could not write ${file}: ${text(written.failure)}` }]);
     }
