@@ -18,6 +18,18 @@ it("requires a complete pair of fork mirrors", () => {
     "",
     "bad",
     "http://example.com",
+    "https:///models",
+    "https://@example.org",
+    "https://user@example.org/models",
+    "https://example.org:",
+    "https://models",
+    "https://models.",
+    "https://127.0.0.1",
+    "https://127.1",
+    "https://0x7f000001",
+    "https://[::1]:8443",
+    "https://example.org:0",
+    "https://bad..example.org",
     "https://github.com/pingdotgg/a",
     "https://t3.codes",
     "https://huggingface.co/audio-cpp",
@@ -25,11 +37,16 @@ it("requires a complete pair of fork mirrors", () => {
     "https://u:p@fork.example",
     "https://fork.example/?a",
   ])
-    expect(() => speechMirrors({ ...runtime, T3CODEJP_SPEECH_MODEL_BASE_URL: url })).toThrow();
+    expect(() => speechMirrors({ ...runtime, T3CODEJP_SPEECH_MODEL_BASE_URL: url }), url).toThrow();
   expect(
-    speechMirrors({ ...runtime, T3CODEJP_SPEECH_MODEL_BASE_URL: "https://fork.example/models" })
-      ?.model,
-  ).toBe("https://fork.example/models/");
+    speechMirrors({
+      ...runtime,
+      T3CODEJP_SPEECH_MODEL_BASE_URL: "https://fork.example:8443/models",
+    }),
+  ).toEqual({
+    runtime: "https://fork.example/releases/",
+    model: "https://fork.example:8443/models/",
+  });
 });
 const query = (length: unknown) => ({
   accent_phrases: [
