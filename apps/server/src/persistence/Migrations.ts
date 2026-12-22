@@ -128,6 +128,17 @@ import Migration0117 from "./Migrations/117_RepoMonitorRuleModelSelection.ts";
 import Migration0118 from "./Migrations/118_RepoMonitorPendingActions.ts";
 import Migration0119 from "./Migrations/119_SecretStoreEnvelopeFormat.ts";
 import Migration0120 from "./Migrations/120_IssueTrackerAccounts.ts";
+import Migration0121 from "./Migrations/121_Workflows.ts";
+import Migration0122 from "./Migrations/122_WorkflowSkippedRuns.ts";
+import Migration0123 from "./Migrations/123_WorkflowRunIndexes.ts";
+import Migration0124 from "./Migrations/124_WorkflowRunTags.ts";
+import Migration0125 from "./Migrations/125_WorkflowMailSender.ts";
+import Migration0126 from "./Migrations/126_WorkflowPools.ts";
+import Migration0127 from "./Migrations/127_WorkflowRunSubject.ts";
+import Migration0128 from "./Migrations/128_WorkflowOpenedRunReceipts.ts";
+import Migration0129 from "./Migrations/129_WorkflowRunTagIndex.ts";
+import Migration0130 from "./Migrations/130_WorkflowRunReferenceLookup.ts";
+import Migration0131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -251,6 +262,17 @@ const migrationEntries = [
   [118, "RepoMonitorPendingActions", Migration0118],
   [119, "SecretStoreEnvelopeFormat", Migration0119],
   [120, "IssueTrackerAccounts", Migration0120],
+  [121, "Workflows", Migration0121],
+  [122, "WorkflowSkippedRuns", Migration0122],
+  [123, "WorkflowRunIndexes", Migration0123],
+  [124, "WorkflowRunTags", Migration0124],
+  [125, "WorkflowMailSender", Migration0125],
+  [126, "WorkflowPools", Migration0126],
+  [127, "WorkflowRunSubject", Migration0127],
+  [128, "WorkflowOpenedRunReceipts", Migration0128],
+  [129, "WorkflowRunTagIndex", Migration0129],
+  [130, "WorkflowRunReferenceLookup", Migration0130],
+  [131, "WorkflowRunResultPreviews", Migration0131],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -72,6 +72,7 @@ export * from "./previewCapture.ts";
 export * from "./usage.ts";
 export * from "./scheduledTask.ts";
 export * from "./milestones.ts";
+export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
 export * from "./rpc.ts";
@@ -90,3 +91,5 @@ export * from "./sessionMonitor.ts";
 export * from "./worklog.ts";
 export * from "./selfHost.ts";
 export * from "./kanban.ts";
+
+export * from "./readAloud.ts";

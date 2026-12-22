@@ -368,6 +368,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Handle", "Handling", "Handled", "pending questions"],
     "question-respond",
   ),
+  t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
   t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   t3_ask_delegator: tool(["Ask", "Asking", "Asked", "the delegating thread"], "question-respond"),
   t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),

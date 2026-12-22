@@ -201,6 +201,20 @@ describe("RepoMonitorRuntimeWiring", () => {
       );
       assert.include(missing.message, "names none");
       assert.deepStrictEqual(calls, ["notify", "notify", "launch", "send:thread-target"]);
+      const opened = RepoMonitorRuntimeWiring.withWorkflowDelivery(dispatch, (event) =>
+        Effect.sync(() => {
+          calls.push([event.projectId, event.kind, event.url].join(" "));
+        }),
+      );
+      const action = input({ actionKind: "notify_pm" });
+      yield* opened(action);
+      const url = "https://github.com/me/app/issues/12";
+      yield* opened({ ...action, event: { ...action.event, kind: "issue_opened", url } });
+      assert.deepStrictEqual(calls.slice(4), [
+        "notify",
+        `${PROJECT_ID} issue_opened ${url}`,
+        "notify",
+      ]);
     }),
   );
 
