@@ -14283,5 +14283,153 @@
   "27d76249d09eb69f": "Przewodnik przeglądu gotowy",
   "faa3bb26abb39c93": "Przewodnik przeglądu nie powiódł się",
   "b7df38b7d8792d78": "Otwórz przewodnik",
-  "9e91e9a77b664e4e": "Nie udało się rozpocząć przewodnika przeglądu"
+  "9e91e9a77b664e4e": "Nie udało się rozpocząć przewodnika przeglądu",
+  "b02cc7b7adaa2361": "Nie udało się odczytać tej odpowiedzi.",
+  "6e4d05cd77caff7c": "Nie udało się wznowić mowy.",
+  "a3f488b311b42bbf": "Działania na zaznaczeniu",
+  "a60a03c2d5907920": "Czytaj od tego miejsca",
+  "09a3f02127015c7d": "Nie udało się przeczytać na głos",
+  "e3c3d4bcfa9727b9": "Wznów czytanie",
+  "e5ad64bb69db1045": "Wstrzymaj czytanie",
+  "0eceb5780908eb6c": "Czytaj na głos",
+  "d8e91bcf106d3bca": "Przygotowywanie do czytania",
+  "d5a4a3f4c97e473c": "Czytanie na głos",
+  "53dac468c9738c4e": "Przejdź do bieżącego miejsca",
+  "936895b764543aea": "Szybkość czytania na głos",
+  "154bec57dbece73c": "Zatrzymaj czytanie",
+  "81923647f1ef9740": "Anuluj generowanie mowy",
+  "bb6c71994ad014a4": "Szukaj języków",
+  "34065b700e23a8ae": "Nie udało się rozpocząć logowania przez OpenRouter. Spróbuj ponownie.",
+  "b1404122fa62a7d8": "OpenRouter nie zaakceptował tego logowania. Zaloguj się ponownie.",
+  "0d5aac55ed15a52c": "Nie udało się połączyć z OpenRouter. Spróbuj ponownie.",
+  "796ab9d04e7b4f96": "To logowanie przez OpenRouter wygasło. Zaloguj się ponownie.",
+  "1b978e981c03ece2": "OpenRouter nie zaakceptował tego kodu. Zaloguj się ponownie.",
+  "449e39e08a0879ce": "Kod z OpenRouter",
+  "1ca2facc399b6d4c": "Zakończ",
+  "2cf284a7b130b411": "Zaloguj się ponownie",
+  "20a054556a7395b2": "Zaloguj się przez OpenRouter",
+  "98f5e5fa1c6b0c62": "Dokończ logowanie w OpenRouter, a potem wróć tutaj.",
+  "bc5e8f45269a432e": "lub wklej klucz API",
+  "65a238ad6bebf802": "Czytać odpowiedzi na głos za pomocą {name}?",
+  "09f85302ef58020c": "Po zaktualizowaniu klucza czytanie na głos pozostanie włączone.",
+  "9bb4c18ca561c5c7": [
+    "Wszyscy, którzy używają ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " do dyktowania lub czytania na głos w ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v",
+        "k": "_gt_value_3"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", stracą dostęp."
+  ],
+  "57f3bffc6b444c3d": [
+    "Odtwarzane odpowiedzi są wysyłane do ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " przez ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v",
+        "k": "_gt_value_3"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", które płaci za nie swoim kluczem API. Klucz jest współdzielony z dyktowaniem."
+  ],
+  "cf0740520675dcb9": [
+    "Połącz się z ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    ", aby kontynuować."
+  ],
+  "b0900f4938210634": "Klucz API",
+  "60609aae479dd41c": "Nie udało się pobrać modelu. Sprawdź połączenie środowiska i wolne miejsce na dysku.",
+  "1405f6ff92c1041a": "Nie udało się zmienić modelu. Spróbuj ponownie.",
+  "72aa884cd8e51f5b": "Synchronizacja słów",
+  "84433b8978234a38": "Dokładnie śledzi każde wypowiadane słowo i zaczyna czytać od wybranego słowa. Bez niego podświetlenie jest szacowane. Model jest przeznaczony wyłącznie do użytku niekomercyjnego.",
+  "cbd443f1d643e8aa": "Anuluj pobieranie modelu synchronizacji słów",
+  "1af8926a836618b5": "Usuń model synchronizacji słów",
+  "13c003115954b94c": "Pobierz {size}",
+  "69a7c539add37d29": "Pod tą ścieżką nie znaleziono pliku modelu mowy.",
+  "09bc28a37e6caf92": "Pobierany raz do wybranego środowiska, które czyta odpowiedzi bez wysyłania tekstu poza nie.",
+  "82573760cc3a84a0": "Szukaj modeli mowy",
+  "d33ab3b324ba0b36": "Modele do czytania na głos",
+  "b4b7580d21c53b5f": "Nie udało się wczytać modeli mowy. Sprawdź wybrane środowisko i konfigurację dostawcy.",
+  "6b696cf1699641d6": "Silnik {engine} jest niedostępny w środowisku {environment}. Uruchom go i ponów próbę lub wybierz inny model lokalny.",
+  "a90a441fd0e08de7": "To środowisko",
+  "b79020da765a97f6": "Wybierz dostępny głos i styl.",
+  "293d67c7b56e7b69": "Dostawca mowy",
+  "7bc4af4101c8997b": "{environment} nie ma klucza API {company}. Dodaj go przyciskiem klucza.",
+  "944dfe57d9653d32": "To środowisko nie ma klucza API {company}. Dodaj go przyciskiem klucza.",
+  "1c3796a6ec44558f": "Czytaj ukończone odpowiedzi przyciskiem odtwarzania obok Kopiuj. Dostawcy hostowani otrzymują tekst odpowiedzi przez wybrane środowisko; model lokalny działa w nim.",
+  "ee6859d2ad7f5842": "Dostawca czytania na głos",
+  "52e8f8accdca2d32": "Głosy systemowe",
+  "17076b27f1f3ada5": "Wył.",
+  "0097b134ae6e9d9c": "Zarządzaj kluczem do czytania na głos",
+  "e6742019b739f83d": "Pobieranie modeli lokalnych jest wyłączone w tym środowisku. Japońskie silniki są nadal dostępne.",
+  "9f57e9321a1c1b3d": "Warunki korzystania z silnika",
+  "3519b087a0422554": "Sprawdź warunki głosu i wymagane oznaczenia autorstwa",
+  "dc9228502657dbbb": "Model",
+  "237c4c5de290ff24": "Model {company}, który czyta odpowiedzi na głos.",
+  "44e370c9cc900c63": "Model do czytania na głos",
+  "9fa6e93a8218ad60": "Głos",
+  "eae80365006fbe17": "Pusta wartość oznacza domyślny głos dostawcy.",
+  "f7323911c24ed501": "Domyślny",
+  "5a640ef031aed4a2": "Głos do czytania na głos",
+  "f53ecfde9e26b2b9": "Szukaj głosów",
+  "b9c9fc9b61d7243e": "Domyślny głos",
+  "c10f66d628754b10": "Szybkość",
+  "bff81cb00fc73544": "Szybkość odtwarzania.",
+  "2fc5076786a6b6ed": "Pomijaj bloki kodu",
+  "0fed42221c860bd6": "Czytaj tekst i identyfikatory w treści bez odczytywania bloków kodu.",
+  "951a30714876977f": "Pomijaj bloki kodu podczas czytania",
+  "bec2c35646e0496a": "Podgląd",
+  "8ed4191b261076ff": "Odtwórz krótką próbkę z użyciem wybranego dostawcy mowy.",
+  "a98b7d58a043296b": "To jest T3CodeJP. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
+  "0dde517387ea2d57": "Zatrzymaj podgląd",
+  "88f2bec553b72827": "Odtwórz podgląd",
+  "1730c80a86d1ceb9": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "przez",
+        " ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "26aafec418058787": "Na tym urządzeniu",
+  "6793112a0a873441": "Zarządzaj kluczem",
+  "172bd168010e1783": "Żaden model mowy nie pasuje.",
+  "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
+  "236b7b3f5ff18a4d": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
+  "eb735fea05c3628d": "Otwieraj pull requesty w T3CodeJP"
 }

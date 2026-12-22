@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import type { HttpClientError } from "effect/http";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -20,7 +20,9 @@ import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "../os-jank.ts";
 import type { SpeechModel } from "./model.ts";
 
-type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256">;
+export type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256"> & {
+  readonly recognition?: boolean;
+};
 
 class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadError>()(
   "SpeechModelDownloadError",
@@ -49,7 +51,7 @@ export class SpeechModelStore extends Context.Service<
     readonly installedPath: (model: ModelFile) => Effect.Effect<string | undefined>;
     /** Links a copy the Hugging Face cache or Handy already holds; fetches only without one. */
     readonly download: (
-      model: ModelFile,
+      model: ModelFile & { readonly url: string },
       progress?: SpeechModelDownloadProgress,
     ) => Effect.Effect<
       string,
@@ -57,12 +59,12 @@ export class SpeechModelStore extends Context.Service<
     >;
     /**
      * Installs catalog files already on this machine as symlinks, never copies.
-     * `source` is a file or a folder to search; returns the ids it installed.
+     * `source` is a file or a folder to search; returns the files it installed.
      */
     readonly link: (
       models: ReadonlyArray<ModelFile>,
       source: string,
-    ) => Effect.Effect<ReadonlyArray<string>, PlatformError>;
+    ) => Effect.Effect<ReadonlyArray<ModelFile>, PlatformError>;
     /** The outside file a linked model points at. */
     readonly linkedFrom: (model: ModelFile) => Effect.Effect<string | undefined>;
     /** Removes T3 Code's file or link; a linked file itself is left in place. */
@@ -72,7 +74,7 @@ export class SpeechModelStore extends Context.Service<
 
 const DOWNLOAD_ATTEMPTS = 3;
 const PARTIAL_FILENAME =
-  /\.gguf\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
+  /\.(?:gguf|tar\.gz|zip|wav|bin)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
 
 const LINK_SEARCH_DEPTH = 5;
 const LINK_SEARCH_ENTRIES = 5_000;
@@ -92,7 +94,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(path.join(directory, name), { force: true }).pipe(Effect.ignore);
     }
   }
-  const modelPath = (model: ModelFile) => path.join(directory, model.filename);
+  const modelPath = (model: ModelFile) => path.join(directory, path.basename(model.filename));
   const appDataDirectories =
     platform === "darwin"
       ? [path.join(home, "Library", "Application Support")]
@@ -180,7 +182,11 @@ const make = Effect.gen(function* () {
     const request = HttpClientRequest.get(url).pipe(
       offset > 0 ? HttpClientRequest.setHeader("Range", `bytes=${offset}-`) : (r) => r,
     );
-    const response = yield* http.execute(request);
+    const response = yield* !model.recognition
+      ? http
+          .execute(request)
+          .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }))
+      : http.execute(request);
     const resumed = offset > 0 && response.status === 206;
     if (!resumed && response.status !== 200)
       return yield* new SpeechModelDownloadError({
@@ -246,10 +252,10 @@ const make = Effect.gen(function* () {
         ),
       );
       yield* fs.makeDirectory(directory, { recursive: true });
-      const linked: string[] = [];
+      const linked: ModelFile[] = [];
       for (const { file, size } of yield* filesUnder(root)) {
         for (const model of models) {
-          if (model.size !== size || linked.includes(model.id)) continue;
+          if (model.size !== size || linked.includes(model)) continue;
           const finalPath = modelPath(model);
           // Pointing at T3 Code's own model folder must not replace a file with a link to itself.
           if ((yield* realPath(file)) === (yield* realPath(finalPath))) continue;
@@ -279,7 +285,7 @@ const make = Effect.gen(function* () {
           yield* fs
             .writeFileString(`${finalPath}.verified`, marker, { mode: 0o600 })
             .pipe(Effect.ignore);
-          linked.push(model.id);
+          linked.push(model);
         }
       }
       return linked;
@@ -297,7 +303,7 @@ const make = Effect.gen(function* () {
         if (linked.length > 0) return finalPath;
       }
       const partialPath = `${finalPath}.${yield* random.uuidV4()}.part`;
-      const url = `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
+      const url = model.url;
       return yield* Effect.gen(function* () {
         for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
           const offset = Number((yield* statFile(partialPath))?.size ?? 0);

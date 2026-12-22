@@ -14274,5 +14274,153 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "b02cc7b7adaa2361": "Impossible de lire cette réponse.",
+  "6e4d05cd77caff7c": "Impossible de reprendre la lecture.",
+  "a3f488b311b42bbf": "Actions sur la sélection",
+  "a60a03c2d5907920": "Lire à partir d'ici",
+  "09a3f02127015c7d": "Impossible de lire à voix haute",
+  "e3c3d4bcfa9727b9": "Reprendre la lecture",
+  "e5ad64bb69db1045": "Mettre la lecture en pause",
+  "0eceb5780908eb6c": "Lire à voix haute",
+  "d8e91bcf106d3bca": "Préparation de la lecture",
+  "d5a4a3f4c97e473c": "Lecture à voix haute",
+  "53dac468c9738c4e": "Aller au passage en cours",
+  "936895b764543aea": "Vitesse de lecture à voix haute",
+  "154bec57dbece73c": "Arrêter la lecture",
+  "81923647f1ef9740": "Annuler la génération vocale",
+  "bb6c71994ad014a4": "Rechercher une langue",
+  "34065b700e23a8ae": "Impossible de lancer la connexion avec OpenRouter. Réessayez.",
+  "b1404122fa62a7d8": "OpenRouter n’a pas accepté cette connexion. Reconnectez-vous.",
+  "0d5aac55ed15a52c": "Impossible de joindre OpenRouter. Réessayez.",
+  "796ab9d04e7b4f96": "Cette connexion OpenRouter a expiré. Reconnectez-vous.",
+  "1b978e981c03ece2": "OpenRouter n’a pas accepté ce code. Reconnectez-vous.",
+  "449e39e08a0879ce": "Code d’OpenRouter",
+  "1ca2facc399b6d4c": "Terminer",
+  "2cf284a7b130b411": "Se reconnecter",
+  "20a054556a7395b2": "Se connecter avec OpenRouter",
+  "98f5e5fa1c6b0c62": "Terminez la connexion sur OpenRouter, puis revenez ici.",
+  "bc5e8f45269a432e": "ou collez une clé d’API",
+  "65a238ad6bebf802": "Lire les réponses à voix haute avec {name} ?",
+  "09f85302ef58020c": "La mise à jour de la clé garde la lecture à voix haute activée.",
+  "9bb4c18ca561c5c7": [
+    "Toutes les personnes qui utilisent ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " pour la dictée ou la lecture à voix haute sur ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v",
+        "k": "_gt_value_3"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " perdront l’accès."
+  ],
+  "57f3bffc6b444c3d": [
+    "Les réponses que vous lisez sont envoyées à ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " via ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v",
+        "k": "_gt_value_3"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", qui facture sa clé d’API. La clé est partagée avec la dictée."
+  ],
+  "cf0740520675dcb9": [
+    "Connectez-vous à ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " pour continuer."
+  ],
+  "b0900f4938210634": "Clé API",
+  "60609aae479dd41c": "Impossible de télécharger le modèle. Vérifiez la connexion et l’espace disque de l’environnement.",
+  "1405f6ff92c1041a": "Impossible de modifier le modèle. Réessayez.",
+  "72aa884cd8e51f5b": "Synchronisation des mots",
+  "84433b8978234a38": "Suit exactement chaque mot prononcé et commence la lecture pile au mot choisi. Sans elle, la surbrillance est estimée. Le modèle est réservé à un usage non commercial.",
+  "cbd443f1d643e8aa": "Annuler le téléchargement de la synchronisation des mots",
+  "1af8926a836618b5": "Supprimer le modèle de synchronisation des mots",
+  "13c003115954b94c": "Télécharger {size}",
+  "69a7c539add37d29": "Aucun fichier de modèle vocal n’a été trouvé à cet emplacement.",
+  "09bc28a37e6caf92": "Téléchargé une fois dans l’environnement sélectionné, qui lit les réponses sans que le texte le quitte.",
+  "82573760cc3a84a0": "Rechercher des modèles vocaux",
+  "d33ab3b324ba0b36": "Modèles de lecture à voix haute",
+  "b4b7580d21c53b5f": "Impossible de charger les modèles vocaux. Vérifiez l’environnement sélectionné et la configuration du fournisseur.",
+  "6b696cf1699641d6": "{engine} est indisponible sur {environment}. Démarrez-le et réessayez ou choisissez un autre modèle local.",
+  "a90a441fd0e08de7": "Cet environnement",
+  "b79020da765a97f6": "Choisissez une voix et un style disponibles.",
+  "293d67c7b56e7b69": "Fournisseur vocal",
+  "7bc4af4101c8997b": "{environment} n’a pas de clé d’API {company}. Ajoutez-en une avec le bouton de clé.",
+  "944dfe57d9653d32": "Cet environnement n’a pas de clé d’API {company}. Ajoutez-en une avec le bouton de clé.",
+  "1c3796a6ec44558f": "Lisez les réponses terminées avec le bouton de lecture à côté de Copier. Les fournisseurs hébergés reçoivent le texte via l’environnement sélectionné ; un modèle local s’y exécute.",
+  "ee6859d2ad7f5842": "Fournisseur de lecture à voix haute",
+  "52e8f8accdca2d32": "Voix du système",
+  "17076b27f1f3ada5": "Désactivé",
+  "0097b134ae6e9d9c": "Gérer la clé de lecture à voix haute",
+  "e6742019b739f83d": "Le téléchargement de modèles locaux est désactivé ici. Les moteurs japonais restent disponibles.",
+  "9f57e9321a1c1b3d": "Conditions du moteur",
+  "3519b087a0422554": "Consulter les conditions de la voix et les crédits requis",
+  "dc9228502657dbbb": "Modèle",
+  "237c4c5de290ff24": "Le modèle {company} qui lit les réponses à voix haute.",
+  "44e370c9cc900c63": "Modèle de lecture à voix haute",
+  "9fa6e93a8218ad60": "Voix",
+  "eae80365006fbe17": "Une valeur vide utilise la voix par défaut du fournisseur.",
+  "f7323911c24ed501": "Par défaut",
+  "5a640ef031aed4a2": "Voix de lecture à voix haute",
+  "f53ecfde9e26b2b9": "Rechercher des voix",
+  "b9c9fc9b61d7243e": "Voix par défaut",
+  "c10f66d628754b10": "Vitesse",
+  "bff81cb00fc73544": "Vitesse de lecture.",
+  "2fc5076786a6b6ed": "Ignorer les blocs de code",
+  "0fed42221c860bd6": "Lit le texte et les identifiants en ligne sans lire les blocs de code.",
+  "951a30714876977f": "Ignorer les blocs de code pendant la lecture",
+  "bec2c35646e0496a": "Aperçu",
+  "8ed4191b261076ff": "Lit un court extrait avec le fournisseur vocal sélectionné.",
+  "a98b7d58a043296b": "Voici T3CodeJP. La réponse de votre agent est prête à être lue à voix haute.",
+  "0dde517387ea2d57": "Arrêter l’aperçu",
+  "88f2bec553b72827": "Lire l’aperçu",
+  "1730c80a86d1ceb9": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "via",
+        " ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "26aafec418058787": "Sur cet appareil",
+  "6793112a0a873441": "Gérer la clé",
+  "172bd168010e1783": "Aucun modèle vocal ne correspond.",
+  "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
+  "236b7b3f5ff18a4d": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
+  "eb735fea05c3628d": "Ouvrir les pull requests dans T3CodeJP"
 }
