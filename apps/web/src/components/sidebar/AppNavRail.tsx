@@ -3,6 +3,7 @@ import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLi
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
+  WorkflowIcon,
   CalendarDaysIcon,
   ChartNoAxesColumnIcon,
   HouseIcon,
@@ -17,6 +18,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { providerClients } from "../settings/providerDriverMeta";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -186,6 +188,7 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
     select: (location) => resolveAppNavRailSection(location.pathname),
   });
   const pullRequestsSupported = usePullRequestsSupported();
+  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const issuesSupported = useIssuesSupported();
 
   return (
@@ -209,6 +212,14 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
           label={gt("Worklog")}
           onClick={() => void navigate({ to: "/worklog" })}
         />
+        {workflowsReachable ? (
+          <RailItem
+            active={section === "workflows"}
+            icon={<WorkflowIcon />}
+            label={gt("Workflows")}
+            onClick={() => void navigate({ to: "/workflows" })}
+          />
+        ) : null}
         <RailItem
           active={section === "plugins"}
           icon={<PuzzleIcon />}
