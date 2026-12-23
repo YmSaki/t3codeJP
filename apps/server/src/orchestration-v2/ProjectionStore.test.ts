@@ -8018,6 +8018,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       assert.isDefined(threadQuery);
       const plan = yield* planOf(threadQuery);
+      assert.include(
+        plan.find((detail) => detail.startsWith("SEARCH secret ")) ?? "",
+        "orchestration_v2_projection_turn_items_active_run_idx",
+        plan.join("\n"),
+      );
       const stopRequestLookups = plan.filter((detail) => detail.startsWith("SEARCH stop_request "));
       assert.lengthOf(stopRequestLookups, 2);
       for (const lookup of stopRequestLookups) {

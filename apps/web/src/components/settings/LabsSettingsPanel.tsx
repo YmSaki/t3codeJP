@@ -25,8 +25,10 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
+        <WorkflowsRow />
         <PromptSuggestionsRow />
         <PullRequestWatchOwnPostsRows />
+        <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
@@ -208,6 +210,31 @@ function LinkedEnvironmentsRow() {
   );
 }
 
+function WorkflowsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("workflows-beta")}
+      settingKeys={["workflowsEnabled"]}
+      description={gt(
+        "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["workflowsEnabled"]}
+          checked={settings.workflowsEnabled}
+          onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
+          aria-label={gt("Workflows")}
+        />
+      }
+    />
+  );
+}
+
 function PromptSuggestionsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -229,6 +256,31 @@ function PromptSuggestionsRow() {
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
           aria-label={gt("Suggest next prompt")}
+        />
+      }
+    />
+  );
+}
+
+function McpGatewayRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={gt(
+        "Agents reach HTTP MCP servers through T3CodeJP, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["mcpGatewayEnabled"]}
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={gt("MCP gateway")}
         />
       }
     />

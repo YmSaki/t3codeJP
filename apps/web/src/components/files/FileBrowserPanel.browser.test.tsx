@@ -350,11 +350,14 @@ describe("FileBrowserPanel", () => {
     await expect.element(search).toHaveFocus();
   });
 
-  it("keeps expanded folders when the panel remounts", async () => {
+  it("keeps expanded folders when the panel remounts and refreshes visible directories", async () => {
+    const cwd = "/repo-remount";
+    writeExpandedDirectories(`env-files:${cwd}`, []);
+    using _listing = withDirectoryListing([...entries, { path: "LICENSE", kind: "file" }]);
     const panel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
-        cwd="/repo"
+        cwd={cwd}
         projectName="repo"
         selectedPath={null}
         selectedPathRevealId={0}
@@ -372,14 +375,19 @@ describe("FileBrowserPanel", () => {
     }
 
     using revalidate = vi.spyOn(directory, "revalidate");
+    using refresh = vi.spyOn(directory, "refresh").mockImplementation(() => {
+      revalidate.mockClear();
+    });
     await using _second = await render(panel());
     await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
     await vi.waitFor(() => expect(findTreeRow("src/")!.getAttribute("aria-expanded")).toBe("true"));
 
-    // Refresh revalidates the folders behind the rows on screen: the open one and the root.
-    revalidate.mockClear();
+    // Several rows can share a directory, and Pierre can paint each row more than once.
     await userEvent.click(page.getByRole("button", { name: "Refresh workspace files" }));
-    expect(revalidate.mock.calls).toEqual([["src"], [""]]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(new Set(revalidate.mock.calls.map(([path]) => path))).toEqual(new Set(["src", ""])),
+    );
   });
   describe("revealing a folder while folders above it are still loading", () => {
     const roots = Array.from({ length: 12 }, (_, index): ProjectEntry => {

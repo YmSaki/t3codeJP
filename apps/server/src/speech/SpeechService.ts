@@ -174,6 +174,13 @@ const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, nu
   hour_1: 60 * 60_000,
 };
 
+const recognitionFile = (
+  model: Pick<SpeechModel, "id" | "revision" | "filename" | "size" | "sha256">,
+) => ({
+  ...model,
+  recognition: true,
+  url: `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`,
+});
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
@@ -293,7 +300,7 @@ const make = Effect.gen(function* () {
     purpose: "installation" | "recording",
   ) {
     if (purpose === "recording" && now() < silenceRetryAt) return undefined;
-    const path = yield* store.download(SILERO_VAD).pipe(
+    const path = yield* store.download(recognitionFile(SILERO_VAD)).pipe(
       Effect.timeout(purpose === "recording" ? "15 seconds" : "2 minutes"),
       Effect.orElseSucceed(() => undefined),
     );
@@ -320,7 +327,7 @@ const make = Effect.gen(function* () {
     };
     downloading = transfer;
     const fiber = yield* store
-      .download(definition, {
+      .download(recognitionFile(definition), {
         onProgress: (downloaded) => {
           transfer.downloaded = downloaded;
           transfer.verifying = false;
@@ -978,7 +985,7 @@ const make = Effect.gen(function* () {
           .link(SPEECH_MODELS, source)
           .pipe(Effect.mapError((cause) => speechError("model linking", cause))),
       );
-      const first = linked[0];
+      const first = linked[0]?.id;
       if (first === undefined) return yield* new SpeechModelNotFoundError({ modelId: source });
       if (!(yield* store.isReady(selectedModel(settings))))
         yield* writeSettings("model linking", { speechModelId: first });

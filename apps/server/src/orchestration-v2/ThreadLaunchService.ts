@@ -11,11 +11,13 @@ import {
   type OrchestrationV2CreationSource,
   type AgentProfileSnapshot,
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ThreadToolOverrides,
   ProjectId,
   type RunId,
   type RuntimeMode,
@@ -111,6 +113,7 @@ export interface ThreadLaunchInput {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly toolOverrides?: ThreadToolOverrides;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -129,6 +132,8 @@ export interface ThreadLaunchInput {
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
   /** Resolved by the caller; the launch path never reads profile files. */
   readonly agentProfile?: AgentProfileSnapshot;
+  /** The workflow run this thread is an agent step of. */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
 
 type PreparationInput = Pick<
@@ -1653,6 +1658,9 @@ const make = Effect.gen(function* () {
                   title: input.title,
                   ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
                   modelSelection: input.modelSelection,
+                  ...(input.toolOverrides === undefined
+                    ? {}
+                    : { toolOverrides: input.toolOverrides }),
                   runtimeMode: input.runtimeMode,
                   interactionMode: input.interactionMode,
                   branch: initialBranch,
@@ -1664,6 +1672,7 @@ const make = Effect.gen(function* () {
                   ...(input.delegatedFrom === undefined
                     ? {}
                     : { delegatedFrom: input.delegatedFrom }),
+                  ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
                   ...(input.agentProfile === undefined ? {} : { agentProfile: input.agentProfile }),
                   createdBy: input.createdBy,
                   creationSource: input.creationSource,

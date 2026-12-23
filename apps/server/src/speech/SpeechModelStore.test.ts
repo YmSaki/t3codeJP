@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -10,7 +11,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -24,6 +31,7 @@ const harness = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const model = {
     id: "fixture/speech-model",
+    url: "https://mirror.example/model.gguf",
     revision: "a".repeat(40),
     filename: "model.gguf",
     size: bytes.length,
@@ -48,8 +56,12 @@ const harness = Effect.gen(function* () {
     ): Stream.Stream<Uint8Array, HttpClientError.HttpClientError> =>
       Stream.fail(transportFailure(request)),
   };
+  const fixture = { status: 200 };
   const client = HttpClient.make((request) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      expect(
+        Option.getOrThrow(yield* Effect.serviceOption(FetchHttpClient.RequestInit)).redirect,
+      ).toBe("manual");
       requests.push(request);
       const body = bodies.current(request);
       const resumed = request.headers["range"] === `bytes=${SPLIT}-`;
@@ -57,13 +69,16 @@ const harness = Effect.gen(function* () {
         HttpClientResponse.fromWeb(
           request,
           new Response(null, {
-            status: resumed ? 206 : 200,
+            status: resumed ? 206 : fixture.status,
             headers: resumed
               ? {
                   "content-range": `bytes ${SPLIT}-${bytes.length - 1}/${bytes.length}`,
                   "content-length": String(bytes.length - SPLIT),
                 }
-              : { "content-length": String(bytes.length) },
+              : {
+                  "content-length": String(bytes.length),
+                  location: "https://huggingface.co/audio-cpp",
+                },
           }),
         ),
         "stream",
@@ -88,6 +103,7 @@ const harness = Effect.gen(function* () {
     stale,
     fs,
     requests,
+    fixture,
     bodies,
     transportFailure,
     bodyStarted,
@@ -123,7 +139,7 @@ it.effect("resumes an interrupted transfer, replaces a corrupt same-size file, a
       undefined,
       `bytes=${SPLIT}-`,
     ]);
-    const pinnedUrl = `https://huggingface.co/${h.model.id}/resolve/${h.model.revision}/${h.model.filename}`;
+    const pinnedUrl = h.model.url;
     expect(h.requests.map((request) => request.url)).toEqual([pinnedUrl, pinnedUrl]);
     expect(progress.at(0)).toBe(0);
     expect(progress.at(-1)).toBe(bytes.length);
@@ -186,7 +202,7 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.store.link([h.model], impostor)).toEqual([]);
     expect(yield* h.store.linkedFrom(h.model)).toBeUndefined();
 
-    expect(yield* h.store.link([h.model], elsewhere)).toEqual([h.model.id]);
+    expect(yield* h.store.link([h.model], elsewhere)).toEqual([h.model]);
     expect(yield* h.store.linkedFrom(h.model)).toBe(existing);
     expect(yield* h.store.installedPath(h.model)).toBe(h.stale);
     expect(h.requests).toHaveLength(0);
@@ -219,4 +235,20 @@ it.effect("installs from a Hugging Face cache copy instead of downloading", () =
     expect(yield* store.linkedFrom(h.model)).toBe(cached);
     expect(h.requests).toHaveLength(0);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("rejects redirects and wrong sizes without contacting another URL", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    h.fixture.status = 302;
+    expect(yield* Effect.flip(h.store.download(h.model))).toMatchObject({
+      reason: "status",
+      status: 302,
+    });
+    h.fixture.status = 200;
+    expect(
+      yield* Effect.flip(h.store.download({ ...h.model, size: bytes.length + 1 })),
+    ).toMatchObject({ reason: "size" });
+    expect(h.requests.map((r) => r.url)).toEqual([h.model.url, h.model.url]);
+  }).pipe(Effect.provide(dependencies)),
 );

@@ -56,7 +56,7 @@ export type ManagedMcpServers = typeof ManagedMcpServers.Type;
 
 /** While enabled, the provider's own copy is off in the sessions T3 Code starts. */
 export const isReplacingProviderMcp = (
-  server: ManagedMcpServer,
+  server: Pick<ManagedMcpServer, "enabled" | "source">,
   providerInstanceId: string,
 ): boolean => server.enabled && server.source?.providerInstanceId === providerInstanceId;
 

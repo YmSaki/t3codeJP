@@ -78,7 +78,11 @@ policy. Approving without a code starts at **Read only**:
   the available providers and models. It cannot change anything.
 - **Supervised** through **Full access** also let it start, message and stop
   threads in every project. A thread it starts or steers cannot run with more
-  permissions than the mode you chose.
+  permissions than the mode you chose. [Workflow runs](workflows.md) choose
+  their own modes, so only **Full access** (or the highest mode your
+  organization's policy allows) can start, answer, resume or cancel them,
+  change what workflows store, or read webhook paths. Lower modes can still
+  read runs.
 
 ## What outside agents can call
 
@@ -206,6 +210,15 @@ Add the environment as a custom MCP app in ChatGPT's apps settings:
 Any agent that supports remote MCP servers over HTTP with OAuth can connect. Give
 it the MCP URL and choose OAuth, and the agent finds the sign-in settings itself.
 Agents without OAuth support cannot connect.
+
+A bot that supports MCP Events (`io.modelcontextprotocol/events`) can learn
+when something happens without reading threads over and over: a turn ended, an
+agent waits on a person, a guest asked something, a watched pull request woke
+its thread. A bot can poll, stream, or receive events by webhook, narrowed to projects or threads. The environment keeps its latest 1,000 milestones in memory, so a bot that was
+away longer, or reconnects after a restart, is told some may be missing and
+should reread what it cares about. Webhooks go only to public `https` addresses,
+a subscription lasts at most an hour before the bot must renew it, and signing
+the bot out ends its subscriptions.
 
 ## Scripts on the host
 

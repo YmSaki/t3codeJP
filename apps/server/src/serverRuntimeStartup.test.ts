@@ -307,6 +307,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     const workingTreeReads: string[] = [];
     const facts = (cwd: string) => ({
       isRepo: true,
+      branch: cwd === "/feature" ? "feature" : "main",
+      upstreamRef: "origin/main",
       isDefaultBranch: cwd !== "/feature",
       hasUpstream: true,
       aheadCount: cwd === "/ahead" ? 1 : 0,
@@ -323,7 +325,13 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
       statusDetailsLocal: (cwd: string) =>
         Effect.sync(() => {
           workingTreeReads.push(cwd);
-          return { ...facts(cwd), hasWorkingTreeChanges: cwd === "/dirty" } as never;
+          return {
+            ...facts(cwd),
+            ...(cwd === "/retargeted" ? { upstreamRef: "other/main" } : {}),
+            ...(cwd === "/committed" ? { aheadCount: 1 } : {}),
+            ...(cwd === "/caught-up" ? { behindCount: 0 } : {}),
+            hasWorkingTreeChanges: cwd === "/dirty",
+          } as never;
         }),
       pullCurrentBranch: (cwd: string) =>
         Effect.sync(() => {
@@ -370,6 +378,12 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty"]);
 
     pulled.length = 0;
+    yield* ServerRuntimeStartup.autoPullProjects(
+      [project("/retargeted"), project("/committed"), project("/caught-up")],
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    assert.deepStrictEqual(pulled, []);
+
     yield* ServerRuntimeStartup.autoPullProjects(
       [project("/inherited"), project("/opted-out"), project("/dirty")],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },

@@ -521,14 +521,12 @@ describe("settings mutation authorization", () => {
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({
             patch: {
-              managedMcpServers: [
-                {
-                  id: "shell",
+              mcpServers: {
+                shell: {
                   enabled: true,
-                  transport: { type: "stdio", command: "sh", args: [] },
-                  environment: [],
+                  transport: { type: "stdio", command: "sh", args: [], env: [] },
                 },
-              ],
+              },
             },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });

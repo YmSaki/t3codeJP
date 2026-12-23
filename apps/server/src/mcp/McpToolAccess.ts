@@ -34,6 +34,7 @@ import * as ToolFailures from "./ToolFailures.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
+  assertBroadestAccess,
   assertFullAccess,
   assertLiveCaller,
   assertTargetWithinLimits,
@@ -152,8 +153,15 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
  * A call to a tool of a managed MCP server, which may change anything: only a thread's own
  * live provider session reaches it, never an outside client or a read-only one.
  */
-export const managedServerCall = <A, E, R>(call: Effect.Effect<A, E, R>) =>
-  requireThreadCaller.pipe(Effect.andThen(writingCaller), Effect.andThen(call));
+export const managedServerCall = <A, E, R>(
+  call: (thread: NonNullable<Caller["caller"]>) => Effect.Effect<A, E, R>,
+) =>
+  requireThreadCaller.pipe(
+    Effect.andThen(writingCaller),
+    Effect.flatMap(({ caller }) =>
+      caller === undefined ? Effect.die("Missing thread caller") : call(caller),
+    ),
+  );
 
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(
@@ -206,6 +214,24 @@ export const writes = <P, A, E, R>(
       ),
     () => orchestratingCaller,
   );
+
+/**
+ * Drives work that runs for this environment's owner in modes its definition picks, such as a
+ * workflow run. `what` names it in a refusal, after "can" or "cannot".
+ */
+export const writesOwnerWork = <P, A, E, R>(
+  what: string,
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) => {
+  const check = orchestratingCaller.pipe(
+    Effect.tap((caller) => assertNotLinked(caller, what)),
+    Effect.tap((caller) => assertBroadestAccess(caller, what)),
+  );
+  return declare(
+    (params: P) => check.pipe(Effect.flatMap(() => handle(params))),
+    () => check,
+  );
+};
 
 /** Requires handler capability checks, not thread control; linked work is refused the same way. */
 export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>

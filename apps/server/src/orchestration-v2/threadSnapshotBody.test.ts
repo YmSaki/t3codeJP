@@ -242,6 +242,17 @@ const NOT_JSON_VALUES: ReadonlyArray<unknown> = [
   sparse,
 ];
 
+// Build the reference iteratively because JSON.stringify overflows at different depths across platforms.
+function nestedAnswer(leaf: string, levels: number) {
+  let value: unknown = leaf;
+  let json = JSON.stringify(leaf);
+  for (let depth = 0; depth < levels; depth++) {
+    value = depth % 2 === 0 ? [value] : { deep: value };
+    json = depth % 2 === 0 ? `[${json}]` : `{"deep":${json}}`;
+  }
+  return { value, json };
+}
+
 const runtimeRequests = (answerSets: ReadonlyArray<Readonly<Record<string, unknown>>>) => {
   const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
   return answerSets.map((answers, index) => ({
@@ -321,13 +332,9 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(FORK);
-      // Deeper than a recursive writer, or one JSON.stringify call, can go: with and without bulk.
-      const nest = (leaf: unknown) => {
-        let deep = leaf;
-        for (let depth = 0; depth < 3_000; depth++) deep = depth % 2 === 0 ? [deep] : { deep };
-        return deep;
-      };
-      const snapshot = (large: unknown, small: unknown) => ({
+      const large = nestedAnswer(TEXT.repeat(40_000), 3_000);
+      const small = nestedAnswer(TEXT, 3_000);
+      const snapshot = (largeAnswer: unknown, smallAnswer: unknown) => ({
         snapshotSequence,
         projection: {
           ...projectThreadProjectionForWire(projection),
@@ -338,20 +345,16 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
             // Under a chunk before escaping, six times that after: each NUL is written as \u0000.
             { nul: "\u0000".repeat(200_000) },
             { many: Array.from({ length: 200_000 }, (_, index) => ({ index, text: "x" })) },
-            { deep: large },
-            { deep: small },
+            { deep: largeAnswer },
+            { deep: smallAnswer },
           ]),
         },
       });
-      // JSON.stringify overflows at different depths across platforms.
-      const nestedJson = (text: string) =>
-        '{"deep":['.repeat(1_500) + JSON.stringify(text) + "]}".repeat(1_500);
-      const bulk = TEXT.repeat(40_000);
-      const expected = referenceBody(snapshot("large-placeholder", "small-placeholder"))
+      const expected = referenceBody(snapshot("large", "small"))
         .toString("utf8")
-        .replace('"large-placeholder"', () => nestedJson(bulk))
-        .replace('"small-placeholder"', () => nestedJson(TEXT));
-      const streamed = yield* streamedBody(snapshot(nest(bulk), nest(TEXT)));
+        .replace('"deep":"large"', () => `"deep":${large.json}`)
+        .replace('"deep":"small"', () => `"deep":${small.json}`);
+      const streamed = yield* streamedBody(snapshot(large.value, small.value));
       assert.isTrue(streamed.bytes.equals(Buffer.from(expected)));
       assert.isAtMost(streamed.largestChunk, 1024 * 1024);
     }),
@@ -369,12 +372,7 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
         },
       });
       // A two-byte string puts JSON.stringify on its recursive path, which this depth overflows.
-      let deep: unknown = "𝄞".repeat(10);
-      let deepJson = JSON.stringify(deep);
-      for (let depth = 0; depth < 20_000; depth++) {
-        deep = depth % 2 === 0 ? [deep] : { deep };
-        deepJson = depth % 2 === 0 ? `[${deepJson}]` : `{"deep":${deepJson}}`;
-      }
+      const { value: deep, json: deepJson } = nestedAnswer("𝄞".repeat(10), 20_000);
       assert.throws(() => JSON.stringify(deep), RangeError);
       const expected = referenceBody(snapshot("placeholder"))
         .toString("utf8")

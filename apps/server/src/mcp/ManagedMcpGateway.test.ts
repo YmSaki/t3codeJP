@@ -1,3 +1,4 @@
+import { addRelayServers } from "./managedMcpSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
@@ -175,7 +176,11 @@ const makeGateway = Effect.fn(function* (
     readonly serversAfterSnapshot?: ReadonlyArray<ManagedMcpServer>;
   } = {},
 ) {
-  const state = { caller: threadCaller };
+  const state = {
+    caller: threadCaller,
+    blocked: false,
+    provider: ProviderInstanceId.make("codex"),
+  };
   // Stands in for the /mcp auth middleware, which resolves the caller per request.
   const layerCaller = McpServer.middleware<{
     provides: McpInvocationContext.McpInvocationContext;
@@ -185,13 +190,23 @@ const makeGateway = Effect.fn(function* (
     { global: true },
   );
   const settings = yield* ServerSettingsService.pipe(
-    Effect.provide(ServerSettingsService.layerTest({ managedMcpServers })),
+    Effect.provide(
+      ServerSettingsService.layerTest({ mcpServers: addRelayServers({}, managedMcpServers) }),
+    ),
   );
   const changes = yield* PubSub.unbounded<ServerSettings>();
   const updateServers = (next: ReadonlyArray<ManagedMcpServer>) =>
-    settings
-      .updateSettings({ managedMcpServers: next })
-      .pipe(Effect.flatMap((saved) => PubSub.publish(changes, saved)));
+    settings.getSettings.pipe(
+      Effect.flatMap((current) =>
+        settings.updateSettings({
+          mcpServers: {
+            ...Object.fromEntries(Object.keys(current.mcpServers).map((key) => [key, null])),
+            ...addRelayServers({}, next),
+          },
+        }),
+      ),
+      Effect.flatMap((saved) => PubSub.publish(changes, saved)),
+    );
   const { serversAfterSnapshot } = options;
   const logs = options.logs;
   const client = yield* McpTest.makeClient(
@@ -213,9 +228,11 @@ const makeGateway = Effect.fn(function* (
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: (threadId) =>
-            Effect.succeed(
-              liveThreadShell(threadId, threadId === endedThread ? { activeRunId: null } : {}),
-            ),
+            Effect.succeed({
+              ...liveThreadShell(threadId, threadId === endedThread ? { activeRunId: null } : {}),
+              providerInstanceId: state.provider,
+              ...(state.blocked ? { toolOverrides: { mcpServers: { local: false } } } : {}),
+            }),
         }),
         NodeServices.layer,
         options.httpClient === undefined
@@ -231,7 +248,7 @@ const makeGateway = Effect.fn(function* (
       ),
     ),
   );
-  return { client, updateServers, state };
+  return { client, updateServers, state, settings };
 });
 
 /** The next log line that mentions `text`. */
@@ -249,7 +266,7 @@ const textOf = (result: { readonly content: ReadonlyArray<unknown> }) =>
 describe("ManagedMcpGateway", () => {
   it.live("relays a managed server's tools to a thread's live provider session only", () =>
     Effect.gen(function* () {
-      const { client, updateServers, state } = yield* makeGateway([echoServer("echo:")]);
+      const { client, updateServers, state, settings } = yield* makeGateway([echoServer("echo:")]);
       const callEcho = client.callTool({ name: "local__echo", arguments: { text: "hi" } });
       // The server notifies once the managed tools are listed.
       yield* Queue.take(client.notifications);
@@ -260,6 +277,22 @@ describe("ManagedMcpGateway", () => {
         ["local__echo"],
       );
       assert.deepStrictEqual((yield* callEcho).content, [{ type: "text", text: "echo:echo:hi" }]);
+      for (const provider of ["muse", "pi"]) {
+        state.provider = ProviderInstanceId.make(provider);
+        state.caller = {
+          ...threadCaller,
+          thread: {
+            ...threadCaller.thread!,
+            providerInstanceId: ProviderInstanceId.make(provider),
+          },
+        };
+        assert.equal(textOf(yield* callEcho), "echo:echo:hi");
+        state.blocked = true;
+        assert.isTrue((yield* callEcho).isError);
+        state.blocked = false;
+      }
+      state.provider = ProviderInstanceId.make("codex");
+      state.caller = threadCaller;
       const searchEcho = client.callTool({
         name: "tool_search",
         arguments: { query: "local__echo" },
@@ -275,6 +308,16 @@ describe("ManagedMcpGateway", () => {
       }
       state.caller = threadCaller;
 
+      // No notification yet: calls must already fail against stale routes.
+      const projectId = liveThreadShell(liveThread).projectId!;
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [projectId]: { mcpServers: { local: { enabled: false } } } },
+      });
+      assert.isTrue((yield* callEcho).isError);
+      yield* settings.updateSettings({ projectSettingsOverrides: { [projectId]: null } });
+      assert.equal(textOf(yield* callEcho), "echo:echo:hi");
+      yield* settings.updateSettings({ mcpServers: addRelayServers({}, [echoServer("stale:")]) });
+      assert.isTrue((yield* callEcho).isError);
       // A changed server reconnects: one notice for the removal, one once it lists again.
       yield* updateServers([echoServer("again:")]);
       yield* Queue.take(client.notifications);

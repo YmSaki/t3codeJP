@@ -1411,6 +1411,7 @@ describe("rightPanelStore", () => {
     unsubscribe();
     expect(writes).toBe(0);
   });
+
   it("moves a surface to a new index and keeps it there through browser reconciliation", () => {
     const store = useRightPanelStore.getState();
     store.openTerminal(refA, "term-1");

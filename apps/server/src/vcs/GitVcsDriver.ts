@@ -427,7 +427,10 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-    readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly pullCurrentBranch: (
+      cwd: string,
+      expected?: { readonly branch: string; readonly upstreamRef: string },
+    ) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
@@ -655,6 +658,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 );
 
 const HEAD_MOVES_SCAN_LIMIT = 512;
+const REFLOG_BATCH_SIZE = 256;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
 
@@ -1280,7 +1284,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         { discard: true },
       );
 
-      yield* Effect.gen(function* () {
+      const range = yield* Effect.gen(function* () {
         const sparseConfig = yield* execute({
           operation,
           cwd: input.cwd,
@@ -1635,31 +1639,51 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
+        // Read once: it is both where a branch switch is replayed from and the turn's range.
+        const previousCheckpointRef = input.previousCheckpointRef;
+        const previous =
+          previousCheckpointRef === undefined
+            ? null
+            : yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [
+                  "-c",
+                  "log.showSignature=false",
+                  "log",
+                  "--no-walk",
+                  "--format=%H %T %ct %P%n%B",
+                  `${previousCheckpointRef}^{commit}`,
+                ],
+                allowNonZeroExit: true,
+              }).pipe(
+                Effect.map((result) => {
+                  if (result.exitCode !== 0) return null;
+                  const [commit = "", tree = "", capturedAt = "", head = ""] = result.stdout
+                    .slice(0, result.stdout.indexOf("\n"))
+                    .split(" ");
+                  return commit === "" || tree === ""
+                    ? null
+                    : { commit, tree, capturedAt, head, message: result.stdout };
+                }),
+                Effect.catch((cause) =>
+                  Effect.logWarning("previous checkpoint lookup failed", {
+                    cwd: input.cwd,
+                    checkpointRef: previousCheckpointRef,
+                    errorTag: cause._tag,
+                  }).pipe(Effect.as(null)),
+                ),
+              );
+
         // Switching branches rewrites files the turn never wrote, and only HEAD's reflog tells a
         // switch from a reset. The trailer marks where that reflog stood for the next checkpoint.
         const turnStart =
-          headMark === undefined || input.previousCheckpointRef === undefined
+          headMark === undefined || previous === null
             ? null
             : yield* Effect.gen(function* () {
-                const previous = yield* execute({
-                  operation,
-                  cwd: input.cwd,
-                  args: [
-                    "-c",
-                    "log.showSignature=false",
-                    "log",
-                    "--no-walk",
-                    "--format=%H %T %ct %P%n%B",
-                    `${input.previousCheckpointRef}^{commit}`,
-                  ],
-                  allowNonZeroExit: true,
-                });
-                if (previous.exitCode !== 0) return null;
-                const [commit = "", tree = "", capturedAt = "", previousHead = ""] = previous.stdout
-                  .slice(0, previous.stdout.indexOf("\n"))
-                  .split(" ");
+                const { commit, tree, capturedAt, head: previousHead } = previous;
                 const [, markedAt, markedCount] =
-                  HEAD_MARK_TRAILER_PATTERN.exec(previous.stdout) ?? [];
+                  HEAD_MARK_TRAILER_PATTERN.exec(previous.message) ?? [];
                 const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
                 // -1 when the scan ended inside the marked second, so the count cannot be placed.
                 const since =
@@ -1751,7 +1775,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   // listAuthoredPaths reads commits newer than the start as the turn's own.
                   env: { ...commitEnv, GIT_COMMITTER_DATE: `${capturedAt} +0000` },
                 });
-                return startCommit.stdout.trim() || null;
+                const startOid = startCommit.stdout.trim();
+                return startOid === "" ? null : { commit: startOid, tree: startTree, landedOn };
               }).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("checkpoint branch switch turn start failed", {
@@ -1765,6 +1790,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const message = `t3 checkpoint ref=${input.checkpointRef}${
           headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
+        // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
+        const parentHead =
+          !headExists || head !== undefined
+            ? (head ?? "")
+            : previous === null
+              ? ""
+              : ((yield* resolveHeadCommit(input.cwd)) ?? "");
         // HEAD is the first parent so listAuthoredPaths can see how HEAD moved between checkpoints.
         const commitTreeResult = yield* execute({
           operation,
@@ -1773,8 +1805,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ...durableWrite,
             "commit-tree",
             treeOid,
-            ...(headExists ? ["-p", head ?? "HEAD"] : []),
-            ...(turnStart === null ? [] : ["-p", turnStart]),
+            ...(headExists ? ["-p", parentHead || "HEAD"] : []),
+            ...(turnStart === null ? [] : ["-p", turnStart.commit]),
             "-m",
             message,
           ],
@@ -1893,6 +1925,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             before,
           });
         }
+        if (previous === null) return null;
+        // A turn start is committed at the previous checkpoint's time, after `landedOn`.
+        return {
+          from: turnStart?.commit ?? previous.commit,
+          to: commitOid,
+          fromCapturedAt: previous.capturedAt,
+          startHead: turnStart?.landedOn ?? previous.head,
+          endHead: parentHead,
+          unchanged: treeOid === (turnStart?.tree ?? previous.tree),
+        } satisfies VcsDriver.VcsCheckpointRange;
       }).pipe(Effect.ensuring(cleanupTempIndex));
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
@@ -1901,7 +1943,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         (yield* fileSystem
           .exists(path.join(topLevel, ".gitmodules"))
           .pipe(Effect.orElseSucceed(() => true)));
-      if (!hasSubmodules) return;
+      if (!hasSubmodules) return range;
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
@@ -1928,6 +1970,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           Effect.logWarning("submodule checkpoint capture failed", { cwd: input.cwd, cause }),
         ),
       );
+      return range;
     }, Effect.scoped),
 
     resolveCleanHead: Effect.fn("GitVcsDriver.checkpoints.resolveCleanHead")(function* (cwd) {
@@ -2251,8 +2294,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
 
       const diffExclusions = excludedPathspecs(input.excludePaths);
-      let fromRevision = yield* resolveTurnStart(input);
-      if (input.fallbackFromToHead === true) {
+      let fromRevision = input.range?.from ?? (yield* resolveTurnStart(input));
+      if (input.fallbackFromToHead === true && input.range === undefined) {
         const resolvedFromCommit = yield* resolveCheckpointCommit(
           input.cwd,
           input.fromCheckpointRef,
@@ -2296,7 +2339,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ...PATCH_RENDER_PREFIX_ARGS,
           ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
           `${fromRevision}^{commit}`,
-          `${input.toCheckpointRef}^{commit}`,
+          `${input.range?.to ?? input.toCheckpointRef}^{commit}`,
           // Paths are repository-relative, while cwd can be a subdirectory.
           ...(input.filePaths
             ? ["--", ...input.filePaths.map((file) => `:(top,literal)${file}`), ...diffExclusions]
@@ -2324,21 +2367,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     listAuthoredPaths: Effect.fn("GitVcsDriver.checkpoints.listAuthoredPaths")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.listAuthoredPaths";
-      const turnStart = yield* resolveTurnStart(input);
-      const heads = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "log",
-          "--no-walk=unsorted",
-          "--format=%ct %P",
-          `${turnStart}^{commit}`,
-          `${input.toCheckpointRef}^{commit}`,
-        ],
-      });
-      const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
-      const [capturedAt = "", startHead = ""] = fromLine.split(" ");
-      const [, endHead = ""] = toLine.split(" ");
+      const { turnStart, to, capturedAt, startHead, endHead } =
+        input.range === undefined
+          ? yield* Effect.gen(function* () {
+              const turnStart = yield* resolveTurnStart(input);
+              const heads = yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [
+                  "log",
+                  "--no-walk=unsorted",
+                  "--format=%ct %P",
+                  `${turnStart}^{commit}`,
+                  `${input.toCheckpointRef}^{commit}`,
+                ],
+              });
+              const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
+              const [capturedAt = "", startHead = ""] = fromLine.split(" ");
+              const [, endHead = ""] = toLine.split(" ");
+              return { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
+            })
+          : {
+              turnStart: input.range.from,
+              to: input.range.to,
+              capturedAt: input.range.fromCapturedAt,
+              startHead: input.range.startHead,
+              endHead: input.range.endHead,
+            };
       if (startHead === "" || endHead === "" || startHead === endHead) {
         return null;
       }
@@ -2375,18 +2430,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           outputMode: "error",
         }).pipe(Effect.map((result) => result.stdout.split("\0")));
 
-      // Refs under `namespace` that contain any of `commits`. Only the oldest commits of the set
-      // are passed on, since a ref containing a descendant also contains its ancestors.
-      const listRefsContaining = Effect.fn("GitVcsDriver.checkpoints.listRefsContaining")(
-        function* (commits: ReadonlySet<string>, namespace: "refs/remotes" | "refs/heads") {
-          const roots = (yield* listLines(
-            ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
-            `${[...commits].join("\n")}\n`,
-          )).flatMap((line) => {
-            const [commit = "", ...parents] = line.split(" ");
-            return parents.some((parent) => commits.has(parent)) ? [] : [commit];
-          });
-          const outputs = yield* Effect.forEach(Arr.chunksOf(roots, 256), (chunk) =>
+      const listReflogRefs = Effect.fn("GitVcsDriver.checkpoints.listRefsContaining")(function* (
+        namespace: "refs/remotes" | "refs/heads",
+        commits?: ReadonlySet<string>,
+      ) {
+        // A ref containing a descendant also contains its ancestors. Omit the filter
+        // altogether when looking for reflogs of refs that no longer contain a commit.
+        const roots =
+          commits === undefined
+            ? undefined
+            : (yield* listLines(
+                ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
+                `${[...commits].join("\n")}\n`,
+              )).flatMap((line) => {
+                const [commit = "", ...parents] = line.split(" ");
+                return parents.some((parent) => commits.has(parent)) ? [] : [commit];
+              });
+        const outputs = yield* Effect.forEach(
+          roots === undefined ? [[]] : Arr.chunksOf(roots, 256),
+          (chunk) =>
             execute({
               operation,
               cwd: input.cwd,
@@ -2399,18 +2461,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
               outputMode: "error",
             }),
-          );
-          // A ref name that is not UTF-8 would not survive the round trip, so Git lists them.
-          if (outputs.some((output) => output.stdoutInvalidUtf8)) {
-            return {
-              revisionArgs: [namespace === "refs/heads" ? "--branches" : "--remotes"],
-              refs: [],
-            };
-          }
-          const refs = outputs.flatMap((output) => output.stdout.split("\n"));
-          return { revisionArgs: [], refs: [...new Set(refs.filter((ref) => ref !== ""))] };
-        },
-      );
+        );
+        // A ref name that is not UTF-8 would not survive the round trip, so Git lists them.
+        if (outputs.some((output) => output.stdoutInvalidUtf8)) {
+          return {
+            revisionArgs: [namespace === "refs/heads" ? "--branches" : "--remotes"],
+            refs: [],
+          };
+        }
+        const refs = outputs.flatMap((output) => output.stdout.split("\n"));
+        return { revisionArgs: [], refs: [...new Set(refs.filter((ref) => ref !== ""))] };
+      });
       // With --walk-reflogs, --max-age compares each entry's own time; --since would guess at a
       // date and reads a timestamp before 1973 as now. Walking many reflogs at once slows down
       // quadratically with the refs passed: --all took 40 s in a repository with 29k refs.
@@ -2435,39 +2496,57 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
 
       // A commit is an import when a fetch delivered it since the previous checkpoint and no
-      // reflog shows this repository creating it. Only refs containing a turn commit are read;
-      // a remote-tracking ref force-moved off one after the fetch is missed, which keeps that
-      // commit attributed to the turn.
+      // reflog shows this repository creating it.
       const listImportedCommits = Effect.fn("GitVcsDriver.checkpoints.listImportedCommits")(
         function* (candidates: ReadonlySet<string>) {
-          const remote = yield* listRefsContaining(candidates, "refs/remotes");
-          if (remote.revisionArgs.length === 0 && remote.refs.length === 0) {
-            return new Set<string>();
-          }
-          // A push records commits this repository already had.
-          const fetchedTips = new Set(
-            (yield* walkReflogs(remote.revisionArgs, remote.refs))
-              .filter((entry) => entry.fetched && entry.subject !== "update by push")
-              .map((entry) => entry.commit),
-          );
-          if (fetchedTips.size === 0) return fetchedTips;
-          const fetched = new Set(
-            (yield* listLines(
+          const remote = yield* listReflogRefs("refs/remotes", candidates);
+          const fetched = new Set<string>();
+          const collectFetched = Effect.fn("GitVcsDriver.checkpoints.collectFetched")(function* (
+            revisionArgs: ReadonlyArray<string>,
+            refs: ReadonlyArray<string>,
+          ) {
+            if (revisionArgs.length === 0 && refs.length === 0) return;
+            // A push records commits this repository already had.
+            const tips = new Set(
+              (yield* walkReflogs(revisionArgs, refs))
+                .filter((entry) => entry.fetched && entry.subject !== "update by push")
+                .map((entry) => entry.commit),
+            );
+            if (tips.size === 0) return;
+            const commits = yield* listLines(
               ["rev-list", `--max-age=${capturedAt}`, "--stdin"],
-              `${[...fetchedTips, `^${startHead}`].join("\n")}\n`,
-            )).filter((commit) => candidates.has(commit)),
-          );
+              `${[...tips, `^${startHead}`].join("\n")}\n`,
+            );
+            for (const commit of commits) if (candidates.has(commit)) fetched.add(commit);
+          });
+          yield* collectFetched(remote.revisionArgs, remote.refs);
+          // A force-update can remove a fetched commit from every current tip. Walk the
+          // remaining tracking reflogs in bounded groups only for unexplained commits.
+          if (remote.revisionArgs.length === 0 && fetched.size < candidates.size) {
+            const seen = new Set(remote.refs);
+            const all = yield* listReflogRefs("refs/remotes");
+            if (all.revisionArgs.length > 0) yield* collectFetched(all.revisionArgs, []);
+            const others = all.refs.filter((ref) => !seen.has(ref));
+            for (const group of Arr.chunksOf(others, REFLOG_BATCH_SIZE)) {
+              yield* collectFetched([], group);
+              if (fetched.size === candidates.size) break;
+            }
+          }
           if (fetched.size === 0) return fetched;
-          // Fetching another branch can deliver a commit that was made here and pushed. Every
-          // worktree's HEAD reflog is read, since a detached HEAD may have moved off the commit
-          // it made; --all with refs/* excluded yields exactly those HEADs.
-          const local = yield* listRefsContaining(fetched, "refs/heads");
-          const createdHere = new Set(
-            (yield* walkReflogs(["--exclude=refs/*", "--all", ...local.revisionArgs], local.refs))
-              .filter(isLocalReflogCreation)
-              .map((entry) => entry.commit),
-          );
-          return new Set([...fetched].filter((commit) => !createdHere.has(commit)));
+          // A rewound branch can hold the only creation record after its worktree is removed.
+          // Read all local branch reflogs in batches, including worktree HEADs just once.
+          const local = yield* listReflogRefs("refs/heads");
+          const heads = ["--exclude=refs/*", "--all", ...local.revisionArgs];
+          const groups =
+            local.refs.length === 0 ? [[]] : Arr.chunksOf(local.refs, REFLOG_BATCH_SIZE);
+          for (const [index, refs] of groups.entries()) {
+            const entries = yield* walkReflogs(index === 0 ? heads : [], refs);
+            for (const entry of entries) {
+              if (isLocalReflogCreation(entry)) fetched.delete(entry.commit);
+            }
+            if (fetched.size === 0) break;
+          }
+          return fetched;
         },
       );
 
@@ -2518,7 +2597,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         [
           listLines(["rev-list", `--max-age=${capturedAt}`, `${startHead}..${endHead}`]),
           listPaths(["diff", startHead, `${turnStart}^{commit}`]),
-          listPaths(["diff", endHead, `${input.toCheckpointRef}^{commit}`]),
+          listPaths(["diff", endHead, `${to}^{commit}`]),
           listCommitPaths([`${endHead}..${startHead}`]),
         ],
         { concurrency: "unbounded" },

@@ -3979,16 +3979,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
-  const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
-    "pullCurrentBranch",
-  )(function* (cwd) {
-    const [refName, currentUpstreamRef] = yield* Effect.all(
+  const readPullTarget = (cwd: string) =>
+    Effect.all(
       [
         readCurrentBranch("GitVcsDriver.pullCurrentBranch.branch", cwd),
         readCurrentUpstreamRef(cwd),
       ],
       { concurrency: 2 },
     );
+  const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
+    "pullCurrentBranch",
+  )(function* (cwd, expected) {
+    const [refName, currentUpstreamRef] = yield* readPullTarget(cwd);
     let upstreamRef = currentUpstreamRef;
     // `@{upstream}` needs the tracking ref, which an unborn branch's first pull has not fetched.
     if (upstreamRef === null && refName) {
@@ -4073,6 +4075,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
     };
     let args = ["pull", "--ff-only"];
+    // An automatic pull may have waited for another fetch after checking the working tree.
+    if (expected) {
+      const [branch, upstream] = yield* readPullTarget(cwd);
+      if (
+        refName !== expected.branch ||
+        upstreamRef !== expected.upstreamRef ||
+        branch !== expected.branch ||
+        upstream !== expected.upstreamRef
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({ operation: "GitVcsDriver.pullCurrentBranch", cwd, args }),
+          detail: "The checkout or its upstream changed before automatic pull.",
+        });
+      }
+    }
     let result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.pullCurrentBranch.pull",
       cwd,
@@ -4106,7 +4123,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         mergeRef &&
         mergeRefs.length === 1 &&
         currentBranch === refName &&
-        currentSha === beforeSha
+        currentSha === beforeSha &&
+        (!expected || (yield* readCurrentUpstreamRef(cwd)) === expected.upstreamRef)
       ) {
         args = ["pull", "--ff-only", "--", remote, mergeRef];
         fetchedUpstreamOnly = true;
@@ -7086,8 +7104,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),
-    pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
-      return yield* withListRefsInvalidation(cwd, pullCurrentBranch(cwd));
+    pullCurrentBranch: Effect.fnUntraced(function* (cwd, expected) {
+      return yield* withListRefsInvalidation(cwd, pullCurrentBranch(cwd, expected));
     }),
     readRangeContext,
     getReviewBranchCommits,
