@@ -137,18 +137,24 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect.each([54, 113, 114, 118, 119, 120])(
+  it.effect.each([0, 54, 113, 114, 118, 119, 120, 131])(
     "upgrades a database at exactly %s, then rechecks it without a write lock",
     (id) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: id });
+        if (id > 0) yield* runMigrations({ toMigrationInclusive: id });
         assert.deepStrictEqual(
           yield* runMigrations(),
           migrationManifest.filter(([migrationId]) => migrationId > id),
         );
         assert.deepStrictEqual(yield* history, migrationManifest);
         assert.isAbove(yield* v2TableCount, 0);
+        const indexes = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (
+            'orchestration_v2_projection_threads_pull_requests_idx',
+            'orchestration_v2_projection_runs_scheduled_prompt_idx'
+          )`;
+        assert.lengthOf(indexes, 2);
         yield* sql`SELECT thread_id, started_at, state_json, updated_at FROM session_monitors`;
 
         // query_only rejects BEGIN IMMEDIATE, which CLI startup would otherwise take on the live database.
