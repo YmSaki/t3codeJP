@@ -203,34 +203,43 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     (cwd) =>
       Effect.gen(function* () {
         // Startup checks once, so it waits for the fetch rather than reading the old references.
-        const status = yield* git
-          .statusDetails(cwd)
+        // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
+        const remote = yield* git
+          .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        const skip = (reason: string) =>
+          Effect.logDebug("Skipped automatic project pull", { cwd, reason });
+        const skipReason = (
+          status: GitVcsDriver.GitRemoteStatusDetails | GitVcsDriver.GitStatusDetails,
+        ) => {
+          if (!status.isRepo) return "not-a-repository";
+          if (!status.isDefaultBranch) return "not-on-default-branch";
+          if (!status.hasUpstream) return "no-upstream";
+          if (status.aheadCount > 0) return "local-commits";
+          if (status.behindCount <= 0) return "not-behind";
+          return null;
+        };
+        const remoteReason = skipReason(remote);
+        if (remoteReason !== null) return yield* skip(remoteReason);
+
+        // The checkout can change while the remote probe waits for its fetch.
+        const local = yield* git.statusDetailsLocal(cwd, { includeBranchChanges: false });
+        const localReason = skipReason(local);
+        if (localReason !== null) return yield* skip(localReason);
         if (
-          !status.isRepo ||
-          !status.isDefaultBranch ||
-          !status.hasUpstream ||
-          status.hasWorkingTreeChanges ||
-          status.aheadCount > 0
+          !local.branch ||
+          !local.upstreamRef ||
+          local.branch !== remote.branch ||
+          local.upstreamRef !== remote.upstreamRef
         ) {
-          yield* Effect.logDebug("Skipped automatic project pull", {
-            cwd,
-            reason: !status.isRepo
-              ? "not-a-repository"
-              : !status.isDefaultBranch
-                ? "not-on-default-branch"
-                : !status.hasUpstream
-                  ? "no-upstream"
-                  : status.hasWorkingTreeChanges
-                    ? "working-tree-changes"
-                    : "local-commits",
-          });
-          return;
+          return yield* skip("checkout-changed");
         }
+        if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
 
-        if (status.behindCount <= 0) return;
-
-        const result = yield* git.pullCurrentBranch(cwd);
+        const result = yield* git.pullCurrentBranch(cwd, {
+          branch: local.branch,
+          upstreamRef: local.upstreamRef,
+        });
         yield* Effect.logDebug("Automatic project pull completed", {
           cwd,
           status: result.status,
