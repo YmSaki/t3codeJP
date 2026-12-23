@@ -5,6 +5,7 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -15,6 +16,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { I18nProvider } from "../i18n/I18nProvider";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
@@ -148,7 +150,11 @@ describe("CommandPalette open intents", () => {
         }),
       ],
     });
-    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await using screen = await render(
+      <I18nProvider>
+        <CommandPalette>{null}</CommandPalette>
+      </I18nProvider>,
+    );
     openCommandPalette({ query: "Palette" });
     const input = page.getByRole("combobox");
     const row = page.getByRole("option", { name: /Palette retention 42/ });
@@ -163,6 +169,41 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/remote/retained"));
   });
+
+  it.each([
+    ["ja", "パネルのアニメーション"],
+    ["pl", "Animacje paneli"],
+  ] as const)(
+    "finds a setting in English and %s after clearing the query",
+    async (locale, title) => {
+      setup();
+      const translations = await getTranslationsSnapshot(locale);
+      // GTProvider persists the locale outside React, including in a cookie shared by browser tests.
+      await using restoreLocale = new AsyncDisposableStack();
+      restoreLocale.defer(async () => {
+        await using _defaultLocale = await render(<I18nProvider>{null}</I18nProvider>);
+      });
+      await using screen = await render(
+        <GTProvider locale={locale} translations={translations}>
+          <CommandPalette>{null}</CommandPalette>
+        </GTProvider>,
+      );
+      openCommandPalette();
+      const input = page.getByRole("combobox");
+      await expect.element(input).toHaveFocus();
+      await input.fill("Panel animations");
+      const setting = page.getByRole("option").getByText(title, { exact: true });
+      await expect.element(setting).toBeVisible();
+      await input.fill("");
+      await expect.element(setting).not.toBeInTheDocument();
+      await input.fill(title);
+      await userEvent.click(setting);
+      await vi.waitFor(() => {
+        expect(screen.router?.state.location.pathname).toBe("/settings/appearance");
+        expect(screen.router?.state.location.hash).toBe("panel-animations");
+      });
+    },
+  );
 
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");

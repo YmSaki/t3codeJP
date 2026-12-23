@@ -15,7 +15,11 @@ describe("cliTestFiles", () => {
     ]);
     expect(await files("run", "--exclude", otherFile, thisFile)).toEqual([thisFile]);
     const browser = "apps/web/src/components/CommandPalette.browser.test.tsx";
-    expect(await files("run", thisFile, otherFile, browser)).toEqual([thisFile, otherFile, browser]);
+    expect(await files("run", thisFile, otherFile, browser)).toEqual([
+      thisFile,
+      otherFile,
+      browser,
+    ]);
   });
 
   it("keeps every project unless each filter is an existing test file", async () => {
