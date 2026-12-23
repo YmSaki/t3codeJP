@@ -1595,7 +1595,7 @@ it.effect.each(["only", "one of two"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("checkpoint authorship reads only reflogs of refs holding the turn's commits", () =>
+it.effect("checkpoint authorship survives a local branch rewind after worktree removal", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1629,7 +1629,7 @@ it.effect("checkpoint authorship reads only reflogs of refs holding the turn's c
 
     // Refs updated during the turn that hold none of its commits.
     const base = (yield* git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
-    const unrelated = Array.from({ length: 200 }, (_, index) => [
+    const unrelated = Array.from({ length: 260 }, (_, index) => [
       `create refs/remotes/origin/unrelated-${index} ${base}`,
       `create refs/heads/unrelated-${index} ${base}`,
       `create refs/t3/checkpoints/unrelated-${index} ${base}`,
@@ -1646,7 +1646,11 @@ it.effect("checkpoint authorship reads only reflogs of refs holding the turn's c
     // Made in another worktree that then moved on, pushed, and fetched back: local.
     yield* git(primary, ["checkout", "--detach"]);
     yield* commitFile(primary, "own.txt");
-    yield* git(primary, ["push", "origin", "HEAD:refs/heads/pushed"]);
+    const publisher = path.join(root, "publisher");
+    yield* git(primary, ["worktree", "add", "-b", "z-topic", publisher]);
+    yield* commitFile(publisher, "published.txt");
+    yield* git(publisher, ["push", "origin", "HEAD:refs/heads/pushed"]);
+    yield* git(primary, ["worktree", "remove", publisher]);
     yield* git(primary, ["checkout", "-"]);
     yield* git(upstream, ["merge", "pushed", "--no-edit"]);
     yield* git(upstream, ["checkout", "-b", "feature"]);
@@ -1658,11 +1662,12 @@ it.effect("checkpoint authorship reads only reflogs of refs holding the turn's c
     yield* commitFile(cwd, "local.txt");
     // Pushing imported commits elsewhere must not make them look local.
     yield* git(cwd, ["push", "origin", "HEAD:refs/heads/mirror"]);
-    yield* driver.checkpoints.captureCheckpoint({
+    const range = yield* driver.checkpoints.captureCheckpoint({
       cwd,
       checkpointRef: toCheckpointRef,
       previousCheckpointRef: fromCheckpointRef,
     });
+    assert.isNotNull(range);
 
     const reflogWalks: Array<{ args: ReadonlyArray<string>; refs: ReadonlyArray<string> }> = [];
     const queryDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
@@ -1675,9 +1680,15 @@ it.effect("checkpoint authorship reads only reflogs of refs holding the turn's c
         },
       }),
     );
+    const refs = { cwd, fromCheckpointRef, toCheckpointRef };
+    const expected = new Set(["own.txt", "published.txt", "picked.txt", "local.txt"]);
+    assert.deepEqual(yield* queryDriver.checkpoints.listAuthoredPaths(refs), expected);
+    // Only the branch reflog still records who made published.txt.
+    yield* git(cwd, ["branch", "-f", "z-topic", base]);
+    assert.deepEqual(yield* queryDriver.checkpoints.listAuthoredPaths(refs), expected);
     assert.deepEqual(
-      yield* queryDriver.checkpoints.listAuthoredPaths({ cwd, fromCheckpointRef, toCheckpointRef }),
-      new Set(["own.txt", "picked.txt", "local.txt"]),
+      yield* queryDriver.checkpoints.listAuthoredPaths({ ...refs, range: range! }),
+      expected,
     );
     assert.isNotEmpty(reflogWalks);
     for (const { args, refs } of reflogWalks) {
@@ -1685,7 +1696,10 @@ it.effect("checkpoint authorship reads only reflogs of refs holding the turn's c
       const selectors = args.filter((arg) => /^--(?:all|branches|remotes|glob|tags)\b/.test(arg));
       assert.deepEqual(selectors, args.includes("--all") ? ["--all"] : []);
       if (args.includes("--all")) assert.include(args, "--exclude=refs/*");
-      for (const ref of refs) assert.notInclude(ref, "unrelated");
+      assert.isAtMost(refs.filter(Boolean).length, 256);
+      for (const ref of refs) {
+        if (!ref.startsWith("refs/heads/")) assert.notInclude(ref, "unrelated");
+      }
     }
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

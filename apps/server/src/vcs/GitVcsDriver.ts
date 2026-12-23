@@ -658,6 +658,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 );
 
 const HEAD_MOVES_SCAN_LIMIT = 512;
+const REFLOG_BATCH_SIZE = 256;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
 
@@ -2526,22 +2527,26 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             const all = yield* listReflogRefs("refs/remotes");
             if (all.revisionArgs.length > 0) yield* collectFetched(all.revisionArgs, []);
             const others = all.refs.filter((ref) => !seen.has(ref));
-            for (const group of Arr.chunksOf(others, 256)) {
+            for (const group of Arr.chunksOf(others, REFLOG_BATCH_SIZE)) {
               yield* collectFetched([], group);
               if (fetched.size === candidates.size) break;
             }
           }
           if (fetched.size === 0) return fetched;
-          // Fetching another branch can deliver a commit that was made here and pushed. Every
-          // worktree's HEAD reflog is read, since a detached HEAD may have moved off the commit
-          // it made; --all with refs/* excluded yields exactly those HEADs.
-          const local = yield* listReflogRefs("refs/heads", fetched);
-          const createdHere = new Set(
-            (yield* walkReflogs(["--exclude=refs/*", "--all", ...local.revisionArgs], local.refs))
-              .filter(isLocalReflogCreation)
-              .map((entry) => entry.commit),
-          );
-          return new Set([...fetched].filter((commit) => !createdHere.has(commit)));
+          // A rewound branch can hold the only creation record after its worktree is removed.
+          // Read all local branch reflogs in batches, including worktree HEADs just once.
+          const local = yield* listReflogRefs("refs/heads");
+          const heads = ["--exclude=refs/*", "--all", ...local.revisionArgs];
+          const groups =
+            local.refs.length === 0 ? [[]] : Arr.chunksOf(local.refs, REFLOG_BATCH_SIZE);
+          for (const [index, refs] of groups.entries()) {
+            const entries = yield* walkReflogs(index === 0 ? heads : [], refs);
+            for (const entry of entries) {
+              if (isLocalReflogCreation(entry)) fetched.delete(entry.commit);
+            }
+            if (fetched.size === 0) break;
+          }
+          return fetched;
         },
       );
 
