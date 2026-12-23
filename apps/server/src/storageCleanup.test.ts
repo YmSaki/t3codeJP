@@ -337,6 +337,7 @@ const cleanupFixture = (
     worktreeOnDelete: true,
   },
   sqlOverride?: SqlClient.SqlClient,
+  gitInitOptions: readonly string[] = [],
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -345,7 +346,7 @@ const cleanupFixture = (
     const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-" }));
     const command = (cwd: string, args: string[]) =>
       git.execute({ operation: "cleanup-test", cwd, args });
-    yield* command(repo, ["init", "-b", "main"]);
+    yield* command(repo, [...gitInitOptions, "init", "-b", "main"]);
     yield* command(repo, ["config", "user.email", "cleanup@example.test"]);
     yield* command(repo, ["config", "user.name", "Cleanup test"]);
     yield* fs.writeFileString(`${repo}/tracked.txt`, "original\n");
@@ -692,10 +693,16 @@ const runCleanupTest = <A, E>(
 const legacyCheckpointRef = (threadId: string, turn: number) =>
   `refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turn}`;
 
-const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* () {
+const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* (
+  ...gitInitOptions: string[]
+) {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+  const fixture = yield* cleanupFixture(
+    DEFAULT_SERVER_SETTINGS.storageCleanup,
+    sql,
+    gitInitOptions,
+  );
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
@@ -843,10 +850,29 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, addThread, listRefs } = yield* checkpointCleanupFixture();
+        const retained = yield* addThread("active");
+        // Each deleted thread has two owned ref prefixes; exceed the targeted query limit.
+        for (let index = 0; index < 33; index++) {
+          yield* addThread(`deleted-${index}`, { deleted: true });
+        }
+        yield* service.runNow;
+        expect(yield* listRefs()).toEqual(retained.toSorted());
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("cleans more checkpoint refs than default git output holds", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, repo, addThread, listRefs } = yield* checkpointCleanupFixture();
+        // Prefer reftable when available: creating 12k loose ref files can time out on Windows.
+        const { service, repo, addThread, listRefs } = yield* checkpointCleanupFixture(
+          "-c",
+          "init.defaultRefFormat=reftable",
+        );
         const git = yield* GitVcsDriver.GitVcsDriver;
         const prefix = (yield* addThread("many-checkpoints", { deleted: true }))[0]!.slice(0, -1);
         yield* git.execute({
@@ -858,6 +884,7 @@ describe("checkpoint ref cleanup", () => {
             (_, ordinal) => `update ${prefix}${ordinal} HEAD\n`,
           ).join(""),
         });
+        expect(Buffer.byteLength((yield* listRefs()).join("\n"))).toBeGreaterThan(1_000_000);
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([]);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
