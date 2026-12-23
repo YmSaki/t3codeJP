@@ -2,6 +2,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+// Let Vite transform the dialog graphs during file setup. React.lazy still mounts them on demand.
+import "./CustomSnoozeDialog";
+import "./mcp/UseInAnotherAppDialog";
 
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
@@ -29,7 +32,7 @@ it("settles replaced snoozes and resets the form on reopening", async () => {
   expect(await reopened).toBeNull();
 });
 
-it("keeps the MCP connection gate on a cold open and after closing", async () => {
+it("keeps the MCP connection gate on first open and after closing", async () => {
   await using screen = await render(
     <AppAtomRegistryProvider>
       <button type="button" onClick={() => openUseInAnotherApp(null)}>
