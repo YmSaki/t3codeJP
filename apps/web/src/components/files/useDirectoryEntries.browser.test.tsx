@@ -239,6 +239,12 @@ it("refreshes the root, and another folder only once one of its rows is on scree
   await state.settle(5);
   await state.settle(6, listing("src/"));
   await state.settle(7, listing(""));
+  // A later paint of the same rows must not start another read after the first one settled.
+  await act(async () => {
+    state.view.revalidate("src/ui");
+    state.view.revalidate("src");
+    state.view.revalidate("");
+  });
   expect(state.calls).toHaveLength(8); // The second refresh reads the root once more; `docs` is never read.
   expect(state.view.entries.map((entry) => entry.path)).toEqual(["src", "src/ui", "docs"]);
   expect(state.view.isPending).toBe(false);
