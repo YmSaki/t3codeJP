@@ -1614,44 +1614,70 @@ describe("pullCurrentBranch", () => {
     ).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("the startup pull waits for a status fetch that runs past five seconds", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { cwd, remoteHead } = yield* cloneBehindRemote;
-        const targetPath = NodeFS.realpathSync.native(cwd);
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const fetchHeld = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        let held = false;
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            if (
-              !held &&
-              ChildProcess.isStandardCommand(command) &&
-              command.args.includes("fetch") &&
-              String(command.options.cwd) === targetPath
-            ) {
-              held = true;
-              yield* Deferred.succeed(fetchHeld, undefined);
-              yield* Deferred.await(release);
-            }
-            return yield* delegate.spawn(command);
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
-        const startup = yield* autoPullProjects(
-          [{ id: ProjectId.make("behind"), workspaceRoot: cwd, autoPull: true }],
-          { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
-        ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver), Effect.forkChild);
-        yield* Deferred.await(fetchHeld);
-        yield* TestClock.adjust("6 seconds");
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(startup);
-        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
-      }),
-    ).pipe(Effect.provide(layerTest)),
+  it.effect.each(["unchanged", "during fetch", "after local status"] as const)(
+    "the startup pull waits for a slow fetch and checks the branch ($0)",
+    (switchAt) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+          const before = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["branch", "--track", "feature", `origin/${initialBranch}`]);
+          const switchBranch = git(cwd, ["checkout", "feature"]);
+          const targetPath = NodeFS.realpathSync.native(cwd);
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const fetchHeld = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let held = false;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (
+                !held &&
+                ChildProcess.isStandardCommand(command) &&
+                command.args.includes("fetch") &&
+                String(command.options.cwd) === targetPath
+              ) {
+                held = true;
+                yield* Deferred.succeed(fetchHeld, undefined);
+                yield* Deferred.await(release);
+              }
+              return yield* delegate.spawn(command);
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          const startup = yield* autoPullProjects(
+            [{ id: ProjectId.make("behind"), workspaceRoot: cwd, autoPull: true }],
+            { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+          ).pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...driver,
+              statusDetailsLocal: (root, options) =>
+                driver
+                  .statusDetailsLocal(root, options)
+                  .pipe(
+                    Effect.tap(() =>
+                      switchAt === "after local status" ? switchBranch : Effect.void,
+                    ),
+                  ),
+            }),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(fetchHeld);
+          yield* TestClock.adjust("6 seconds");
+          if (switchAt === "during fetch") yield* switchBranch;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(startup);
+          assert.equal(
+            yield* git(cwd, ["branch", "--show-current"]),
+            switchAt === "unchanged" ? initialBranch : "feature",
+          );
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "HEAD"]),
+            switchAt === "unchanged" ? remoteHead : before,
+          );
+        }),
+      ).pipe(Effect.provide(layerTest)),
   );
 
   const claimedFetchFallbacks = ["diverged", "interrupted", "upstream-only"] as const;
@@ -1975,13 +2001,13 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["branch", "HEAD"] as const)(
+  it.effect.each(["branch", "HEAD", "automatic pull upstream"] as const)(
     "does not retry a failed fetch if another operation moved %s",
     (moved) =>
       Effect.gen(function* () {
         const fixtureDriver = yield* GitVcsDriver.GitVcsDriver;
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const { cwd, updater } = yield* cloneBehindRemote;
+        const { cwd, updater, initialBranch } = yield* cloneBehindRemote;
         yield* git(updater, ["push", "origin", "HEAD:refs/heads/other"]);
         yield* writeTextFile(cwd, ".git/refs/remotes/origin/other.lock", "");
         let pulls = 0;
@@ -2000,7 +2026,9 @@ describe("pullCurrentBranch", () => {
                     cwd,
                     moved === "branch"
                       ? ["checkout", "-b", "moved"]
-                      : ["commit", "--allow-empty", "-m", "concurrent commit"],
+                      : moved === "HEAD"
+                        ? ["commit", "--allow-empty", "-m", "concurrent commit"]
+                        : ["config", `branch.${initialBranch}.merge`, "refs/heads/other"],
                   ).pipe(
                     Effect.provideService(GitVcsDriver.GitVcsDriver, fixtureDriver),
                     Effect.orDie,
@@ -2014,7 +2042,11 @@ describe("pullCurrentBranch", () => {
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
-        const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
+        const expected =
+          moved === "automatic pull upstream"
+            ? { branch: initialBranch, upstreamRef: `origin/${initialBranch}` }
+            : undefined;
+        const error = yield* Effect.flip(driver.pullCurrentBranch(cwd, expected));
 
         assert.include(error.detail, "could not update a local reference");
         assert.equal(pulls, 1);

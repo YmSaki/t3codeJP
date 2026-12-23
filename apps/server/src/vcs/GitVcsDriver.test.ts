@@ -1534,6 +1534,67 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(["only", "one of two"] as const)(
+  "checkpoint authorship excludes a fetched change after rewinding its tracking ref ($0)",
+  (mode) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-rewind-" });
+      const { git } = yield* makeCheckpointFixture(driver, cwd);
+      yield* git(["commit", "-am", "baseline"]);
+      const base = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+      const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/rewind/from");
+      const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/rewind/to");
+      const refs = { cwd, fromCheckpointRef, toCheckpointRef };
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
+      for (const name of mode === "only" ? ["topic"] : ["kept", "topic"]) {
+        yield* fs.writeFileString(path.join(cwd, name), "upstream\n");
+        yield* git(["add", name]);
+        const tree = (yield* git(["write-tree"])).stdout.trim();
+        const imported = (yield* git([
+          "commit-tree",
+          tree,
+          "-p",
+          "HEAD",
+          "-m",
+          name,
+        ])).stdout.trim();
+        yield* git([
+          "update-ref",
+          "--create-reflog",
+          "-m",
+          "fetch origin: fast-forward",
+          `refs/remotes/origin/${name}`,
+          imported,
+        ]);
+        yield* git(["merge", "--ff-only", imported]);
+      }
+      yield* fs.writeFileString(path.join(cwd, "local.txt"), "mine\n");
+      const range = yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: toCheckpointRef,
+        previousCheckpointRef: fromCheckpointRef,
+      });
+      assert.isNotNull(range);
+      const expected = new Set(["local.txt"]);
+      assert.deepEqual(yield* driver.checkpoints.listAuthoredPaths(refs), expected);
+      yield* git([
+        "update-ref",
+        "-m",
+        "fetch origin: forced-update",
+        "refs/remotes/origin/topic",
+        base,
+      ]);
+      assert.deepEqual(yield* driver.checkpoints.listAuthoredPaths(refs), expected);
+      assert.deepEqual(
+        yield* driver.checkpoints.listAuthoredPaths({ ...refs, range: range! }),
+        expected,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint authorship reads only reflogs of refs holding the turn's commits", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

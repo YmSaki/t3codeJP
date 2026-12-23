@@ -427,7 +427,10 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-    readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly pullCurrentBranch: (
+      cwd: string,
+      expected?: { readonly branch: string; readonly upstreamRef: string },
+    ) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
@@ -2426,18 +2429,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           outputMode: "error",
         }).pipe(Effect.map((result) => result.stdout.split("\0")));
 
-      // Refs under `namespace` that contain any of `commits`. Only the oldest commits of the set
-      // are passed on, since a ref containing a descendant also contains its ancestors.
-      const listRefsContaining = Effect.fn("GitVcsDriver.checkpoints.listRefsContaining")(
-        function* (commits: ReadonlySet<string>, namespace: "refs/remotes" | "refs/heads") {
-          const roots = (yield* listLines(
-            ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
-            `${[...commits].join("\n")}\n`,
-          )).flatMap((line) => {
-            const [commit = "", ...parents] = line.split(" ");
-            return parents.some((parent) => commits.has(parent)) ? [] : [commit];
-          });
-          const outputs = yield* Effect.forEach(Arr.chunksOf(roots, 256), (chunk) =>
+      const listReflogRefs = Effect.fn("GitVcsDriver.checkpoints.listRefsContaining")(function* (
+        namespace: "refs/remotes" | "refs/heads",
+        commits?: ReadonlySet<string>,
+      ) {
+        // A ref containing a descendant also contains its ancestors. Omit the filter
+        // altogether when looking for reflogs of refs that no longer contain a commit.
+        const roots =
+          commits === undefined
+            ? undefined
+            : (yield* listLines(
+                ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
+                `${[...commits].join("\n")}\n`,
+              )).flatMap((line) => {
+                const [commit = "", ...parents] = line.split(" ");
+                return parents.some((parent) => commits.has(parent)) ? [] : [commit];
+              });
+        const outputs = yield* Effect.forEach(
+          roots === undefined ? [[]] : Arr.chunksOf(roots, 256),
+          (chunk) =>
             execute({
               operation,
               cwd: input.cwd,
@@ -2450,18 +2460,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
               outputMode: "error",
             }),
-          );
-          // A ref name that is not UTF-8 would not survive the round trip, so Git lists them.
-          if (outputs.some((output) => output.stdoutInvalidUtf8)) {
-            return {
-              revisionArgs: [namespace === "refs/heads" ? "--branches" : "--remotes"],
-              refs: [],
-            };
-          }
-          const refs = outputs.flatMap((output) => output.stdout.split("\n"));
-          return { revisionArgs: [], refs: [...new Set(refs.filter((ref) => ref !== ""))] };
-        },
-      );
+        );
+        // A ref name that is not UTF-8 would not survive the round trip, so Git lists them.
+        if (outputs.some((output) => output.stdoutInvalidUtf8)) {
+          return {
+            revisionArgs: [namespace === "refs/heads" ? "--branches" : "--remotes"],
+            refs: [],
+          };
+        }
+        const refs = outputs.flatMap((output) => output.stdout.split("\n"));
+        return { revisionArgs: [], refs: [...new Set(refs.filter((ref) => ref !== ""))] };
+      });
       // With --walk-reflogs, --max-age compares each entry's own time; --since would guess at a
       // date and reads a timestamp before 1973 as now. Walking many reflogs at once slows down
       // quadratically with the refs passed: --all took 40 s in a repository with 29k refs.
@@ -2486,33 +2495,47 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
 
       // A commit is an import when a fetch delivered it since the previous checkpoint and no
-      // reflog shows this repository creating it. Only refs containing a turn commit are read;
-      // a remote-tracking ref force-moved off one after the fetch is missed, which keeps that
-      // commit attributed to the turn.
+      // reflog shows this repository creating it.
       const listImportedCommits = Effect.fn("GitVcsDriver.checkpoints.listImportedCommits")(
         function* (candidates: ReadonlySet<string>) {
-          const remote = yield* listRefsContaining(candidates, "refs/remotes");
-          if (remote.revisionArgs.length === 0 && remote.refs.length === 0) {
-            return new Set<string>();
-          }
-          // A push records commits this repository already had.
-          const fetchedTips = new Set(
-            (yield* walkReflogs(remote.revisionArgs, remote.refs))
-              .filter((entry) => entry.fetched && entry.subject !== "update by push")
-              .map((entry) => entry.commit),
-          );
-          if (fetchedTips.size === 0) return fetchedTips;
-          const fetched = new Set(
-            (yield* listLines(
+          const remote = yield* listReflogRefs("refs/remotes", candidates);
+          const fetched = new Set<string>();
+          const collectFetched = Effect.fn("GitVcsDriver.checkpoints.collectFetched")(function* (
+            revisionArgs: ReadonlyArray<string>,
+            refs: ReadonlyArray<string>,
+          ) {
+            if (revisionArgs.length === 0 && refs.length === 0) return;
+            // A push records commits this repository already had.
+            const tips = new Set(
+              (yield* walkReflogs(revisionArgs, refs))
+                .filter((entry) => entry.fetched && entry.subject !== "update by push")
+                .map((entry) => entry.commit),
+            );
+            if (tips.size === 0) return;
+            const commits = yield* listLines(
               ["rev-list", `--max-age=${capturedAt}`, "--stdin"],
-              `${[...fetchedTips, `^${startHead}`].join("\n")}\n`,
-            )).filter((commit) => candidates.has(commit)),
-          );
+              `${[...tips, `^${startHead}`].join("\n")}\n`,
+            );
+            for (const commit of commits) if (candidates.has(commit)) fetched.add(commit);
+          });
+          yield* collectFetched(remote.revisionArgs, remote.refs);
+          // A force-update can remove a fetched commit from every current tip. Walk the
+          // remaining tracking reflogs in bounded groups only for unexplained commits.
+          if (remote.revisionArgs.length === 0 && fetched.size < candidates.size) {
+            const seen = new Set(remote.refs);
+            const all = yield* listReflogRefs("refs/remotes");
+            if (all.revisionArgs.length > 0) yield* collectFetched(all.revisionArgs, []);
+            const others = all.refs.filter((ref) => !seen.has(ref));
+            for (const group of Arr.chunksOf(others, 256)) {
+              yield* collectFetched([], group);
+              if (fetched.size === candidates.size) break;
+            }
+          }
           if (fetched.size === 0) return fetched;
           // Fetching another branch can deliver a commit that was made here and pushed. Every
           // worktree's HEAD reflog is read, since a detached HEAD may have moved off the commit
           // it made; --all with refs/* excluded yields exactly those HEADs.
-          const local = yield* listRefsContaining(fetched, "refs/heads");
+          const local = yield* listReflogRefs("refs/heads", fetched);
           const createdHere = new Set(
             (yield* walkReflogs(["--exclude=refs/*", "--all", ...local.revisionArgs], local.refs))
               .filter(isLocalReflogCreation)

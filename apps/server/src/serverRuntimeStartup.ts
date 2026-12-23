@@ -209,16 +209,37 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
         const skip = (reason: string) =>
           Effect.logDebug("Skipped automatic project pull", { cwd, reason });
-        if (!remote.isRepo) return yield* skip("not-a-repository");
-        if (!remote.isDefaultBranch) return yield* skip("not-on-default-branch");
-        if (!remote.hasUpstream) return yield* skip("no-upstream");
-        if (remote.aheadCount > 0) return yield* skip("local-commits");
-        if (remote.behindCount <= 0) return;
+        const skipReason = (
+          status: GitVcsDriver.GitRemoteStatusDetails | GitVcsDriver.GitStatusDetails,
+        ) => {
+          if (!status.isRepo) return "not-a-repository";
+          if (!status.isDefaultBranch) return "not-on-default-branch";
+          if (!status.hasUpstream) return "no-upstream";
+          if (status.aheadCount > 0) return "local-commits";
+          if (status.behindCount <= 0) return "not-behind";
+          return null;
+        };
+        const remoteReason = skipReason(remote);
+        if (remoteReason !== null) return yield* skip(remoteReason);
 
-        const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
+        // The checkout can change while the remote probe waits for its fetch.
+        const local = yield* git.statusDetailsLocal(cwd, { includeBranchChanges: false });
+        const localReason = skipReason(local);
+        if (localReason !== null) return yield* skip(localReason);
+        if (
+          !local.branch ||
+          !local.upstreamRef ||
+          local.branch !== remote.branch ||
+          local.upstreamRef !== remote.upstreamRef
+        ) {
+          return yield* skip("checkout-changed");
+        }
         if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
 
-        const result = yield* git.pullCurrentBranch(cwd);
+        const result = yield* git.pullCurrentBranch(cwd, {
+          branch: local.branch,
+          upstreamRef: local.upstreamRef,
+        });
         yield* Effect.logDebug("Automatic project pull completed", {
           cwd,
           status: result.status,
