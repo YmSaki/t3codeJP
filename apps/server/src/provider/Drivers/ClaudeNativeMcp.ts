@@ -106,12 +106,20 @@ export function claudeNativeMcpServers(
           : [],
       )
     : [];
+  if (projectOnly.length === 0 && user.every((server) => !("unsupported" in server))) return user;
   return [
-    ...user,
+    ...user.map((server) =>
+      "unsupported" in server
+        ? server
+        : {
+            name: server.name,
+            unsupported:
+              "Claude Code can only replace its whole MCP configuration. Some servers cannot be imported.",
+          },
+    ),
     ...[...new Set(projectOnly)].map((name) => ({
       name,
-      unsupported:
-        "It is registered for one project, so T3 Code doesn't import it. Claude sessions in T3 Code no longer load it.",
+      unsupported: "It is registered for one project, so T3 Code doesn't import it.",
     })),
   ];
 }
