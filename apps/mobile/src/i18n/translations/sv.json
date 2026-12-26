@@ -2366,7 +2366,7 @@
   "e8ee3c10be8c2336": "1 timme",
   "4eea40e490415662": "Agenterna väntar hela tiden medan systemet frigör minne och kan sluta svara. Att stoppa den största agenten hjälper resten.",
   "a349392bbf6b17e8": "Agenterna misslyckas när disken är full. Ta bort worktrees du inte längre behöver.",
-  "91316984b6b05675": "{free} kvar där T3 Code sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver.",
+  "10dec003b9931f4c": "{free} kvar där {productName} sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver.",
   "2f2b0cbe90c3cc0e": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
   "35da0095824a8cc6": "Arbetet väntar på läsningar och skrivningar till disken större delen av tiden, så agenterna går långsamt.",
   "176aba8a861db321": "{agent} (delad)",
