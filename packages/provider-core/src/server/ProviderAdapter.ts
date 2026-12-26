@@ -596,7 +596,11 @@ export interface ProviderAdapterV2TurnInput {
   readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
 }
 
-export const APP_CONTEXT_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+export const APP_CONTEXT_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "codex",
+  "antigravity",
+]);
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<
   ProviderAdapterV2TurnInput,

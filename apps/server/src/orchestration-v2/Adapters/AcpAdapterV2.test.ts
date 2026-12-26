@@ -885,8 +885,8 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
   const sessionId = "mock-session-1";
   return {
     runTurn: Effect.fnUntraced(function* (messageText: string, expectedStatus = "completed") {
-      yield* runtime.startTurn(
-        makeTurnInput({
+      yield* runtime.startTurn({
+        ...makeTurnInput({
           threadId,
           providerThread,
           instanceId,
@@ -895,7 +895,8 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
           ordinal: ++ordinal,
           messageText,
         }),
-      );
+        appContext: [{ key: "mcp_app_list", text: "Private to supported drivers" }],
+      });
       const terminal = yield* runtime.events.pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
         Stream.runHead,
