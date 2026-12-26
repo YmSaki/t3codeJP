@@ -2621,6 +2621,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                       mcp_servers: {
                         envprobe: { command: "python3", env: { FOO: "bar" } },
                         remote: { url: "https://example.com/mcp" },
+                        project: { url: "https://project.example/mcp" },
+                        rotated: {
+                          url: "https://example.com/mcp",
+                          http_headers: { "X-Key": "synthetic-new" },
+                        },
+                        files: { command: "node", args: ["project.js"] },
+                        local: { command: "node", env: { TOKEN: "synthetic-local" } },
                         "dotted.name": { command: "node" },
                       },
                     },
@@ -2661,6 +2668,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 omit_tools_from: ["code_mode", "deferred"],
               },
               "mcp_servers.remote.enabled": false,
+              "mcp_servers.files.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+              "mcp_servers.local.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+              "mcp_servers.local.enabled": false,
             },
           },
         ]);
@@ -2680,6 +2690,45 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   transport: { type: "http", url: "https://example.com/mcp", headers: {} },
                   environment: [],
                   source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "remote" },
+                },
+                {
+                  id: "project",
+                  enabled: true,
+                  transport: { type: "http", url: "https://user.example/mcp", headers: {} },
+                  environment: [],
+                  source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "project" },
+                },
+                {
+                  id: "rotated",
+                  enabled: true,
+                  transport: {
+                    type: "http",
+                    url: "https://example.com/mcp",
+                    headers: { "X-Key": "synthetic-old" },
+                  },
+                  environment: [],
+                  source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "rotated" },
+                },
+                {
+                  id: "files",
+                  enabled: true,
+                  transport: { type: "stdio", command: "node", args: ["user.js"] },
+                  environment: [],
+                  source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "files" },
+                },
+                {
+                  id: "local",
+                  enabled: true,
+                  transport: { type: "stdio", command: "node", args: [] },
+                  environment: [
+                    {
+                      name: "TOKEN",
+                      value: "synthetic-local",
+                      sensitive: true,
+                      valueRedacted: true,
+                    },
+                  ],
+                  source: { providerInstanceId: ProviderInstanceId.make("codex"), name: "local" },
                 },
                 // Removed from Codex's config after the import.
                 {

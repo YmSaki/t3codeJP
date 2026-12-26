@@ -1,4 +1,6 @@
-import { replacedNativeNames } from "../../mcp/managedMcpSettings.ts";
+import * as NodeUtil from "node:util";
+import { relayServers } from "../../mcp/managedMcpSettings.ts";
+import { codexNativeMcpServers } from "../../provider/Drivers/CodexNativeMcp.ts";
 import { matchComposerPluginMentions } from "@t3tools/shared/composerTrigger";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -36,6 +38,8 @@ import {
 } from "../../provider/codexUsageLimits.ts";
 import {
   CodexSettings,
+  isReplacingProviderMcp,
+  type ManagedMcpServer,
   defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
@@ -1586,14 +1590,25 @@ function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
 /** The user's servers this thread's overrides touch, from a `config/read` config. */
 function codexUserMcpServers(
   mcpServers: unknown,
-  replaced: ReadonlyArray<string>,
+  imported: ReadonlyArray<ManagedMcpServer>,
+  environment: NodeJS.ProcessEnv,
 ): CodexUserMcpServers {
-  const configured = mcpServers !== null && typeof mcpServers === "object" ? mcpServers : {};
-  return {
-    stdio: codexStdioMcpServerNames(configured),
-    // Turning off a server Codex no longer has would add an entry with no transport.
-    replaced: replaced.filter((name) => Object.hasOwn(configured, name)),
-  };
+  const stdio = codexStdioMcpServerNames(mcpServers);
+  if (imported.length === 0) return { stdio, replaced: [] };
+
+  // Project config can shadow an imported name. Compare the effective launch values, ignoring secret-store metadata.
+  const byName = new Map(imported.map((server) => [server.source?.name, server]));
+  const values = (variables: ManagedMcpServer["environment"]) =>
+    new Map(variables.map(({ name, value }) => [name, value]));
+  const replaced = codexNativeMcpServers(mcpServers, environment).flatMap((native) => {
+    const server = byName.get(native.name);
+    if (server === undefined || "unsupported" in native) return [];
+    return NodeUtil.isDeepStrictEqual(server.transport, native.transport) &&
+      NodeUtil.isDeepStrictEqual(values(server.environment), values(native.environment))
+      ? [native.name]
+      : [];
+  });
+  return { stdio, replaced };
 }
 
 function codexThreadRuntimeParams(input: {
@@ -2085,16 +2100,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const readReplacedMcpServers = Option.match(serverSettings, {
-    onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+  const readImportedMcpServers = Option.match(serverSettings, {
+    onNone: () => Effect.succeed<ReadonlyArray<ManagedMcpServer>>([]),
     onSome: (settings) =>
       settings.getSettings.pipe(
         Effect.map((current) =>
-          replacedNativeNames(current, adapterOptions.instanceId).filter(
-            (name) => !name.includes("."),
+          relayServers(current).filter((server) =>
+            isReplacingProviderMcp(server, adapterOptions.instanceId),
           ),
         ),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        Effect.orElseSucceed((): ReadonlyArray<ManagedMcpServer> => []),
       ),
   });
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -2275,8 +2290,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
           );
         const readUserMcpServers = (cwd: string | null | undefined) =>
-          Effect.all([readConfiguredMcpServers(cwd), readReplacedMcpServers]).pipe(
-            Effect.map(([configured, replaced]) => codexUserMcpServers(configured, replaced)),
+          Effect.all([readConfiguredMcpServers(cwd), readImportedMcpServers]).pipe(
+            Effect.map(([configured, imported]) =>
+              codexUserMcpServers(
+                configured,
+                imported,
+                resolvedRuntime?.environment ?? adapterOptions.environment,
+              ),
+            ),
           );
         const now = yield* DateTime.now;
         const session = providerSession({
