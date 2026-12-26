@@ -5,8 +5,9 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -99,7 +100,8 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   expect(status.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
   await expect.element(status).toHaveTextContent("");
 
-  const levels = screen.getByRole("radiogroup", { name: "Thinking" });
+  await expect.element(screen.getByText("Reasoning effort")).toBeVisible();
+  const levels = screen.getByRole("radiogroup", { name: "Reasoning effort" });
   await expect.element(levels.getByRole("radio")).toHaveLength(3);
   await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
 
@@ -127,6 +129,20 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+
+  const translations = await getTranslationsSnapshot("ja");
+  // GTProvider persists its locale for later renders outside the provider.
+  using _cookie = vi.spyOn(document, "cookie", "set").mockImplementation(() => {});
+  await screen.rerender(
+    <GTProvider locale="ja" translations={translations}>
+      <Column />
+    </GTProvider>,
+  );
+  await expect.element(screen.getByText("推論レベル")).toBeVisible();
+  const localized = screen.getByRole("radiogroup", { name: "推論レベル" });
+  await expect
+    .element(localized.getByRole("radio", { name: /中/ }))
+    .toHaveAttribute("aria-checked", "true");
 });
 
 it("offers the quick panel only to models with a reasoning control", () => {

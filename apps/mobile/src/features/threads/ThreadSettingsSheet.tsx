@@ -2,6 +2,7 @@ import {
   getDescriptorStringValue,
   getPromptControlledTraits,
   getTraitSelectChange,
+  isReasoningControl,
   isReasoningSelect,
   resolveReasoningChoiceLabel,
 } from "@t3tools/client-runtime/model-traits";
@@ -1049,6 +1050,14 @@ function buildThreadSettingsCatalogItems(
   ];
 }
 
+function modelOptionLabel(
+  descriptor: ProviderOptionDescriptor | undefined,
+  gt: ReturnType<typeof useGT>,
+) {
+  if (!descriptor) return gt("Option");
+  return isReasoningControl(descriptor) ? gt("Reasoning effort") : descriptor.label;
+}
+
 function ThreadSettingsOptionsItem(props: {
   readonly animationsReady: boolean;
   readonly bottomInset: number;
@@ -1058,6 +1067,7 @@ function ThreadSettingsOptionsItem(props: {
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
+  const { displayedModelSelection, reportedModelSelection } = session;
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
     ? (configs
@@ -1077,6 +1087,23 @@ function ThreadSettingsOptionsItem(props: {
       >
         {session.displayedDescriptors.map((descriptor) => {
           if (descriptor.type === "select") {
+            const currentLabel = getProviderOptionCurrentLabel(
+              descriptor,
+              displayedModelSelection,
+              reportedModelSelection,
+            );
+            const value =
+              currentLabel && isReasoningControl(descriptor)
+                ? resolveReasoningChoiceLabel(
+                    getDescriptorStringValue(
+                      descriptor,
+                      displayedModelSelection,
+                      reportedModelSelection,
+                    ),
+                    currentLabel,
+                    m,
+                  )
+                : currentLabel;
             return (
               <Animated.View
                 key={descriptor.id}
@@ -1087,16 +1114,12 @@ function ThreadSettingsOptionsItem(props: {
                 layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
               >
                 <DisclosureRow
-                  label={descriptor.label}
+                  label={modelOptionLabel(descriptor, gt)}
                   value={
                     session.promptTraits.ultrathinkPromptControlled &&
                     descriptor.id === session.promptTraits.primarySelectDescriptor?.id
                       ? "Ultrathink"
-                      : getProviderOptionCurrentLabel(
-                          descriptor,
-                          session.displayedModelSelection,
-                          session.reportedModelSelection,
-                        )
+                      : value
                   }
                   onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
                 />
@@ -1111,7 +1134,7 @@ function ThreadSettingsOptionsItem(props: {
               layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
             >
               <SwitchRow
-                label={descriptor.label}
+                label={modelOptionLabel(descriptor, gt)}
                 value={descriptor.currentValue ?? false}
                 onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
               />
@@ -1337,7 +1360,9 @@ function ThreadSettingsChoiceContent(props: {
         ? {
             rows: selectableChoices(activeDescriptor).map((choice) => ({
               id: choice.id,
-              label: choice.label,
+              label: isReasoningControl(activeDescriptor)
+                ? resolveReasoningChoiceLabel(choice.id, choice.label, m)
+                : choice.label,
               description: choice.description,
               disabled: false,
               selected:
@@ -1530,9 +1555,12 @@ function ThreadSettingsModelsScreen() {
             const title =
               submenu.kind === "runtime"
                 ? gt("Runtime", { $context: "agent permission mode setting" })
-                : (session.displayedDescriptors.find(
-                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
-                  )?.label ?? gt("Option"));
+                : modelOptionLabel(
+                    session.displayedDescriptors.find(
+                      (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
+                    ),
+                    gt,
+                  );
             navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
           }}
         />
