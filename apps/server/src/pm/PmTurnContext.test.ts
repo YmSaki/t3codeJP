@@ -22,7 +22,6 @@ const memberProject = ProjectId.make("proj-member");
 const soloProject = ProjectId.make("proj-solo");
 const handbookProject = ProjectId.make("proj-handbook");
 const metaProjectId = MetaProjectId.make("mp-core");
-const providerDriver = ProviderDriverKind.make("codex");
 
 const makeLayer = () =>
   PmTurnContext.layer.pipe(
@@ -53,9 +52,9 @@ const makeLayer = () =>
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   );
 
-it.effect(
-  "injects PM context for PM threads, shared context for member threads, and nothing else",
-  () =>
+it.effect.each(["codex", "claudeAgent", "antigravity"])(
+  "injects only the current PM or member context on %s",
+  (driver) =>
     Effect.gen(function* () {
       yield* runMigrations({ toMigrationInclusive: 114 });
       const context = yield* PmTurnContext.PmTurnContext;
@@ -70,7 +69,11 @@ it.effect(
       });
 
       const forTurn = (threadId: string, projectId: ProjectId) =>
-        context.forTurn({ threadId: ThreadId.make(threadId), projectId, providerDriver });
+        context.forTurn({
+          threadId: ThreadId.make(threadId),
+          projectId,
+          providerDriver: ProviderDriverKind.make(driver),
+        });
 
       expect(yield* forTurn("thread-solo", soloProject)).toEqual([]);
 
@@ -91,6 +94,12 @@ it.effect(
 
       yield* store.upsertConfig({ threadId: ThreadId.make("thread-worker"), role: "worker" });
       expect(yield* forTurn("thread-worker", memberProject)).toEqual([]);
+
+      yield* metaProjects.update({ metaProjectId, instructionsMd: "" });
+      expect((yield* forTurn("thread-member", memberProject))[0]?.text).toContain("Acme Core");
+      expect((yield* forTurn("thread-pm", memberProject)).map((entry) => entry.key)).toEqual([
+        "t3_pm_context",
+      ]);
     }).pipe(Effect.provide(makeLayer())),
 );
 
@@ -102,7 +111,7 @@ it.effect("rejects the turn when the PM state cannot be read", () =>
       context.forTurn({
         threadId: ThreadId.make("thread-any"),
         projectId: memberProject,
-        providerDriver,
+        providerDriver: ProviderDriverKind.make("antigravity"),
       }),
     );
     expect(error._tag).toBe("PmTurnContextReadError");
