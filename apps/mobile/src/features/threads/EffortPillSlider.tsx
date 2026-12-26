@@ -40,10 +40,13 @@ export function EffortPillSlider(props: {
     dragRef.current = next;
     setDrag(next);
   };
-  const release = () => {
-    const next = dragRef.current;
+  const resetDrag = () => {
     dragRef.current = null;
     setDrag(null);
+  };
+  const release = () => {
+    const next = dragRef.current;
+    resetDrag();
     if (next !== null && next !== props.value) props.onChange(next);
   };
   const stepBy = (delta: number) => {
@@ -71,7 +74,7 @@ export function EffortPillSlider(props: {
       onResponderGrant={track}
       onResponderMove={track}
       onResponderRelease={release}
-      onResponderTerminate={release}
+      onResponderTerminate={resetDrag}
     >
       {/* Children ignore touches so locationX stays relative to the track. */}
       <View
