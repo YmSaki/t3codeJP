@@ -1,5 +1,9 @@
 // The single owner of which desktop and CLI targets each fork release distribution ships.
 // Pure data with no dependencies: preflight requires it before `node_modules` exists.
+
+// macos-26 fails to unlock the isolated CLI keychain. Match fork-cli-validation.yml.
+const MAC_ARM64_RUNNER = "macos-15";
+
 const TARGETS = [
   {
     id: "mac-arm64",
@@ -9,13 +13,13 @@ const TARGETS = [
     resource_key: "darwin-arm64",
     desktop: {
       label: "macOS arm64",
-      runner: "macos-26",
+      runner: MAC_ARM64_RUNNER,
       target: "dmg",
       launch_check: true,
       installers: [".dmg", ".zip"],
       manifest: "mac",
     },
-    cli: { runner: "macos-26" },
+    cli: { runner: MAC_ARM64_RUNNER },
   },
   {
     id: "mac-x64",

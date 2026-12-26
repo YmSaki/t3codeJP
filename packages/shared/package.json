@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./read-aloud": "./src/readAloud.ts",
     "./productIdentity": {
       "types": "./src/productIdentity.ts",
       "import": "./src/productIdentity.ts"

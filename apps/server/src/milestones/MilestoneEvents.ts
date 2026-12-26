@@ -1,10 +1,11 @@
 import {
   AuthSessionId,
-  type MilestoneFilter,
   type MilestoneEvent as MilestoneEventValue,
   MilestoneEvent,
+  type MilestoneFilter,
   ProjectId,
   ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -22,12 +23,30 @@ import * as MilestoneHub from "./MilestoneHub.ts";
 const MAX_EVENTS = 1_000;
 const DEFAULT_EVENTS = 100;
 
+const includeSubagentChildren = Schema.optional(
+  Schema.Boolean.annotate({
+    description: "Also subagent threads and runs another run invoked.",
+  }),
+);
+const workflowRunIds = Schema.optional(Schema.Array(TrimmedNonEmptyString));
+
 const Parameters = Schema.Struct({
   projectIds: Schema.optional(Schema.Array(ProjectId)),
   threadIds: Schema.optional(Schema.Array(ThreadId)),
-  includeSubagentChildren: Schema.optional(
-    Schema.Boolean.annotate({ description: "Also subagent threads." }),
+  workflowRunIds: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).annotate({
+      description: "Workflow runs, for the threads that are their agent steps.",
+    }),
   ),
+  includeSubagentChildren,
+});
+
+const WorkflowParameters = Schema.Struct({
+  workflows: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).annotate({ description: "Workflow names." }),
+  ),
+  workflowRunIds,
+  includeSubagentChildren,
 });
 
 const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
@@ -37,6 +56,13 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
   "thread.guest_request": "A guest on a shared thread asked for something.",
   "thread.guest_request_resolved": "A guest's request was sent, dismissed, or its link closed.",
   "pr.watch_wake": "A watched pull request changed and woke its thread.",
+  "workflow.run_started": "A workflow run started.",
+  "workflow.needs_input": "A workflow run asks a person a question.",
+  "workflow.input_resolved":
+    "A workflow run's question was answered, timed out, withdrawn, or ended with its run.",
+  "workflow.run_paused": "A workflow run paused: a step failed, or someone paused it.",
+  "workflow.run_resumed": "A paused workflow run went on again.",
+  "workflow.run_ended": "A workflow run ended: completed, stopped, skipped or cancelled.",
 };
 
 /**
@@ -76,10 +102,16 @@ export const make = Effect.gen(function* () {
       data: event,
     }));
   const context = { hub, untilRevoked, occurrence };
-  return MilestoneEvent.members.map((payload) => eventOf(context, payload, Parameters));
+  return MilestoneEvent.members.map((payload) =>
+    eventOf(
+      context,
+      payload,
+      payload.fields.type.literal.startsWith("workflow.") ? WorkflowParameters : Parameters,
+    ),
+  );
 });
 
-const eventOf = <P extends typeof Parameters>(
+const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
   {
     hub,
     untilRevoked,

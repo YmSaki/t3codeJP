@@ -116,7 +116,6 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const index = yield* store.listActiveShellIndex();
   const { tracer, statements, queryTransactions } = traceSqlStatements();
   const activity = yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(tracer));
-  assert.equal(activity.snapshotSequence, snapshot.snapshotSequence);
   const awareness = (thread: Parameters<typeof projectThreadAwarenessV2>[0]["thread"]) =>
     projectThreadAwarenessV2({
       environmentId: EnvironmentId.make("test"),
@@ -144,6 +143,8 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
     assert.deepEqual(targeted.threads[0]?.archivedAt, shell.archivedAt);
   }
   assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
+  // The relay reads this per thread event; the event log is not awareness state.
+  assert.isFalse(statements.some((statement) => /\borchestration_events\b/i.test(statement)));
 
   const iso = (value: DateTime.Utc | null | undefined) =>
     value == null ? null : DateTime.formatIso(value);
@@ -562,6 +563,59 @@ it.effect("record reads restrict provider histories to delivery identities", () 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("looks up the first scheduled run for a prompt without reading run history", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("scheduled-outcome");
+    const scheduledMessageId = MessageId.make("scheduled-task-message:task:test:1:manual");
+    const runCount = 10;
+    yield* sql`
+      WITH RECURSIVE history(position) AS (
+        SELECT 2 UNION ALL SELECT position + 1 FROM history WHERE position < ${runCount}
+      )
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id,
+        status, requested_at, completed_at, payload_json
+      )
+      SELECT 'run:scheduled-outcome:' || position, thread_id, position, provider,
+        provider_instance_id, provider_thread_id, status, requested_at, completed_at,
+        json_set(payload_json, '$.id', 'run:scheduled-outcome:' || position, '$.ordinal', position,
+          '$.userMessageId', CASE WHEN position >= ${runCount - 1} THEN ${scheduledMessageId}
+            ELSE 'message:scheduled-outcome:' || position END)
+      FROM history CROSS JOIN orchestration_v2_projection_runs
+      WHERE thread_id = ${threadId} AND ordinal = 1
+    `;
+    const history = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
+    const original = history.find((run) => run.userMessageId === scheduledMessageId);
+    assert.lengthOf(history, runCount);
+    assert.equal(original?.ordinal, runCount - 1);
+
+    const { statements, tracer } = traceSqlStatements();
+    const { runs } = yield* store
+      .getThreadRecords(threadId, ["runs"], { scheduledRunMessageId: scheduledMessageId })
+      .pipe(Effect.withTracer(tracer));
+    assert.lengthOf(runs, 1);
+    assert.deepEqual(runs[0], original);
+    const statement = statements.find((query) =>
+      query.includes("orchestration_v2_projection_runs"),
+    );
+    assert.isDefined(statement);
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement}`, [
+      threadId,
+      scheduledMessageId,
+    ]);
+    assert.match(
+      plan[0]?.detail ?? "",
+      /USING INDEX orchestration_v2_projection_runs_scheduled_prompt_idx \(thread_id=\? AND <expr>=\?\)/,
+    );
+    const missing = yield* store.getThreadRecords(threadId, ["runs"], {
+      scheduledRunMessageId: MessageId.make("scheduled-task-message:task:missing:1:manual"),
+    });
+    assert.deepEqual(missing.runs, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("idle compaction filters keep the latest run, live work and the newest usage", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -848,6 +902,81 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         .map((row) => row.detail)
         .join("\n");
       for (const seek of seeks) assert.include(plan, seek);
+    }
+    // Live items found by status alone: sorted by ordinal, SQLite would fetch every row of the thread.
+    const live = traceSqlStatements();
+    const liveItems = yield* store
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemStatuses: ["pending", "running", "waiting"],
+      })
+      .pipe(Effect.withTracer(live.tracer));
+    assert.deepEqual(
+      liveItems.turnItems.map((item) => item.id),
+      ["item:idle-compaction:rolled-back"],
+    );
+    const liveQuery = live.statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_turn_items"),
+    );
+    assert.isDefined(liveQuery);
+    assert.include(
+      (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${liveQuery}`))
+        .map((row) => row.detail)
+        .join("\n"),
+      "USING COVERING INDEX orchestration_v2_projection_turn_items_thread_type_idx",
+    );
+    // Turn starts and checkpoints read one run's items; sorted, SQLite would walk the thread too.
+    const rolledBackRun = RunId.make("run:idle-compaction:rolled-back");
+    const rolledBackItem = TurnItemId.make("item:idle-compaction:rolled-back");
+    const runlessItem = TurnItemId.make("item:idle-compaction:runless");
+    yield* store.apply({
+      id: EventId.make("event:idle-compaction:runless-item"),
+      type: "turn-item.updated",
+      threadId,
+      driver,
+      occurredAt: now,
+      payload: {
+        id: runlessItem,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: "run-less note",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "command_execution",
+        input: "true",
+      },
+    });
+    for (const [runFilter, expectedIds] of [
+      [{ turnItemRunIds: [rolledBackRun] }, [rolledBackItem]],
+      [{ turnItemRunIds: [null] }, [runlessItem]],
+      [{ turnItemRunIds: [rolledBackRun, null] }, [rolledBackItem, runlessItem]],
+      [{ turnItemRunId: rolledBackRun }, [rolledBackItem]],
+    ] as const) {
+      const byRun = traceSqlStatements();
+      const runItems = yield* store
+        .getThreadRecords(threadId, ["turnItems"], runFilter)
+        .pipe(Effect.withTracer(byRun.tracer));
+      assert.deepEqual(
+        runItems.turnItems.map((item) => item.id),
+        [...expectedIds],
+      );
+      const runQuery = byRun.statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_turn_items"),
+      );
+      assert.isDefined(runQuery);
+      assert.include(
+        (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${runQuery}`))
+          .map((row) => row.detail)
+          .join("\n"),
+        "USING COVERING INDEX orchestration_v2_projection_turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+      );
     }
     assert.deepEqual(
       records.providerTurns.map((turn) => turn.id),
@@ -1138,7 +1267,18 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
         },
       },
     });
-    assert.deepEqual(yield* read(), { ...expected(all), turnItems: [1, ...all] });
+    const trace = traceSqlStatements();
+    assert.deepEqual(yield* read().pipe(Effect.withTracer(trace.tracer)), {
+      ...expected(all),
+      turnItems: [1, ...all],
+    });
+    const plan = yield* queryPlan(
+      trace.statements.find((query) => query.includes("WITH compaction AS")),
+    );
+    assert.include(
+      plan.join("\n"),
+      "turn_items_thread_type_idx (thread_id=? AND type=? AND status=?)",
+    );
 
     // The window starts at the compaction's run. Queued run 2 and held run 4 are older but had
     // not ended by then.
@@ -7878,6 +8018,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       assert.isDefined(threadQuery);
       const plan = yield* planOf(threadQuery);
+      assert.include(
+        plan.find((detail) => detail.startsWith("SEARCH secret ")) ?? "",
+        "orchestration_v2_projection_turn_items_active_run_idx",
+        plan.join("\n"),
+      );
       const stopRequestLookups = plan.filter((detail) => detail.startsWith("SEARCH stop_request "));
       assert.lengthOf(stopRequestLookups, 2);
       for (const lookup of stopRequestLookups) {
@@ -10565,6 +10710,71 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           terminal ? [undefined, undefined] : [true, true],
         );
       }
+    }),
+  );
+
+  it.effect("batches shell snapshot reads of inactive fork sources", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const rootId = ThreadId.make("thread:fork-shell-batch:root");
+      const create = (
+        threadId: ThreadId,
+        options: {
+          readonly sourceId?: ThreadId;
+          readonly archived?: boolean;
+          readonly deleted?: boolean;
+        } = {},
+      ) => {
+        const { sourceId, archived = false, deleted = false } = options;
+        const event = recordsThreadCreated(threadId) as Extract<
+          Parameters<typeof store.apply>[0],
+          { type: "thread.created" }
+        >;
+        return store.apply({
+          ...event,
+          payload: {
+            ...event.payload,
+            archivedAt: archived ? recordsAt(1) : null,
+            deletedAt: deleted ? recordsAt(1) : null,
+            ...(sourceId === undefined
+              ? {}
+              : {
+                  lineage: {
+                    parentThreadId: sourceId,
+                    relationshipToParent: "fork",
+                    rootThreadId: rootId,
+                  },
+                  forkedFrom: {
+                    type: "run",
+                    threadId: sourceId,
+                    runId: RunId.make(`run:${sourceId}`),
+                  },
+                }),
+          },
+        });
+      };
+
+      yield* create(rootId, { deleted: true });
+      const targetIds = [];
+      for (let index = 0; index < 32; index++) {
+        const sourceId = ThreadId.make(`thread:fork-shell-batch:source:${index}`);
+        const targetId = ThreadId.make(`thread:fork-shell-batch:target:${index}`);
+        yield* create(sourceId, { sourceId: rootId, archived: true });
+        yield* create(targetId, { sourceId });
+        targetIds.push(targetId);
+      }
+
+      const { tracer, statements } = traceSqlStatements();
+      const snapshot = yield* store
+        .getShellSnapshot({ threadIds: targetIds, location: "active" })
+        .pipe(Effect.withTracer(tracer));
+      assert.deepEqual(snapshot.threads.map((thread) => thread.id).sort(), targetIds.toSorted());
+      assert.isEmpty(snapshot.archivedThreads);
+      for (const thread of snapshot.threads) assert.equal(thread.visibleItemCount, 2);
+      const shellRowReads = statements.filter((statement) =>
+        statement.includes("AS forked_from_run_source_thread_id"),
+      ).length;
+      assert.equal(shellRowReads, 3, "shell row queries");
     }),
   );
 

@@ -3,6 +3,7 @@ import { displayLimitWindows, type LimitPool } from "@t3tools/shared/usageLimits
 
 export type AppNavRailSection =
   | "home"
+  | "workflows"
   | "worklog"
   | "plugins"
   | "issues"
@@ -11,6 +12,7 @@ export type AppNavRailSection =
   | "settings";
 
 export function resolveAppNavRailSection(pathname: string): AppNavRailSection {
+  if (pathname === "/workflows") return "workflows";
   if (pathname === "/worklog") return "worklog";
   if (pathname === "/plugins") return "plugins";
   if (pathname === "/issues") return "issues";

@@ -11,6 +11,7 @@ import {
   type OrchestrationV2CreationSource,
   type AgentProfileSnapshot,
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
@@ -131,6 +132,8 @@ export interface ThreadLaunchInput {
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
   /** Resolved by the caller; the launch path never reads profile files. */
   readonly agentProfile?: AgentProfileSnapshot;
+  /** The workflow run this thread is an agent step of. */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
 
 type PreparationInput = Pick<
@@ -1669,6 +1672,7 @@ const make = Effect.gen(function* () {
                   ...(input.delegatedFrom === undefined
                     ? {}
                     : { delegatedFrom: input.delegatedFrom }),
+                  ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
                   ...(input.agentProfile === undefined ? {} : { agentProfile: input.agentProfile }),
                   createdBy: input.createdBy,
                   creationSource: input.creationSource,

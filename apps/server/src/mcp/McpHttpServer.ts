@@ -74,6 +74,8 @@ import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
 import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
+import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -310,9 +312,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
-  const linksEnabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
+  const capabilities = serverSettings.getSettings.pipe(
+    Effect.map((settings) => ({
+      linkedEnvironments: settings.linkedEnvironmentsEnabled,
+      workflows: settings.workflowsEnabled,
+    })),
+    Effect.orElseSucceed(() => ({ linkedEnvironments: false, workflows: false })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const computer = yield* Effect.serviceOption(DesktopComputerChannel.DesktopComputerChannel);
@@ -387,7 +392,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const linkedEnvironments = yield* linksEnabled;
+    const { linkedEnvironments, workflows } = yield* capabilities;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     const forge =
@@ -398,6 +403,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return {
       ...limited,
       linkedEnvironments,
+      workflows,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(Option.isSome(computer) && computer.value.enabled() ? { computerUse: true } : {}),
@@ -1497,6 +1503,7 @@ export const layerThreadChangedFilesToolkit = toolkitRegistration(
 ).pipe(Layer.provide(OrchestratorMcpService.layer));
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
@@ -1596,6 +1603,7 @@ export const layerTools = Layer.mergeAll(
   layerOrchestratorToolkit,
   layerThreadChangedFilesToolkit,
   layerThreadToolkit,
+  layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
   layerEnvironmentToolkit,
@@ -1757,7 +1765,12 @@ export const makeMilestoneEventsLayer = (transport: ReturnType<typeof McpWebhook
         McpInvocationContext.hiddenFromThreads,
       );
       for (const options of yield* MilestoneEvents.make) {
-        yield* McpServer.registerEvent({ ...options, annotations });
+        yield* McpServer.registerEvent({
+          ...options,
+          annotations: options.name.startsWith("workflow.")
+            ? Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessWorkflowEvents)
+            : annotations,
+        });
       }
     }),
   ).pipe(

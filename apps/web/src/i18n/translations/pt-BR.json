@@ -397,6 +397,34 @@
   "476ca970255eaea4": "Vincule este ambiente ao T3 Connect para ter uma URL pública.",
   "6b80f5b38a8f9950": "Só este computador pode acessar este endereço. Vincule o T3 Connect para ter uma URL pública.",
   "c5a7b1d3891dd0b8": "Funciona onde o endereço deste ambiente for acessível, por exemplo pelo Tailscale ou pelo seu próprio proxy. Vincule o T3 Connect para ter uma URL pública.",
+  "3669395daf36fd33": "Não está mais registrado neste servidor",
+  "fe513cf316e796e3": "Executa como parte de outros workflows",
+  "ccf00b97925efab3": "Iniciado manualmente",
+  "421e585eb092b07b": "Inicia com {triggers}",
+  "7bd7c58592671384": "Precisam de você",
+  "834ca879c14c167b": "Trabalhando",
+  "582d6df7dfab86fb": "Pausada",
+  "ea6583ce92507ee3": "Dormindo",
+  "7150557773b3818b": "Na fila",
+  "7ea8cb8af281ce93": "Aguardando",
+  "1347868f2523140e": "Concluída",
+  "57d76c4614054271": "Parada",
+  "5c7344bd51d0b966": "Pulada",
+  "b2074e9bd23049a6": "Cancelada",
+  "5bb7401807ee2fb5": "Pergunta: {question} e mais {more}",
+  "9e4286183d5f9e34": "Pergunta: {question}",
+  "474c18d001bd6717": "Uma etapa falhou",
+  "d3890f4eb1508781": "Executando as próprias etapas",
+  "3e7ced10c9482af0": "{step} está trabalhando",
+  "237e1bcb1cf1bdec": "Dormindo em {step}",
+  "efbeb3993ee2c3f5": "Na fila de {pool}",
+  "3f7b17ac5a20c8d2": "Executa {run}",
+  "0306f5f324b8aaa5": "{count} execuções em andamento",
+  "e8fd779b84a202a2": "Aguardando",
+  "b6d55657e1a027b8": "Aguardando {step}",
+  "e942562a42aede34": "Concluída",
+  "26b2b9727fe11289": "Encerrada antes do fim",
+  "ba392a6319fd43e0": "{seconds}s",
   "1bb995dcec481554": "Aprove este dispositivo em {host}. Ele mostra o código {verificationCode}.",
   "8696a33219944832": "Não foi possível criar a prova de autorização do websocket.",
   "5678f133a8631f7d": "Seu login na nuvem mudou. Entre novamente para autorizar o ambiente.",
@@ -1134,7 +1162,6 @@
   "1def3827b7403ac6": "Modelo de e-mail",
   "9ed38458996c973a": "Modelo do Slack",
   "0eb8cb19daf61b59": "{ms} ms",
-  "ba392a6319fd43e0": "{seconds}s",
   "40bc7efea699741f": "{minutes}min {seconds}s",
   "93918bb7fbf62e92": "{hours}h {minutes}min {seconds}s",
   "d3a9046187e04d81": "{hours}h {seconds}s",
@@ -1773,6 +1800,8 @@
   "2e995206e087c3fc": "Tente responder depois que a conexão ou a resposta pendente for resolvida.",
   "604ec3067171a0d7": "Conversa",
   "d6182a057ea12624": "Thread principal",
+  "f2d8537c33cc55a5": "Etapa da execução do workflow",
+  "ba8337dca3232880": "Abrir execução",
   "30fa4a764d11ae42": "Não foi possível baixar {name}",
   "4952f87dc98191a7": "O anexo não está disponível.",
   "2fd6d178493fb407": "Falha ao interromper o turno atual.",
@@ -1861,6 +1890,7 @@
   "57e875b79b98ab82": "Abrir issues",
   "8eb481476ecb27f7": "Open Kanban board",
   "f1db0a234c777a1d": "Usar o T3 Code em outro app (MCP)",
+  "6050f22f63e2bcb5": "Abrir workflows",
   "a0cc19e60dd99851": "Abrir uso",
   "793d8960f1775dde": "Open worklog",
   "20de2400b7474ea0": "Abrir plugins",
@@ -9847,6 +9877,8 @@
   "9ae293971d93c819": "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Entre no T3 Connect para usar links de convidado.",
   "0aa5406ac4d7f7c7": "Links de convidado",
   "f0e853acd2006d53": "Ambientes vinculados",
+  "ef10c2dff987f3ea": "Execute workflows de várias etapas a partir de arquivos na pasta workflows da pasta T3 deste servidor. Abra-os pela paleta de comandos. Enquanto estiver desativado, nada dessa pasta é executado; as execuções aguardam até que seja ativado novamente.",
+  "2dadb2359422121c": "Workflows",
   "13e86eb5d8287a71": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude ou do Codex. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "d4b2a2ec812aafb0": "Sugerir próximo prompt",
   "462021fa6401b36f": "Os agentes acessam servidores MCP HTTP pelo T3CodeJP, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
@@ -11682,6 +11714,7 @@
   "d443390c4d2dcfd4": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador título da janela título da aba alt tab barra de tarefas status da thread ordem trabalhando aprovação",
   "6826fa9579c22035": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
   "f10c06cba0cdf7fe": "beta vincular outra máquina vps par agentes trabalham lá delegar",
+  "bc0b409d89ce086e": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "4a21cf825a2045b0": "beta tab autocompletar prever próxima mensagem claude codex texto fantasma",
   "bc23d5fbad5766e7": "beta monitoramento PR GitHub comentários revisões",
   "e3a49937c712def2": "beta mcp servidor gateway login entrar oauth token claude codex conector proxy",
@@ -13646,6 +13679,434 @@
   "2cddd6095abc734a": "7 dias",
   "53493056306708cf": "30 dias",
   "c719359d18d37ad3": "90 dias",
+  "0bd950151ddc6407": "Sair sem salvar? Suas alterações neste arquivo serão perdidas.",
+  "6914e22d357f0ad6": "Salvo e em execução",
+  "aff389354a031d6f": "O arquivo no disco não carrega. A última versão que carregou continua em execução.",
+  "858effde748ab563": "Salvo, mas ainda não está em execução.",
+  "ddb37138df660942": "Não salvo. Nada mudou no servidor.",
+  "6ef4db489e40e39e": "Não foi possível salvar",
+  "c89624a2e9af1793": "{name} não está conectado",
+  "b5a352a43adb4c17": "Os fluxos de trabalho dele voltam a aparecer quando ele se reconectar. Escolha outro ambiente para ver as execuções dele.",
+  "3dcedb736d20aae5": "Não foi possível ler os arquivos de workflow",
+  "b09f4df8d76ae8ea": "Excluir {file}? Os workflows que ele define não poderão mais ser iniciados.",
+  "b4535f5a03689d27": "{name} não está conectado. O que você escrever aqui fica guardado e pode ser salvo assim que ele voltar.",
+  "b54c78d85fd942ea": "Excluído, mas o que está em execução ainda não foi atualizado.",
+  "407c228d7da0b7df": "Não excluído. Nada mudou no servidor.",
+  "1a6aa10f3cc14fff": "Estes arquivos não são compatíveis entre si. O que rodava antes continua em execução.",
+  "259312516a1dbe6f": "Nome do arquivo",
+  "2f48ab2aa0586853": "Não define nenhum workflow",
+  "ba5adfa37b55b8c5": [
+    "Linha ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ":"
+  ],
+  "d94eb9ab3201b641": "Excluir",
+  "84c900d1ae72adc6": "Salvar",
+  "5912d817be03247a": "O arquivo mudou no disco enquanto você editava. Salvar substitui essa alteração.",
+  "0b1e6f5608826387": "Carregar o arquivo e descartar minhas alterações",
+  "f47b4c06aeb77c1c": "Carregando os arquivos de workflow…",
+  "4353bfd401d58f87": [
+    "Cada arquivo em",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "define workflows. Uma alteração em qualquer um deles é aplicada sem reiniciar."
+  ],
+  "0c165251a06f10f1": "Novo arquivo",
+  "8e97cf734b4463e7": "Criar",
+  "2ec0d5108fd6cebe": "Nenhum workflow ainda. Crie o primeiro arquivo aqui ou peça a um agente para escrever um nessa pasta.",
+  "5601350626e8cfe9": "Não carrega",
+  "45a94c724845ec1d": "Outras",
+  "5459bf696a187c26": "Não foi possível carregar as execuções de workflow",
+  "d57c35d43b0f163a": "Esta execução não está aqui",
+  "bb5cd4a72e39b7e8": "Este link não diz de qual execução isto vem.",
+  "b8dcbc93a2ca1861": "Esta execução não o lista mais.",
+  "b9aae2f7cdb1a379": "Nenhuma execução de workflow ainda",
+  "46d614fa7b4bf1e5": "Execuções de workflow",
+  "26cc9d5d6a5d67c0": "Perguntas esperando por você",
+  "0eb8cb266fd0403f": "Filtrar execuções",
+  "10aea495f5b00340": "Filtrar perguntas",
+  "b6409289e0c9a4dd": "Workflow",
+  "4ae2317927d033ad": "Todos os workflows",
+  "dc7ebc7214a4b9c3": "Tipo de pergunta",
+  "e2131cbec8accfe3": "Todos os tipos",
+  "e26b47701bf45c70": "Ordem",
+  "f08fbafc9a2a03e8": "Carregando execuções de workflow",
+  "1c635faa2fb45b8b": "Ainda não foi executado.",
+  "0df06f7bd64a9469": "Nenhuma execução corresponde ao filtro.",
+  "f25af5332ffc3734": "Nada aguarda você.",
+  "e59d9a0a59f1b0d9": "Nenhuma pergunta corresponde ao filtro.",
+  "b3919d3efbfd83d4": "Execuções",
+  "dd3f019dd4a099fb": "Perguntas",
+  "bc8249c8604ada98": "Fechada em outro lugar",
+  "e9c73afe0ad20f5f": "{count, plural, one {{count} execução} many {{count} execuções} other {{count} execuções}}",
+  "7604475334656aa6": "{count} esperando por você",
+  "53b6a1bb66a65417": "{count} aguardando",
+  "b2bf57fe42cc5434": "{count} respondidas",
+  "156ff7b625287a1e": "Ocultar puladas",
+  "69b985b97ab45e6b": "Mostrar puladas ({count})",
+  "c8586c9c1261ab13": "A execução selecionada",
+  "a559088e0da0767e": "A pergunta selecionada",
+  "e1a51ae051d128c9": "Voltar para a lista",
+  "a3c43735e1a81498": "Motivo para {title}",
+  "5bf244763c85225f": "Motivo (r). Vai junto com a resposta que você escolher.",
+  "f65875fe4497803b": "A execução",
+  "672a3dae06b39402": "Abrir na própria página",
+  "73f39f1745be3fa1": "Abrir na web",
+  "1f84b83d649f21c7": "Item vinculado",
+  "2328710fe097f7a5": "Nada aqui está esperando por você.",
+  "80125defb5fd0abb": "Fila vazia.",
+  "16359017ab76d4db": "{count} respondidas nesta sessão. ",
+  "5457247628e5c492": "{count, plural, one {{count} outra aguarda fora deste filtro.} many {{count} outras aguardam fora deste filtro.} other {{count} outras aguardam fora deste filtro.}}",
+  "1ab50db28dbddd0d": "Atalhos de teclado",
+  "cae5c3205c01d062": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Um arquivo de workflow tem um problema."
+    },
+    " ",
+    "A última versão que carregou continua em execução."
+  ],
+  "ed8ce6ebc73dc12d": "Abrir o arquivo",
+  "145e1f7503ba3b2c": [
+    "Este ambiente não tem nenhuma execução com esse link.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Voltar às execuções"
+    }
+  ],
+  "7934a79b6cf5cf3e": "Voltar para a lista",
+  "783e616cb0476c17": [
+    "Um workflow reúne agentes, código, agendamentos e perguntas para você em uma única execução que sobrevive a reinicializações. Escreva um em",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Definições"
+    },
+    ", ou peça a um agente.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Leia o guia"
+    }
+  ],
+  "4af0894e3bf41cce": "Carregando a execução…",
+  "5d8d278ff828102d": "Todos os workflows",
+  "3b0f1659172107e4": "Todos os tipos",
+  "33f61ceb98a7f91d": "Mais antigos primeiro",
+  "fafb84c35e1cd95d": "Mais recentes primeiro",
+  "694f59372930958b": [
+    "perguntou",
+    " ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    }
+  ],
+  "c98009be9a273b31": "Abrir execução",
+  "92b3fd4692be3196": "Esta pergunta foi fechada em outro lugar, então nada aqui pode respondê-la. Pressione J para ir à próxima.",
+  "c4b334f06c8d79cb": [
+    "Resposta: ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    ". A execução continua sem você."
+  ],
+  "10b6fe1c72ddc764": [
+    "Enviando ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    "…"
+  ],
+  "694c310b94370ab0": [
+    "Não respondida: ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    ". Nada mudou; tente novamente."
+  ],
+  "6f9f10d98470ca39": [
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " precisa de um motivo. Escreva-o e pressione"
+  ],
+  "87333af5e3839cb9": [
+    "Responder ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    "? Pressione"
+  ],
+  "5dcc608130058a91": "Você pode ler esta pergunta, mas não pode respondê-la aqui.",
+  "5a67b54b4d3b5e88": "Escolha com um número e confirme com Enter, ou clique em uma opção.",
+  "2c88228dcf68136f": "Clique em uma opção ou pressione Esc e escolha com um número.",
+  "a0853e7a9b995cd3": "Voltar para a decisão",
+  "1513a15edb785f58": "Voltar para a execução",
+  "a9daa49a2cea608e": "Voltar para a pergunta",
+  "b46c8cabe10d10dc": "O que a execução fez",
+  "6bc7d41e095831d3": "Mostrar tudo",
+  "fab2b840662befd1": "voltar para a decisão",
+  "10adc9b6e0f77f91": "voltar para a execução",
+  "63b70a451c08e1aa": "voltar para a lista",
+  "0bfd940ca0057c26": "rolar",
+  "4150fabf1c2ab1e0": "seus controles",
+  "80c048a9aa342fd6": "mover",
+  "ad54b42fb39e5444": "mover entre controles",
+  "88e1a60a5763ae49": "pressionar",
+  "6ae2c21c8ce9a9be": "escolher uma opção",
+  "ed21071d64e5b294": "confirmar",
+  "de36e8073b449873": "cancelar",
+  "de83551dc1d3e27f": "abrir item vinculado",
+  "0f2d3267c005ee86": "motivo",
+  "e5f0a740f34abf81": "abrir execução",
+  "b64bad46b0393fcc": "ler a execução",
+  "8779da9f65deb1b4": "filtrar",
+  "115c69de3202f664": "Abrir",
+  "a2bbf464a3be4882": "{count, plural, =1 {1ª tentativa} =2 {2ª tentativa} =3 {3ª tentativa} other {{count}ª tentativa}}",
+  "0398ca6c1d24b92d": "na fila, o próximo",
+  "0af6d5ffd5166214": "{count, plural, one {na fila, {count} à frente} other {na fila, {count} à frente}}",
+  "e39f89c909df4db0": "Não foi possível retomar a execução",
+  "865f034346b82f47": "Cancelar {title}? Os agentes param e a execução não pode ser retomada.",
+  "6bc75632fd9c9136": "Não foi possível cancelar a execução",
+  "64e50329dcfdd5b0": "Concluída",
+  "350162e7cc1ebea4": "Parada",
+  "0875cf506f4c6810": "Pulada",
+  "3cc43f1dbf3f8e0c": "Cancelada",
+  "ded70e75de6404ba": "Voltar à lista de execuções",
+  "2f4ed7dbd22be30d": "Cancelar execução",
+  "614e5ad58a795fb5": "Parar",
+  "04b050b0329f0ac8": "levou {duration}",
+  "aff78e1774818ff4": "{duration} até agora",
+  "38eddd466439afc9": "O que a execução tocou",
+  "156ec271d49ddd70": "O que aconteceu",
+  "34f59bbbead0b97f": "{names} e mais {count}",
+  "ac1556f6ce89a5ea": "{count} em paralelo",
+  "e197c4963bacc746": "{count} em execução",
+  "f5319ed9e18c0df1": "Pergunta a você",
+  "882a25e9084ae1b2": "Pausada",
+  "9a03d8a9afc60387": "Etapas até agora",
+  "2f2ae791afe01674": "aguarda sua aprovação",
+  "24f8060c4ccdf928": "iniciando",
+  "30a5be40eb956663": "trabalhando",
+  "dd7a1e58c2553933": "acorda em {duration}",
+  "95cc952724dd7310": "prestes a acordar",
+  "3cc34921c0128593": "em execução",
+  "dc90739d391a5e67": "Você disse {choice}",
+  "4e96712d839ccbff": "{who} disse {choice}",
+  "e777db2880f53a46": "ninguém respondeu",
+  "201490988858b511": "retirada por {by}",
+  "389f2563b5b763fd": "Etapas rápidas",
+  "99451a5d2d40440f": "Retirada por {by}.",
+  "3ee30a50b70fffab": "Retirada por {by}: {reason}",
+  "92e129bf413a1220": "retirada",
+  "a41c8d758121ad81": "em espera",
+  "9db248b770096984": "aguardou",
+  "49be26a27dcb30e5": "na fila",
+  "c76124517af28686": "em execução há {duration}",
+  "89102905bf09b0e8": "Assistir ao vivo",
+  "bdf338cdff4118f0": "Transcrição",
+  "811e7e992f9ff820": "não pode continuar até que a versão do workflow seja registrada novamente",
+  "4d4cdf035e98dd57": "aguarda você retomá-la",
+  "eb5b21dd224a5941": "tenta de novo sozinha em {duration}",
+  "6ab3dfa749fde477": "prestes a tentar de novo sozinha",
+  "44b6463aa70aa14c": "Por que pausou",
+  "cf25e7169ab0eb7a": "Pausada em {step}",
+  "56c48c1f220f2754": "Não foi possível responder à pergunta",
+  "bfad234f016cfa3f": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",
+  "004c41aff9c97873": "Execuções",
+  "4dc0c244a2419f6c": [
+    "Parte de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8c303e8335acb135": [
+    "iniciada",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8bffb377e2a6a7de": "sua versão não está mais registrada",
+  "f92d9132f7b85d1a": "Carregando etapas…",
+  "6ebc59f64c761a49": "Nada ainda.",
+  "19097cfb8f5a79cf": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " disse",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "e7bbf693910057bf": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " disse",
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
+    },
+    ": ",
+    {
+      "i": 4,
+      "k": "_gt_value_4",
+      "v": "v"
+    }
+  ],
+  "a759dccd157d7dae": [
+    "Você disse",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "593b425188346781": [
+    "Você disse",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    ": ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    }
+  ],
+  "3759768c5d342c22": [
+    "respondida",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "c8eb9be36d4d51ad": [
+    "Thread em ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
+  "bc1e0a2a0f1e9552": "Precisam de você",
+  "baafd874834e2074": "Ir para a decisão",
+  "a812f51e970740f1": [
+    "perguntou",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ",
+    "· a execução aguarda você"
+  ],
+  "02dfe6c63fd0b8a1": "Adicionar um motivo",
+  "19abd94828a3bdbc": "Perguntar ao agente primeiro",
+  "e114d37b32ab0dc7": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " precisa de um motivo."
+  ],
+  "dee10c79335ff57d": "pode estar travada",
+  "290e0ab40b87dc17": "Trilha de navegação de workflows",
+  "3169f10ddaa5a74b": "Ambiente",
+  "9864ac5e60f70928": "Como mostrar workflows",
+  "91084b8368d44c54": "Definições",
+  "34ad53646f06ed80": "Os workflows estão desativados",
+  "8f6589c9e0ac5d4e": "Nenhum ambiente conectado",
+  "744127f8dfad7d22": "Conecte um ambiente para ver as execuções de workflow dele.",
+  "2d6107cb78382d08": "Workflows",
+  "16f7df687349b399": "Definições",
+  "bf25ea7a59cfa33d": "Precisam de você",
+  "ff20ebd6cbe36638": "Todas as execuções",
+  "f0a212aadfe1257b": "Carregando o editor…",
+  "2400254d362de84d": "Carregando execuções de workflow…",
+  "20f194e003885e95": [
+    "Ative-os para este servidor em",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Configurações → Labs"
+    },
+    "."
+  ],
+  "c512071143a5ba32": "Esta thread não existe mais.",
+  "ed169d23683fb6ac": "Carregando a thread…",
   "a70223dd0654038b": "Previous day",
   "53b9fddbeb493c6a": "Next day",
   "6dc47c4304158044": "Conversa de PM",
@@ -13813,5 +14274,153 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "b02cc7b7adaa2361": "Não foi possível ler esta resposta.",
+  "6e4d05cd77caff7c": "Não foi possível retomar a leitura.",
+  "a3f488b311b42bbf": "Ações da seleção",
+  "a60a03c2d5907920": "Ler a partir daqui",
+  "09a3f02127015c7d": "Não foi possível ler em voz alta",
+  "e3c3d4bcfa9727b9": "Retomar leitura",
+  "e5ad64bb69db1045": "Pausar a leitura",
+  "0eceb5780908eb6c": "Ler em voz alta",
+  "d8e91bcf106d3bca": "Preparando a leitura",
+  "d5a4a3f4c97e473c": "Lendo em voz alta",
+  "53dac468c9738c4e": "Ir para o trecho atual",
+  "936895b764543aea": "Velocidade de leitura em voz alta",
+  "154bec57dbece73c": "Parar leitura",
+  "81923647f1ef9740": "Cancelar geração de voz",
+  "bb6c71994ad014a4": "Pesquisar idiomas",
+  "34065b700e23a8ae": "Não foi possível iniciar o login com o OpenRouter. Tente novamente.",
+  "b1404122fa62a7d8": "O OpenRouter não aceitou este login. Entre novamente.",
+  "0d5aac55ed15a52c": "Não foi possível acessar o OpenRouter. Tente novamente.",
+  "796ab9d04e7b4f96": "Este login do OpenRouter expirou. Entre novamente.",
+  "1b978e981c03ece2": "O OpenRouter não aceitou este código. Entre novamente.",
+  "449e39e08a0879ce": "Código do OpenRouter",
+  "1ca2facc399b6d4c": "Concluir",
+  "2cf284a7b130b411": "Entrar novamente",
+  "20a054556a7395b2": "Entrar com o OpenRouter",
+  "98f5e5fa1c6b0c62": "Conclua o login no OpenRouter e depois volte aqui.",
+  "bc5e8f45269a432e": "ou cole uma chave de API",
+  "65a238ad6bebf802": "Ler respostas em voz alta com {name}?",
+  "09f85302ef58020c": "Atualizar a chave mantém a leitura em voz alta ativada.",
+  "9bb4c18ca561c5c7": [
+    "Todos que usam ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " para ditado ou leitura em voz alta em ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v",
+        "k": "_gt_value_3"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " perderão o acesso."
+  ],
+  "57f3bffc6b444c3d": [
+    "As respostas que você reproduz são enviadas à ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " por meio de ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v",
+        "k": "_gt_value_3"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    ", que cobra na chave de API dele. A chave é compartilhada com o ditado."
+  ],
+  "cf0740520675dcb9": [
+    "Conecte-se a ",
+    {
+      "i": 1,
+      "v": "v",
+      "k": "_gt_value_1"
+    },
+    " para continuar."
+  ],
+  "b0900f4938210634": "Chave de API",
+  "60609aae479dd41c": "Não foi possível baixar o modelo. Verifique a conexão e o espaço em disco do ambiente.",
+  "1405f6ff92c1041a": "Não foi possível alterar o modelo. Tente novamente.",
+  "72aa884cd8e51f5b": "Sincronização de palavras",
+  "84433b8978234a38": "Acompanha exatamente cada palavra falada e começa a ler bem na palavra que você escolher. Sem ela, o destaque é estimado. O modelo é apenas para uso não comercial.",
+  "cbd443f1d643e8aa": "Cancelar o download da sincronização de palavras",
+  "1af8926a836618b5": "Excluir o modelo de sincronização de palavras",
+  "13c003115954b94c": "Baixar {size}",
+  "69a7c539add37d29": "Nenhum arquivo de modelo de voz foi encontrado nesse caminho.",
+  "09bc28a37e6caf92": "Baixado uma vez no ambiente selecionado, que lê as respostas sem que o texto saia dele.",
+  "82573760cc3a84a0": "Pesquisar modelos de voz",
+  "d33ab3b324ba0b36": "Modelos de leitura em voz alta",
+  "b4b7580d21c53b5f": "Não foi possível carregar os modelos de voz. Verifique o ambiente selecionado e a configuração do provedor.",
+  "6b696cf1699641d6": "{engine} não está disponível em {environment}. Inicie o mecanismo e tente novamente ou escolha outro modelo local.",
+  "a90a441fd0e08de7": "Este ambiente",
+  "b79020da765a97f6": "Escolha uma voz e um estilo disponíveis.",
+  "293d67c7b56e7b69": "Provedor de voz",
+  "7bc4af4101c8997b": "{environment} não tem uma chave de API da {company}. Adicione uma com o botão de chave.",
+  "944dfe57d9653d32": "Este ambiente não tem uma chave de API da {company}. Adicione uma com o botão de chave.",
+  "1c3796a6ec44558f": "Leia respostas concluídas com o botão de reproduzir ao lado de Copiar. Provedores hospedados recebem o texto pelo ambiente selecionado; um modelo local é executado nele.",
+  "ee6859d2ad7f5842": "Provedor de leitura em voz alta",
+  "52e8f8accdca2d32": "Vozes do sistema",
+  "17076b27f1f3ada5": "Desativado",
+  "0097b134ae6e9d9c": "Gerenciar chave de leitura em voz alta",
+  "e6742019b739f83d": "O download de modelos locais está desativado neste ambiente. Os mecanismos japoneses continuam disponíveis.",
+  "9f57e9321a1c1b3d": "Termos do mecanismo",
+  "3519b087a0422554": "Verificar termos da voz e créditos necessários",
+  "dc9228502657dbbb": "Modelo",
+  "237c4c5de290ff24": "O modelo da {company} que lê as respostas em voz alta.",
+  "44e370c9cc900c63": "Modelo de leitura em voz alta",
+  "9fa6e93a8218ad60": "Voz",
+  "eae80365006fbe17": "Um valor vazio usa a voz padrão do provedor.",
+  "f7323911c24ed501": "Padrão",
+  "5a640ef031aed4a2": "Voz de leitura em voz alta",
+  "f53ecfde9e26b2b9": "Pesquisar vozes",
+  "b9c9fc9b61d7243e": "Voz padrão",
+  "c10f66d628754b10": "Velocidade",
+  "bff81cb00fc73544": "Velocidade de reprodução.",
+  "2fc5076786a6b6ed": "Pular blocos de código",
+  "0fed42221c860bd6": "Lê o texto e os identificadores em linha sem narrar os blocos de código.",
+  "951a30714876977f": "Pular blocos de código ao ler",
+  "bec2c35646e0496a": "Prévia",
+  "8ed4191b261076ff": "Reproduz uma amostra curta com o provedor de voz selecionado.",
+  "a98b7d58a043296b": "Este é o T3CodeJP. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "0dde517387ea2d57": "Parar prévia",
+  "88f2bec553b72827": "Reproduzir prévia",
+  "1730c80a86d1ceb9": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "via",
+        " ",
+        {
+          "i": 3,
+          "k": "_gt_value_3",
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "26aafec418058787": "Neste dispositivo",
+  "6793112a0a873441": "Gerenciar chave",
+  "172bd168010e1783": "Nenhum modelo de voz corresponde.",
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "236b7b3f5ff18a4d": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
+  "eb735fea05c3628d": "Abrir pull requests no T3CodeJP"
 }
