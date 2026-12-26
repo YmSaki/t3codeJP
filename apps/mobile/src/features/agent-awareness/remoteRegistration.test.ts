@@ -63,7 +63,7 @@ const secureStore = vi.hoisted(() => new Map<string, string>());
 const widgetMocks = vi.hoisted(() => ({
   dismissEnded: vi.fn(),
   getInstances: vi.fn(() => []),
-  start: vi.fn(() => ({})),
+  start: vi.fn(),
 }));
 const publishWidgetMock = vi.hoisted(() => vi.fn((_source: unknown) => Promise.resolve()));
 const environmentConfigsMock = vi.hoisted(() => ({
@@ -1183,6 +1183,19 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           kind: "snapshot",
           aggregate,
         });
+      }),
+    );
+
+    it.effect("does not prime a Live Activity when preferences cannot be verified", () =>
+      Effect.gen(function* () {
+        vi.mocked(loadPreferences).mockRejectedValueOnce(new Error("SecureStore unavailable"));
+        const relay = fakeRelay(() => Effect.succeed({ aggregate }));
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+
+        yield* refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay));
+
+        expect(publishWidgetMock).toHaveBeenLastCalledWith({ kind: "snapshot", aggregate });
+        expect(widgetMocks.start).not.toHaveBeenCalled();
       }),
     );
 
