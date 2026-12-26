@@ -341,7 +341,7 @@ export function makeThreadPullRequests(
   function resolveThreadPullRequestBadge(
     pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
   ): ThreadPullRequestBadge | null {
-    if (!pullRequests?.length) return null;
+    if (pullRequests === undefined || pullRequests.length === 0) return null;
     if (badgeByLinks.has(pullRequests)) return badgeByLinks.get(pullRequests)!;
     const badge = computeThreadPullRequestBadge(pullRequests);
     badgeByLinks.set(pullRequests, badge);

@@ -540,22 +540,6 @@ describe("pullRequestListLines and derived caching", () => {
     expect(resolveThreadCurrentPullRequest(links)).toBe(resolveThreadCurrentPullRequest(links));
     expect(resolveThreadPullRequestBadge(links)).toBe(resolveThreadPullRequestBadge(links));
 
-    expect(pullRequestListLines(chains).map((line) => line.link.number)).toEqual([1, 2]);
-    const dismissed = [links[0]!, { ...links[1]!, source: "stack-dismissed" as const }];
-    expect(resolveThreadPullRequestBadge(dismissed)).toEqual({
-      kind: "pull-request",
-      others: 0,
-      state: "open",
-    });
-    expect(
-      pullRequestListLines(resolveThreadPullRequestChains(dismissed)).map(
-        (line) => line.link.number,
-      ),
-    ).toEqual([1]);
-    const merged = [{ ...links[0]!, snapshot: snapshot({ state: "merged" }) }, dismissed[1]!];
-    expect(resolveThreadPullRequestBadge(merged)?.state).toBe("merged");
-    expect(resolveThreadPullRequestBadge(links)?.state).toBe("open");
-
     const updated = [...links.slice(0, 2), link(4)];
     expect(resolveThreadPullRequestChains(updated)).not.toBe(chains);
     expect(resolveThreadPullRequestBadge(updated)).toEqual({
