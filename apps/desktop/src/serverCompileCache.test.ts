@@ -152,7 +152,10 @@ it("rejects ambiguous bundled server entries before importing them", async () =>
   }
 });
 
-it("reclaims only AppImage cache directories linked to gone mounts", async () => {
+// oxlint-disable-next-line t3code/no-global-process-runtime -- AppImage mounts are Linux-specific and creating symlinks can require extra privileges on Windows.
+const itOnLinux = it.runIf(process.platform === "linux");
+
+itOnLinux("reclaims only AppImage cache directories linked to gone mounts", async () => {
   const { spawnSync } = await import("node:child_process");
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-reclaim-")),
