@@ -204,6 +204,12 @@ test("CLI-only publication keeps desktop feeds and signing validation separate",
 });
 
 test("each distribution selects its desktop and CLI build targets", async () => {
+  const validation = requireShared("yaml").parse(
+    fs.readFileSync(path.resolve(__dirname, "../workflows/fork-cli-validation.yml"), "utf8"),
+  );
+  const macArm = validation.jobs.cli.strategy.matrix.include.find(
+    ({ platform, arch }) => platform === "mac" && arch === "arm64",
+  );
   const targets = (plan) => ({
     desktop: plan.desktopTargets.map(({ platform, arch }) => platform + "-" + arch),
     cli: plan.cliTargets.map(({ platform, arch }) => platform + "-" + arch),
@@ -241,6 +247,11 @@ test("each distribution selects its desktop and CLI build targets", async () => 
   ]) {
     const plan = await fixture({ distribution }).run();
     assert.deepEqual(targets(plan), expected, distribution);
+    for (const target of [...plan.desktopTargets, ...plan.cliTargets]) {
+      if (target.platform === "mac" && target.arch === "arm64") {
+        assert.equal(target.runner, macArm.runner, distribution);
+      }
+    }
   }
 });
 

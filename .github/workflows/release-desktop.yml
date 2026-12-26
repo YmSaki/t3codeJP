@@ -192,6 +192,17 @@ jobs:
           install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
           save-pnpm-store: ${{ inputs.save_pnpm_store }}
 
+      # Stable can check out an older Nightly, so keep SDK selection in the workflow.
+      - name: Select the macOS 26 SDK for Apple Speech
+        if: inputs.platform == 'mac' && inputs.arch == 'arm64'
+        shell: bash
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          test -d "$DEVELOPER_DIR"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcrun --sdk macosx --show-sdk-version
+          xcrun swiftc --version
+
       # The CLI archive and the staged app install without a lockfile, so they
       # ask the registry about every package and fetch platform packages the
       # workspace store lacks. They share this registry metadata and store. A
