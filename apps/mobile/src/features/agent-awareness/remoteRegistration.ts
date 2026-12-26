@@ -509,7 +509,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
   void loadPreferences()
     .catch(() => null)
     .then((preferences) => {
-      if (preferences?.liveActivitiesEnabled === false) {
+      if (preferences === null || preferences.liveActivitiesEnabled === false) {
         return;
       }
       armAgentAwarenessLiveActivityForLocalWorkNow(input);
@@ -1111,7 +1111,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     if (!isNewestRead()) {
       return;
     }
-    if (preferences?.liveActivitiesEnabled !== false) {
+    if (preferences !== null && preferences.liveActivitiesEnabled !== false) {
       // The snapshot and preference reads yield; an arm-on-send may have
       // created the card in the meantime. Re-check so two cards are never started.
       const armedMeanwhile = yield* Effect.try({

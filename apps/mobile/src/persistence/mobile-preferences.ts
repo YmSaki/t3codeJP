@@ -163,7 +163,7 @@ export interface Preferences {
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
   readonly mathRenderingEnabled?: boolean;
-  /** Unset means on: crash reports are sent unless the user turns them off. */
+  /** Only an explicit opt-in enables crash reports. */
   readonly crashReportsEnabled?: boolean;
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
@@ -584,39 +584,25 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   });
 
   const loadUnlocked = Effect.gen(function* () {
-    const databaseResult = yield* Effect.result(database.loadPreferencesJson);
-    const databaseAvailable = databaseResult._tag === "Success";
-    const storedJson = databaseAvailable
-      ? databaseResult.success
-      : Option.none<MobileDatabase.StoredPreferencesJson>();
-    if (databaseResult._tag === "Failure") {
-      yield* Effect.logWarning("Database unavailable; loading fallback preferences.").pipe(
-        Effect.annotateLogs({ cause: databaseResult.failure }),
-      );
-    }
-
-    const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
-    let fallbackJson: string | null = null;
-    if (fallbackResult._tag === "Success") {
-      fallbackJson = fallbackResult.success;
-    } else if (Option.isNone(storedJson)) {
-      return yield* fallbackResult.failure;
-    } else {
-      yield* Effect.logWarning("Could not inspect the mobile preferences fallback.").pipe(
-        Effect.annotateLogs({ error: fallbackResult.failure }),
-      );
-    }
-
+    // Either store can contain a newer choice, and every patch replaces the entire payload.
+    const storedJson = yield* database.loadPreferencesJson;
+    const fallbackJson = yield* secureStorage.getItem(PREFERENCES_FALLBACK_KEY);
     const fallback = parseFallback(fallbackJson);
     const storedPreferences = Option.isSome(storedJson)
       ? parsePayload(storedJson.value.payload)
       : null;
-    // Either store can hold a newer opt-out. Do not promote a stale copy during a partial read.
-    const storesReadable =
-      databaseAvailable &&
-      fallbackResult._tag === "Success" &&
-      (fallbackJson === null || fallback !== null) &&
-      (Option.isNone(storedJson) || storedPreferences !== null);
+    if (fallbackJson !== null && fallback === null) {
+      return yield* new MobileStorageDecodeError({
+        key: PREFERENCES_FALLBACK_KEY,
+        cause: new Error("Invalid mobile preferences fallback."),
+      });
+    }
+    if (Option.isSome(storedJson) && storedPreferences === null) {
+      return yield* new MobileStorageDecodeError({
+        key: PREFERENCES_KEY,
+        cause: new Error("Invalid mobile preferences payload."),
+      });
+    }
     const fallbackIsNewer =
       fallback !== null &&
       (storedPreferences === null ||
@@ -626,11 +612,11 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     if (fallbackIsNewer) {
       parsed = fallback.preferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
-      if (storesReadable) yield* saveJson(fallback.payload, fallback.updatedAt);
+      yield* saveJson(fallback.payload, fallback.updatedAt);
     } else if (storedPreferences !== null && Option.isSome(storedJson)) {
       parsed = storedPreferences;
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
-      if (storesReadable && fallbackJson !== null) {
+      if (fallbackJson !== null) {
         yield* secureStorage
           .removeItem(PREFERENCES_FALLBACK_KEY)
           .pipe(
@@ -647,7 +633,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
-      if (legacyJson !== null && legacyPreferences !== null && storesReadable) {
+      if (legacyJson !== null && legacyPreferences !== null) {
         yield* saveJson(legacyJson);
         yield* secureStorage
           .removeItem(PREFERENCES_KEY)
@@ -661,32 +647,19 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return { preferences: sanitizePreferences(parsed ?? {}), storesReadable };
+    return sanitizePreferences(parsed ?? {});
   });
 
   const load = lock
     .withPermits(1)(loadUnlocked)
-    .pipe(
-      Effect.map(({ preferences, storesReadable }) =>
-        !storesReadable && preferences.crashReportsEnabled === true
-          ? { ...preferences, crashReportsEnabled: false }
-          : preferences,
-      ),
-      Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })),
-    );
+    .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
 
   const update = Effect.fn("MobilePreferencesStore.update")(
     (transform: (current: Preferences) => Partial<Preferences>) =>
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const { preferences: current, storesReadable } = yield* loadUnlocked;
-            // Every patch replaces the full payload and can erase a newer choice in the other store.
-            if (!storesReadable) {
-              return yield* new MobilePreferencesSaveError({
-                cause: new Error("Could not verify the latest mobile preferences."),
-              });
-            }
+            const current = yield* loadUnlocked;
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),

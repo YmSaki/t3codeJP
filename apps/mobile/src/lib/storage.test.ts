@@ -144,11 +144,17 @@ describe("mobile connection storage", () => {
     });
   });
 
-  it("loads legacy preferences when SQLite is unavailable", async () => {
+  it("waits for SQLite to recover before loading and migrating legacy preferences", async () => {
+    const legacy = JSON.stringify({ baseFontSize: 17 });
+    await mocks.setItemAsync("t3code.preferences", legacy);
     mocks.setDatabaseFailures(true, true);
-    await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 17 }));
+    await expect(loadPreferences()).rejects.toMatchObject({ _tag: "MobilePreferencesLoadError" });
+    expect(mocks.getStoredValue("t3code.preferences")).toBe(legacy);
 
+    mocks.setDatabaseFailures(false, false);
     await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 17 });
+    expect(mocks.getPreferencesJson()).toBe(legacy);
+    expect(mocks.getStoredValue("t3code.preferences")).toBeNull();
   });
 
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
@@ -221,7 +227,7 @@ describe("mobile connection storage", () => {
           const shown = yield* AtomRegistry.getResult(registry, mobilePreferencesAtom, {
             suspendOnWaiting: true,
           });
-          expect(shown).toEqual({ ...saved, crashReportsEnabled: !readFails });
+          expect(shown).toEqual(readFails ? {} : saved);
           expect(observe.getCrashReportsEnabled()).toBe(true);
           expect(mocks.configure).toHaveBeenLastCalledWith(
             expect.objectContaining({ dispatchingEnabled: true }),
@@ -257,29 +263,38 @@ describe("mobile connection storage", () => {
   it("keeps dispatch closed when a saved opt-out in SecureStore cannot be read", async () => {
     await savePreferencesPatch({ crashReportsEnabled: true, baseFontSize: 19 });
     mocks.setDatabaseFailures(false, true);
-    await expect(savePreferencesPatch({ crashReportsEnabled: false })).resolves.toMatchObject({
-      crashReportsEnabled: false,
-    });
+    const latest = { crashReportsEnabled: false, baseFontSize: 21, language: "ja" };
+    await expect(savePreferencesPatch(latest)).resolves.toEqual(latest);
+    const fallback = mocks.getStoredValue("t3code.preferences.fallback");
     mocks.setDatabaseFailures(false, false);
-    mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
+    vi.resetModules();
+    mocks.getItemAsync.mockImplementation((key) =>
+      key === "t3code.preferences.fallback"
+        ? Promise.reject(new Error("SecureStore unavailable"))
+        : Promise.resolve(mocks.getStoredValue(key)),
+    );
     vi.stubGlobal("__DEV__", true);
     try {
       const observe = await import("../features/observability/observe");
       await observe.savedCrashReportSettingApplied;
-      mocks.getItemAsync.mockRejectedValueOnce(new Error("SecureStore unavailable"));
-      await expect(savePreferencesPatch({ baseFontSize: 20 })).rejects.toThrow();
+      expect(observe.getCrashReportsEnabled()).toBe(false);
+      await expect(loadPreferences()).rejects.toMatchObject({ _tag: "MobilePreferencesLoadError" });
+      await expect(savePreferencesPatch({ baseFontSize: 20 })).rejects.toMatchObject({
+        _tag: "MobilePreferencesSaveError",
+      });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBe(fallback);
       expect(mocks.configure.mock.calls.map(([config]) => config.dispatchingEnabled)).toEqual([
         false,
       ]);
       expect(mocks.dispatchEvents).not.toHaveBeenCalled();
     } finally {
+      mocks.getItemAsync.mockReset();
       vi.unstubAllGlobals();
       vi.resetModules();
     }
-    await expect(loadPreferences()).resolves.toEqual({
-      baseFontSize: 19,
-      crashReportsEnabled: false,
-    });
+    await expect(loadPreferences()).resolves.toEqual(latest);
+    expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(latest);
+    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
   });
 
   it("does not restore an older fallback opt-in while SQLite is unavailable", async () => {
@@ -288,17 +303,37 @@ describe("mobile connection storage", () => {
     mocks.setDatabaseFailures(false, false);
     mocks.deleteItemAsync.mockRejectedValue(new Error("cannot remove fallback"));
     try {
-      await savePreferencesPatch({ crashReportsEnabled: false });
+      await savePreferencesPatch({ crashReportsEnabled: false, baseFontSize: 21 });
       mocks.setDatabaseFailures(true, true);
       await expect(savePreferencesPatch({ baseFontSize: 20 })).rejects.toThrow();
-      await expect(loadPreferences()).resolves.toEqual({
-        baseFontSize: 17,
-        crashReportsEnabled: false,
-      });
+      await expect(loadPreferences()).rejects.toMatchObject({ _tag: "MobilePreferencesLoadError" });
     } finally {
       mocks.deleteItemAsync.mockReset();
     }
+    mocks.setDatabaseFailures(false, false);
+    await expect(loadPreferences()).resolves.toEqual({
+      baseFontSize: 21,
+      crashReportsEnabled: false,
+    });
   });
+
+  it.each(["sqlite", "fallback"])(
+    "preserves both payloads when %s cannot be decoded",
+    async (store) => {
+      const payload = JSON.stringify({ baseFontSize: 18 });
+      const sqlite = store === "sqlite" ? "{" : payload;
+      const fallback = store === "fallback" ? "{}" : JSON.stringify({ payload, updatedAt: 20 });
+      mocks.setPreferencesJson(sqlite, 10);
+      await mocks.setItemAsync("t3code.preferences.fallback", fallback);
+
+      await expect(loadPreferences()).rejects.toMatchObject({ _tag: "MobilePreferencesLoadError" });
+      await expect(savePreferencesPatch({ language: "ja" })).rejects.toMatchObject({
+        _tag: "MobilePreferencesSaveError",
+      });
+      expect(mocks.getPreferencesJson()).toBe(sqlite);
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBe(fallback);
+    },
+  );
 
   it("reconciles fallback preferences after SQLite recovers", async () => {
     mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
