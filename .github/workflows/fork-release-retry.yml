@@ -1,8 +1,5 @@
 name: Retry fork release without runner
 
-# GitHub sometimes runs out of macOS arm64 hosted runners. The release job then waits about
-# 15 minutes, is cancelled with "not acquired by Runner", and the whole release is skipped
-# until the next schedule. Re-run only those jobs, at most twice per run.
 on:
   workflow_run:
     workflows: [T3CodeJP release]
@@ -18,7 +15,13 @@ jobs:
     name: Re-run jobs that never got a runner
     if: >-
       github.repository == 'YmSaki/t3codeJP' &&
+      github.event.workflow.path == '.github/workflows/fork-release.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'schedule' ||
+       github.event.workflow_run.event == 'workflow_dispatch' ||
+       github.event.workflow_run.event == 'push') &&
       github.event.workflow_run.conclusion == 'failure'
+    concurrency: fork-release-retry-${{ github.event.workflow_run.id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -27,6 +30,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Test retry script

@@ -76,12 +76,6 @@ on:
         required: false
         default: false
         type: boolean
-      # Name prefix of the uploaded installer artifact. A build-only run uses
-      # another prefix so release collection, which downloads `desktop-*`, skips it.
-      artifact_prefix:
-        required: false
-        default: desktop
-        type: string
       # A runner of the target's own platform and architecture, for a `runner`
       # that cannot execute the target. The build job skips everything that
       # runs the packaged binaries, and a second job runs it there.
@@ -960,7 +954,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.artifact_prefix }}-${{ inputs.platform }}-${{ inputs.arch }}
+          name: desktop-${{ inputs.platform }}-${{ inputs.arch }}
           path: release-publish/*
           if-no-files-found: error
           # Installers, zips and blockmaps are already compressed; deflating them again saves under 0.3%.
@@ -997,7 +991,7 @@ jobs:
         if: inputs.platform == 'win' && inputs.require_signing
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.artifact_prefix }}-${{ inputs.platform }}-${{ inputs.arch }}
+          name: desktop-${{ inputs.platform }}-${{ inputs.arch }}
           path: release-installer
 
       - name: Verify released Windows installer signature

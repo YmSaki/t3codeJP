@@ -444,39 +444,6 @@ jobs:
       clerk_cli_oauth_client_id: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.T3CODE_RELAY_URL }}
 
-  # A Windows-only release still builds the macOS arm64 app so a broken macOS build shows up,
-  # but nothing waits for it: it is not verified, collected or published, and a failure or a
-  # missing macOS runner does not stop the release. Values match `mac-arm64` in
-  # .github/scripts/fork-release-targets.cjs.
-  mac_build:
-    name: Desktop macOS arm64 build only
-    needs: [preflight, build_bundle]
-    if: >-
-      needs.preflight.outputs.should_build == 'true' &&
-      needs.preflight.outputs.distribution == 'windows'
-    uses: ./.github/workflows/release-desktop.yml
-    with:
-      label: macOS arm64 build only
-      runner: macos-26
-      platform: mac
-      target: dmg
-      arch: arm64
-      rust_target: aarch64-apple-darwin
-      resource_key: darwin-arm64
-      artifact_prefix: build-only-desktop
-      version: ${{ needs.preflight.outputs.version }}
-      ref: ${{ needs.preflight.outputs.ref }}
-      release_channel: ${{ needs.preflight.outputs.release_channel }}
-      linux_executable_name: t3codejp
-      require_signing: false
-      skip_windows_signing_tools: true
-      save_pnpm_store: false
-      relay_client_tracing: false
-      clerk_publishable_key: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
-      clerk_jwt_template: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
-      clerk_cli_oauth_client_id: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
-      relay_url: ${{ vars.T3CODE_RELAY_URL }}
-
   cli:
     name: CLI ${{ matrix.platform }} ${{ matrix.arch }}
     needs: [preflight, build_bundle]

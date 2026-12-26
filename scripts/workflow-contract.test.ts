@@ -279,8 +279,6 @@ describe("workflow contracts", () => {
       "quality CHECKOUT_REF": planned,
       "desktop ref": planned,
       "desktop > build CHECKOUT_REF": planned,
-      "mac_build ref": planned,
-      "mac_build > build CHECKOUT_REF": planned,
       "cli ref": planned,
       "cli > build CHECKOUT_REF": planned,
       "collect CHECKOUT_REF": planned,
@@ -549,6 +547,43 @@ describe("workflow module references", () => {
       assert.include(text, from, "The mutation must match the workflow.");
       assert.deepStrictEqual(await unresolved(text.replace(from, to)), [problem]);
     }
+  });
+});
+
+describe("fork release retry", () => {
+  it("only handles failed releases from this repository and loads trusted code", () => {
+    const workflow = parseWorkflow(readWorkflow("fork-release-retry.yml"));
+    const event = {
+      "github.repository": "YmSaki/t3codeJP",
+      "github.event.workflow.path": ".github/workflows/fork-release.yml",
+      "github.event.workflow_run.head_repository.full_name": "YmSaki/t3codeJP",
+      "github.event.workflow_run.event": "workflow_dispatch",
+      "github.event.workflow_run.conclusion": "failure",
+    };
+    for (const source of ["workflow_dispatch", "schedule", "push"]) {
+      assert.isTrue(
+        jobRuns(workflow, "retry", { ...event, "github.event.workflow_run.event": source }),
+      );
+    }
+    for (const [key, value] of Object.entries({
+      "github.repository": "other/fork",
+      "github.event.workflow.path": ".github/workflows/unrelated.yml",
+      "github.event.workflow_run.head_repository.full_name": "other/fork",
+      "github.event.workflow_run.event": "pull_request",
+      "github.event.workflow_run.conclusion": "cancelled",
+    })) {
+      assert.isFalse(jobRuns(workflow, "retry", { ...event, [key]: value }), key);
+    }
+    const checkout = workflow.jobs.retry?.steps?.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    );
+    assert.equal(
+      resolveExpression(checkout?.with?.ref, {
+        "github.event.repository.default_branch": "main",
+        "github.event.workflow_run.head_branch": "untrusted",
+      }),
+      "main",
+    );
   });
 });
 

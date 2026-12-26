@@ -1,120 +1,116 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { MAX_ATTEMPTS, retryRunnerStarvedRelease } = require("./retry-runner-starved-release.cjs");
+const { retryRunnerStarvedRelease } = require("./retry-runner-starved-release.cjs");
 
-const STARVED = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const starved = {
+  annotation_level: "failure",
+  message: "The job was not acquired by Runner of type hosted even after multiple attempts",
+};
+const job = {
+  id: 160418180643,
+  name: "Desktop macOS arm64 / Build macOS arm64",
+  conclusion: "cancelled",
+  runner_id: 0,
+  runner_name: "",
+  steps: [],
+};
+const run = { id: 51886448708, conclusion: "failure", run_attempt: 1 };
+const repo = { owner: "YmSaki", repo: "t3codeJP" };
 
-function starvedJob(id, name = "Desktop macOS arm64 / Build macOS arm64") {
-  return { id, name, conclusion: "cancelled", runner_name: "", steps: [] };
-}
-
-function harness({ run, jobs, annotations = {} }) {
-  const calls = { reruns: [], jobQueries: [] };
-  const listJobsForWorkflowRunAttempt = Symbol("jobs");
-  const listAnnotations = Symbol("annotations");
+async function retries({
+  event = run,
+  latest = {},
+  jobs = [job],
+  annotations = { [job.id]: [starved] },
+} = {}) {
+  const reruns = [];
+  const actions = {
+    listJobsForWorkflowRunAttempt: Symbol("jobs"),
+    getWorkflowRun: async () => ({ data: { ...event, status: "completed", ...latest } }),
+    reRunWorkflowFailedJobs: async (params) => reruns.push(params),
+  };
+  const checks = { listAnnotations: Symbol("annotations") };
   const github = {
-    rest: {
-      actions: {
-        listJobsForWorkflowRunAttempt,
-        reRunWorkflowFailedJobs: async (params) => calls.reruns.push(params),
-      },
-      checks: { listAnnotations },
-    },
+    rest: { actions, checks },
     paginate: async (method, params) => {
-      if (method === listJobsForWorkflowRunAttempt) {
-        calls.jobQueries.push(params);
+      if (method === actions.listJobsForWorkflowRunAttempt) {
+        assert.equal(params.run_id, event.id);
+        assert.equal(params.attempt_number, event.run_attempt);
         return jobs;
       }
-      if (method === listAnnotations) return annotations[params.check_run_id] ?? [];
-      throw new Error("unexpected paginate call");
+      assert.equal(method, checks.listAnnotations);
+      return annotations[params.check_run_id] ?? [];
     },
   };
-  const logs = [];
-  const core = {
-    info: (message) => logs.push(["info", message]),
-    notice: (message) => logs.push(["notice", message]),
-    warning: (message) => logs.push(["warning", message]),
-  };
-  const context = { repo: { owner: "YmSaki", repo: "t3codeJP" }, payload: { workflow_run: run } };
-  return { github, context, core, calls, logs };
+  const context = { repo, payload: { workflow_run: event } };
+  const core = { info() {}, notice() {}, warning() {} };
+  await retryRunnerStarvedRelease({ github, context, core });
+  return reruns;
 }
 
-const failedRun = (attempt = 1) => ({
-  id: 48527925662,
-  conclusion: "failure",
-  run_attempt: attempt,
-});
-
-test("re-runs a release whose only failure never got a hosted runner", async () => {
-  const h = harness({
-    run: failedRun(),
-    jobs: [
-      {
-        id: 1,
-        name: "Desktop Windows x64 / Build Windows x64",
-        conclusion: "success",
-        steps: [{}],
+test("requests only failed jobs after attempts 1–4 and stops at attempt 5", async () => {
+  for (const attempt of [1, 2, 3, 4, 5]) {
+    const reruns = await retries({
+      event: { ...run, run_attempt: attempt },
+      jobs: [{ conclusion: "success" }, job, { conclusion: "skipped" }],
+      annotations: {
+        [job.id]: [starved, { annotation_level: "notice", message: "Capacity constraints" }],
       },
-      starvedJob(2),
-      { id: 3, name: "Publish fork release", conclusion: "skipped", steps: [] },
-    ],
-    annotations: { 2: [{ message: STARVED }, { message: "Due to capacity constraints" }] },
-  });
-  const result = await retryRunnerStarvedRelease(h);
-  assert.deepEqual(result, { retried: true, reason: "runner-not-acquired" });
-  assert.deepEqual(h.calls.reruns, [{ owner: "YmSaki", repo: "t3codeJP", run_id: 48527925662 }]);
-  assert.equal(h.calls.jobQueries[0].attempt_number, 1);
+    });
+    assert.deepEqual(reruns, attempt < 5 ? [{ ...repo, run_id: run.id }] : []);
+  }
 });
 
-test("leaves a real build failure alone", async () => {
-  const h = harness({
-    run: failedRun(),
-    jobs: [
-      starvedJob(2),
-      {
-        id: 4,
-        name: "Desktop Windows x64 / Verify",
-        conclusion: "failure",
-        runner_name: "r",
-        steps: [{}],
-      },
-    ],
-    annotations: { 2: [{ message: STARVED }] },
-  });
-  assert.equal((await retryRunnerStarvedRelease(h)).reason, "other-failure");
-  assert.deepEqual(h.calls.reruns, []);
+test("requires the hosted runner failure for every unsuccessful job", async () => {
+  const second = { ...job, id: 2 };
+  const jobs = [job, second];
+  assert.deepEqual(await retries({ jobs, annotations: { [job.id]: [starved], 2: [starved] } }), [
+    { ...repo, run_id: run.id },
+  ]);
+  assert.deepEqual(await retries({ jobs }), []);
+  for (const conclusion of ["failure", "timed_out", "action_required", null]) {
+    assert.deepEqual(await retries({ jobs: [job, { ...second, conclusion }] }), []);
+  }
+  assert.deepEqual(await retries({ jobs: [{ conclusion: "success" }] }), []);
 });
 
-test("leaves a job cancelled for another reason alone", async () => {
-  const h = harness({
-    run: failedRun(),
-    jobs: [starvedJob(2)],
-    annotations: { 2: [{ message: "The operation was canceled." }] },
-  });
-  assert.equal((await retryRunnerStarvedRelease(h)).reason, "other-failure");
-  assert.deepEqual(h.calls.reruns, []);
+test("rejects manual cancellations, mixed causes and ambiguous annotations", async () => {
+  const cancelled = { annotation_level: "failure", message: "The operation was canceled." };
+  for (const list of [
+    [],
+    [cancelled],
+    [starved, cancelled],
+    [{ ...starved, annotation_level: "notice" }],
+    [{ ...starved, message: "Other error: " + starved.message }],
+  ]) {
+    assert.deepEqual(await retries({ annotations: { [job.id]: list } }), []);
+  }
 });
 
-test("leaves a job that started and was then cancelled alone", async () => {
-  const h = harness({
-    run: failedRun(),
-    jobs: [{ ...starvedJob(2), runner_name: "GitHub Actions 1000025913", steps: [{}] }],
-    annotations: { 2: [{ message: STARVED }] },
-  });
-  assert.equal((await retryRunnerStarvedRelease(h)).reason, "other-failure");
-  assert.deepEqual(h.calls.reruns, []);
+test("requires positive evidence that the job never ran", async () => {
+  for (const fields of [
+    { runner_name: "GitHub Actions 123" },
+    { runner_id: 123 },
+    { steps: [{}] },
+    { steps: undefined },
+    { runner_id: undefined },
+    { conclusion: "failure" },
+  ]) {
+    assert.deepEqual(await retries({ jobs: [{ ...job, ...fields }] }), []);
+  }
 });
 
-test("stops after the last allowed attempt", async () => {
-  const h = harness({ run: failedRun(MAX_ATTEMPTS), jobs: [starvedJob(2)] });
-  assert.equal((await retryRunnerStarvedRelease(h)).reason, "attempts-exhausted");
-  assert.deepEqual(h.calls.reruns, []);
-  assert.deepEqual(h.calls.jobQueries, []);
-});
-
-test("does nothing for a run that did not fail", async () => {
-  const h = harness({ run: { ...failedRun(), conclusion: "success" }, jobs: [] });
-  assert.equal((await retryRunnerStarvedRelease(h)).reason, "not-failed");
-  assert.deepEqual(h.calls.reruns, []);
+test("ignores cancelled or successful runs, invalid attempts and stale notifications", async () => {
+  for (const change of [
+    { conclusion: "cancelled" },
+    { conclusion: "success" },
+    { run_attempt: null },
+    { run_attempt: 0 },
+  ]) {
+    assert.deepEqual(await retries({ event: { ...run, ...change } }), []);
+  }
+  for (const latest of [{ run_attempt: 2 }, { status: "queued" }, { conclusion: "cancelled" }]) {
+    assert.deepEqual(await retries({ latest }), []);
+  }
 });
