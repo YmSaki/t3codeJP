@@ -40,6 +40,16 @@ publication after checking the fork's branding, installation and update paths, a
 signatures. Release assets are written using the workflow token. Disabling publication
 again stops subsequent publication and scheduled builds.
 
+If a release fails because GitHub could not assign a hosted runner, `fork-release-retry.yml`
+requests up to four retries (five attempts in total). GitHub reuses successful jobs and
+reruns the failed jobs and their dependents. Every job other than successful or skipped
+jobs must have been cancelled before starting, with a check annotation confirming that
+GitHub could not assign a hosted runner. Manual cancellations, build or test failures,
+mixed causes and missing evidence stop automatic retries.
+
+For `windows-mac-arm64`, publication still waits for both Windows and macOS verification.
+If the fifth attempt fails, inspect the failed jobs in Actions before retrying manually.
+
 ### Unsigned desktop releases
 
 The repository variable `T3CODEJP_RELEASE_SIGNING_MODE` controls publisher signing for
