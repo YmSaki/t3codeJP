@@ -16,12 +16,20 @@ export function addRelayServers(
   existing: McpServers,
   servers: readonly ManagedMcpServer[],
 ): McpServers {
-  const result: Record<string, McpServerConfig> = { ...existing };
+  return { ...existing, ...relayServerAdditions(existing, servers) };
+}
+
+export function relayServerAdditions(
+  existing: McpServers,
+  servers: readonly ManagedMcpServer[],
+): McpServers {
+  const result: Record<string, McpServerConfig> = {};
   for (const { id, enabled, transport, environment, source } of servers) {
     const lower = id.toLowerCase();
     const base = isMcpServerName(lower) ? lower : "legacy-" + lower;
     let name = base;
-    for (let n = 2; Object.hasOwn(result, name); n++) name = base + "-" + n;
+    for (let n = 2; Object.hasOwn(existing, name) || Object.hasOwn(result, name); n++)
+      name = base + "-" + n;
     result[name] = {
       enabled,
       relay: { id, environment },

@@ -1,4 +1,4 @@
-import { addRelayServers, relayServers } from "./managedMcpSettings.ts";
+import { relayServerAdditions, relayServers } from "./managedMcpSettings.ts";
 import {
   ManagedMcpImportError,
   type ManagedMcpImportResult,
@@ -9,7 +9,6 @@ import type { NativeMcpServer } from "@t3tools/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Semaphore from "effect/Semaphore";
 
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -32,7 +31,7 @@ export const planManagedMcpImport = (
   providerInstanceId: ProviderInstanceId,
   native: ReadonlyArray<NativeMcpServer>,
 ): {
-  readonly servers: ReadonlyArray<ManagedMcpServer>;
+  readonly added: ReadonlyArray<ManagedMcpServer>;
   readonly result: ManagedMcpImportResult;
 } => {
   const taken = new Set(existing.map((server) => server.id));
@@ -63,7 +62,7 @@ export const planManagedMcpImport = (
     });
   }
   return {
-    servers: [...existing, ...added],
+    added,
     result: { imported: added.map((server) => server.id), skipped },
   };
 };
@@ -82,8 +81,6 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const registry = yield* ProviderInstanceRegistry;
     const settings = yield* ServerSettingsService;
-    // Two imports at once would each write the list they read.
-    const writes = yield* Semaphore.make(1);
     return {
       importFromProvider: Effect.fn("ManagedMcpImport.importFromProvider")(
         function* (providerInstanceId) {
@@ -97,26 +94,19 @@ export const layer = Layer.effect(
           const native = yield* instance.nativeMcpServers.pipe(
             Effect.mapError((cause) => fail(cause.detail)),
           );
-          return yield* writes.withPermits(1)(
-            Effect.gen(function* () {
-              const current = yield* settings.getSettings;
-              const plan = planManagedMcpImport(relayServers(current), providerInstanceId, native);
-              if (plan.result.imported.length > 0) {
-                const merged = addRelayServers(
-                  current.mcpServers,
-                  plan.servers.slice(-plan.result.imported.length),
-                );
-                yield* settings.updateSettings({
-                  mcpServers: Object.fromEntries(
-                    Object.entries(merged).filter(
-                      ([name]) => !Object.hasOwn(current.mcpServers, name),
-                    ),
-                  ),
-                });
-              }
-              return plan.result;
-            }).pipe(Effect.mapError((cause) => fail(cause.message))),
-          );
+          return yield* settings
+            .addMcpServers((mcpServers) => {
+              const { added, result } = planManagedMcpImport(
+                relayServers({ mcpServers }),
+                providerInstanceId,
+                native,
+              );
+              return {
+                result,
+                additions: relayServerAdditions(mcpServers, added),
+              };
+            })
+            .pipe(Effect.mapError((cause) => fail(cause.message)));
         },
       ),
     };

@@ -322,6 +322,10 @@ export class ServerSettingsService extends Context.Service<
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    readonly addMcpServers: <A>(
+      plan: (current: McpServers) => { readonly additions: McpServers; readonly result: A },
+    ) => Effect.Effect<A, ServerSettingsError>;
+
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
@@ -375,6 +379,41 @@ function withOwnPostCutoffs(
       };
 }
 
+function settingsWriter(
+  writeSemaphore: Semaphore.Semaphore,
+  read: Effect.Effect<ServerSettings, ServerSettingsError>,
+  persist: (
+    current: ServerSettings,
+    next: ServerSettings,
+    patch: ServerSettingsPatch,
+  ) => Effect.Effect<ServerSettings, ServerSettingsError>,
+) {
+  const update = (
+    patch: ServerSettingsPatch,
+    change: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+  ) =>
+    writeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* read;
+        return yield* persist(current, yield* change(current), patch);
+      }),
+    );
+
+  const addMcpServers: ServerSettingsService["Service"]["addMcpServers"] = (plan) =>
+    writeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* read;
+        const { additions, result } = plan(current.mcpServers);
+        if (Object.keys(additions).length > 0) {
+          const patch = { mcpServers: additions };
+          yield* persist(current, applyServerSettingsPatch(current, patch), patch);
+        }
+        return result;
+      }),
+    );
+  return { update, addMcpServers };
+}
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -397,18 +436,17 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
 
-  const updateTestSettings = (
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
-    writeSemaphore.withPermits(1)(
+  const { update: updateTestSettings, addMcpServers } = settingsWriter(
+    writeSemaphore,
+    Ref.get(currentSettingsRef),
+    (current, updated) =>
       Effect.gen(function* () {
-        const current = yield* Ref.get(currentSettingsRef);
-        const next = yield* normalizeServerSettings(yield* update(current));
+        const next = yield* normalizeServerSettings(updated);
         const stamped = withOwnPostCutoffs(current, next, yield* Clock.currentTimeMillis);
         yield* Ref.set(currentSettingsRef, stamped);
         return resolveTextGenerationProvider(stamped);
       }),
-    );
+  );
 
   return {
     managedPolicy,
@@ -416,12 +454,13 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     ready: Effect.void,
     getSettings,
     getTrustedSettings: getSettings,
+    addMcpServers,
     updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
+      updateTestSettings(patch, (currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
+      updateTestSettings(patch, (currentSettings) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
           const patched = applyServerSettingsPatch(currentSettings, patch);
@@ -429,7 +468,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         }),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
-      updateTestSettings((currentSettings) =>
+      updateTestSettings({}, (currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
       ),
     withSettingsSnapshot: (use) =>
@@ -1484,25 +1523,26 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const updateAndPersistSettings = (
-    patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
-    writeSemaphore.withPermits(1)(
+  const { update: updateAndPersistSettings, addMcpServers } = settingsWriter(
+    writeSemaphore,
+    Effect.gen(function* () {
+      const { settings: current, parseFailure } = yield* reloadSettings;
+      if (Option.isSome(parseFailure)) {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "read-file",
+          cause: parseFailure.value,
+        });
+      }
+      return current;
+    }),
+    (current, nextSettings, patch) =>
       Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
-        if (Option.isSome(parseFailure)) {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "read-file",
-            cause: parseFailure.value,
-          });
-        }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSimlockTokens(
           current,
-          withEchoedSecretReferences(current, yield* update(current)),
+          withEchoedSecretReferences(current, nextSettings),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
@@ -1565,7 +1605,7 @@ const make = Effect.gen(function* () {
         yield* emitChange(next);
         return resolved;
       }),
-    );
+  );
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
     writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
@@ -1745,6 +1785,7 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
       ),
+    addMcpServers,
     withSettingsSnapshot,
     get streamChanges() {
       return materializeChanges(Stream.fromPubSub(changesPubSub));
