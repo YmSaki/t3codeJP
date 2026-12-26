@@ -5876,27 +5876,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  // managed-mcp.json already keeps Claude's own servers out and makes it reject strict mode.
-  const replacesNativeMcp = Option.isNone(serverSettings)
-    ? Effect.succeed(false)
-    : Effect.all([
-        serverSettings.value.getSettings.pipe(
-          Effect.flatMap((current) => {
-            const replacements = replacedNativeNames(current, adapterOptions.instanceId);
-            if (replacements.length === 0) return Effect.succeed(false);
-            // A failed inventory read cannot safely re-enable a duplicate native process.
-            return (adapterOptions.nativeMcpNames ?? Effect.undefined).pipe(
-              Effect.map(
-                (names) => names === undefined || replacements.some((name) => names.has(name)),
-              ),
-            );
-          }),
-          Effect.orElseSucceed(() => true),
-        ),
-        hasClaudeManagedMcpConfig().pipe(
-          Effect.provideService(FileSystem.FileSystem, adapterOptions.fileSystem),
-        ),
-      ]).pipe(Effect.map(([replaced, policyManaged]) => replaced && !policyManaged));
+  const replacesNativeMcp = Effect.fn("ClaudeAdapterV2.replacesNativeMcp")(
+    function* (cwd: string | null | undefined) {
+      if (Option.isNone(serverSettings) || adapterOptions.nativeMcpNames === undefined)
+        return false;
+      const current = yield* serverSettings.value.getSettings;
+      const replacements = new Set(replacedNativeNames(current, adapterOptions.instanceId));
+      if (replacements.size === 0) return false;
+      const names = yield* adapterOptions.nativeMcpNames;
+      if (!names?.size || ![...names].every((name) => replacements.has(name))) return false;
+      // Project files aren't in the account inventory. Strict mode would hide their tools too.
+      for (let dir = path.resolve(cwd ?? "."); ; dir = path.dirname(dir)) {
+        if (yield* fileSystem.exists(path.join(dir, ".mcp.json"))) return false;
+        if (dir === path.dirname(dir)) break;
+      }
+      // managed-mcp.json excludes Claude's own servers and forbids strict mode.
+      return !(yield* hasClaudeManagedMcpConfig().pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      ));
+    },
+    Effect.orElseSucceed(() => false),
+  );
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -13344,7 +13344,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
-            replaceNativeMcp: yield* replacesNativeMcp,
+            replaceNativeMcp: yield* replacesNativeMcp(turnInput.runtimePolicy.cwd),
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
             ...(queryPolicy.allowedTools === undefined
