@@ -227,6 +227,56 @@ export function formatTransferBudgetResult(runs: ReadonlyArray<TransferBudgetRun
   )}\n`;
 }
 
+function wireCounts(measurement: HttpTransferMeasurement | WebSocketTransferTotals) {
+  const { wireBytes: rxWireBytes, txWireBytes } = measurement;
+  const http = "decodedBodyBytes" in measurement;
+  const rxDecodedBytes = http ? measurement.decodedBodyBytes : measurement.decodedBytes;
+  const txDecodedBytes = http ? 0 : measurement.txDecodedBytes;
+  return {
+    rxWireBytes,
+    txWireBytes,
+    totalWireBytes: rxWireBytes + txWireBytes,
+    rxDecodedBytes,
+    txDecodedBytes,
+    totalDecodedBytes: rxDecodedBytes + txDecodedBytes,
+    ...(http ? {} : { rxMessages: measurement.messages, txMessages: measurement.txMessages }),
+  };
+}
+
+export function formatTransferWireResult(runs: ReadonlyArray<TransferBudgetRun>): string {
+  const providers = Object.fromEntries(
+    runs.map((run) => [
+      run.provider,
+      {
+        threadSnapshot: wireCounts(run.threadSnapshot),
+        shellSnapshot: wireCounts(run.shellSnapshot),
+        measuredTurnWebSocket: wireCounts(run.measuredTurnWebSocket),
+        measuredTurnShellWebSocket: wireCounts(run.measuredTurnShellWebSocket),
+        measuredTurnSecondClientWebSocket: wireCounts(run.measuredTurnSecondClientWebSocket),
+        reconnectThread: wireCounts(run.reconnectThread),
+        reconnectShell: wireCounts(run.reconnectShell),
+        shortTurnResume: wireCounts(run.shortTurnResume.totals),
+        longTurnRunningColdOpenLegacy: wireCounts(run.longTurnRunningColdOpenLegacy.http),
+        longTurnRunningColdOpen: wireCounts(run.longTurnRunningColdOpen.http),
+        longTurnRunningHistoryPageLegacy: wireCounts(run.longTurnRunningHistoryPageLegacy.http),
+        longTurnRunningHistoryPage: wireCounts(run.longTurnRunningHistoryPage.http),
+        longTurnColdOpen: wireCounts(run.longTurnColdOpen.http),
+        longTurnSocketColdOpen: wireCounts(run.longTurnSocketColdOpen.totals),
+        longTurnWorkPage: wireCounts(run.longTurnWorkPage.http),
+        idleThreadResume: wireCounts(run.idleThreadResume.totals),
+        fleetShellLegacy: wireCounts(run.fleetShellLegacy.http),
+        fleetShell: wireCounts(run.fleetShell.http),
+        fleetShellSubscribe: wireCounts(run.fleetShellSubscribe.totals),
+        fleetShellResume: wireCounts(run.fleetShellResume.http),
+        staleShellReload: wireCounts(run.staleShellReload.http),
+        staleShellResume: wireCounts(run.staleShellResume.totals),
+        staleTodoColdOpen: wireCounts(run.staleTodoColdOpen.http),
+      },
+    ]),
+  );
+  return `${JSON.stringify({ schemaVersion: 1, providers }, null, 2)}\n`;
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1_024) return `${bytes} B`;
   if (bytes >= 1_024 * 1_024) {

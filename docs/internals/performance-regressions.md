@@ -92,6 +92,13 @@ CI prints every row in the job summary. The pull request comment compares the bu
 added to `scenarioRows` in `TransferBudgetReport.integration.ts` reaches the pass/fail check, the
 summary and the comment.
 
+For a local breakdown by direction, set `T3CODE_TRANSFER_BUDGET_WIRE_PATH` to a JSON file
+and run `vp test run apps/server/integration/transferBudgetV2.integration.test.ts`.
+RX and TX are relative to the client. Socket byte counts include headers and framing.
+Connections include the upgrade, while live turns use deltas on an open connection.
+Decoded counts cover HTTP bodies and WebSocket messages before compression. GET has no
+request body. The file contains counts only and leaves the existing CI budgets unchanged.
+
 The server config has its own budget in `apps/server/src/ws.test.ts`. A client that asks for
 catalog digests and status deltas gets the provider list of its first config in under 1 KiB, for a
 provider with 250 slash commands and 200 skills. The lists load with the first cwd snapshot, and a

@@ -9,6 +9,7 @@ const KEPT_ENV = new Set([
   "T3CODE_TRANSFER_BUDGET_REPORT_PATH",
   "T3CODE_TRANSFER_BUDGET_RESULT_PATH",
   "T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH",
+  "T3CODE_TRANSFER_BUDGET_WIRE_PATH",
   // Opt-in: points the HtmlRender tests at a headless browser, which they skip without.
   "T3CODE_TEST_HEADLESS_SHELL",
 ]);

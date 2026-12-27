@@ -6,6 +6,7 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import { WsRpcGroup } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -28,6 +29,7 @@ export interface HttpTransferMeasurement {
   readonly decodedBody: Uint8Array;
   readonly decodedBodyBytes: number;
   readonly wireBytes: number;
+  readonly txWireBytes: number;
 }
 
 export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(function* (input: {
@@ -69,6 +71,7 @@ export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(functio
                   decodedBody,
                   decodedBodyBytes: decodedBody.byteLength,
                   wireBytes: Math.max(0, response.socket.bytesRead - socketBytesBeforeResponse),
+                  txWireBytes: response.socket.bytesWritten,
                 });
               } catch (cause) {
                 reject(cause);
@@ -92,6 +95,9 @@ export interface WebSocketTransferTotals {
   readonly wireBytes: number;
   readonly decodedBytes: number;
   readonly messages: number;
+  readonly txWireBytes: number;
+  readonly txDecodedBytes: number;
+  readonly txMessages: number;
 }
 
 export interface WebSocketTransferRecorder {
@@ -100,15 +106,16 @@ export interface WebSocketTransferRecorder {
     protocols: string | string[] | undefined,
     cookie: string,
   ) => globalThis.WebSocket;
-  readonly totals: () => WebSocketTransferTotals;
+  readonly totals: Effect.Effect<WebSocketTransferTotals>;
   readonly negotiatedExtensions: () => string;
-  /** Resolves after upgrade; later totals exclude the upgrade response. */
+  /** Absolute wire counters include the HTTP upgrade. Deltas after opening exclude it. */
   readonly awaitOpen: Effect.Effect<void>;
 }
 
 interface NodeWebSocketWithTransport extends NodeWS.WebSocket {
   readonly _socket?: {
     readonly bytesRead: number;
+    readonly bytesWritten: number;
   };
 }
 
@@ -125,6 +132,11 @@ function makeWebSocketTransferRecorder(): WebSocketTransferRecorder {
   let transport: NodeWebSocketWithTransport["_socket"] | null = null;
   let decodedBytes = 0;
   let messages = 0;
+  let txDecodedBytes = 0;
+  let txMessages = 0;
+  const flushed = Latch.makeUnsafe(true);
+  let pending = 0;
+  let sendError: Error | undefined;
   let resolveOpen: () => void = () => {};
   const opened = new Promise<void>((resolve) => {
     resolveOpen = resolve;
@@ -146,13 +158,41 @@ function makeWebSocketTransferRecorder(): WebSocketTransferRecorder {
         decodedBytes += bytes;
         messages += 1;
       });
-      return nextSocket as unknown as globalThis.WebSocket;
+      const client = nextSocket as unknown as globalThis.WebSocket;
+      const send = nextSocket.send.bind(nextSocket);
+      // Compression can defer writes past the last incoming frame of a scenario.
+      client.send = (data) => {
+        const size =
+          typeof data === "string"
+            ? Buffer.byteLength(data)
+            : "size" in data
+              ? data.size
+              : data.byteLength;
+        pending++;
+        flushed.closeUnsafe();
+        send(data, (error) => {
+          if (error) sendError = error;
+          txDecodedBytes += size;
+          txMessages++;
+          if (--pending === 0) flushed.openUnsafe();
+        });
+      };
+      return client;
     },
-    totals: () => ({
-      wireBytes: transport?.bytesRead ?? socket?._socket?.bytesRead ?? 0,
-      decodedBytes,
-      messages,
-    }),
+    totals: flushed.await.pipe(
+      Effect.map(() => {
+        if (sendError) throw sendError;
+        const connection = transport ?? socket?._socket;
+        return {
+          wireBytes: connection?.bytesRead ?? 0,
+          decodedBytes,
+          messages,
+          txWireBytes: connection?.bytesWritten ?? 0,
+          txDecodedBytes,
+          txMessages,
+        };
+      }),
+    ),
     negotiatedExtensions: () => socket?.extensions ?? "",
     awaitOpen: Effect.promise(() => opened).pipe(
       Effect.timeoutOrElse({
