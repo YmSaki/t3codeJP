@@ -1714,8 +1714,23 @@ interface AcpNativeBuildConfiguration {
   readonly configOptions: ReadonlyArray<{ readonly id: string; readonly value: string }>;
 }
 
+function appendAppContext(
+  prompt: Array<EffectAcpSchema.ContentBlock>,
+  entries: NonNullable<ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]>,
+  seen: ReadonlyMap<string, string> | undefined,
+) {
+  const offered = new Map(entries.map(({ key, text }) => [key, text]));
+  for (const [key, text] of offered) {
+    if (seen?.get(key) === text) continue;
+    const quoted = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    prompt.push({ type: "text", text: `<external_${key}>${quoted}</external_${key}>` });
+  }
+  return offered;
+}
+
 interface ActiveAcpTurn {
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  appContextOffered: ReadonlyMap<string, string> | undefined;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
@@ -2136,6 +2151,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
         });
   const driver = flavor.driver;
+  const supportsAppContext = ProviderAdapter.APP_CONTEXT_DRIVERS.has(driver);
   const continuationRequests = options.continuationRequests;
 
   const readCapabilities = Effect.gen(function* () {
@@ -2379,9 +2395,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         } | null>(null);
         const activeSessionSetup =
           yield* Ref.make<AcpSessionRuntime.AcpSessionRuntimeStartResult | null>(null);
+        let deliveredAppContext: ReadonlyMap<string, string> | undefined;
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
+          deliveredAppContext = undefined;
           followsAgentWorkState =
             flavor.followAgentWorkState === true &&
             continuationRequests !== undefined &&
@@ -2424,6 +2442,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 current.has(key) ? [true, current] : [false, new Set(current).add(key)],
             );
             if (alreadyMarked) return;
+          }
+          if (deliveredAppContext && sessionId === (yield* Ref.get(activeSessionId))) {
+            deliveredAppContext = undefined;
           }
           yield* Ref.update(compactionMarkers, (current) =>
             new Map(current).set(sessionId, Symbol()),
@@ -8682,6 +8703,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
+          if (
+            settledStatus === "completed" &&
+            context.appContextOffered !== undefined &&
+            !(yield* Ref.get(compactionMarkers)).has(context.nativeThreadId)
+          ) {
+            deliveredAppContext = context.appContextOffered;
+          }
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
           if (watchdog !== undefined) {
@@ -9136,8 +9164,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (sendRuntimeInstructions) {
             prompt.push({ type: "text", text: runtimeInstructions });
           }
+          // Slash commands consume plain text. Their notes wait for the next ordinary prompt.
+          const appContextOffered =
+            !isNativeSlashCommand &&
+            supportsAppContext &&
+            (turnInput.appContext || deliveredAppContext?.size)
+              ? appendAppContext(prompt, turnInput.appContext ?? [], deliveredAppContext)
+              : undefined;
           return {
             prompt,
+            appContextOffered,
             instructionState: text === messageText ? undefined : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
             compactionMarker,
@@ -9548,6 +9584,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             const context: ActiveAcpTurn = {
               input: turnInput,
+              appContextOffered: promptParts?.appContextOffered,
               providerTurnId,
               nativeThreadId: requestedSessionId,
               nativeTurnId,
@@ -9863,16 +9900,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ).pipe(Effect.forkIn(sessionScope));
                   }
                   const releasedForSteer = context.foregroundIdle;
+                  const prompt: Array<EffectAcpSchema.ContentBlock> = [
+                    { type: "text", text },
+                    ...attachmentBlocks,
+                  ];
+                  if (
+                    turnInput.appContext?.length &&
+                    supportsAppContext &&
+                    !turnInput.message.text.trimStart().startsWith("/")
+                  ) {
+                    // A steer carries only app notes. Keep the role context offered by the opening prompt.
+                    const seen = context.appContextOffered ?? deliveredAppContext;
+                    const notes = appendAppContext(prompt, turnInput.appContext, seen);
+                    context.appContextOffered = new Map([...(seen ?? []), ...notes]);
+                  }
                   yield* followPrompt(
                     context,
                     (superseded) =>
                       sendPromptWhenIdle(
                         context,
                         () =>
-                          runtime.prompt(
-                            { prompt: [{ type: "text", text }, ...attachmentBlocks] },
-                            { dispatched, released: releasedForSteer },
-                          ),
+                          runtime.prompt({ prompt }, { dispatched, released: releasedForSteer }),
                         superseded,
                       ),
                     {

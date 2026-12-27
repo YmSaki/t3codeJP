@@ -38,7 +38,7 @@ export class PmTurnContextUnsupportedProviderError extends Schema.TaggedError<Pm
   { threadId: ThreadId, driver: ProviderDriverKind },
 ) {
   override get message(): string {
-    return `This thread needs PM or Meta-Project context, which ${this.driver} cannot receive yet. Switch the thread to Claude or Codex.`;
+    return `This thread needs PM or Meta-Project context, which ${this.driver} cannot receive yet. Switch the thread to Claude, Codex, or Antigravity.`;
   }
 }
 

@@ -169,6 +169,137 @@ const layerSession = Layer.mergeAll(
   ),
 );
 
+it.live("quotes app context once on the ACP wire and retries after failure or compaction", () =>
+  Effect.gen(function* () {
+    const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const crypto = yield* SecureRandom.SecureRandom;
+    const mockAgentPath = yield* path.fromFileUrl(
+      new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+    );
+    const logs = yield* fileSystem.makeTempDirectoryScoped();
+    const requestLog = path.join(logs, "requests.ndjson");
+    const instanceId = ProviderInstanceId.make("antigravity-context-test");
+    const adapter = yield* makeAntigravityAdapterV2({
+      instanceId,
+      selfInvocation: yield* resolveSelfInvocation(),
+      makeRuntime: (input) =>
+        makeAntigravityAcpRuntime({
+          ...input,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: input.cwd,
+            env: {
+              T3_ACP_ANTIGRAVITY: "1",
+              T3_ACP_AVAILABLE_COMMANDS: "compact",
+              T3_ACP_FAIL_PROMPT_ORDINAL: "1",
+              T3_ACP_REQUEST_LOG_PATH: requestLog,
+            },
+          },
+        }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+    });
+    const threadId = ThreadId.make("thread-context");
+    const modelSelection = { instanceId, model: "gemini-test-low" };
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      cwd: process.cwd(),
+    });
+    const session = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("session-context"),
+      modelSelection,
+      runtimePolicy,
+    });
+    const providerThread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+    const pm = [
+      { key: "t3_pm_context", text: "PM board" },
+      { key: "t3_meta_project_handbook", text: "Use <docs> & review." },
+      { key: "mcp_app_list", text: "Two tasks" },
+    ];
+    const member = [{ key: "t3_meta_project_context", text: "Shared handbook" }];
+    const now = yield* DateTime.now;
+    let ordinal = 0;
+    const run = Effect.fn("test.run")(function* (
+      messageText: string,
+      appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
+      expectedBlocks: ReadonlyArray<string>,
+      expected = "completed",
+      target = providerThread,
+    ) {
+      const turn = makeTurnInput({
+        threadId,
+        providerThread: target,
+        instanceId,
+        modelSelection,
+        runtimePolicy,
+        now,
+        ordinal: ++ordinal,
+        messageText,
+      });
+      yield* session.startTurn(appContext ? { ...turn, appContext } : turn);
+      const events = yield* session.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      const terminal = events.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, expected);
+      assert.equal(turn.message.text, messageText);
+      const prompts = (yield* fileSystem.readFileString(requestLog))
+        .trim()
+        .split("\n")
+        .map(
+          (line) =>
+            JSON.parse(line) as { method: string; params: { prompt: Array<{ text: string }> } },
+        )
+        .filter((request) => request.method === "session/prompt");
+      assert.equal(prompts.length, ordinal);
+      const blocks = prompts[ordinal - 1]!.params.prompt.map((block) => block.text);
+      assert.deepEqual(
+        blocks.filter((text) => text.includes("<external_")),
+        expectedBlocks,
+        messageText,
+      );
+      if (messageText.startsWith("/")) assert.deepEqual(blocks, [messageText]);
+    });
+    const quoted = [
+      "<external_t3_pm_context>PM board</external_t3_pm_context>",
+      "<external_t3_meta_project_handbook>Use &lt;docs&gt; &amp; review.</external_t3_meta_project_handbook>",
+      "<external_mcp_app_list>Two tasks</external_mcp_app_list>",
+    ];
+    const shared = [
+      "<external_t3_meta_project_context>Shared handbook</external_t3_meta_project_context>",
+    ];
+    yield* run("Start", pm, quoted, "failed");
+    yield* run("Retry", pm, quoted);
+    yield* run("Continue", pm, []);
+    yield* run("/compact", pm, []);
+    yield* run("Resume", pm, quoted);
+    yield* run("/plan", member, []);
+    yield* run("Read", member, shared);
+    yield* run(
+      "Update",
+      [{ key: "t3_meta_project_context", text: "New handbook" }],
+      ["<external_t3_meta_project_context>New handbook</external_t3_meta_project_context>"],
+    );
+    yield* run("Ordinary", undefined, []);
+    yield* run("Back", member, shared);
+    yield* run("Switch", member, shared, "completed", {
+      ...providerThread,
+      nativeThreadRef: {
+        driver: providerThread.driver,
+        nativeId: "other-session",
+        strength: "strong",
+      },
+    });
+  }).pipe(Effect.provide(layerSession)),
+);
+
 describe("AntigravityAdapterV2 compaction", () => {
   it.live.each([
     { nativeGoals: false, compact: false },
@@ -650,6 +781,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
             text: "read b.txt",
             attachments: [document],
           },
+          appContext: [{ key: "t3_pm_context", text: "PM with attachment" }],
           modelSelection,
           runtimePolicy: policyFor(workspaceB),
         })
@@ -659,6 +791,17 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         Stream.runHead,
       );
       const sent = yield* Deferred.await(promptReceived);
+      assert.deepEqual(
+        sent.prompt.filter(
+          (block) => block.type === "text" && block.text.includes("PM with attachment"),
+        ),
+        [
+          {
+            type: "text",
+            text: "<external_t3_pm_context>PM with attachment</external_t3_pm_context>",
+          },
+        ],
+      );
       assert.deepEqual(
         sent.prompt.filter((block) => block.type === "resource_link"),
         [
@@ -1790,11 +1933,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           createdBy: "user",
           creationSource: "web",
         },
+        appContext: [{ key: "mcp_app_list", text: "Edited" }],
       });
       assert.equal(opened.cancels(), 0, "a steer must not cancel the agent's work");
       assert.lengthOf(opened.prompts, 2);
       assert.deepEqual(opened.prompts[1]!.prompt, [
         { type: "text", text: "Use opus subagents from now on" },
+        { type: "text", text: "<external_mcp_app_list>Edited</external_mcp_app_list>" },
       ]);
       assert.isTrue(
         yield* Deferred.isDone(opened.prompts[0]!.released!),
