@@ -97,6 +97,35 @@ catalog digests and status deltas gets the provider list of its first config in 
 provider with 250 slash commands and 200 skills. The lists load with the first cwd snapshot, and a
 machine refresh sends back an empty provider list.
 
+## Web client measurements
+
+Run `vp run report:client run --cases short,type-short --switch-rounds 2 --out ../client.json`
+for a first check. Use a path outside the checkout for reports. Each run builds the web app
+unless you pass `--skip-build` to reuse an existing production build. Install the pinned
+Playwright Chromium headless shell beforehand with
+`node scripts/node_modules/playwright-core/cli.js install --only-shell chromium`.
+Git and OpenSSL must be on PATH.
+
+The harness uses a temporary home, a new Git repository, recorded Replay turns and a
+loopback GitHub fixture. The Device panel measures its empty state. The Browser panel is
+excluded because opening it could install another browser. Check the skipped cases in
+the report before interpreting the numbers.
+
+- Use `ab <checkoutA> <checkoutB> --out-dir <directory> --rounds 3` on one machine.
+  Both checkouts need dependencies installed. The order alternates each round. The
+  harness saves `a.json` and `b.json` after each run. Use `compare <a.json> <b.json>`
+  for a later comparison. Each page contributes one sample per metric. The regression
+  check needs at least two runs per side with matching workloads.
+- Set `--cases` to a comma-separated list, `switches` or `interactions`. A first
+  thread visit and subsequent visits are measured separately. Event Timing has a
+  16 ms threshold. Faster paints count as 16 ms in comparisons.
+- Use `--renders --unminified` for component counts and names, or `--trace` for a
+  separate profiled round with source locations. With `--out`, trace and render
+  artifacts go next to the report. Keep profiling options identical between sides.
+- Use `--soak <iterations>` to look for growth in heap, DOM nodes and listeners after
+  garbage collection. This runs a second browser with V8's compiling tiers disabled
+  to reduce warm-up effects. Use `noise --help` to calibrate thresholds from A/A runs.
+
 ## Server process metrics
 
 [`scripts/server-metrics.ts`](../../scripts/server-metrics.ts) benchmarks server CPU, wakeups, RSS,
