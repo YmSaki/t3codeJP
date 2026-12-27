@@ -1,6 +1,10 @@
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { run } from "./scenarios/shell.ts";
+import { serveFakeGitHub } from "./server-metrics-forge.ts";
 import {
   benchmarkEditPath,
   MessagesRequest,
@@ -609,4 +613,69 @@ effectIt.live("isolates probes and measurements from parent credentials and sett
       vi.unstubAllEnvs();
     }
   }),
+);
+
+effectIt.live(
+  "serves the benchmark PR activity and paged diff without a host OpenSSL configuration",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "metrics-client-test-" });
+      const env = metricsEnvironment(process.env, home);
+      const forge = yield* serveFakeGitHub(
+        { ...env, OPENSSL_CONF: path.join(home, "missing.cnf") },
+        {
+          body: "Benchmark PR",
+          comments: ["Check the diff"],
+          commits: 2,
+          files: [{ path: "file.ts", additions: 2, deletions: 1, patch: "@@ -1 +1,2 @@" }],
+        },
+      );
+      // Node reads its proxy and extra CA at startup, just like the server under test.
+      const { stdout } = yield* run(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+      const base = "https://" + process.env.GH_HOST + "/api";
+      const pr = base + "/v3/repos/bench/project/pulls/1";
+      const query = async (operationName) => {
+        const response = await fetch(base + "/graphql", {
+          method: "POST",
+          body: JSON.stringify({ operationName, variables: { number: 1 } }),
+        });
+        return (await response.json()).data.repository;
+      };
+      const { owner, pullRequest } = await query("PullRequestCore");
+      const { comments, commits, reviews } = (await query("PullRequestActivity")).pullRequest;
+      const diff = await fetch(pr, { headers: { accept: "application/vnd.github.diff" } });
+      const files = await (await fetch(pr + "/files?page=1")).json();
+      const next = await (await fetch(pr + "/files?page=2")).json();
+      console.log(JSON.stringify([owner?.login, reviews.nodes[0].commit?.oid === pullRequest.headRefOid,
+        comments.nodes[0].body, commits.nodes.length, diff.status, files, next]));
+    `,
+        ],
+        { env: { ...env, ...forge.env } },
+      );
+      expect(JSON.parse(stdout)).toEqual([
+        "bench",
+        true,
+        "Check the diff",
+        2,
+        406,
+        [
+          {
+            filename: "file.ts",
+            status: "modified",
+            additions: 2,
+            deletions: 1,
+            changes: 3,
+            patch: "@@ -1 +1,2 @@",
+          },
+        ],
+        [],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(probeLayer)),
 );

@@ -148,6 +148,7 @@ const LoopStats = Schema.Struct({
 
 export class MetricsError extends Schema.TaggedError<MetricsError>()("MetricsError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -219,7 +220,7 @@ const powershell = (script: string) =>
   output("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
 
 /** Milliseconds on a monotonic clock, for intervals only. */
-const nowMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos) / 1e6);
+export const nowMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos) / 1e6);
 
 const httpServerOn = (port: number) =>
   NodeHttpServer.layer(() => NodeHttp.createServer(), { port, host: "127.0.0.1" });
@@ -664,6 +665,22 @@ const descendantsOf = Effect.fn("serverMetrics.descendantsOf")(function* (pid: n
   return found;
 });
 
+export const stopMetricsServer = Effect.fn("serverMetrics.stopServer")(function* (
+  child: ChildProcessSpawner.ChildProcessHandle,
+) {
+  if (!(yield* child.isRunning)) return;
+  const pid = Number(child.pid);
+  const platform = yield* HostProcess.Platform;
+  const spawned = yield* descendantsOf(pid).pipe(Effect.orElseSucceed(() => []));
+  if (platform === "win32") yield* output("taskkill", ["/PID", `${pid}`, "/T", "/F"]);
+  else
+    yield* child
+      .kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(10) })
+      .pipe(Effect.timeout(Duration.seconds(15)), Effect.ignore);
+  yield* child.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
+  if (spawned.length > 0) yield* output("kill", ["-9", ...spawned.map(String)]);
+});
+
 interface Environment {
   readonly home: string;
   readonly apiPort: number;
@@ -677,7 +694,7 @@ interface ServerOptions {
 }
 
 /** A free loopback port: bind 0, read it, let it go. */
-const freePort = Effect.scoped(
+export const freePort = Effect.scoped(
   Effect.gen(function* () {
     const context = yield* Layer.build(httpServerOn(0));
     const { address } = Context.get(context, HttpServer.HttpServer);
@@ -765,14 +782,7 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
-      const spawned = yield* descendantsOf(pid).pipe(Effect.orElseSucceed(() => []));
-      if (platform === "win32") yield* output("taskkill", ["/PID", `${pid}`, "/T", "/F"]);
-      else
-        yield* child
-          .kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(10) })
-          .pipe(Effect.timeout(Duration.seconds(15)), Effect.ignore);
-      yield* child.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
-      if (spawned.length > 0) yield* output("kill", ["-9", ...spawned.map(String)]);
+      yield* stopMetricsServer(child).pipe(Effect.ignore);
       // Windows keeps a file locked for a moment after its process exits.
       yield* fs
         .remove(directory, { recursive: true })
@@ -1759,7 +1769,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   return { measured: measured as Measured, profiles, soakHeapGrowth, soakRetainerGrowth };
 }, Effect.scoped);
 
-const machineLoad = Effect.gen(function* () {
+export const machineLoad = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") {
     return yield* powershell(
@@ -1842,7 +1852,7 @@ const load1 = Effect.gen(function* () {
  * Starts watching the machine for one run; the returned effect reads what competed with it: the
  * highest 1-minute load seen and the cores other T3, node and agent processes kept busy.
  */
-const watchMachine = Effect.gen(function* () {
+export const watchMachine = Effect.gen(function* () {
   const startedAt = yield* nowMs;
   const loads: number[] = [];
   // Unknown (none) once any read fails, so a partial sum never passes for the whole run.
