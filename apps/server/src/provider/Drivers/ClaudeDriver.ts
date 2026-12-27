@@ -200,7 +200,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
       {
         nativeMcpNames: nativeMcpServers.pipe(
-          Effect.map((servers) => new Set(servers.map((server) => server.name))),
+          Effect.map((servers) =>
+            servers.some((server) => "unsupported" in server)
+              ? undefined
+              : new Set(servers.map((server) => server.name)),
+          ),
           Effect.orElseSucceed(() => undefined),
         ),
         scopedLimitNames,

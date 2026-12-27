@@ -87,6 +87,8 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import { addRelayServers } from "../../mcp/managedMcpSettings.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
@@ -1919,7 +1921,14 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
 });
 
 describe("ClaudeAdapterV2 user tools", () => {
-  it.effect("opens the turn's query with the user's servers and skill switches", () =>
+  it.effect.each([
+    { case: "before import", enabled: false, names: ["local", "other"], strict: undefined },
+    { case: "project file", enabled: true, names: ["local"], strict: undefined },
+    { case: "partial import", enabled: true, names: ["local", "other"], strict: undefined },
+    { case: "complete import", enabled: true, names: ["local"], strict: true },
+    { case: "disabled import", enabled: false, names: ["local"], strict: undefined },
+    { case: "unreadable inventory", enabled: true, names: undefined, strict: undefined },
+  ])("uses the expected MCP policy ($case)", ({ case: scenario, enabled, names, strict }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1928,8 +1937,15 @@ describe("ClaudeAdapterV2 user tools", () => {
         const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-claude-user-tools-",
         });
+        if (scenario === "project file") {
+          yield* fileSystem.writeFileString(
+            (yield* Path.Path).join(attachmentsDir, ".mcp.json"),
+            JSON.stringify({ mcpServers: { other: { command: "other" } } }),
+          );
+        }
         let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          nativeMcpNames: Effect.succeed(names === undefined ? undefined : new Set(names)),
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
@@ -2008,10 +2024,11 @@ describe("ClaudeAdapterV2 user tools", () => {
             attemptId: RunAttemptId.make("attempt-claude-user-tools"),
             text: "Hello.",
             attachments: [],
-            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: attachmentsDir },
           }),
         );
 
+        assert.equal(openedOptions?.strictMcpConfig, strict);
         assert.deepInclude(openedOptions?.mcpServers ?? {}, {
           docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
         });
@@ -2026,6 +2043,20 @@ describe("ClaudeAdapterV2 user tools", () => {
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
+            ServerSettingsService.layerTest({
+              mcpServers: addRelayServers({}, [
+                {
+                  id: "local",
+                  enabled,
+                  transport: { type: "stdio", command: "node", args: [] },
+                  environment: [],
+                  source: {
+                    providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+                    name: "local",
+                  },
+                },
+              ]),
+            }),
           ),
         ),
       ),

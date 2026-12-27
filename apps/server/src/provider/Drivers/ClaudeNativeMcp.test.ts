@@ -13,11 +13,7 @@ describe("claudeNativeMcpServers", () => {
             url: "https://docs.example/mcp",
             headers: { Authorization: "Bearer ${DOCS_TOKEN:-none}" },
           },
-          expands: { command: "${HOME}/bin/server" },
-          stream: { type: "sse", url: "https://sse.example" },
-          helper: { type: "http", url: "https://helper.example", headersHelper: "token.sh" },
         },
-        projects: { "/repo": { mcpServers: { local: { command: "x" } } } },
       },
       { DOCS_TOKEN: "secret" },
     );
@@ -37,6 +33,30 @@ describe("claudeNativeMcpServers", () => {
         },
         environment: [{ name: "DOCS_TOKEN", value: "secret", sensitive: true }],
       },
+    ]);
+  });
+
+  it("leaves all servers with Claude when a partial import would hide native tools", () => {
+    const servers = claudeNativeMcpServers(
+      {
+        mcpServers: {
+          files: { command: "node" },
+          oauth: { type: "http", url: "https://docs.example/mcp", oauth: {} },
+          expands: { command: "${HOME}/bin/server" },
+          stream: { type: "sse", url: "https://sse.example" },
+          helper: { type: "http", url: "https://helper.example", headersHelper: "token.sh" },
+        },
+        projects: { "/repo": { mcpServers: { local: { command: "x" } } } },
+      },
+      {},
+    );
+    assert.deepStrictEqual(servers, [
+      {
+        name: "files",
+        unsupported:
+          "Claude Code can only replace its whole MCP configuration. Some servers cannot be imported.",
+      },
+      { name: "oauth", unsupported: "It signs in with OAuth." },
       {
         name: "expands",
         unsupported: "It reads ${VAR} placeholders that only Claude Code expands.",
@@ -45,8 +65,7 @@ describe("claudeNativeMcpServers", () => {
       { name: "helper", unsupported: "Its headers come from a helper command." },
       {
         name: "local",
-        unsupported:
-          "It is registered for one project, so T3 Code doesn't import it. Claude sessions in T3 Code no longer load it.",
+        unsupported: "It is registered for one project, so T3 Code doesn't import it.",
       },
     ]);
   });
