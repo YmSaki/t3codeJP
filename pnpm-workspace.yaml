@@ -294,6 +294,7 @@ patchedDependencies:
   "@vitest/browser@5.0.5": patches/@vitest__browser@5.0.5.patch
   "@vitest/browser-playwright@5.0.5": patches/@vitest__browser-playwright@5.0.5.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
+  # SQL transactions already extend the fiber context and can skip a redundant merge.
   effect@4.1.5: patches/effect@4.1.5.patch
   # Knip's cache otherwise mixes plugin results for shared configs, misses imports of
   # changed configs and accumulates duplicate external imports on each warm run.
