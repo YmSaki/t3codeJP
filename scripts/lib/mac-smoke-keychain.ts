@@ -13,7 +13,9 @@ export function prepareSmokeHome(home: string, platform: string) {
   const library = NodePath.join(home, "Library");
   NodeFS.mkdirSync(NodePath.join(library, "Preferences"), { recursive: true });
   NodeFS.mkdirSync(NodePath.join(library, "Keychains"), { recursive: true });
-  const keychain = NodePath.join(library, "Keychains", "login.keychain-db");
+  // macOS 26.4+ hardens the login keychain, and unlock-keychain rejected its own password
+  // for a smoke keychain named login.keychain-db on macos-26 runners. Use another name.
+  const keychain = NodePath.join(library, "Keychains", "t3-smoke.keychain-db");
   const fixture = createSmokeKeychain(home, keychain);
   fixture.security("list-keychains", "-d", "user", "-s", keychain);
   fixture.security("default-keychain", "-d", "user", "-s", keychain);
