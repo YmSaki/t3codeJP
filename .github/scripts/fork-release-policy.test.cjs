@@ -8,6 +8,7 @@ const {
   assertForkReleaseSigningConfiguration,
   evaluateMainCiRunEquivalence,
   planForkRelease,
+  readForkReleaseHistory,
   resolveReleaseQualityDecision,
 } = require("./fork-release-policy.cjs");
 
@@ -108,6 +109,7 @@ function fixture({
     },
   };
   return {
+    github,
     reads,
     run: () => planForkRelease({ github, context, ...options }),
   };
@@ -513,6 +515,42 @@ test("rejects foreign repositories before inspecting release history", async () 
   assert.deepEqual(reads, []);
 });
 
+test("the Nightly pointer follows version order across pages even when an older run publishes last", async () => {
+  const latest = "v1.2.10-nightly.20261227.113";
+  const late = "v1.2.10-nightly.20261227.112";
+  const { github } = fixture({
+    pages: [
+      [
+        release(late, { hoursAgo: 1 }),
+        release("v1.2.10-nightly.20261227.99"),
+        release("v1.2.10-nightly.20261226.999"),
+        release("v1.2.9-nightly.20261228.999"),
+      ],
+      [release(latest, { hoursAgo: 2 })],
+    ],
+  });
+  for (const tag of [late, latest]) {
+    assert.equal((await readForkReleaseHistory(github, repo, tag)).latestNightly.tag, latest);
+  }
+});
+
+test("the Nightly pointer requires the candidate itself to be a published fork Nightly", async () => {
+  const tag = "v1.2.10-nightly.20261227.113";
+  for (const releases of [
+    [],
+    [release(tag, { isDraft: true })],
+    [release(tag, { isPrerelease: false })],
+    [{ ...release(tag), publishedAt: null }],
+    [{ ...release(tag), publishedAt: "invalid" }],
+  ]) {
+    const { github } = fixture({ pages: [[release("v1.2.10-nightly.20261227.112"), ...releases]] });
+    await assert.rejects(
+      readForkReleaseHistory(github, repo, tag),
+      /Published Nightly .* was not returned/,
+    );
+  }
+});
+
 test("Stable dispatch promotes the latest published eligible Nightly commit on main", async () => {
   const tag = "v1.2.11-nightly.20261125.15";
   const { run, reads } = fixture({
@@ -521,6 +559,7 @@ test("Stable dispatch promotes the latest published eligible Nightly commit on m
     pages: [
       [
         release("v1.2.10"),
+        release("v1.2.11-nightly.20261125.14", { hoursAgo: 1 }),
         release("v0.9.0-nightly.20261125.999", { hoursAgo: 1 }),
         release("v5.0.0-preview.20261125.9", { hoursAgo: 1 }),
       ],
@@ -600,7 +639,7 @@ test("a Stable tag can bootstrap the fork at 1.0.0 and must be on main", async (
 test("a scheduled slot builds unpublished main merges, including a merge before a direct push", async () => {
   const tag = "v1.0.0-nightly.20261125.14";
   const context = { eventName: "schedule" };
-  const pages = [[release(tag, { hoursAgo: 1 })]];
+  const pages = [[release("v1.0.0-nightly.20261125.13", { hoursAgo: 1 }), release(tag)]];
   const merge = { merged_at: "2026-11-25T11:30:00Z", merge_commit_sha: promoted };
   const commits = Array.from({ length: 100 }, (_, i) => i.toString(16).padStart(40, "0"));
   commits.push(promoted, candidate);
