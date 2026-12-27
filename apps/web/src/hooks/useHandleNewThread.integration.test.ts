@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type T3ProjectFile } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import { DraftId, retargetDraftProject, useComposerDraftStore } from "../composerDraftStore";
+import { readPendingWorkspaceDefault } from "../lib/pendingDraftWorkspace";
 import { createNewThreadHandler } from "./useHandleNewThread";
 import { useProjectRemoval } from "./useProjectRemoval";
 
@@ -11,8 +12,9 @@ const state = vi.hoisted(() => ({
   commands: [] as unknown[],
   deletedUploads: [] as string[],
   delayed: false,
-  finish: (_value: null) => {},
-  fileRead: Promise.resolve<null>(null),
+  reading: Promise.withResolvers<void>(),
+  finish: (_value: T3ProjectFile | null) => {},
+  fileRead: Promise.resolve<T3ProjectFile | null>(null),
 }));
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
@@ -97,7 +99,10 @@ vi.mock("./useProjectGroupUpdate", () => ({
   reportProjectFailure: () => {},
 }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
-  readT3ProjectFile: () => (state.delayed ? state.fileRead : Promise.resolve(null)),
+  readT3ProjectFile: () => {
+    state.reading.resolve();
+    return state.delayed ? state.fileRead : Promise.resolve(null);
+  },
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
@@ -115,6 +120,7 @@ function setup() {
   state.commands = [];
   state.deletedUploads = [];
   state.delayed = false;
+  state.reading = Promise.withResolvers<void>();
   state.fileRead = new Promise((resolve) => {
     state.finish = resolve;
   });
@@ -165,6 +171,49 @@ function invest(draftId: DraftId, text: string) {
 }
 
 describe("manual new thread with composerDraftStore", () => {
+  it.each(["typing", "branch", "worktree", "mode", "move"])(
+    "opens before t3.json and respects changes while it loads: %s",
+    async (change) => {
+      const { router, open, store } = setup();
+      state.delayed = true;
+      const opening = open(a, manual);
+      await Promise.race([state.reading.promise, opening]);
+      expect(router.state.location.href).toMatch(/^\/draft\//);
+      const { draftId } = (await opening)!;
+      const pending = readPendingWorkspaceDefault(draftId);
+      expect(pending).not.toBeNull();
+      const mode = store.getDraftSession(draftId)!.envMode === "local" ? "worktree" : "local";
+      store.setPrompt(draftId, "keep this text");
+      if (change === "branch") store.setDraftThreadContext(draftId, { branch: "release" });
+      if (change === "worktree")
+        store.setDraftThreadContext(draftId, {
+          worktreePath: "/worktrees/release",
+          envMode: "worktree",
+        });
+      if (change === "mode") store.setDraftThreadContext(draftId, { envMode: mode });
+      if (change === "move") retargetDraftProject(draftId, c, "same-repo");
+      const before = store.getDraftSession(draftId);
+      expect(readPendingWorkspaceDefault(draftId) !== null).toBe(change === "typing");
+      state.finish({
+        defaultThreadEnvMode: change === "mode" ? (mode === "local" ? "worktree" : "local") : mode,
+      });
+      await pending;
+      expect(readPendingWorkspaceDefault(draftId)).toBeNull();
+      if (change === "typing") {
+        expect(store.getDraftSession(draftId)).toMatchObject({
+          envMode: mode,
+          projectId: a.projectId,
+          environmentId: a.environmentId,
+          environmentSelection: "manual",
+        });
+      } else {
+        expect(store.getDraftSession(draftId)).toEqual(before);
+      }
+      expect(store.getComposerDraft(draftId)?.prompt).toBe("keep this text");
+      expect(router.navigate).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each(["stored", "raced"] as const)(
     "a %s folder draft chosen for its checkout stays there with its text when that checkout is removed",
     async (path) => {

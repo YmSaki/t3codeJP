@@ -71,6 +71,8 @@ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { readPendingWorkspaceDefault } from "../../lib/pendingDraftWorkspace";
+import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
@@ -229,6 +231,7 @@ interface ComposerSendInput {
   readonly phase: SessionPhase;
   readonly runtimeMode: RuntimeMode;
   readonly sendEnvMode: ThreadEnvMode;
+  readonly tracksGitRepositories: boolean;
   /** Tracked repositories a new worktree takes; undefined leaves the choice to the server. */
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly startFromOrigin: boolean;
@@ -318,7 +321,6 @@ export function useComposerSend(input: ComposerSendInput) {
     routeThreadKey,
     currentRouteThreadKeyRef,
     draftId,
-    draftThread,
     pmDraft,
     activeThread,
     activeThreadKey,
@@ -332,9 +334,7 @@ export function useComposerSend(input: ComposerSendInput) {
     isGitRepo,
     phase,
     runtimeMode,
-    sendEnvMode,
     worktreeRepositories,
-    startFromOrigin,
     localCheckoutBranchMismatch,
     logicalProjectEnvironments,
     providerInstanceEntries,
@@ -423,7 +423,6 @@ export function useComposerSend(input: ComposerSendInput) {
     composerRef,
     promptRef,
     runtimeMode,
-    startFromOrigin,
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
@@ -450,11 +449,21 @@ export function useComposerSend(input: ComposerSendInput) {
     },
     detachedOverride?: {
       readonly prompt: string;
+      readonly workspace?: DraftSessionState;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
   ) => {
     e?.preventDefault();
     if (pmRoleChangePending()) return;
+    const draftThread = detachedOverride?.workspace ?? input.draftThread;
+    const sendEnvMode = detachedOverride?.workspace
+      ? resolveSendEnvMode({
+          requestedEnvMode: detachedOverride.workspace.envMode,
+          isGitRepo,
+          tracksGitRepositories: input.tracksGitRepositories,
+        })
+      : input.sendEnvMode;
+    const startFromOrigin = detachedOverride?.workspace?.startFromOrigin ?? input.startFromOrigin;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -1436,6 +1445,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadId: threadIdForSend,
         project: activeProject,
         branch: activeThreadBranch!,
+        startFromOrigin,
         selections: multipleModelSelections,
         targets: multipleTargets,
         sendSnapshot,
@@ -1841,12 +1851,7 @@ export function useComposerSend(input: ComposerSendInput) {
   };
 
   const onSendLatest = useStableCallback(onSend);
-  const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
-    args[0]?.preventDefault();
-    // Auto balance may move the draft before it sends; the PM session on screen stays its source.
-    if (draftId !== null && pmDraft.session !== null) {
-      pinPmDraftRecord(draftId, pmDraft.session.record);
-    }
+  const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
@@ -1858,8 +1863,52 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (ready) return onSendLatest(...args);
   };
+  const sendAfterWorkspace = useStableCallback(sendWithEnvironmentRefresh);
+  const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
+    args[0]?.preventDefault();
+    // Auto balance may move the draft before it sends; the PM session on screen stays its source.
+    if (draftId !== null && pmDraft.session !== null) {
+      pinPmDraftRecord(draftId, pmDraft.session.record);
+    }
+    const pending =
+      draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
+    if (!pending || !draftId) return sendWithEnvironmentRefresh(...args);
+    const { getComposerDraft } = useComposerDraftStore.getState();
+    const draft = getComposerDraft(draftId);
+    sendInFlightRef.current = true;
+    const ready = await pending.finally(() => {
+      sendInFlightRef.current = false;
+    });
+    if (
+      !ready ||
+      currentRouteThreadKeyRef.current !== routeThreadKey ||
+      draft !== getComposerDraft(draftId)
+    )
+      return;
+    return sendAfterWorkspace(...args);
+  };
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
-  const captureDetachedSend = useStableCallback(() => onSend);
+  const captureDetachedSend = useStableCallback(() => {
+    if (!draftId || !readPendingWorkspaceDefault(draftId)) return onSend;
+    return async (...args: Parameters<typeof onSend>) => {
+      const pending = readPendingWorkspaceDefault(draftId);
+      if (pending && !(await pending)) return;
+      const workspace = useComposerDraftStore.getState().getDraftSession(draftId);
+      if (
+        !args[4] ||
+        !workspace ||
+        workspace.promotedTo ||
+        workspace.threadId !== input.draftThread?.threadId ||
+        workspace.environmentId !== environmentId ||
+        workspace.projectId !== activeProject?.id ||
+        workspace.branch !== input.draftThread.branch ||
+        workspace.worktreePath !== null
+      )
+        return;
+      args[4] = { ...args[4], workspace };
+      return onSend(...args);
+    };
+  });
   return { onSend: onSendWithRouting, captureDetachedSend };
 }

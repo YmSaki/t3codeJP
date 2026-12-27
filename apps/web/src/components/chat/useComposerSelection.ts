@@ -27,6 +27,7 @@ import {
 } from "../../lib/chatThreadActions";
 import { composerTargetKey, isSameModel, useComposerDraftStore } from "../../composerDraftStore";
 import { cancelHeldComposerSend } from "./preparingComposerImages";
+import { cancelPendingWorkspaceDefault } from "../../lib/pendingDraftWorkspace";
 import {
   getStartedThreadModelChangeBlockReason,
   deriveLockedProvider,
@@ -247,6 +248,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       return;
     }
     if (isLocalDraftThread) {
+      if (typeof composerDraftTarget === "string")
+        cancelPendingWorkspaceDefault(composerDraftTarget);
       setDraftThreadContext(composerDraftTarget, {
         envMode: mode,
         startFromOrigin: resolveNewDraftStartFromOrigin({

@@ -3235,6 +3235,7 @@ export default function ChatView(props: ChatViewProps) {
     phase,
     runtimeMode,
     sendEnvMode,
+    tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
     worktreeRepositories,
     startFromOrigin,
     localCheckoutBranchMismatch,
