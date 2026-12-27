@@ -16955,12 +16955,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.start":
       case "queue.resume": {
-        const projection = yield* loadProjectionForCommand(
-          command,
-          ["runs", "turnItems", "providerSessions", "messages"],
-          { turnItemTypes: ["error"], messageRoles: ["user"] },
-        );
-        if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
+        const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          includeLatestExecutedRun: true,
+        });
+        if (thread.archivedAt !== null || thread.deletedAt !== null) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -16968,12 +16967,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
-        const selectedRun =
-          selectedRunId === undefined
-            ? undefined
-            : projection.runs.find((run) => run.id === selectedRunId && run.status === "queued");
+        // A held notice goes only when a person picks it.
+        const queued = runs.filter(
+          (run) => run.status === "queued" && (run.notifyOnly !== true || run.id === selectedRunId),
+        );
+        const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+          messageIds: queued.map((run) => run.userMessageId),
+          messageRoles: ["user"],
+        });
+        const selectedRun = queued.find((run) => run.id === selectedRunId);
         if (selectedRunId !== undefined) {
-          const selectedMessage = projection.messages.find(
+          const selectedMessage = messages.find(
             (message) => message.id === selectedRun?.userMessageId,
           );
           if (
@@ -16981,7 +16985,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             selectedMessage === undefined ||
             selectedMessage.delegatedCompletion !== undefined ||
             (selectedMessage.notification !== undefined && selectedRun.notifyOnly !== true) ||
-            projection.runs.some(isActiveRun)
+            runs.some(isActiveRun)
           ) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
@@ -16990,28 +16994,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
-        // A held notice goes only when a person picks it.
-        const queued = projection.runs.filter(
-          (run) =>
-            run.status === "queued" && (run.notifyOnly !== true || run.id === selectedRun?.id),
-        );
-        const nextRun =
-          selectedRun ?? queuedRunsInDeliveryOrder({ ...projection, runs: queued })[0];
+        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder({ runs: queued, messages })[0];
+        const nextInstanceId =
+          nextRun === undefined
+            ? thread.providerInstanceId
+            : queuedRunModelSelection({ thread, messages }, nextRun).instanceId;
+        // A manual start only honors a usage limit on the latest executed run.
+        const latest = latestExecutedRun(runs);
+        if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
+          const failure = yield* loadProjectionForCommand(
+            command,
+            ["turnItems", "providerSessions"],
+            {
+              turnItemTypes: ["error"],
+              turnItemStatuses: ["failed"],
+              turnItemRunId: latest.id,
+            },
+          );
+          if (usageLimitHoldsQueue({ ...failure, runs }, nextInstanceId)) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Continue the limited thread before resuming its queue.",
+            });
+          }
+        }
+        // A later run can finish while an older worktree setup still blocks the queue.
         if (
-          usageLimitHoldsQueue(
-            projection,
-            nextRun === undefined
-              ? projection.thread.providerInstanceId
-              : queuedRunModelSelection(projection, nextRun).instanceId,
+          thread.worktreePath === null &&
+          worktreeSetupPending(
+            yield* loadProjectionForCommand(command, ["runs"], {
+              runStatuses: ["failed", "interrupted"],
+            }),
           )
         ) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "Continue the limited thread before resuming its queue.",
-          });
-        }
-        if (worktreeSetupPending(projection)) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -17040,7 +17056,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "thread.metadata-updated",
             threadId: command.threadId,
             occurredAt: now,
-            payload: projection.thread,
+            payload: thread,
           });
         }
         break;
