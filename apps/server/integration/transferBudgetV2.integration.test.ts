@@ -454,6 +454,9 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const reconnectShell = { ...(yield* resumedShell.recorder.totals), mode: shellMode };
           const reconnectSqlStatements = counter.count() - reconnectSqlStart;
           assert.equal(threadMode, "snapshot");
+          assert.equal(reconnectThread.messages, 1);
+          assert.equal(shellMode, "replay");
+          assert.equal(reconnectShell.messages, 1);
 
           const get = (path: string) =>
             measureHttpGet({
