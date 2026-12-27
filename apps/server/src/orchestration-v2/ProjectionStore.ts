@@ -1,7 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
@@ -9561,29 +9563,65 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const digests = yield* Digest.Digest;
+    const encoder = new TextEncoder();
+    type CachedPullRequestThread = {
+      readonly digest: string;
+      readonly archived: boolean;
+      readonly thread: ProjectionThreadPullRequests;
+    };
+    let pullRequestThreads = new Map<string, CachedPullRequestThread>();
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
       Effect.fn("ProjectionStore.getThreadsWithPullRequests")(
         function* (threadId, options) {
-          const rows = yield* sql<PayloadRow>`
-          SELECT payload_json
+          const rows = yield* sql<PayloadRow & { readonly thread_id: string }>`
+          SELECT thread_id, payload_json
           FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
             ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
             AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
           ORDER BY updated_at ASC, thread_id ASC
         `;
-          return yield* Effect.forEach(rows, (row) =>
-            decodeThreadPayload(row.payload_json).pipe(
-              Effect.map((thread): ProjectionThreadPullRequests => ({
+          // Only complete sweeps replace cache membership. A single-thread read can reuse it.
+          const sweep =
+            threadId === undefined ? new Map<string, CachedPullRequestThread>() : undefined;
+          const threads = yield* Effect.forEach(rows, (row) =>
+            Effect.gen(function* () {
+              const digest = yield* digests.digestHex(
+                Digest.sha256,
+                encoder.encode(row.payload_json),
+              );
+              const cached = pullRequestThreads.get(row.thread_id);
+              if (cached?.digest === digest) {
+                sweep?.set(row.thread_id, cached);
+                return cached.thread;
+              }
+              const thread = yield* decodeThreadPayload(row.payload_json);
+              const result: ProjectionThreadPullRequests = {
                 id: thread.id,
                 projectId: thread.projectId,
                 lineage: thread.lineage,
                 settledOverride: thread.settledOverride,
                 settledAt: thread.settledAt,
                 pullRequests: thread.pullRequests ?? [],
-              })),
-            ),
+              };
+              sweep?.set(row.thread_id, {
+                digest,
+                archived: thread.archivedAt !== null,
+                thread: result,
+              });
+              return result;
+            }),
           );
+          if (sweep) {
+            if (!options?.includeArchived) {
+              for (const [id, entry] of pullRequestThreads) {
+                if (entry.archived && !sweep.has(id)) sweep.set(id, entry);
+              }
+            }
+            pullRequestThreads = sweep;
+          }
+          return threads;
         },
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
@@ -10611,4 +10649,4 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadAttachmentIds: readOnReader(getThreadAttachmentIds),
     } satisfies ProjectionStoreV2Shape;
   }),
-);
+).pipe(Layer.provide(NodeCrypto.layerDigest));

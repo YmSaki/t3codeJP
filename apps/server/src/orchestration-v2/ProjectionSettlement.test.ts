@@ -488,14 +488,45 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
         [open, null, 2],
       ],
     );
+    const single = yield* store.getThreadsWithPullRequests(open);
     assert.deepEqual(
-      (yield* store.getThreadsWithPullRequests(open)).map((thread) => thread.id),
+      single.map((thread) => thread.id),
       [open],
     );
     assert.deepEqual(
       withArchived.map((thread) => thread.id),
       [settled, archived, open],
     );
+    assert.strictEqual(single[0], threads[1]);
+    assert.strictEqual(withArchived[2], threads[1]);
+
+    // The payload changes without a change to updated_at.
+    yield* createThread("open-link", { pullRequests: [pullRequestLink(5)] });
+    const changed = yield* store.getThreadsWithPullRequests();
+    assert.strictEqual(changed[0], threads[0]);
+    assert.deepEqual(
+      changed[1]?.pullRequests?.map((link) => link.number),
+      [5],
+    );
+    const all = yield* store.getThreadsWithPullRequests(undefined, { includeArchived: true });
+    assert.strictEqual(all[1], withArchived[1]);
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a pull request sweep forgets threads that lose their last link", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const links = { pullRequests: [pullRequestLink(1)] };
+    const id = yield* createThread("leaving", links);
+    const [first] = yield* store.getThreadsWithPullRequests();
+    assert.isDefined(first);
+    yield* createThread("leaving", { pullRequests: [] });
+    assert.deepEqual(yield* store.getThreadsWithPullRequests(id), []);
+    assert.deepEqual(yield* store.getThreadsWithPullRequests(), []);
+    yield* createThread("leaving", links);
+    const [restored] = yield* store.getThreadsWithPullRequests();
+    assert.deepEqual(restored, first);
+    assert.notStrictEqual(restored, first);
   }).pipe(Effect.provide(layerSql)),
 );
 
