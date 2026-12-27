@@ -91,6 +91,24 @@ export function useLinkedThreadPullRequest(
   branchPullRequest?: ThreadLinkedPullRequest | null,
 ): LinkedThreadPullRequestStatus | null {
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
+  return useLinkedThreadPullRequestWithSupport(
+    environmentId,
+    linkedPullRequest,
+    enabled,
+    pullRequests,
+    branchPullRequest,
+    supportsLinks,
+  );
+}
+
+export function useLinkedThreadPullRequestWithSupport(
+  environmentId: EnvironmentId | null,
+  linkedPullRequest: ThreadLinkedPullRequest | null | undefined,
+  enabled: boolean,
+  pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+  branchPullRequest: ThreadLinkedPullRequest | null | undefined,
+  supportsLinks: boolean,
+): LinkedThreadPullRequestStatus | null {
   const current = supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null;
   const currentStatus = current === null ? null : linkedPullRequestSnapshotStatus(current);
   const fallback =
@@ -130,12 +148,13 @@ export function useThreadDisplayedPullRequest(
 ) {
   const m = useMessages();
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
-  const linkedStatus = useLinkedThreadPullRequest(
+  const linkedStatus = useLinkedThreadPullRequestWithSupport(
     environmentId,
     thread?.linkedPullRequest,
     true,
     thread?.pullRequests,
     thread?.branchPullRequest,
+    supportsLinks,
   );
   const currentLink = supportsLinks
     ? resolveThreadCurrentPullRequestLink(thread?.pullRequests ?? [])

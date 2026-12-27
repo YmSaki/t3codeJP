@@ -19,6 +19,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { shallow } from "zustand/shallow";
 
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
@@ -267,10 +268,22 @@ export function useTerminalDrawerSessions(environmentId: EnvironmentId, threadId
   );
 }
 
+const runningTerminalIdsAtom = Atom.family(
+  (sessions: ReturnType<typeof knownTerminalSessionsAtom>) =>
+    Atom.map(sessions, (value) => selectRunningSubprocessTerminalIds(value ?? [])).pipe(
+      Atom.withEquality<ReadonlyArray<string>>(shallow),
+      Atom.withLabel("web-running-terminal-ids"),
+    ),
+);
+
 export function useThreadRunningTerminalIds(input: {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
 }): ReadonlyArray<string> {
-  const sessions = useKnownTerminalSessions(input);
-  return selectRunningSubprocessTerminalIds(sessions ?? []);
+  const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
+  const sessions =
+    input.environmentId === null || !canRead
+      ? NO_KNOWN_TERMINAL_SESSIONS_ATOM
+      : knownTerminalSessionsAtom(input.environmentId, input.threadId);
+  return useAtomValue(runningTerminalIdsAtom(sessions));
 }
