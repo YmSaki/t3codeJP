@@ -247,18 +247,29 @@ it.effect("does not trust a folder without its own .git, even inside a repo at t
 it.effect("only the reviewing session can publish an unchanged report once", () =>
   Effect.gen(function* () {
     const writes: unknown[] = [];
-    const report = TriageService.makeReport("/fixture", {
-      getRepositoryIdentity: ({ scope }) => Effect.succeed({ scope, id: "repo" }),
-      create: (input) =>
-        Effect.sync(() => {
-          writes.push(input);
-          return { key: "1", displayKey: "#1", url: "https://github.com/YmSaki/t3codeJP/issues/1" };
-        }),
-      comment: (input) =>
-        Effect.sync(() => {
-          writes.push(input);
-        }),
-    });
+    let loads = 0;
+    const report = TriageService.makeReport(
+      "/fixture",
+      Effect.sync(() => {
+        loads++;
+        return {
+          getRepositoryIdentity: ({ scope }) => Effect.succeed({ scope, id: "repo" }),
+          create: (input) =>
+            Effect.sync(() => {
+              writes.push(input);
+              return {
+                key: "1",
+                displayKey: "#1",
+                url: "https://github.com/YmSaki/t3codeJP/issues/1",
+              };
+            }),
+          comment: (input) =>
+            Effect.sync(() => {
+              writes.push(input);
+            }),
+        };
+      }),
+    );
     const session = AuthSessionId.make("owner");
     const body = "exact\n  text\n";
     const preview = (title: string) =>
@@ -276,6 +287,7 @@ it.effect("only the reviewing session can publish an unchanged report once", () 
     assert.isTrue(yield* Effect.isFailure(report(session, { ...approve, id: first.id })));
     assert.isTrue(yield* Effect.isFailure(report(AuthSessionId.make("other"), approve)));
     assert.deepEqual(writes, []);
+    assert.equal(loads, 0);
     const results = yield* Effect.all([report(session, approve), report(session, approve)], {
       concurrency: "unbounded",
       mode: "result",
@@ -299,6 +311,7 @@ it.effect("only the reviewing session can publish an unchanged report once", () 
     const expired = yield* preview("expired");
     yield* TestClock.adjust("10 minutes");
     assert.isTrue(yield* Effect.isFailure(report(session, { ...approve, id: expired.id })));
+    assert.equal(loads, 1);
     const comment = yield* report(session, {
       action: "review",
       draft: { kind: "comment", number: 71, body },
@@ -324,20 +337,23 @@ it.effect("rejects a renamed destination and never retries an uncertain write", 
     const session = AuthSessionId.make("owner");
     const attempts: string[] = [];
     for (const scope of ["acme/other", CLI_RELEASE_REPOSITORY]) {
-      const report = TriageService.makeReport("/fixture", {
-        getRepositoryIdentity: () => Effect.succeed({ scope, id: "repo" }),
-        comment: ({ body }) => {
-          attempts.push(body);
-          return Effect.fail(
-            new IssueTrackerError({
-              tracker: IssueTrackerKind.make("github"),
-              operation: "comment",
-              reason: "failed",
-              detail: "connection lost",
-            }),
-          );
-        },
-      });
+      const report = TriageService.makeReport(
+        "/fixture",
+        Effect.succeed({
+          getRepositoryIdentity: () => Effect.succeed({ scope, id: "repo" }),
+          comment: ({ body }) => {
+            attempts.push(body);
+            return Effect.fail(
+              new IssueTrackerError({
+                tracker: IssueTrackerKind.make("github"),
+                operation: "comment",
+                reason: "failed",
+                detail: "connection lost",
+              }),
+            );
+          },
+        }),
+      );
       const review = yield* report(session, {
         action: "review",
         draft: { kind: "comment", number: 71, body: scope },

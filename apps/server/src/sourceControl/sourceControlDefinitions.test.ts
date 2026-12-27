@@ -1,17 +1,42 @@
 import { expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { FetchHttpClient } from "effect/http";
 
+import * as BuiltInDrivers from "./builtInDrivers.ts";
 import {
-  BUILT_IN_SOURCE_CONTROL_DRIVER_LIST,
   changeRequestPostBy,
   changeRequestsClosedBy,
   sourceControlDefinitions,
 } from "./sourceControlDefinitions.ts";
 
-it("runs a driver for every host the server and clients read, in their order", () => {
-  expect(BUILT_IN_SOURCE_CONTROL_DRIVER_LIST.map((driver) => driver.definition)).toEqual(
-    sourceControlDefinitions.definitions,
-  );
-});
+it.effect("runs a driver for every host the server and clients read, in their order", () =>
+  Effect.gen(function* () {
+    const drivers = yield* BuiltInDrivers.make;
+    const instances = yield* Effect.forEach(drivers.kinds, (kind) => drivers.get(kind));
+    expect(instances.map((instance) => instance?.sourceControl.kind)).toEqual(
+      sourceControlDefinitions.definitions.map((definition) => definition.kind),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        FetchHttpClient.layer,
+        NodeCrypto.layer,
+        TestSourceControlHost.layer({
+          process: { run: () => Effect.succeed(TestSourceControlHost.processOutput("")) },
+        }),
+        SourceControlRateLimit.layer,
+        FeatureFlags.layerTest({ tanstackSource: true }),
+      ),
+    ),
+  ),
+);
 
 it.each([
   "C:/repos/project",
