@@ -13,6 +13,12 @@ write a separate server log file, but SSH-managed launches also persist the remo
 stdout/stderr at `~/.t3/ssh-launch/<state>/server.log`. Each managed launch starts that file
 empty, so it holds only the latest launch's output.
 
+With timing enabled at trace level Info or higher, the local server file keeps about one in 256
+successful SQLite spans under 10 ms with no events (span IDs ending in `00`). Counts and average
+durations in the file and Settings → Diagnostics reflect that sample. Failed queries, slower queries
+and spans with events keep their usual coverage. Set `T3CODE_TRACE_MIN_LEVEL=Debug` to record every
+SQLite span during an investigation. This sampling does not affect OTLP export.
+
 ## Where To Find Things
 
 ### Logs
