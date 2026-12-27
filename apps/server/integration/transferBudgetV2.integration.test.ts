@@ -65,12 +65,14 @@ import {
   openMeasuredWsClient,
   type HttpTransferMeasurement,
   type MeasuredWsClient,
+  type WebSocketTransferTotals,
 } from "./NetworkTransferMeasurement.integration.ts";
 import { makeSqlStatementCounter } from "./SqlStatementCounter.integration.ts";
 import {
   formatTransferBudgetReport,
   formatTransferBudgetResult,
   formatTransferBudgetScenarios,
+  formatTransferWireResult,
   transferBudgetViolations,
   type TransferBudgetRun,
 } from "./TransferBudgetReport.integration.ts";
@@ -260,13 +262,16 @@ const layerRoutes = Layer.mergeAll(
 ).pipe(Layer.provide(ServerHttp.layerHttpCompression), Layer.provide(NodeHttpPlatform.layer));
 
 function difference(
-  after: { wireBytes: number; decodedBytes: number; messages: number },
-  before: typeof after,
-) {
+  after: WebSocketTransferTotals,
+  before: WebSocketTransferTotals,
+): WebSocketTransferTotals {
   return {
     wireBytes: after.wireBytes - before.wireBytes,
     decodedBytes: after.decodedBytes - before.decodedBytes,
     messages: after.messages - before.messages,
+    txWireBytes: after.txWireBytes - before.txWireBytes,
+    txDecodedBytes: after.txDecodedBytes - before.txDecodedBytes,
+    txMessages: after.txMessages - before.txMessages,
   };
 }
 type StreamItem = OrchestrationV2ThreadStreamItem | OrchestrationV2ShellStreamItem;
@@ -362,6 +367,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             Buffer.from(threadSnapshot.decodedBody).toString(),
           );
           assert.equal(threadSnapshot.contentEncoding, "gzip");
+          assert.isAbove(threadSnapshot.txWireBytes, 0);
           const decodedThread = yield* decodeThreadSnapshot(
             Buffer.from(threadSnapshot.decodedBody).toString(),
           );
@@ -391,9 +397,12 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const ssq = yield* subscribe(second, { shell: true, ...fromSnapshot });
           for (const queue of [tq, sq, ttq, ssq])
             assert.equal(yield* synchronized(queue), "replay");
-          const threadBefore = thread.recorder.totals();
-          const shellBefore = shell.recorder.totals();
-          const secondBefore = second.recorder.totals();
+          const threadBefore = yield* thread.recorder.totals;
+          assert.isAbove(threadBefore.txWireBytes, 0);
+          assert.isAbove(threadBefore.txDecodedBytes, 0);
+          assert.isAbove(threadBefore.txMessages, 0);
+          const shellBefore = yield* shell.recorder.totals;
+          const secondBefore = yield* second.recorder.totals;
           const sqlBefore = counter.count();
           const events = turnEvents(provider, TRANSFER_HISTORY_TURN_COUNT, true);
           const stored = yield* sink.write({ events });
@@ -419,10 +428,10 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           assert.equal(liveAnswer.length, 1);
           assert.equal(liveAnswer[0]!.textOmitted, true);
           for (const queue of [sq, ssq]) yield* collectUntil(queue, shellTerminal);
-          const measuredTurnWebSocket = difference(thread.recorder.totals(), threadBefore);
-          const measuredTurnShellWebSocket = difference(shell.recorder.totals(), shellBefore);
+          const measuredTurnWebSocket = difference(yield* thread.recorder.totals, threadBefore);
+          const measuredTurnShellWebSocket = difference(yield* shell.recorder.totals, shellBefore);
           const measuredTurnSecondClientWebSocket = difference(
-            second.recorder.totals(),
+            yield* second.recorder.totals,
             secondBefore,
           );
           const measuredTurnSqlStatements = counter.count() - sqlBefore;
@@ -441,8 +450,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const rsq = yield* subscribe(resumedShell, { shell: true, ...fromSnapshot });
           const threadMode = yield* synchronized(rq);
           const shellMode = yield* synchronized(rsq);
-          const reconnectThread = { ...resumedThread.recorder.totals(), mode: threadMode };
-          const reconnectShell = { ...resumedShell.recorder.totals(), mode: shellMode };
+          const reconnectThread = { ...(yield* resumedThread.recorder.totals), mode: threadMode };
+          const reconnectShell = { ...(yield* resumedShell.recorder.totals), mode: shellMode };
           const reconnectSqlStatements = counter.count() - reconnectSqlStart;
           assert.equal(threadMode, "snapshot");
 
@@ -489,7 +498,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
                 Scope.provide(socket.scope),
                 Effect.orDie,
               );
-              const totals = socket.recorder.totals();
+              const totals = yield* socket.recorder.totals;
               yield* socket.close;
               return { kinds: items.map((item) => item.kind), items, totals };
             });
@@ -652,11 +661,14 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
     const report = formatTransferBudgetReport(runs);
     const outputPaths = yield* Config.all({
       report: Config.String("T3CODE_TRANSFER_BUDGET_REPORT_PATH").pipe(Config.withDefault("")),
+      wire: Config.String("T3CODE_TRANSFER_BUDGET_WIRE_PATH").pipe(Config.withDefault("")),
       result: Config.String("T3CODE_TRANSFER_BUDGET_RESULT_PATH").pipe(Config.withDefault("")),
       scenarios: Config.String("T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH").pipe(
         Config.withDefault(""),
       ),
     });
+    if (outputPaths.wire)
+      yield* fs.writeFileString(outputPaths.wire, formatTransferWireResult(runs));
     for (const [path, contents] of [
       [outputPaths.report, report],
       [outputPaths.result, formatTransferBudgetResult(runs)],
