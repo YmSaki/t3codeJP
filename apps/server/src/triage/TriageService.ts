@@ -82,7 +82,7 @@ type ReportTracker = Pick<IssueTrackerApi, "getRepositoryIdentity" | "create" | 
 type Review = Extract<TriageReportResult, { status: "review" }>;
 
 // A replacement review invalidates the previous one. Restarting forgets all drafts.
-export const makeReport = (cwd: string, tracker: ReportTracker | null) => {
+export const makeReport = (cwd: string, loadTracker: Effect.Effect<ReportTracker | null>) => {
   const pending = new Map<AuthSessionId, { review: Review; expires: number }>();
   const target = { host: "github.com", scope: CLI_RELEASE_REPOSITORY };
   return Effect.fn("TriageService.report")(function* (
@@ -112,6 +112,7 @@ export const makeReport = (cwd: string, tracker: ReportTracker | null) => {
     if (input.action === "cancel") return { status: "cancelled" } as const;
     const { draft } = entry.review;
     const unavailable = () => new TriageReportError({ reason: "unavailable" });
+    const tracker = yield* loadTracker.pipe(Effect.catchCause(() => Effect.fail(unavailable())));
     if (!tracker?.getRepositoryIdentity) return yield* unavailable();
     const repo = yield* tracker.getRepositoryIdentity(target).pipe(Effect.mapError(unavailable));
     if (repo.scope.toLowerCase() !== target.scope.toLowerCase()) return yield* unavailable();

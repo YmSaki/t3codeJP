@@ -1338,7 +1338,7 @@ describe("source control tools", () => {
                   ),
               }),
               Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-                resolveLink: (input) => provider.resolveLink?.(input),
+                resolveLink: (input) => Effect.succeed(provider.resolveLink?.(input)),
                 resolve: () => Effect.succeed(provider),
                 resolveHandle: (input) =>
                   Effect.succeed({ provider, context: input.context ?? null }),
