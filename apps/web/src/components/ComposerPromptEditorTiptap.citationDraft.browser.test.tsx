@@ -10,6 +10,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { act, render } from "../../test/render";
+import "~/index.css";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
@@ -96,9 +97,14 @@ it("keeps an unsaved citation comment when a question takes the composer", async
   await expect.element(comment).toBeVisible();
   await comment.click();
   await userEvent.keyboard("check this");
+  const commentBackground = () =>
+    getComputedStyle(sourceAnchor.source, "::highlight(t3-assistant-citation-comment)")
+      .backgroundColor;
+  expect(commentBackground()).not.toBe("rgba(0, 0, 0, 0)");
 
   await screen.rerender(<Composer question editorRef={editorRef} />);
   expect(drafts()?.answer).toBe("");
+  expect(commentBackground()).toBe("rgba(0, 0, 0, 0)");
   await screen.rerender(<Composer question={false} editorRef={editorRef} />);
 
   expect(drafts()?.prompt).toBe(

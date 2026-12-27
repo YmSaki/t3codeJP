@@ -186,7 +186,7 @@ import {
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown = "Intro.\n\n- The cat saw the **cat** nap.\n  - nested cat";
-  await using _screen = await render(
+  await using screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
     </div>,
@@ -196,6 +196,10 @@ it("paints the block and the repeated word being read aloud, and clears them on 
     provider: "system",
   });
   await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const wordBackground = () =>
+    getComputedStyle(screen.container.querySelector("strong")!, "::highlight(t3-read-aloud-word)")
+      .backgroundColor;
+  expect(wordBackground()).not.toBe("rgba(0, 0, 0, 0)");
   const spoken = readAloudText(markdown, true);
   const second = spoken.indexOf("cat nap");
   await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
@@ -207,6 +211,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   expect(painted("t3-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
   readAloudController.stop();
   await reading;
+  expect(wordBackground()).toBe("rgba(0, 0, 0, 0)");
   expect(painted("t3-read-aloud-word")).toEqual([]);
   expect(painted("t3-read-aloud-block")).toEqual([]);
 });
