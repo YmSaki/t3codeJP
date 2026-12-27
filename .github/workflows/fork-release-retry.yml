@@ -25,13 +25,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # Only load the script from the default branch.
+      # actions/checkout's credential cleanup enumerates orphaned submodules in .repos.
       - name: Checkout trusted script
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts
+        shell: bash
+        env:
+          CHECKOUT_REF: refs/heads/${{ github.event.repository.default_branch }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$CHECKOUT_REF"
+          git sparse-checkout set --cone .github/scripts
+          git checkout --detach FETCH_HEAD
 
       - name: Test retry script
         run: node --test .github/scripts/retry-runner-starved-release.test.cjs
