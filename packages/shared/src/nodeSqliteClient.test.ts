@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -27,13 +28,20 @@ import * as SqliteClient from "./nodeSqliteClient.ts";
 const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
-const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
+const failingWorkers = vi.hoisted(() => ({
+  message: undefined as string | undefined,
+  missingFile: false,
+}));
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
   class RecordedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
+      const data = args[1]?.workerData;
+      if (failingWorkers.missingFile && data?.readOnly) {
+        data.filename = `${data.filename}.missing`;
+      }
       super(
         ...((silentWorkers.on
           ? ["setInterval(() => {}, 1 << 30);", { eval: true }]
@@ -300,6 +308,37 @@ it.effect("coalesces savepoints with queries and preserves nested rollback", () 
       assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 5 }]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "restores scoped services across savepoints and defers their callbacks until commit",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const label = Context.Service<string>("test/transactionLabel");
+      const committed: Array<string> = [];
+      const record = Effect.gen(function* () {
+        const value = yield* label;
+        yield* sql.afterCommit(
+          Effect.sync(() => {
+            committed.push(value);
+          }),
+        );
+      });
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql.withTransaction(record).pipe(Effect.provideService(label, "inner"));
+            yield* sql
+              .withTransaction(Effect.andThen(record, Effect.fail("rollback")))
+              .pipe(Effect.provideService(label, "discarded"), Effect.flip);
+            yield* record;
+            assert.deepEqual(committed, []);
+          }),
+        )
+        .pipe(Effect.provideService(label, "outer"));
+      assert.deepEqual(committed, ["inner", "outer"]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );
 
 it.effect("reuses a worker query after an iterator constraint failure", () =>
@@ -647,10 +686,7 @@ it.effect("fails a read-only transaction whose reader stops, then starts a new r
 );
 
 const withFileClient = <A, E>(
-  setup: (
-    sql: SqlClient.SqlClient,
-    filename: string,
-  ) => Effect.Effect<A, E, SqlClient.SqlClient | FileSystem.FileSystem>,
+  setup: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, SqlClient.SqlClient>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -658,20 +694,24 @@ const withFileClient = <A, E>(
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-reader-off-" });
     const filename = path.join(directory, "state.sqlite");
     return yield* Effect.gen(function* () {
-      return yield* setup(yield* SqlClient.SqlClient, filename);
+      return yield* setup(yield* SqlClient.SqlClient);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 it.effect("uses the writer when the reader cannot open the database", () =>
-  withFileClient((sql, filename) =>
+  withFileClient((sql) =>
     Effect.gen(function* () {
       yield* sql`PRAGMA journal_mode = WAL`;
       yield* sql`CREATE TABLE entries(name TEXT NOT NULL)`;
       yield* sql`INSERT INTO entries VALUES ('kept')`;
-      yield* (yield* FileSystem.FileSystem).remove(filename);
       const startedBefore = startedWorkers.length;
 
-      assert.equal(yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly), 1);
+      // Windows cannot unlink the open writer database. Give the real reader an absent path.
+      const first = yield* withWorkers(
+        { missingFile: true },
+        sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly),
+      );
+      assert.equal(first, 1);
       assert.equal(yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly), 1);
 
       // A read beside an open read transaction must not start a worker on the next slot.
@@ -727,18 +767,20 @@ const readConnection = (sql: SqlClient.SqlClient) =>
   });
 
 const withWorkers = <A, E, R>(
-  mode: { readonly failWith?: string; readonly silent?: boolean },
+  mode: { readonly failWith?: string; readonly silent?: boolean; readonly missingFile?: boolean },
   effect: Effect.Effect<A, E, R>,
 ) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
       failingWorkers.message = mode.failWith;
+      failingWorkers.missingFile = mode.missingFile ?? false;
       silentWorkers.on = mode.silent ?? false;
     }),
     () => effect,
     () =>
       Effect.sync(() => {
         failingWorkers.message = undefined;
+        failingWorkers.missingFile = false;
         silentWorkers.on = false;
       }),
   );
