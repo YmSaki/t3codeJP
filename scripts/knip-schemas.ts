@@ -1,10 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - Knip and the TypeScript compiler host use synchronous Node paths.
+import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -13,6 +12,7 @@ import type { Preprocessor } from "knip";
 import ts from "typescript-legacy";
 
 const schemaTypeId = "~effect/Schema/Schema";
+const sourceHash = (content: string | Uint8Array) => NodeCrypto.hash("sha256", content);
 
 // One tsconfig's files, each with the export names its issues mention. Only
 // those names are checked: inferring the type of every export cost seconds.
@@ -70,7 +70,7 @@ function findSchemas({ cwd, configPath, files }: Project) {
       options,
       key,
       ts.ScriptSnapshot.fromString(text),
-      // Files do not change during one run.
+      // The registry is private to a single worker run.
       "1",
       undefined,
       languageVersionOrOptions,
@@ -82,11 +82,13 @@ function findSchemas({ cwd, configPath, files }: Project) {
     host,
   );
   const checker = program.getTypeChecker();
-  const sources = program
-    .getSourceFiles()
-    .map((source) => source.fileName)
-    .filter((file) => !file.includes("/node_modules/"))
-    .map((file) => repoPath(cwd, file));
+  // A save after parsing must not bind an old verdict to the new contents on disk.
+  const sources = Object.fromEntries(
+    program
+      .getSourceFiles()
+      .filter((source) => !source.fileName.includes("/node_modules/"))
+      .map((source) => [repoPath(cwd, source.fileName), sourceHash(source.text)]),
+  );
   const checked = files.flatMap(([filePath, names]) => {
     const source = program.getSourceFile(NodePath.resolve(cwd, filePath));
     const module = source && checker.getSymbolAtLocation(source);
@@ -202,7 +204,6 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
   options: Parameters<Preprocessor>[0],
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const digest = yield* Digest.Digest;
   const { exportWorkspaces, verdicts: verdictsPath } = options.preprocessorOptions
     ? yield* decodeOptions(options.preprocessorOptions)
     : {};
@@ -237,19 +238,6 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
     }
   }
 
-  const hashes = new Map<string, string>();
-  const hashAll = (files: ReadonlyArray<string>) =>
-    Effect.forEach(
-      [...new Set(files)].filter((file) => !hashes.has(file)),
-      (file) =>
-        fs.readFile(NodePath.resolve(options.cwd, file)).pipe(
-          Effect.flatMap((bytes) => digest.digestHex(Digest.sha256, bytes)),
-          Effect.orElseSucceed(() => "missing"),
-          Effect.map((hash) => hashes.set(file, hash)),
-        ),
-      { concurrency: 32, discard: true },
-    );
-
   // An unreadable or malformed cache is the same as none.
   const stored = verdictsPath
     ? yield* fs.readFileString(verdictsPath).pipe(
@@ -257,7 +245,16 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
         Effect.orElseSucceed(() => []),
       )
     : [];
-  yield* hashAll(stored.flatMap((verdict) => Object.keys(verdict.sources)));
+  const hashes = new Map<string, string>();
+  yield* Effect.forEach(
+    new Set(stored.flatMap((verdict) => Object.keys(verdict.sources))),
+    (file) =>
+      fs.readFile(NodePath.resolve(options.cwd, file)).pipe(
+        Effect.map((bytes) => hashes.set(file, sourceHash(bytes))),
+        Effect.ignore,
+      ),
+    { concurrency: 32, discard: true },
+  );
   const kept = stored
     .filter((verdict) =>
       Object.entries(verdict.sources).every(([file, hash]) => hashes.get(file) === hash),
@@ -283,7 +280,6 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
   if (projects.size > 0) {
     const asked = new Map([...projects.values()].flatMap((files) => [...files]));
     const results = yield* Effect.promise(() => checkProjects(options.cwd, projects));
-    yield* hashAll(results.flatMap((result) => result.sources));
     for (const result of results) {
       schemas.push(...result.files);
       const files: Record<string, Record<string, boolean>> = {};
@@ -294,10 +290,7 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
         const names = [...(asked.get(filePath) ?? [])];
         files[key] = Object.fromEntries(names.map((name) => [name, found.includes(name)]));
       }
-      kept.push({
-        sources: Object.fromEntries(result.sources.map((file) => [file, hashes.get(file)!])),
-        files,
-      });
+      kept.push({ sources: result.sources, files });
     }
   }
   if (verdictsPath && (projects.size > 0 || kept.length !== stored.length)) {
@@ -333,8 +326,6 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
 });
 
 const preprocess = (options: Parameters<Preprocessor>[0]) =>
-  Effect.runPromise(
-    dropSchemas(options).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer])),
-  );
+  Effect.runPromise(dropSchemas(options).pipe(Effect.provide(NodeServices.layer)));
 
 export default preprocess;
