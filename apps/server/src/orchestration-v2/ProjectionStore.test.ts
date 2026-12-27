@@ -1299,6 +1299,39 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     // A named run and the run that holds a re-sent message are read too.
     assert.deepEqual(yield* read([runId(3)], messageId(6)), expected([2, 3, 6, 15]));
 
+    const sent = (id: MessageId) =>
+      store.getThreadRecords(threadId, ["runs", "messages", "turnItems"], {
+        messageIds: [id],
+        runForMessageId: id,
+        firstUserMessageItemForMessageId: id,
+      });
+    const sendTrace = traceSqlStatements();
+    const queued = yield* sent(messageId(2)).pipe(Effect.withTracer(sendTrace.tracer));
+    assert.deepEqual(
+      queued.runs.map((run) => run.id),
+      [runId(2)],
+    );
+    assert.deepEqual(
+      queued.messages.map((message) => message.id),
+      [messageId(2)],
+    );
+    assert.deepEqual(
+      queued.turnItems.map((row) => row.id),
+      [TurnItemId.make("item:compacted:prompt-2")],
+    );
+    const promptPlan = yield* queryPlan(
+      sendTrace.statements.find((query) =>
+        query.includes("FROM orchestration_v2_projection_turn_items"),
+      ),
+    );
+    assert.include(
+      promptPlan.join("\n"),
+      "orchestration_v2_projection_turn_items_message_ordinal_idx",
+    );
+    const missing = yield* sent(messageId(999));
+    assert.deepEqual(missing.runs, []);
+    assert.deepEqual(missing.turnItems, []);
+
     // Only an unfiltered read with runs narrows its prompts; any other read keeps its filter.
     const itemRuns = (fields: ReadonlyArray<"runs" | "turnItems">, filter: object) =>
       store
@@ -1576,6 +1609,12 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       (yield* read()).turnItems,
       expected([2, 15], [2, 4, 9, 10, 11, 12, 14, 15]).turnItems,
     );
+    const original = yield* sent(messageId(4));
+    assert.deepEqual(
+      original.runs.map((run) => run.id),
+      [runId(4)],
+    );
+    assert.deepEqual(original.turnItems, []);
 
     // With no active run, keep both the last run by ordinal and the one that finished last.
     yield* store.apply({

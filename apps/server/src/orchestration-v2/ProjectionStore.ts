@@ -387,6 +387,7 @@ export interface ProjectionRuntimeResponseContext {
 
 const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
+  "runForMessageId",
   "scheduledRunMessageId",
   "runStatuses",
   "latestRunLimit",
@@ -395,6 +396,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "turnItemNodeIds",
   "turnItemRequestIds",
   "turnItemStatuses",
+  "firstUserMessageItemForMessageId",
 ] as const satisfies ReadonlyArray<keyof ProjectionRecordFilter>;
 
 export interface ProjectionRecordFilter {
@@ -410,6 +412,7 @@ export interface ProjectionRecordFilter {
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
   readonly turnItemRunId?: RunId;
+  readonly firstUserMessageItemForMessageId?: MessageId;
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
@@ -419,6 +422,8 @@ export interface ProjectionRecordFilter {
   readonly includeRestartContinuations?: true;
   /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
   readonly stopRunIds?: ReadonlyArray<RunId>;
+  /** A steered message belongs to an existing run without being its initial prompt. */
+  readonly runForMessageId?: MessageId;
   /** Keeps only the earliest run started by this scheduled task message. */
   readonly scheduledRunMessageId?: MessageId;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
@@ -4325,7 +4330,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             ))
             ? []
             : window === undefined
-              ? yield* sql<PayloadRow>`
+              ? filter?.firstUserMessageItemForMessageId !== undefined
+                ? yield* sql<PayloadRow>`
+                SELECT payload_json
+                FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+                WHERE ${turnItemMatch(threadId, filter)}
+                  AND type IN ('user_message', 'assistant_message')
+                  AND json_valid(payload_json)
+                  AND json_extract(payload_json, '$.messageId') = ${filter.firstUserMessageItemForMessageId}
+                  AND type = 'user_message'
+                ORDER BY ordinal ASC, turn_item_id ASC
+                LIMIT 1
+              `
+                : yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
@@ -4534,7 +4552,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT payload_json
             FROM orchestration_v2_projection_runs
             WHERE ${threadColumn(
-              filter?.latestRunLimit === undefined && filter?.includeLatestExecutedRun !== true
+              filter?.latestRunLimit === undefined &&
+                filter?.includeLatestExecutedRun !== true &&
+                filter?.runForMessageId === undefined
                 ? selectedRunIds
                 : [],
             )} = ${threadId}
@@ -4550,6 +4570,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   )`
               }
               ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
+              ${
+                filter?.runForMessageId === undefined
+                  ? sql``
+                  : sql`AND run_id = (
+                      SELECT run_id FROM orchestration_v2_projection_messages
+                      WHERE +thread_id = ${threadId} AND message_id = ${filter.runForMessageId}
+                      LIMIT 1
+                    )`
+              }
               ${
                 filter?.scheduledRunMessageId === undefined
                   ? sql``
@@ -5120,6 +5149,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           filter?.turnItemRunId === undefined &&
           filter?.turnItemRunIds === undefined &&
           filter?.turnItemNodeIds === undefined &&
+          filter?.firstUserMessageItemForMessageId === undefined &&
           (filter?.turnItemTypes === undefined || filter.turnItemTypes.includes(type));
         if (
           fields !== undefined &&
