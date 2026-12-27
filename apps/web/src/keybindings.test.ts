@@ -729,6 +729,20 @@ describe("resolveShortcutCommand", () => {
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },
     ]);
 
+    const layout = compile([
+      { shortcut: modShortcut("@", { shiftKey: true }), command: "chat.new" },
+    ]);
+    const key = event({ key: "@", code: "Quote", metaKey: true, shiftKey: true });
+    const options = { platform: "MacIntel" };
+    assert.strictEqual(
+      resolveShortcutCommand(key, [...layout, ...keybindings], options),
+      "diff.toggle",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(key, [...keybindings, ...layout], options),
+      "chat.new",
+    );
+
     assert.strictEqual(
       resolveShortcutCommand(
         event({ key: "@", code: "Quote", metaKey: true, shiftKey: true }),

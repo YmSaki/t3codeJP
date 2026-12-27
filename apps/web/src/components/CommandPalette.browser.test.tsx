@@ -12,7 +12,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, render } from "../../test/render";
-import { openCommandPalette } from "../commandPaletteBus";
+import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
@@ -119,10 +119,12 @@ describe("CommandPalette open intents", () => {
     );
     await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
 
+    expect(isCommandPaletteOpen()).toBe(false);
     openCommandPalette();
     const dialog = page.getByRole("dialog", { name: "Command palette" });
     const stop = dialog.getByRole("button", { name: "Stop sharing" });
     await expect.element(dialog.getByRole("combobox")).toHaveFocus();
+    expect(isCommandPaletteOpen()).toBe(true);
     await expect.element(stop).toBeVisible();
     await userEvent.click(stop);
     expect(windowCapture.stop).toHaveBeenCalledWith("palette-share");
@@ -131,6 +133,8 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("command-palette")).not.toBeInTheDocument();
+    expect(isCommandPaletteOpen()).toBe(false);
     await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
   });
 

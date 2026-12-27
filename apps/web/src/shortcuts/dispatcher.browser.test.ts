@@ -37,10 +37,15 @@ describe("command dispatcher", () => {
     using stack = new DisposableStack();
     stack.defer(registerCommands({ "chat.new": global }, { keybindings }));
     stack.defer(registerCommands({ "chat.new": outer }, { keybindings }));
-    stack.defer(registerCommands({ "chat.new": inner }, { keybindings }));
+    const context = vi.fn(() => ({ terminalOpen: true }));
+    stack.defer(registerCommands({ "chat.new": inner }, { keybindings, context }));
 
+    press("Process");
+    press("a");
+    expect(context).not.toHaveBeenCalled();
     press("k");
 
+    expect(context).toHaveBeenCalledOnce();
     expect(inner).toHaveBeenCalledOnce();
     expect(outer).not.toHaveBeenCalled();
     expect(global).not.toHaveBeenCalled();
