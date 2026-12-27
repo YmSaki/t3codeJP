@@ -116,6 +116,11 @@ the report before interpreting the numbers.
   harness saves `a.json` and `b.json` after each run. Use `compare <a.json> <b.json>`
   for a later comparison. Each page contributes one sample per metric. The regression
   check needs at least two runs per side with matching workloads.
+- By default, `--loads thread,welcome` opens a three-turn thread and the setup page directly.
+  Each round starts from a blank page with an empty HTTP cache, then repeats with the cache
+  populated. Pairing and local storage persist. Ready time ends at the first timeline row or
+  setup heading. Blocked time sums the part of each long task beyond 50 ms before that point.
+  Compare script counts and decoded KiB for bundle growth. Use `--loads none` to skip page loads.
 - Set `--cases` to a comma-separated list, `switches` or `interactions`. A first
   thread visit and subsequent visits are measured separately. Event Timing has a
   16 ms threshold. Faster paints count as 16 ms in comparisons.

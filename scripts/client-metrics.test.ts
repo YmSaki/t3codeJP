@@ -142,6 +142,44 @@ describe("report math", () => {
     expect(flat.get("switch.short.revisit.firstFrameMissPct")).toEqual([(1 / 3) * 100]);
   });
 
+  it("keeps pages and caches separate and gives each run one load sample", () => {
+    const load = {
+      page: "thread",
+      cache: "cold",
+      readyMs: 150,
+      blockedMs: 10,
+      requests: 8,
+      scripts: 6,
+      scriptKiB: 180,
+    } as const;
+    const run = { switches: [], memory: [], idle: [] };
+    const metrics = decode({
+      meta: { commit: "a", loads: "thread,welcome" },
+      runs: [
+        {
+          ...run,
+          loads: [
+            load,
+            { ...load, readyMs: 90 },
+            { ...load, readyMs: 300 },
+            { ...load, cache: "cached", readyMs: 50 },
+            { ...load, page: "welcome", readyMs: 60 },
+          ],
+        },
+        { ...run, loads: [{ ...load, readyMs: 100 }] },
+      ],
+    });
+    const flat = flatten(metrics);
+    expect(flat.get("load.thread.cold.readyMs")).toEqual([150, 100]);
+    expect(flat.get("load.thread.cached.readyMs")).toEqual([50]);
+    expect(flat.get("load.welcome.cold.readyMs")).toEqual([60]);
+    expect(flat.get("load.thread.cold.blockedMs")).toEqual([10, 10]);
+    expect(flat.get("load.thread.cold.requests")).toEqual([8, 8]);
+    expect(flat.get("load.thread.cold.scripts")).toEqual([6, 6]);
+    expect(flat.get("load.thread.cold.scriptKiB")).toEqual([180, 180]);
+    expect(summaryTable(metrics)).toContain("| thread | cold | 125 | 10 | 8 | 6 | 180 |");
+  });
+
   it("flattens steps, renders, panels and traces", () => {
     const flat = flatten(
       decode({
@@ -242,7 +280,7 @@ describe("report math", () => {
   it("names workload settings two files disagree on", () => {
     const withMeta = (meta: Record<string, string | number>) =>
       decode({ meta: { commit: "a", ...meta }, runs: [] });
-    const full = { cases: "long", switchRounds: 4, longTurns: 12 };
+    const full = { cases: "long", loads: "thread,welcome", switchRounds: 4, longTurns: 12 };
     expect(workloadDifferences(withMeta(full), withMeta(full))).toEqual({
       differ: [],
       unrecorded: [],
@@ -251,9 +289,12 @@ describe("report math", () => {
       differ: ["longTurns 12 vs 1"],
       unrecorded: [],
     });
+    expect(
+      workloadDifferences(withMeta(full), withMeta({ ...full, loads: "thread" })).differ,
+    ).toEqual(["loads thread,welcome vs thread"]);
     expect(workloadDifferences(withMeta({}), withMeta(full))).toEqual({
       differ: [],
-      unrecorded: ["cases", "switchRounds", "longTurns"],
+      unrecorded: ["cases", "loads", "switchRounds", "longTurns"],
     });
   });
 
