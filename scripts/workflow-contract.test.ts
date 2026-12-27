@@ -330,6 +330,29 @@ describe("workflow contracts", () => {
     },
   );
 
+  it.each([
+    ["nightly", "success", "true", true],
+    ["nightly", "success", "false", false],
+    ["nightly", "failure", "true", false],
+    ["stable", "skipped", "", true],
+  ] as const)(
+    "deploys %s Web with pointer result %s and current=%s: %s",
+    (channel, result, current, deploys) => {
+      const workflow = parseWorkflow(readWorkflow("fork-release.yml"));
+      assert.strictEqual(
+        jobRuns(workflow, "deploy_web", {
+          "needs.preflight.result": "success",
+          "needs.preflight.outputs.deploy_web": "true",
+          "needs.preflight.outputs.release_channel": channel,
+          "needs.publish.result": "success",
+          "needs.nightly_pointer.result": result,
+          "needs.nightly_pointer.outputs.current": current,
+        }),
+        deploys,
+      );
+    },
+  );
+
   it("names only steps and needed jobs each job defines", () => {
     const workflows = NodeFS.readdirSync(
       NodeURL.fileURLToPath(new URL("../.github/workflows", import.meta.url)),

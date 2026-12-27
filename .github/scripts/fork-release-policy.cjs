@@ -6,12 +6,12 @@ const { forkReleaseTargets } = require("./fork-release-targets.cjs");
 /** @typedef {import("./release-inputs").ForkReleaseGitHub} ReleaseGitHub */
 /** @typedef {import("./release-inputs").ReleaseContext} ReleaseContext */
 /** @typedef {{ version: string, parts: [number, number, number] }} CoreVersion */
-/** @typedef {{ tag: string, version: string, publishedAt: number }} PublishedNightly */
+/** @typedef {{ tag: string, version: string, parts: number[] }} PublishedNightly */
 
 const FORK_REPOSITORY = "YmSaki/t3codeJP";
 const INITIAL_STABLE_VERSION = "1.0.0";
 const CORE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const NIGHTLY_TAG = /^v([^-]+)-nightly\.\d{8}\.[1-9]\d*$/;
+const NIGHTLY_TAG = /^v([^-]+)-nightly\.(\d{8})\.([1-9]\d*)$/;
 // The signing service each signable desktop platform uses, keyed by platform. A release
 // needs only the credentials of the platforms its plan signs; Linux is never signed.
 /** @type {Record<string, string[]>} */
@@ -138,8 +138,8 @@ function coreVersion(version) {
 }
 
 /**
- * @param {CoreVersion} left
- * @param {CoreVersion} right
+ * @param {CoreVersion | PublishedNightly} left
+ * @param {CoreVersion | PublishedNightly} right
  */
 function isNewerVersion(left, right) {
   const index = left.parts.findIndex((part, index) => part !== right.parts[index]);
@@ -167,32 +167,37 @@ function nextStableVersion(latestStable) {
 /**
  * @param {ReleaseGitHub} github
  * @param {ReleaseContext["repo"]} repositoryName
+ * @param {string} [requiredNightlyTag]
  */
-async function readForkReleaseHistory(github, repositoryName) {
+async function readForkReleaseHistory(github, repositoryName, requiredNightlyTag) {
   /** @type {CoreVersion | undefined} */
   let latestStable;
   /** @type {PublishedNightly | undefined} */
   let latestNightly;
+  let foundRequiredNightly = false;
   /** @type {string | null} */
   let cursor = null;
   do {
     const { repository } = await github.graphql(RELEASES_QUERY, { ...repositoryName, cursor });
     const { nodes, pageInfo } = repository.releases;
     for (const release of nodes) {
-      if (release.isDraft || !release.publishedAt) continue;
-      const publishedAt = Date.parse(release.publishedAt);
-      if (!Number.isFinite(publishedAt)) continue;
+      if (release.isDraft !== false || !release.publishedAt) continue;
+      if (!Number.isFinite(Date.parse(release.publishedAt))) continue;
 
       if (release.isPrerelease) {
-        const version = NIGHTLY_TAG.exec(release.tagName)?.[1];
-        const core = version === undefined ? undefined : coreVersion(version);
-        if (
-          core &&
-          core.parts[0] >= 1 &&
-          (!latestNightly || publishedAt > latestNightly.publishedAt)
-        ) {
-          latestNightly = { tag: release.tagName, version: core.version, publishedAt };
-        }
+        const match = NIGHTLY_TAG.exec(release.tagName);
+        if (!match?.[1]) continue;
+        const core = coreVersion(match[1]);
+        const run = Number(match[3]);
+        if (!core || core.parts[0] < 1 || !Number.isSafeInteger(run)) continue;
+        if (release.tagName === requiredNightlyTag) foundRequiredNightly = true;
+        // A retried run can publish after a higher version, even on the same commit.
+        const nightly = {
+          tag: release.tagName,
+          version: core.version,
+          parts: [...core.parts, Number(match[2]), run],
+        };
+        if (!latestNightly || isNewerVersion(nightly, latestNightly)) latestNightly = nightly;
       } else if (release.tagName.startsWith("v")) {
         const core = coreVersion(release.tagName.slice(1));
         if (core && core.parts[0] >= 1 && (!latestStable || isNewerVersion(core, latestStable))) {
@@ -202,6 +207,9 @@ async function readForkReleaseHistory(github, repositoryName) {
     }
     cursor = pageInfo.hasNextPage ? pageInfo.endCursor : null;
   } while (cursor);
+  if (requiredNightlyTag !== undefined && !foundRequiredNightly) {
+    throw new Error(`Published Nightly ${requiredNightlyTag} was not returned by GitHub.`);
+  }
   return { latestStable, latestNightly };
 }
 
@@ -633,5 +641,6 @@ module.exports = {
   assertForkReleaseSigningConfiguration,
   evaluateMainCiRunEquivalence,
   planForkRelease,
+  readForkReleaseHistory,
   resolveReleaseQualityDecision,
 };

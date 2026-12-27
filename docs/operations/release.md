@@ -507,7 +507,9 @@ A nightly install finds the newest nightly in up to three places.
   it when the feed has no nightly. Installs that know the pointer do so only when the pointer also
   offers nothing new.
 
-`fork-release.yml` rewrites the pointer after every published Nightly.
+`fork-release.yml` ranks published fork Nightlies by numeric version, date, then run number.
+The scheduled build check and Stable promotion use the same ordering. Publishing an older
+build later leaves both the pointer and the hosted Nightly site unchanged.
 
 When the first nightly in the feed is not the newest one, installs that read only the feed cannot reach the newest nightly. If the
 feed still names an older nightly first, installs from `4603` up to the first build with the
