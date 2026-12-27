@@ -2714,7 +2714,13 @@ it.effect.each(["Stop", "Force stop"] as const)(
         });
       } else {
         const threads = yield* ThreadManagementService.ThreadManagementService;
+        const sql = yield* SqlClient.SqlClient;
+        // A stale provider turn from another attempt must not block Force stop.
+        yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+          (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
+          VALUES ('obsolete-turn', ${threadId}, ${providerThreadId}, ${run.rootNodeId}, 'old-attempt', 0, 'completed', '{}')`;
         yield* threads.forceStopThread({ threadId });
+        yield* sql`DELETE FROM orchestration_v2_projection_provider_turns WHERE provider_turn_id = 'obsolete-turn'`;
       }
       const stopped = yield* orchestrator.getThreadProjection(threadId);
       assert.notEqual(stopped.runs[0]?.status, "running", "the stopped run is still running");
