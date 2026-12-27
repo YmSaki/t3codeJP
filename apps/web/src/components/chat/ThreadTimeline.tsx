@@ -37,15 +37,20 @@ export function ThreadTimeline({
   composerChecklistId: PlanId | null;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
-  const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
-    ...entriesInput,
-    visibleTurnItems,
-  });
+  const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+  const serverEntries = useIncrementalTimelineEntries(
+    activeThreadKey,
+    {
+      ...entriesInput,
+      visibleTurnItems,
+    },
+    remembered,
+  );
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
     nextEntries: entries,
-    rememberedForActive: peekRememberedThreadTimeline<typeof entries>(activeThreadKey),
+    rememberedForActive: remembered,
   });
   const timelineEntries =
     composerChecklistId === null
