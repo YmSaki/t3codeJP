@@ -7,7 +7,7 @@ export function isScheduledFreshRun(
   run: Pick<OrchestrationV2Run, "freshContext" | "userMessageId">,
   turnItems: OrchestrationV2ThreadProjection["turnItems"],
 ): boolean {
-  // A compacted thread's command read loads these prompts for every fresh-context run.
+  // Command reads keep the prompts of every fresh-context run, even outside the recent runs.
   return (
     run.freshContext === true &&
     turnItems.some(

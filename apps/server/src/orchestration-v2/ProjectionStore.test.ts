@@ -28,6 +28,7 @@ import {
   RuntimeRequestId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type ThreadPullRequestLink,
@@ -49,6 +50,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
   buildBoundedThreadProjection,
@@ -999,9 +1001,9 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
   }).pipe(Effect.provide(layerTest)),
 );
 
-// One thread holds every way a run can still matter after a compaction. A run is requested at
+// One thread holds every way a run can still matter to a command. A run is requested at
 // its ordinal in minutes and ends 30 seconds later, unless the table says otherwise.
-it.effect("a compacted thread reads every run, but records and prompts only for recent ones", () =>
+it.effect("command reads narrow records and prompts without compaction", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* addRolledBackRecoveryCandidate("compacted");
@@ -1051,12 +1053,12 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
       [2, "queued", null],
       // A fresh-context run starts its own conversation, so its prompt is read for the schedule check.
       [3, "completed", undefined, true],
-      // A held queue ran this old run after the compactions.
-      [4, "completed", at(11.5)],
+      // Held work can finish after a run with a higher ordinal.
+      [4, "completed", at(16)],
       [5, "completed"],
       [6, "completed"],
       [7, "completed"],
-      [8, "completed"],
+      [8, "completed", undefined, true],
       [9, "completed"],
       [10, "completed"],
       [11, "completed"],
@@ -1199,6 +1201,7 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
           id: TurnItemId.make(`item:compacted:prompt-${ordinal}`),
           type: "user_message",
           messageId: messageId(ordinal),
+          ...(ordinal === 8 ? { scheduledTaskId: ScheduledTaskId.make("scheduled") } : {}),
           inputIntent: status === "queued" ? "queued_turn" : "turn_start",
           text,
           attachments: [],
@@ -1208,7 +1211,7 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
     // Each collection as the ordinals of the runs it was read for. Run 1 is the helper's.
     const ordinals = (ids: ReadonlyArray<string | null>) =>
       [...new Set(ids.map((id) => Number(id?.split(":").at(-1)) || 1))].toSorted((a, b) => a - b);
-    const read = (keepRunIds: ReadonlyArray<RunId> = [], keepMessageId = messageId(0)) =>
+    const read = (keepRunIds: ReadonlyArray<RunId> = [], keepMessageId?: MessageId) =>
       store
         .getThreadRecords(
           threadId,
@@ -1216,12 +1219,16 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
           {
             messageRoles: ["user"],
             omitSettledLeafNodes: true,
-            sinceLastCompaction: { keepRunIds, keepMessageId },
+            recentCommandRuns: {
+              keepRunIds,
+              ...(keepMessageId === undefined ? {} : { keepMessageId }),
+            },
           },
         )
         .pipe(
           Effect.map((records) => ({
             runs: records.runs.length,
+            boundary: contextBoundaryOrdinal(records),
             attempts: ordinals(records.attempts.map((attempt) => attempt.runId)),
             nodes: ordinals(records.nodes.map((node) => node.runId)),
             providerTurns: ordinals(records.providerTurns.map((turn) => turn.runAttemptId)),
@@ -1230,22 +1237,18 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
           })),
         );
     const all = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-    // Every run is read. Turn items are the failed errors of every run, and the prompts of the
-    // recent runs, of the fresh-context run 3 and of the run a model switch is measured from.
-    // Run 1, the helper's, holds only a command item.
-    const expected = (
-      recent: ReadonlyArray<number>,
-      prompts: ReadonlyArray<number> = [...recent, 3],
-    ) => ({
+    // Run 8 is a scheduled side conversation. The manual fresh start at run 3 stays the boundary.
+    const expected = (recent: ReadonlyArray<number>, prompts: ReadonlyArray<number> = recent) => ({
       runs: 15,
+      boundary: 3,
       attempts: recent,
       nodes: recent,
       providerTurns: recent,
       messages: recent,
-      turnItems: [...new Set([5, ...prompts])].toSorted((a, b) => a - b),
+      turnItems: [...new Set([3, 5, 8, ...prompts])].toSorted((a, b) => a - b),
     });
 
-    // Run 5 failed, and nothing is compacted yet, so the whole history is current.
+    // An older failure still matters to usage-limit recovery.
     yield* store.apply({
       id: EventId.make("event:compacted:error-5"),
       type: "turn-item.updated",
@@ -1268,45 +1271,39 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
       },
     });
     const trace = traceSqlStatements();
-    assert.deepEqual(yield* read().pipe(Effect.withTracer(trace.tracer)), {
-      ...expected(all),
-      turnItems: [1, ...all],
-    });
-    const plan = yield* queryPlan(
-      trace.statements.find((query) => query.includes("WITH compaction AS")),
+    assert.deepEqual(yield* read().pipe(Effect.withTracer(trace.tracer)), expected([2, 15]));
+    const recentPlan = yield* queryPlan(
+      trace.statements.find((query) =>
+        query.includes("orchestration_v2_projection_runs_recovery_idx"),
+      ),
+    );
+    assert.include(recentPlan.join("\n"), "orchestration_v2_projection_runs_recovery_idx");
+    assert.include(recentPlan.join("\n"), "orchestration_v2_projection_runs_thread_ordinal_idx");
+    assert.include(recentPlan.join("\n"), "orchestration_v2_projection_runs_last_executed_idx");
+    const providerTurnsPlan = yield* queryPlan(
+      trace.statements.find(
+        (query) =>
+          query.includes("FROM orchestration_v2_projection_provider_turns") &&
+          query.includes("run_attempt_id IN"),
+      ),
     );
     assert.include(
-      plan.join("\n"),
-      "turn_items_thread_type_idx (thread_id=? AND type=? AND status=?)",
+      providerTurnsPlan.join("\n"),
+      "orchestration_v2_projection_provider_turns_attempt_idx",
     );
 
-    // The window starts at the compaction's run. Queued run 2 and held run 4 are older but had
-    // not ended by then.
+    // Compaction items do not widen the working set back to every run since compaction.
     yield* compaction(7, "completed");
-    assert.deepEqual(yield* read(), expected([2, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15]));
-
-    // The latest compaction wins.
-    yield* compaction(11, "completed");
-    const latest = expected([2, 4, 11, 12, 13, 14, 15]);
-    assert.deepEqual(yield* read(), latest);
-
-    // A compaction that was rolled back, failed or is still running does not move the window.
-    yield* compaction(13, "completed");
-    yield* compaction(14, "failed");
-    yield* compaction(15, "running");
-    assert.deepEqual(yield* read(), latest);
+    assert.deepEqual(yield* read(), expected([2, 15]));
 
     // A named run and the run that holds a re-sent message are read too.
-    assert.deepEqual(
-      yield* read([runId(3)], messageId(6)),
-      expected([2, 3, 4, 6, 11, 12, 13, 14, 15]),
-    );
+    assert.deepEqual(yield* read([runId(3)], messageId(6)), expected([2, 3, 6, 15]));
 
     // Only an unfiltered read with runs narrows its prompts; any other read keeps its filter.
     const itemRuns = (fields: ReadonlyArray<"runs" | "turnItems">, filter: object) =>
       store
         .getThreadRecords(threadId, fields, {
-          sinceLastCompaction: { keepRunIds: [], keepMessageId: messageId(0) },
+          recentCommandRuns: { keepRunIds: [], keepMessageId: messageId(0) },
           ...filter,
         })
         .pipe(Effect.map((records) => ordinals(records.turnItems.map((row) => row.runId))));
@@ -1316,8 +1313,7 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
     assert.deepEqual(yield* itemRuns(["runs", "turnItems"], { runIds: [runId(15)] }), [1, ...all]);
     assert.deepEqual(yield* itemRuns(["turnItems"], {}), [1, ...all]);
 
-    // A command also skips the node and the provider thread of each settled task. Tasks ended on
-    // both sides of the compaction; one ran in the provider thread the thread's own runs use.
+    // One settled task shares the provider thread with the thread's own runs.
     const addProviderThread = (id: ProviderThreadId, appThreadId: ThreadId) =>
       store.apply({
         id: EventId.make(`event:compacted:${id}`),
@@ -1347,8 +1343,8 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
       ["old-delivered", 5, "delivered"],
       ["old-pending", 5, "pending"],
       ["old-own-thread", 5, "delivered"],
-      ["recent-delivered", 12, "delivered"],
-      ["recent-pending", 12, "pending"],
+      ["recent-delivered", 3, "delivered"],
+      ["recent-pending", 3, "pending"],
     ] as const) {
       const id = NodeId.make(`node:compacted:task:${name}`);
       const taskProviderThreadId =
@@ -1450,7 +1446,7 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
           })),
         );
     const window = {
-      sinceLastCompaction: { keepRunIds: [runId(3)], keepMessageId: messageId(6) },
+      recentCommandRuns: { keepRunIds: [runId(3)], keepMessageId: messageId(6) },
     };
     const windowed = yield* readWithTasks(window);
     const unsettled = yield* readWithTasks({ omitSettledSubagentRecords: true });
@@ -1464,7 +1460,7 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
     assert.lengthOf(unsettled.runs, 15);
     // Together: every run and the provider thread the runs use stay, and the windowed records are
     // read for the recent and named runs, less each settled task's node.
-    const recentRuns = ["11", "12", "13", "14", "15", "2", "3", "4", "6"];
+    const recentRuns = ["15", "2", "3", "6"];
     assert.deepEqual(both, {
       ...unsettled,
       turnItems: windowed.turnItems,
@@ -1523,8 +1519,22 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
     }
     assert.deepEqual(
       (yield* read()).turnItems,
-      expected([2, 4, 11, 12, 13, 14, 15], [2, 3, 4, 9, 10, 11, 12, 13, 14, 15]).turnItems,
+      expected([2, 15], [2, 4, 9, 10, 11, 12, 14, 15]).turnItems,
     );
+
+    // With no active run, keep both the last run by ordinal and the one that finished last.
+    yield* store.apply({
+      id: EventId.make("event:compacted:finished-15"),
+      type: "run.updated",
+      threadId,
+      occurredAt: at(15.5),
+      payload: {
+        ...storedRuns.find((run) => run.id === runId(15))!,
+        status: "completed",
+        completedAt: at(15.5),
+      },
+    });
+    assert.deepEqual((yield* read()).attempts, [2, 4, 15]);
   }).pipe(Effect.provide(layerTest)),
 );
 
