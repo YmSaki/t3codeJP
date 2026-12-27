@@ -16,6 +16,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { checkpointDatabase } from "../persistence/Migrations.ts";
 import * as WebPushStore from "./WebPushStore.ts";
 import { testLayer } from "./WebPushTestLayer.ts";
 
@@ -194,7 +195,7 @@ it.effect("scrubs the legacy PEM from both the database and WAL before returning
       const store = yield* makeStore;
       const pem = generatePem();
       yield* insertRow(publicKeyOf(pem), pem);
-      yield* sql`PRAGMA wal_checkpoint(FULL)`;
+      expect((yield* checkpointDatabase()).complete).toBe(true);
       const residues = () =>
         [filename, filename + "-wal"].map(
           (path) => NodeFS.existsSync(path) && NodeFS.readFileSync(path).includes(pem),
