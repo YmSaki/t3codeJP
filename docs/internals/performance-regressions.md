@@ -122,6 +122,10 @@ the report before interpreting the numbers.
 - Use `--renders --unminified` for component counts and names, or `--trace` for a
   separate profiled round with source locations. With `--out`, trace and render
   artifacts go next to the report. Keep profiling options identical between sides.
+  During streaming, the probe also counts renders and commits on the working and
+  idle threads. These counts depend on the number of replay bursts in each window.
+  Calibrate them with repeated A/A runs. The comparison omits CPU measurements
+  from these windows because they include the cost of the probe.
 - Use `--soak <iterations>` to look for growth in heap, DOM nodes and listeners after
   garbage collection. This runs a second browser with V8's compiling tiers disabled
   to reduce warm-up effects. Use `noise --help` to calibrate thresholds from A/A runs.

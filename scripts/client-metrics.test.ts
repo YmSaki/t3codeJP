@@ -293,7 +293,9 @@ describe("report math", () => {
   });
 
   it("summarizes every case, renders, memory and idle CPU", () => {
-    const table = summaryTable(file("abc", [[100, 200]]));
+    const unprobed = file("abc", [[100, 200]]);
+    const table = summaryTable(unprobed);
+    expect(flatten(unprobed).get("idle.on the working thread.taskPct")).toEqual([10]);
     expect(table).toContain("| diff | revisit | 2 | 150 | 200 |");
     expect(table).toContain("| loaded | 60 | 2000 | 1000 |");
     expect(table).toContain("| on the working thread | 10 | 5 | 1 | 0 |");
@@ -303,6 +305,26 @@ describe("report math", () => {
     });
     expect(rendered).toContain("| type-long: key | 2 | 3 | 20 | 30 | TimelineRow 20 |");
     expect(rendered).toContain("Component names are minified");
+    const idle = {
+      label: "on an idle thread",
+      seconds: 10.1,
+      taskPct: 2,
+      scriptPct: 1,
+      stylePct: 0,
+      layoutPct: 0,
+      renders: renders(12),
+    };
+    const quiet = decode({
+      meta: { commit: "abc", platform: "linux-x64" },
+      runs: [{ switches: [], memory: [], idle: [idle] }],
+    });
+    expect(summaryTable(quiet)).toContain(
+      "| streaming: on an idle thread | 1 | 3 | 12 | 12 | TimelineRow 12 |",
+    );
+    expect([...flatten(quiet).keys()]).toEqual([
+      "idle.on an idle thread.renders",
+      "idle.on an idle thread.commits",
+    ]);
   });
 });
 
