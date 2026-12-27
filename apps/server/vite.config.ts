@@ -120,18 +120,27 @@ export default mergeConfig(
           : ["src/bin.ts", "src/claude-history-worker.ts"],
       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
+      // V8 keeps every loaded module's source resident.
+      minify: true,
       clean: true,
-      // SEA can only resolve built-ins; keep dynamic imports inside each emitted module.
-      outputOptions: packExecutable
-        ? { codeSplitting: false }
-        : {
-            chunkFileNames({ name, facadeModuleId }) {
-              // The desktop compile cache requires exactly one server-*.mjs, even with provider server.ts chunks.
-              if (facadeModuleId && NodePath.resolve(facadeModuleId) === serverEntryPath)
-                return "server-[hash].mjs";
-              return /^server(?:-|$)/.test(name) ? "chunk-[name]-[hash].mjs" : "[name]-[hash].mjs";
-            },
-          },
+      outputOptions: {
+        // One non-ASCII character makes V8 store the whole chunk's source as UTF-16.
+        charset: "ascii",
+        keepNames: true,
+        // Both the bootstrap and the embedded CLI must be self-contained.
+        ...(packExecutable
+          ? { codeSplitting: false }
+          : {
+              chunkFileNames({ name, facadeModuleId }) {
+                // The desktop compile cache requires exactly one server-*.mjs, even with provider server.ts chunks.
+                if (facadeModuleId && NodePath.resolve(facadeModuleId) === serverEntryPath)
+                  return "server-[hash].mjs";
+                return /^server(?:-|$)/.test(name)
+                  ? "chunk-[name]-[hash].mjs"
+                  : "[name]-[hash].mjs";
+              },
+            }),
+      },
       ...(packMode === "1"
         ? {
             exe: {
