@@ -552,7 +552,8 @@ describe("workflow module references", () => {
 
 describe("fork release retry", () => {
   it("only handles failed releases from this repository and loads trusted code", () => {
-    const workflow = parseWorkflow(readWorkflow("fork-release-retry.yml"));
+    const yaml = readWorkflow("fork-release-retry.yml");
+    const workflow = parseWorkflow(yaml);
     const event = {
       "github.repository": "YmSaki/t3codeJP",
       "github.event.workflow.path": ".github/workflows/fork-release.yml",
@@ -574,16 +575,22 @@ describe("fork release retry", () => {
     })) {
       assert.isFalse(jobRuns(workflow, "retry", { ...event, [key]: value }), key);
     }
-    const checkout = workflow.jobs.retry?.steps?.find((step) =>
-      step.uses?.startsWith("actions/checkout@"),
-    );
+    const steps = workflow.jobs.retry?.steps ?? [];
+    assert.isFalse(steps.some((step) => step.uses?.startsWith("actions/checkout@")));
+    const checkout = steps.find((step) => step.run?.includes("git fetch"));
     assert.equal(
-      resolveExpression(checkout?.with?.ref, {
+      resolveExpression(checkout?.env?.CHECKOUT_REF, {
         "github.event.repository.default_branch": "main",
         "github.event.workflow_run.head_branch": "untrusted",
       }),
-      "main",
+      "refs/heads/main",
     );
+    assert.include(checkout?.run ?? "", 'origin "$CHECKOUT_REF"');
+    const root = NodePath.join(tempRoot, "fork-release-retry");
+    copyJobCheckout(workflow, "retry", root);
+    for (const { path } of moduleReferences(yaml)) {
+      assert.isTrue(NodeFS.existsSync(NodePath.join(root, path)), path);
+    }
   });
 });
 
