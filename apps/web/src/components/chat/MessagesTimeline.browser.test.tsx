@@ -1540,6 +1540,11 @@ describe("MessagesTimeline agent messages", () => {
     expect(range.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       body.getBoundingClientRect().bottom,
     );
+    const match = range.startContainer.parentElement!;
+    const background = (element: Element) =>
+      getComputedStyle(element, "::highlight(t3-thread-find-active)").backgroundColor;
+    expect(background(match)).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background(document.body)).toBe("rgba(0, 0, 0, 0)");
   });
 });
 
