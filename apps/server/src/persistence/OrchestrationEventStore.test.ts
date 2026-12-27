@@ -25,7 +25,7 @@ import {
   LiveStreamBufferError,
 } from "../orchestration-v2/LiveStreamBudget.ts";
 import { PersistenceDecodeError } from "./Errors.ts";
-import { toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
+import { planShellResume, toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 const isPersistenceDecodeError = Schema.is(PersistenceDecodeError);
@@ -87,6 +87,16 @@ layer("OrchestrationEventStore", (it) => {
       });
       yield* store.publishCommitted([live!]);
       assert.deepEqual(yield* pull, [{ sequence: live!.sequence, event: { threadId } }]);
+      // Only the publishing store can bridge the oversized event, even with the same database.
+      assert.equal(
+        (yield* planShellResume(store, replayed!.sequence, live!.sequence)).kind,
+        "changes",
+      );
+      const reopened = yield* OrchestrationEventStore.OrchestrationEventStore.pipe(
+        Effect.flatMap((fresh) => planShellResume(fresh, replayed!.sequence, live!.sequence)),
+        Effect.provide(Layer.fresh(OrchestrationEventStore.layer)),
+      );
+      assert.equal(reopened.kind, "snapshot");
       const durable = yield* store
         .readAgentEvents({ threadId, afterSequence })
         .pipe(Stream.runCollect);
