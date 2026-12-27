@@ -107,9 +107,11 @@ read its cached shell and Home's list has laid out those rows, so the first fram
 holds all cached rows.
 
 Shell snapshots can leave rows out when the client asks. Servers that advertise
-`shellThreadFamilies` leave out idle subagent children: a child stays while it
-has a live or queued run, a pending request or background work, or a subagent
-child of its own, so badge and working walks never meet a gap. Servers that also
+`shellThreadFamilies` leave out idle subagent branches. A child with a live or
+queued run, a pending request, background work, or a task in a linked environment
+stays with its ancestors. Clients commit the cursor after each update. If a
+child wakes and the server cannot establish that the client holds its parent
+chain, a fresh snapshot replaces that update. Servers that also
 advertise `shellOlderSettled` keep only the 25 newest settled top-level threads
 (and any tied with the 25th, pinned, snoozed, live, or above a kept child); the
 snapshot's `olderSettled` names that cut and counts the rest per project. Left-out
