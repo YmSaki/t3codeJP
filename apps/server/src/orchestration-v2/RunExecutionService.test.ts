@@ -4031,13 +4031,19 @@ it.effect("does not start a turn whose run settled during the app context read",
 
 it.effect("keeps completed runs completed when pull request refresh fails", () =>
   Effect.gen(function* () {
-    const { observed } = yield* captureRootRunTermination({
+    const { observed, finalEvents } = yield* captureRootRunTermination({
       key: "pull-request-refresh:refresh-failure",
       shouldFinalizeRun: () => Effect.succeed(true),
       events: (ids) => Stream.make(rootTerminalEvent(ids, "completed")),
       refreshAfterTurn: Effect.die("refresh failed"),
     });
     assert.deepEqual(observed, ["run:waiting", "pull-requests-refreshed"]);
+    const root = finalEvents.find((event) => event.type === "node.updated")?.payload;
+    assert.equal(root?.status, "completed");
+    assert.deepEqual(
+      root?.completedAt,
+      finalEvents.find((event) => event.type === "run-attempt.updated")?.payload.completedAt,
+    );
   }),
 );
 

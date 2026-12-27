@@ -108,6 +108,8 @@ export const layer: Layer.Layer<
       }
 
       const capturedAt = yield* DateTime.now;
+      // Older servers left the root waiting without a provider end time.
+      const providerEndedAt = rootNode.status === "completed" ? rootNode.completedAt : null;
       const baselineOrdinalWithinScope = Math.max(0, run.ordinal - 1);
       const isPreserved = (ordinalWithinScope: number) =>
         preservedCheckpointOrdinals.includes(ordinalWithinScope);
@@ -323,11 +325,11 @@ export const layer: Layer.Layer<
               : {
                   ...runWithoutDelegatedCompletion,
                   status: "completed",
-                  completedAt: capturedAt,
+                  completedAt: providerEndedAt ?? capturedAt,
                   checkpointId: checkpoint.id,
                 },
           },
-          ...(stopped
+          ...(stopped || providerEndedAt !== null
             ? []
             : [
                 {
