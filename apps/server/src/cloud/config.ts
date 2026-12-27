@@ -106,8 +106,9 @@ export const readStoredRelayConnection = Effect.fn("config.readStoredRelayConnec
   if (!value) return null;
   if (value.startsWith(connectionPrefix))
     return Option.getOrNull(decodeConnection(value.slice(connectionPrefix.length)));
-  const url = yield* read(RELAY_URL_SECRET);
-  const issuer = yield* read(RELAY_ISSUER_SECRET);
+  const [url, issuer] = yield* Effect.all([read(RELAY_URL_SECRET), read(RELAY_ISSUER_SECRET)], {
+    concurrency: 2,
+  });
   if (!url || (yield* read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) !== value) return null;
   return { url, issuer: issuer || url, environmentCredential: value };
 });

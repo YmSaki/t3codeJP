@@ -948,6 +948,21 @@ describe("releaseManagedTunnelOnShutdown", () => {
         linkSuspended: "relay_changed",
         publishAgentActivity: false,
       });
+      const reading = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const legacy = yield* Effect.forkChild(
+        readStoredRelayConnection({
+          ...store,
+          get: (name) =>
+            name === RELAY_URL_SECRET
+              ? store.get(name).pipe(
+                  Effect.tap(() => Deferred.succeed(reading, undefined)),
+                  Effect.tap(() => Deferred.await(resume)),
+                )
+              : store.get(name),
+        }),
+      );
+      yield* Deferred.await(reading);
       yield* link.applyRelayConfig({
         relayUrl: "https://relay.example.test",
         cloudUserId: "user-123",
@@ -956,6 +971,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
           "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
         endpointRuntime: null,
       });
+      yield* Deferred.succeed(resume, undefined);
+      expect(yield* Fiber.join(legacy)).toBeNull();
 
       const state = yield* link.linkState();
       expect(state).toMatchObject({ linked: true });
