@@ -297,16 +297,22 @@ it.each([
         availableMemoryBytes: 900,
       }),
     );
-    // A new draft reads the project's t3.json for its default workspace mode before it opens.
+    const projectFile = Promise.withResolvers<void>();
+    using _releaseFile = { [Symbol.dispose]: () => projectFile.resolve() };
+    if (sendRole !== "pm") projectFile.resolve();
+    const contents = sendRole === "pm" ? JSON.stringify({ defaultThreadEnvMode: "worktree" }) : "";
     using _projectFile = answerRpc(
       WS_METHODS.projectsReadFile,
       (input: { readonly relativePath: string }) =>
-        Effect.succeed({
-          relativePath: input.relativePath,
-          contents: "",
-          byteLength: 0,
-          truncated: false,
-          exists: false,
+        Effect.promise(async () => {
+          await projectFile.promise;
+          return {
+            relativePath: input.relativePath,
+            contents,
+            byteLength: contents.length,
+            truncated: false,
+            exists: contents.length > 0,
+          };
         }),
     );
     // Earlier tests leave that read unanswered in the shared registry; start it again.
@@ -624,6 +630,21 @@ it.each([
     } else {
       await userEvent.click(page.getByTestId("composer-editor"));
       await userEvent.keyboard("plan the release{Enter}");
+      if (sendRole === "pm") {
+        expect(launches).toHaveLength(0);
+        await expect
+          .element(page.getByTestId("composer-editor"))
+          .toHaveTextContent("plan the release");
+        projectFile.resolve();
+        await expect
+          .element(page.getByText("Select a base branch before sending in New worktree mode."))
+          .toBeVisible();
+        expect(launches).toHaveLength(0);
+        const store = useComposerDraftStore.getState();
+        const draftId = store.getDraftIdByRef(scopeThreadRef(ENVIRONMENT_ID, pmThreadId!))!;
+        store.setDraftThreadContext(draftId, { branch: "main" });
+        await userEvent.keyboard("{Enter}");
+      }
     }
     await vi.waitFor(() => expect(launches).toHaveLength(1));
     // The role, the notice and the send must name one thread, or the notice describes another.

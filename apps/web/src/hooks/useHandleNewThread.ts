@@ -7,6 +7,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
   type ThreadEnvMode,
+  type T3ProjectFile,
   type ThreadId,
 } from "@t3tools/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
@@ -46,6 +47,10 @@ import {
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
+import {
+  applyPendingWorkspaceDefault,
+  cancelPendingWorkspaceDefault,
+} from "../lib/pendingDraftWorkspace";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -240,19 +245,8 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
-    const resolveDefaultEnvMode = async (): Promise<ThreadEnvMode> => {
-      // Environment queries wait for a connection, so reading the project file on an
-      // offline machine would never settle and the draft would never open.
-      const consultProjectFile =
-        project !== undefined &&
-        projectSettings.settings.defaultThreadEnvMode === null &&
-        appAtomRegistry
-          .get(environmentSummaries.connectedEnvironmentIdsAtom)
-          .includes(project.environmentId);
-      const projectFile = consultProjectFile
-        ? await readT3ProjectFile(project.environmentId, project.workspaceRoot)
-        : null;
-      return resolveNewThreadEnvMode({
+    const envModeFor = (projectFile: T3ProjectFile | null) =>
+      resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
           targetServerSettings,
           project?.id ?? null,
@@ -272,6 +266,37 @@ export function createNewThreadHandler(router: AnyRouter) {
             [],
           ) > 0,
       });
+    const startFromOriginFor = (envMode: ThreadEnvMode) =>
+      options?.startFromOrigin ??
+      resolveNewDraftStartFromOrigin({
+        envMode,
+        newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
+      });
+    let pendingFile: Promise<T3ProjectFile | null> | null = null;
+    const resolveDefaultEnvMode = async () => {
+      // Environment queries wait for a connection, so never start a read on an offline machine.
+      const file =
+        project !== undefined &&
+        projectSettings.settings.defaultThreadEnvMode === null &&
+        appAtomRegistry
+          .get(environmentSummaries.connectedEnvironmentIdsAtom)
+          .includes(project.environmentId)
+          ? readT3ProjectFile(project.environmentId, project.workspaceRoot)
+          : null;
+      if (!(file instanceof Promise)) return envModeFor(file);
+      // The window coordinator checks its lease immediately before committing the final workspace.
+      if (options?.beforeCommit || options?.worktreePath) return envModeFor(await file);
+      pendingFile = file;
+      return envModeFor(null);
+    };
+    const finishWorkspace = (draftId: DraftId) => {
+      cancelPendingWorkspaceDefault(draftId);
+      if (pendingFile) {
+        applyPendingWorkspaceDefault(draftId, pendingFile, (file) => {
+          const envMode = envModeFor(file);
+          return { envMode, startFromOrigin: startFromOriginFor(envMode) };
+        });
+      }
     };
     const logicalProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
@@ -379,10 +404,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             branch: null,
             worktreePath: null,
             envMode: defaultEnvMode,
-            startFromOrigin: resolveNewDraftStartFromOrigin({
-              envMode: defaultEnvMode,
-              newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
-            }),
+            startFromOrigin: startFromOriginFor(defaultEnvMode),
           };
         }
         if (
@@ -431,6 +453,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           threadId: emptyStoredDraftThread.threadId,
         };
         seedPrompt(emptyStoredDraftThread.draftId);
+        if (workspaceContext) finishWorkspace(emptyStoredDraftThread.draftId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
           routeTargetAfterWrites?.kind === "draft" &&
@@ -463,6 +486,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           hasStartFromOriginOption
         ) {
           setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
+          cancelPendingWorkspaceDefault(currentRouteTarget.draftId);
         }
         setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
           threadId: latestActiveDraftThread.threadId,
@@ -542,12 +566,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,
         envMode: initialEnvMode,
-        startFromOrigin:
-          options?.startFromOrigin ??
-          resolveNewDraftStartFromOrigin({
-            envMode: initialEnvMode,
-            newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
-          }),
+        startFromOrigin: startFromOriginFor(initialEnvMode),
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
       });
@@ -557,6 +576,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedPrompt(draftId);
+      finishWorkspace(draftId);
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
