@@ -425,11 +425,11 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-image-only-interrupted");
-  useComposerDraftStore
-    .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-      threadId: ThreadId.make("thread-image-only-interrupted"),
-    });
+  const drafts = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => drafts.clearDraftThread(draftId) };
+  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+    threadId: ThreadId.make("thread-image-only-interrupted"),
+  });
   // A refusal fails at once; an interrupted launch would wait for a reconnect and be resent.
   using launch = holdRpc(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
@@ -838,6 +838,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   });
   const draftId = DraftId.make("draft-28338");
   const drafts = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => drafts.clearDraftThread(draftId) };
   drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
     threadId: ThreadId.make("thread-28338"),
   });
