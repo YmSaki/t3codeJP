@@ -132,6 +132,15 @@ export function allowsConnectOrigin(value: string, official: boolean): boolean {
   return official ? url.origin === OFFICIAL_CONNECT.relayUrl : !isUpstreamHost(url.hostname);
 }
 
+export function allowsRelayTraceDestination(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !isUpstreamHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function isUpstreamHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   return host === "t3.codes" || host.endsWith(".t3.codes");

@@ -131,7 +131,15 @@ describe("nonInterferingTracer", () => {
   );
 });
 
-it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtFlush) => {
+it.effect.each([
+  { tracesUrl: "https://traces.example.com", enabledAtFlush: true, expected: 1 },
+  { tracesUrl: "https://traces.example.com", enabledAtFlush: false, expected: 0 },
+  { tracesUrl: "invalid", enabledAtFlush: true, expected: 0 },
+  { tracesUrl: "http://traces.example.com", enabledAtFlush: true, expected: 0 },
+  { tracesUrl: "https://t3.codes/v1/traces", enabledAtFlush: true, expected: 0 },
+  { tracesUrl: "https://RELAY.T3.CODES.:8443/v1/traces", enabledAtFlush: true, expected: 0 },
+  { tracesUrl: "https://t3.codes.example.com/v1/traces", enabledAtFlush: true, expected: 1 },
+])("relay export to $tracesUrl ($enabledAtFlush)", ({ tracesUrl, enabledAtFlush, expected }) => {
   const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
   let enabled = true;
   return Effect.logWarning("private error detail").pipe(
@@ -149,7 +157,7 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
     Layer.effectDiscard,
     Layer.provide(
       layer(
-        { tracesUrl: "https://traces.example.com", tracesDataset: "relay", tracesToken: "token" },
+        { tracesUrl, tracesDataset: "relay", tracesToken: "token" },
         { serviceName: "t3code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
         { isEnabled: () => enabled },
       ),
@@ -165,8 +173,8 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
     Effect.scoped,
     Effect.andThen(
       Effect.sync(() => {
-        expect(fetchFn).toHaveBeenCalledTimes(Number(enabledAtFlush));
-        if (!enabledAtFlush) return;
+        expect(fetchFn).toHaveBeenCalledTimes(expected);
+        if (!expected) return;
         const sent = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
         expect(sent).toContain("/api/threads");
         expect(sent).not.toMatch(

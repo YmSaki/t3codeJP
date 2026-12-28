@@ -10,6 +10,8 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import type { HttpBody } from "effect/http/HttpBody";
 import { OtlpSerialization, OtlpTracer } from "effect/observability";
 
+import { allowsRelayTraceDestination } from "./productConfig.ts";
+
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
   readonly tracesDataset: string;
@@ -204,7 +206,7 @@ export function layer(
     readonly getConsent?: (environmentId: string | undefined) => boolean | string;
   },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
-  if (config === null) {
+  if (config === null || !allowsRelayTraceDestination(config.tracesUrl)) {
     return Layer.succeed(RelayClientTracer, Option.none());
   }
 
