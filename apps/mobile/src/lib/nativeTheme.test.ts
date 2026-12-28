@@ -29,7 +29,9 @@ describe("native theme colors", () => {
   it.each(cases)(
     "$label $appearance keeps native labels legible on every container",
     ({ themeId, appearance }) => {
-      const colors = createNativeThemeColors(getMobileThemeVariables(themeId, appearance));
+      const variables = getMobileThemeVariables(themeId, appearance);
+      const colors = createNativeThemeColors(variables);
+      expect(createNativeThemeColors(variables)).toBe(colors);
       for (const surface of [
         colors.surface,
         colors.surfaceContainer,
