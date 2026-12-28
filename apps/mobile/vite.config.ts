@@ -80,18 +80,28 @@ const gtTestModule = "\0gt-react-native";
 const gtReactNativeEntry = require.resolve("gt-react-native");
 const gtTestConfig = JSON.stringify({ defaultLocale: require("./gt.config.json").defaultLocale });
 const gtTestModuleCode = `
+import { createElement } from "react";
+import { InternalGTProvider } from "@generaltranslation/react-core/components";
 import { I18nStore, ReactI18nCache, initializeI18nConfig, setI18nStore, setReactI18nCache } from "@generaltranslation/react-core/pure";
 import { ReadonlyConditionStore, createConditionStoreSingleton } from "gt-i18n/internal";
 const config = ${gtTestConfig};
 initializeI18nConfig(config, "SPA");
 setReactI18nCache(new ReactI18nCache(config));
 createConditionStoreSingleton().setConditionStore(new ReadonlyConditionStore({ locale: config.defaultLocale }));
-setI18nStore(new I18nStore());
+const i18nStore = new I18nStore();
+setI18nStore(i18nStore);
 export * from "@generaltranslation/react-core/components";
 export * from "@generaltranslation/react-core/hooks";
 export * from "@generaltranslation/react-core/pure";
 export const initializeGT = () => {};
-export const GTProvider = (props) => props.children;
+// A stable catalog keeps useMessages stable between renders, as it is in the app.
+const translations = {};
+const noop = () => {};
+export const GTProvider = ({ children, locale = config.defaultLocale }) =>
+  createElement(InternalGTProvider, {
+    locale, translations, i18nStore, enableI18n: true,
+    setLocale: noop, setRegion: noop, setEnableI18n: noop,
+  }, children);
 `;
 
 export default defineConfig({
