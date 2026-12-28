@@ -44,6 +44,7 @@ const phone: PreviewMiniPlayerSource = {
 
 function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: ScopedThreadRef }) {
   const [store] = useState(createChatCanvasStore);
+  const [composer, setComposer] = useState<HTMLDivElement | null>(null);
   const miniPlayer = usePreviewMiniPlayerStore((state) =>
     selectThreadPreviewMiniPlayer(state.byThreadKey, threadRef),
   );
@@ -54,8 +55,13 @@ function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: Scoped
       rightPanelOpen={false}
       threadRef={threadRef}
       preview={preview}
-      composerOverlayElement={null}
+      composerOverlayElement={composer}
     >
+      <div
+        ref={setComposer}
+        data-testid="composer"
+        style={{ position: "absolute", bottom: 0, height: 160 }}
+      />
       {miniPlayer ? (
         <ThreadPreviewMiniPlayerHost threadRef={threadRef} miniPlayer={miniPlayer} />
       ) : null}
@@ -63,7 +69,7 @@ function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: Scoped
   );
 }
 
-it("holds its frame through a source change and stops when the gesture is interrupted", async () => {
+it("holds its frame through interruptions and reserves chat space after a resize", async () => {
   using _state = vi
     .spyOn(deviceEnvironment, "state")
     .mockReturnValue(Atom.make<AsyncResult.AsyncResult<DeviceServiceState>>(AsyncResult.initial()));
@@ -132,6 +138,18 @@ it("holds its frame through a source change and stops when the gesture is interr
   await act(() => window.dispatchEvent(new Event("blur")));
   await point(handle("west"), "pointermove", landscape.left - 100, landscape.top + 10, 1);
   expect(rect()).toEqual(landscape);
+
+  await point(handle("west"), "pointerdown", landscape.left, landscape.top + 10, 1);
+  await point(handle("west"), "pointermove", landscape.left - 640, landscape.top + 10, 1);
+  await point(handle("west"), "pointerup", landscape.left - 640, landscape.top + 10, 0);
+  const canvas = player.closest<HTMLElement>("[data-chat-canvas]")!;
+  expect(canvas.dataset.previewOverlapsChat).toBe("true");
+  expect(rect().bottom).toBeLessThanOrEqual(
+    screen.getByTestId("composer").element().getBoundingClientRect().top,
+  );
+  expect(Number.parseFloat(canvas.style.getPropertyValue("--chat-lane-inset-end"))).toBeGreaterThan(
+    0,
+  );
 });
 
 it("keeps one stream when switching between threads floating the same device", async () => {
