@@ -10,7 +10,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -371,6 +373,9 @@ describe("GitHubRest", () => {
   it.effect.each(["", "unavailable"])(
     "keeps the existing HTTP client when gh's socket is %s",
     (config) => {
+      const reading = Deferred.makeUnsafe<void>();
+      const release = Deferred.makeUnsafe<void>();
+      let clientReady = false;
       const requests: Array<HttpClientRequest.HttpClientRequest> = [];
       const fallback = Layer.succeed(
         HttpClient.HttpClient,
@@ -384,20 +389,26 @@ describe("GitHubRest", () => {
       const host = TestSourceControlHost.layer({
         process: {
           run: () =>
-            config === ""
-              ? Effect.succeed(TestSourceControlHost.processOutput("\n"))
-              : Effect.fail(
-                  new VcsProcessTimeoutError({
-                    operation: "GitHubHttpClient.config",
-                    command: "gh",
-                    cwd: "/",
-                    timeoutMs: 10_000,
-                  }),
-                ),
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(
+                config === ""
+                  ? Effect.succeed(TestSourceControlHost.processOutput("\n"))
+                  : Effect.fail(
+                      new VcsProcessTimeoutError({
+                        operation: "GitHubHttpClient.config",
+                        command: "gh",
+                        cwd: "/",
+                        timeoutMs: 10_000,
+                      }),
+                    ),
+              ),
+            ),
         },
       });
-      return Effect.gen(function* () {
+      const request = Effect.gen(function* () {
         const api = yield* HttpClient.HttpClient;
+        clientReady = true;
         const answer = yield* api.execute(
           HttpClientRequest.get("https://api.github.com/user").pipe(
             HttpClientRequest.bearerToken("first"),
@@ -412,6 +423,15 @@ describe("GitHubRest", () => {
       }).pipe(
         Effect.provide(GitHubHttpClient.layer.pipe(Layer.provide(Layer.merge(host, fallback)))),
       );
+      return Effect.gen(function* () {
+        const response = yield* request.pipe(Effect.forkChild);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust(0);
+        expect(clientReady).toBe(true);
+        expect(requests).toHaveLength(0);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(response);
+      });
     },
   );
 

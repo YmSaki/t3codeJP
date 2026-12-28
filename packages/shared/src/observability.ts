@@ -425,6 +425,7 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
   let buffer: Array<{ readonly text: string; readonly bytes: number }> = [];
   let bufferBytes = 0;
   const maxBufferBytes = Math.max(options.maxBytes, 4 * 1024 * 1024);
+  const wakeRequests = yield* Queue.sliding<void>(1);
   const flushRequests = yield* Queue.sliding<void>(1);
   const flushSemaphore = yield* Semaphore.make(1);
   let writeFailing = false;
@@ -520,12 +521,21 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
     );
 
   yield* Effect.addFinalizer(() => flush.pipe(Effect.ignore));
+  // A backlog warning needs one more flush to report recovery, even after the buffer drains.
+  const needsFlush = () => buffer.length > 0 || (failureReported && !writeFailing);
+  const waitForBatchWindow = Effect.gen(function* () {
+    while (buffer.length < FLUSH_BUFFER_THRESHOLD) {
+      yield* Queue.take(flushRequests);
+    }
+  }).pipe(Effect.timeoutOption(`${options.batchWindowMs} millis`));
   yield* Effect.forkScoped(
-    Queue.take(flushRequests).pipe(
-      Effect.timeoutOption(`${options.batchWindowMs} millis`),
-      Effect.andThen(flush),
-      Effect.forever,
-    ),
+    Effect.gen(function* () {
+      while (!needsFlush()) {
+        yield* Queue.take(wakeRequests);
+      }
+      if (buffer.length < FLUSH_BUFFER_THRESHOLD) yield* waitForBatchWindow;
+      yield* flush;
+    }).pipe(Effect.forever),
   );
 
   return {
@@ -541,6 +551,9 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
         }
         buffer.push({ text, bytes });
         bufferBytes += bytes;
+        if (buffer.length === 1) {
+          Queue.offerUnsafe(wakeRequests, undefined);
+        }
         if (buffer.length >= FLUSH_BUFFER_THRESHOLD) {
           Queue.offerUnsafe(flushRequests, undefined);
         }

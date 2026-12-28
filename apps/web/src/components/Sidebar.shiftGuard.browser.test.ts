@@ -69,6 +69,16 @@ describe("sidebar shift guard", () => {
     expect(list.pressed).toEqual(["A", "B"]);
   });
 
+  it("keeps a stationary row clickable when the list moves to fill the removed row's space", async () => {
+    await using screen = await render(null);
+    using list = mountList(screen.container, ["A", "B"]);
+    list.remove("A");
+    list.button("B").closest("ul")!.style.top = "40px";
+    list.guard.update();
+    await userEvent.click(list.button("B"));
+    expect(list.pressed).toEqual(["B"]);
+  });
+
   it("keeps rows clickable when an empty list first fills", async () => {
     await using screen = await render(null);
     using list = mountList(screen.container, []);

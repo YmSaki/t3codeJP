@@ -70,6 +70,17 @@ describe("chat canvas model", () => {
     });
     expect(model.layout.overlapsDetailsCard).toBe(false);
     expect(model.detailsCardMode).toBe("inline");
+
+    const chat = (measuredFor: typeof threadRef, fullContentHeight: number) =>
+      resolveChatCanvasModel({
+        measurements: measurements(1100),
+        detailsCardMeasurement: { threadRef: measuredFor, width: 280, fullContentHeight },
+        threadRef,
+        preview: null,
+        detailsCardInlineOpen: true,
+      }).layout.chat;
+    expect(chat(otherThreadRef, 0)).toEqual(chat(threadRef, 400));
+    expect(chat(threadRef, 0).width).toBeGreaterThan(chat(threadRef, 400).width);
   });
 
   it("keeps state identity when a measurement repeats", () => {
