@@ -278,7 +278,9 @@ catalogs:
 
 overrides:
   expo-observe: 58.0.18
+  '@generaltranslation/format': 0.1.9
   '@generaltranslation/icu': 0.1.2
+  gt-i18n: 1.0.40
   '@react-native/normalize-colors': 0.88.1
   '@vitest/browser': 5.0.5
   '@vitest/browser-playwright': 5.0.5
@@ -379,8 +381,10 @@ patchedDependencies:
   '@effect/vitest@4.1.5': dd0bf2b1ae0f63aff0d620ebc67b82d19759b3fa69a608ef85e2a5b40b4d46c5
   '@expo/ui@58.0.27': 9f2547678939f4ec78fe45163b6455aad63d3c80353d7e0cc783f6a61a7ccc2f
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
+  '@generaltranslation/format@0.1.9': eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f
   '@generaltranslation/icu@0.1.2': 33b2190a32fa49f7379dd4ec49ae3edf39cd59e671cb09939a86be1f4232c6ce
   '@muse-code/sdk@1.4.6': 7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101
+  '@legendapp/list@3.7.3': 32a5764b9f8961f4dd8629750b8367cbfb3431ef3b96a8bae1aebf3a89b384a2
   '@pierre/diffs@1.7.0-beta.4': 7edcdd484a99c7ec0b2667499c4cb21d113ec9bea1f8570c0b0a030d33bbf1cd
   '@react-native-menu/menu@2.0.0': 6872ba71b9847c5a0210b1b896923dadc3860faedfe28d9f062bcedfe786ef1d
   '@react-native/normalize-colors@0.88.1': ee03bb127a0bb2c0e3abfb6934cda866219450cf09a5af7ddac9cdaff78ad80c
@@ -399,6 +403,7 @@ patchedDependencies:
   expo-sharing@58.0.22: 321a86e1471e34c53f1f2937fbb4304ea3f7b7a78ad9e4d35febc2b9e73e9688
   expo-video@58.0.13: e80ec3ef8c4af50a607beea1c0917e71ba679844efdb702b45d17a5f03cf466c
   expo-widgets@58.0.27: 0e26817ca487a5156bcc9499f7db2e99a7d102f4a53b6b738f00552958774c86
+  gt-i18n@1.0.40: 3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8
   gt-react-native@11.4.18: 3ef9a83deac18e6dabdd85b57bf81766ce09047510bd46ac7ab1bc0669ee671f
   knip@6.34.0: a65e8b6d7acb6001220f6d42bb35a45c21b8725803e676156abbd873a610dc7e
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
@@ -490,7 +495,7 @@ importers:
         version: 1.3.2
       gt-i18n:
         specifier: 1.0.40
-        version: 1.0.40
+        version: 1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8)
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1
@@ -588,7 +593,7 @@ importers:
         version: 5.4.6
       '@legendapp/list':
         specifier: 3.7.3
-        version: 3.7.3(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
+        version: 3.7.3(patch_hash=32a5764b9f8961f4dd8629750b8367cbfb3431ef3b96a8bae1aebf3a89b384a2)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
       '@material/material-color-utilities':
         specifier: 0.3.0
         version: 0.3.0
@@ -1145,7 +1150,7 @@ importers:
         version: 5.3.0
       '@legendapp/list':
         specifier: 3.7.3
-        version: 3.7.3(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
+        version: 3.7.3(patch_hash=32a5764b9f8961f4dd8629750b8367cbfb3431ef3b96a8bae1aebf3a89b384a2)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
@@ -1606,7 +1611,7 @@ importers:
         version: 18.0.0(emojibase@18.0.0)
       gt-i18n:
         specifier: 1.0.40
-        version: 1.0.40
+        version: 1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8)
       jszip:
         specifier: 3.10.1
         version: 3.10.1
@@ -2188,7 +2193,7 @@ importers:
         version: 1.6.0
       gt-i18n:
         specifier: 1.0.40
-        version: 1.0.40
+        version: 1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8)
       hast-util-sanitize:
         specifier: ^5.0.2
         version: 5.0.2
@@ -2686,6 +2691,9 @@ importers:
       '@effect/vitest':
         specifier: 4.1.5
         version: 4.1.5(patch_hash=dd0bf2b1ae0f63aff0d620ebc67b82d19759b3fa69a608ef85e2a5b40b4d46c5)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(effect@4.1.5(patch_hash=c6feb8743d565e48d38dd57c359b3f087517180e79461a26e7e7edc11ce37bbc))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
+      '@generaltranslation/format':
+        specifier: 0.1.9
+        version: 0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)
       '@generaltranslation/icu':
         specifier: 0.1.2
         version: 0.1.2(patch_hash=33b2190a32fa49f7379dd4ec49ae3edf39cd59e671cb09939a86be1f4232c6ce)
@@ -2698,6 +2706,9 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      gt-i18n:
+        specifier: 1.0.40
+        version: 1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8)
       jszip:
         specifier: 3.10.1
         version: 3.10.1
@@ -15442,7 +15453,7 @@ snapshots:
 
   '@generaltranslation/api@0.5.6': {}
 
-  '@generaltranslation/format@0.1.9':
+  '@generaltranslation/format@0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)':
     dependencies:
       '@generaltranslation/icu': 0.1.2(patch_hash=33b2190a32fa49f7379dd4ec49ae3edf39cd59e671cb09939a86be1f4232c6ce)
 
@@ -15455,9 +15466,9 @@ snapshots:
 
   '@generaltranslation/react-core@11.4.18(react@19.3.0)':
     dependencies:
-      '@generaltranslation/format': 0.1.9
+      '@generaltranslation/format': 0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)
       generaltranslation: 9.5.9
-      gt-i18n: 1.0.40
+      gt-i18n: 1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8)
       react: 19.3.0
 
   '@generaltranslation/supported-locales@2.1.45':
@@ -15469,7 +15480,7 @@ snapshots:
       '@babel/parser': 7.29.8
       '@babel/traverse': 7.29.7(supports-color@8.1.1)
       '@babel/types': 7.29.8
-      '@generaltranslation/format': 0.1.9
+      '@generaltranslation/format': 0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)
       '@vue/shared': 3.5.45
       enhanced-resolve: 5.24.5
       entities: 7.0.1
@@ -15710,7 +15721,7 @@ snapshots:
   '@koromix/koffi-win32-x64@3.3.6':
     optional: true
 
-  '@legendapp/list@3.7.3(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)':
+  '@legendapp/list@3.7.3(patch_hash=32a5764b9f8961f4dd8629750b8367cbfb3431ef3b96a8bae1aebf3a89b384a2)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       use-sync-external-store: 1.7.0(react@19.3.0)
@@ -20089,7 +20100,7 @@ snapshots:
   generaltranslation@9.5.9:
     dependencies:
       '@generaltranslation/api': 0.5.6
-      '@generaltranslation/format': 0.1.9
+      '@generaltranslation/format': 0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)
       '@generaltranslation/icu': 0.1.2(patch_hash=33b2190a32fa49f7379dd4ec49ae3edf39cd59e671cb09939a86be1f4232c6ce)
       '@noble/hashes': 2.4.0
 
@@ -20190,9 +20201,9 @@ snapshots:
 
   graphql@16.14.1: {}
 
-  gt-i18n@1.0.40:
+  gt-i18n@1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8):
     dependencies:
-      '@generaltranslation/format': 0.1.9
+      '@generaltranslation/format': 0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)
       generaltranslation: 9.5.9
 
   gt-react-native@11.4.18(patch_hash=3ef9a83deac18e6dabdd85b57bf81766ce09047510bd46ac7ab1bc0669ee671f)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0):
@@ -20205,11 +20216,11 @@ snapshots:
       '@formatjs/intl-numberformat': 8.15.6
       '@formatjs/intl-pluralrules': 5.4.6
       '@formatjs/intl-relativetimeformat': 11.4.13
-      '@generaltranslation/format': 0.1.9
+      '@generaltranslation/format': 0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)
       '@generaltranslation/react-core': 11.4.18(react@19.3.0)
       '@generaltranslation/supported-locales': 2.1.45
       generaltranslation: 9.5.9
-      gt-i18n: 1.0.40
+      gt-i18n: 1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8)
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6)
 
@@ -20217,7 +20228,7 @@ snapshots:
     dependencies:
       '@generaltranslation/react-core': 11.4.18(react@19.3.0)
       generaltranslation: 9.5.9
-      gt-i18n: 1.0.40
+      gt-i18n: 1.0.40(patch_hash=3cee19cf3e868ade0fe22369c15ca86dfc74fcf071b421023b7dce3547e33ae8)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
@@ -20243,7 +20254,7 @@ snapshots:
       '@babel/traverse': 7.29.7(supports-color@8.1.1)
       '@babel/types': 7.29.8
       '@clack/prompts': 1.0.0-alpha.6
-      '@generaltranslation/format': 0.1.9
+      '@generaltranslation/format': 0.1.9(patch_hash=eaab277e9af1a879f8b93c4b2271f506a15d084fe3e0c289f9aa33799947f27f)
       '@generaltranslation/icu': 0.1.2(patch_hash=33b2190a32fa49f7379dd4ec49ae3edf39cd59e671cb09939a86be1f4232c6ce)
       '@generaltranslation/python-extractor': 0.2.64
       '@generaltranslation/supported-locales': 2.1.45

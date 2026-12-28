@@ -64,13 +64,16 @@ describe("useActiveRowReveal", () => {
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
-    await userEvent.hover(screen.getByText("thread-2", { exact: true }));
+    const row = screen.getByText("thread-2", { exact: true });
+    await userEvent.hover(row);
     // Even a no-op scroll forces a layout of the thread being opened.
+    using getClientRects = vi.spyOn(row.element(), "getClientRects");
     using scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
 
     await screen.rerender(<RevealList reveal={reveal} rowKeys={keys} activeKey="thread-2" />);
 
     await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
+    expect(getClientRects).not.toHaveBeenCalled();
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 

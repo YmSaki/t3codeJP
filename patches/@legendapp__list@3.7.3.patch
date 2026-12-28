@@ -1,0 +1,24 @@
+diff --git a/react.js b/react.js
+index 24cc605..9d8b645 100644
+--- a/react.js
++++ b/react.js
+@@ -8970,3 +8970,6 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Reading scrollTop forces layout even for callers that only need row data.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+diff --git a/react.mjs b/react.mjs
+index 2cf1995..1bb295f 100644
+--- a/react.mjs
++++ b/react.mjs
+@@ -8949,3 +8949,6 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Reading scrollTop forces layout even for callers that only need row data.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {

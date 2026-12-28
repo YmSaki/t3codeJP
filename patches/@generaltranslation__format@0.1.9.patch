@@ -1,0 +1,72 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 205502b..c62b082 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -248,4 +248,15 @@ const isCustomLanguage = (language) => {
+ */
++const validLocales = new Map();
+ const _isValidLocale = (locale, customMapping) => {
+-	locale = getCustomLocaleCode(customMapping, locale) || locale;
++	// Resolve each time because callers can edit a custom mapping in place.
++	const code = getCustomLocaleCode(customMapping, locale) || locale;
++	if (typeof code !== "string" || code.length > 64) return checkLocale(code);
++	const cached = validLocales.get(code);
++	if (cached !== void 0) return cached;
++	const valid = checkLocale(code);
++	if (validLocales.size >= 64) validLocales.clear();
++	validLocales.set(code, valid);
++	return valid;
++};
++const checkLocale = (locale) => {
+ 	try {
+@@ -321,3 +332,14 @@ function _prepareApprovedLocales(approvedLocales, customMapping) {
+ */
++const dialectPairs = new Map();
+ function _isSameDialect(...locales) {
++	if (locales.length !== 2 || !locales.every(code => typeof code === "string" && code.length <= 64)) return compareDialects(locales);
++	const key = JSON.stringify(locales);
++	const cached = dialectPairs.get(key);
++	if (cached !== void 0) return cached;
++	const same = compareDialects(locales);
++	if (dialectPairs.size >= 128) dialectPairs.clear();
++	dialectPairs.set(key, same);
++	return same;
++}
++function compareDialects(locales) {
+ 	try {
+diff --git a/dist/index.mjs b/dist/index.mjs
+index e36debc..12f9477 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -247,4 +247,15 @@ const isCustomLanguage = (language) => {
+ */
++const validLocales = new Map();
+ const _isValidLocale = (locale, customMapping) => {
+-	locale = getCustomLocaleCode(customMapping, locale) || locale;
++	// Resolve each time because callers can edit a custom mapping in place.
++	const code = getCustomLocaleCode(customMapping, locale) || locale;
++	if (typeof code !== "string" || code.length > 64) return checkLocale(code);
++	const cached = validLocales.get(code);
++	if (cached !== void 0) return cached;
++	const valid = checkLocale(code);
++	if (validLocales.size >= 64) validLocales.clear();
++	validLocales.set(code, valid);
++	return valid;
++};
++const checkLocale = (locale) => {
+ 	try {
+@@ -320,3 +331,14 @@ function _prepareApprovedLocales(approvedLocales, customMapping) {
+ */
++const dialectPairs = new Map();
+ function _isSameDialect(...locales) {
++	if (locales.length !== 2 || !locales.every(code => typeof code === "string" && code.length <= 64)) return compareDialects(locales);
++	const key = JSON.stringify(locales);
++	const cached = dialectPairs.get(key);
++	if (cached !== void 0) return cached;
++	const same = compareDialects(locales);
++	if (dialectPairs.size >= 128) dialectPairs.clear();
++	dialectPairs.set(key, same);
++	return same;
++}
++function compareDialects(locales) {
+ 	try {

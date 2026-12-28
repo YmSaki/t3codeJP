@@ -1,0 +1,60 @@
+diff --git a/dist/versionId-BDwkPmu8.mjs b/dist/versionId-BDwkPmu8.mjs
+index 48cc268..84aa282 100644
+--- a/dist/versionId-BDwkPmu8.mjs
++++ b/dist/versionId-BDwkPmu8.mjs
+@@ -639,2 +639,3 @@ function resolveCanonicalLocale$1(locale) {
+ */
++const messageIds = new Map();
+ function hashMessage(message, options) {
+@@ -642,3 +643,12 @@ function hashMessage(message, options) {
+ 	if (metadataOptions.$_hash != null) return metadataOptions.$_hash;
+-	return hashSource({
++	// Only template metadata identifies the translation. Never retain variable values or JSX.
++	const { $format, $context, $maxChars, $requiresReview } = options;
++	const cacheable = typeof message === "string" && message.length <= 512 &&
++		($format === "ICU" || $format === "STRING") &&
++		($context == null || typeof $context === "string" && $context.length <= 128) &&
++		($maxChars == null || Number.isFinite($maxChars));
++	const key = cacheable ? JSON.stringify([message, $format, $context, $maxChars, $requiresReview === true]) : null;
++	const cached = key === null ? void 0 : messageIds.get(key);
++	if (cached !== void 0) return cached;
++	const id = hashSource({
+ 		source: options.$format === "ICU" ? indexVars(message) : message,
+@@ -649,2 +659,7 @@ function hashMessage(message, options) {
+ 	});
++	if (key !== null) {
++		if (messageIds.size >= 2048) messageIds.delete(messageIds.keys().next().value);
++		messageIds.set(key, id);
++	}
++	return id;
+ }
+diff --git a/dist/versionId-WIgaTRdx.cjs b/dist/versionId-WIgaTRdx.cjs
+index 6626b29..ff77d22 100644
+--- a/dist/versionId-WIgaTRdx.cjs
++++ b/dist/versionId-WIgaTRdx.cjs
+@@ -639,2 +639,3 @@ function resolveCanonicalLocale(locale) {
+ */
++const messageIds = new Map();
+ function hashMessage(message, options) {
+@@ -642,3 +643,12 @@ function hashMessage(message, options) {
+ 	if (metadataOptions.$_hash != null) return metadataOptions.$_hash;
+-	return (0, generaltranslation_id.hashSource)({
++	// Only template metadata identifies the translation. Never retain variable values or JSX.
++	const { $format, $context, $maxChars, $requiresReview } = options;
++	const cacheable = typeof message === "string" && message.length <= 512 &&
++		($format === "ICU" || $format === "STRING") &&
++		($context == null || typeof $context === "string" && $context.length <= 128) &&
++		($maxChars == null || Number.isFinite($maxChars));
++	const key = cacheable ? JSON.stringify([message, $format, $context, $maxChars, $requiresReview === true]) : null;
++	const cached = key === null ? void 0 : messageIds.get(key);
++	if (cached !== void 0) return cached;
++	const id = (0, generaltranslation_id.hashSource)({
+ 		source: options.$format === "ICU" ? (0, generaltranslation_internal.indexVars)(message) : message,
+@@ -649,2 +659,7 @@ function hashMessage(message, options) {
+ 	});
++	if (key !== null) {
++		if (messageIds.size >= 2048) messageIds.delete(messageIds.keys().next().value);
++		messageIds.set(key, id);
++	}
++	return id;
+ }
