@@ -4,15 +4,17 @@ import type {
   OtlpSignal,
 } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
+import { allowsOtlpDestination } from "@t3tools/shared/productConfig";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 import { OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "../config.ts";
+import { otlpHttpClient } from "./OtlpHttpClient.ts";
 
 const CHECK_TIMEOUT = "5 seconds";
 
@@ -39,7 +41,7 @@ const emptyExport = (
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = yield* otlpHttpClient;
 
   const running = {
     traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
@@ -51,6 +53,7 @@ const make = Effect.gen(function* () {
     signal,
     url,
   }: OtlpEndpointCheckInput) {
+    if (!allowsOtlpDestination(url)) return { _tag: "Unreachable", timedOut: false } as const;
     const { url: runningUrl, export: signalExport } = running[signal];
     const headers = url === runningUrl ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {
@@ -64,7 +67,6 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.map(({ status }) => ({ status })),
         Effect.scoped,
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
         Effect.withTracerEnabled(false),
         Effect.timeoutOption(CHECK_TIMEOUT),
         Effect.option,

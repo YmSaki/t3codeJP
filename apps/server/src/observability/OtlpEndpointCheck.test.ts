@@ -84,6 +84,8 @@ describe("OtlpEndpointCheck", () => {
     });
     return Effect.gen(function* () {
       for (const signal of ["traces", "metrics", "logs"] as const) {
+        const blocked = yield* check({ signal, url: "https://collector.t3.codes./v1/" + signal });
+        assert.deepStrictEqual(blocked, { _tag: "Unreachable", timedOut: false });
         const runningUrl = `https://collector.example.com/v1/${signal}`;
         yield* check({ signal, url: runningUrl });
         yield* check({ signal, url: "https://elsewhere.example.com/collect" });

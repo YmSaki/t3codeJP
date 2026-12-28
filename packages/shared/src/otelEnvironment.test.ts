@@ -257,6 +257,30 @@ describe("OtelEnvironment", () => {
     });
     it.each([
       {
+        name: "a T3 upstream URL disables export even with a separate collector configured",
+        otel: withLogs(otelExport),
+        t3Url: "https://T3.CODES./v1/logs",
+        expected: undefined,
+      },
+      {
+        name: "an upstream OTEL endpoint does not fall through to saved settings",
+        otel: withLogs(
+          OtelEnvironment.OtelSignal.Export({
+            ...otelExport,
+            url: "https://traces.t3.codes/v1/logs",
+          }),
+        ),
+        t3Url: undefined,
+        expected: undefined,
+      },
+      {
+        name: "a desktop upstream bootstrap cannot re-enable export",
+        otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
+        t3Url: undefined,
+        bootstrapUrl: "http://relay.t3.codes:4318/v1/logs",
+        expected: undefined,
+      },
+      {
         name: "T3CODE_OTLP_*_URL wins over a signal the OTEL variables turned off",
         otel: withLogs(OtelEnvironment.OtelSignal.Off()),
         t3Url: "http://t3:4318/v1/logs",
@@ -320,17 +344,33 @@ describe("OtelEnvironment", () => {
           source: "settings" as const,
         },
       },
-    ])("$name", ({ otel, t3Url, bootstrapUrl = "", expected }) => {
-      assert.deepStrictEqual(
-        OtelEnvironment.resolveSignalEndpoint(
-          otel,
-          "logs",
-          { url: t3Url, export: t3Export },
-          { bootstrapUrl, settingsUrl: "http://settings:4318/v1/logs" },
-        ),
+      {
+        name: "a persisted upstream collector stays disabled",
+        otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
+        t3Url: undefined,
+        settingsUrl: "https://api.t3.codes/v1/logs",
+        expected: undefined,
+      },
+    ])(
+      "$name",
+      ({
+        otel,
+        t3Url,
+        bootstrapUrl = "",
+        settingsUrl = "http://settings:4318/v1/logs",
         expected,
-      );
-    });
+      }) => {
+        assert.deepStrictEqual(
+          OtelEnvironment.resolveSignalEndpoint(
+            otel,
+            "logs",
+            { url: t3Url, export: t3Export },
+            { bootstrapUrl, settingsUrl },
+          ),
+          expected,
+        );
+      },
+    );
   });
 
   it.effect("an exporter of none keeps the Settings endpoint from re-enabling its signal", () =>

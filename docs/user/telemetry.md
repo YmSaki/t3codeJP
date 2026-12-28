@@ -124,6 +124,10 @@ To send traces, metrics, or logs to an OpenTelemetry receiver, open
 **Settings > Maintenance > Diagnostics**, select an environment, and enter each signal's OTLP HTTP
 endpoint under **OpenTelemetry export** (for example `http://localhost:4318/v1/traces`). Save, then
 restart that environment's server. The receiver must be reachable from the server's machine.
+Use the receiver's final URL. T3 Code JP blocks OTLP requests to `t3.codes` and its subdomains
+and does not follow redirects. A blocked endpoint disables that signal's export even if another
+endpoint is saved.
+
 **Test** sends an empty export from the server to check an endpoint before or after you save it;
 saved endpoints are checked when the section opens. Checks send authentication headers only to
 the signal's currently running endpoint and do not follow redirects. To check a new endpoint
