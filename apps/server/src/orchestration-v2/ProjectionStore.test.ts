@@ -4937,7 +4937,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
-        SET type = 'command_execution', payload_json = json_set(payload_json, '$.type', 'command_execution')
+        SET type = 'command_execution',
+          payload_json = json_set(json_remove(payload_json, '$.text', '$.messageId', '$.streaming'), '$.type', 'command_execution')
         WHERE thread_id = ${threadId} AND ordinal BETWEEN 2 AND 70
       `;
 
@@ -5328,11 +5329,41 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           false,
           "work",
         );
-        assert.isAtMost(page.items.length, 75);
-        for (const row of page.items) workIds.add(row.sourceItemId);
+        assert.lengthOf(page.items, Math.min(150, 999 - workIds.size));
+        for (const row of page.items) {
+          assert.isFalse(workIds.has(row.sourceItemId));
+          workIds.add(row.sourceItemId);
+        }
         workCursor = page.nextCursor;
       }
       assert.strictEqual(workIds.size, 999);
+
+      // A large raw output is cheap on the wire but expensive to load before projection.
+      const setWorkOutput = (output: string) => sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.output', ${output})
+        WHERE thread_id = ${threadId} AND ordinal = 900
+      `;
+      yield* setWorkOutput("大".repeat(360_000));
+      const limited = yield* historyPage(
+        threadId,
+        anchor.item.deferredWork!.cursor,
+        anchor.sourceItemId,
+        false,
+        "work",
+      );
+      assert.lengthOf(limited.items, 75);
+      assert.strictEqual(decodeThreadHistoryCursor(limited.nextCursor!).p, 925);
+      yield* setWorkOutput("ok");
+      const resumed = yield* historyPage(
+        threadId,
+        limited.nextCursor!,
+        anchor.sourceItemId,
+        false,
+        "work",
+      );
+      assert.lengthOf(resumed.items, 150);
+      assert.strictEqual(resumed.items.at(-1)?.sourceItemId, "turn-item:bounded-sql-history:925");
       const secondItemId = TurnItemId.make("turn-item:bounded-sql-history:2");
       const secondItem = {
         id: secondItemId,

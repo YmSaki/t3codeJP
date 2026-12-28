@@ -277,6 +277,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
   readonly snapshotSequence: number;
+  readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
 }): SelectTimelinePageResult<Row> {
   const cursor = decodeThreadHistoryCursor(input.cursor);
@@ -298,7 +299,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
     exclusiveEndIndex: items.length,
     snapshotSequence: input.snapshotSequence,
     rowEncodedBytes: input.rowEncodedBytes,
-    policy: THREAD_HISTORY_PAGE_POLICY,
+    policy: input.policy,
   });
 }
 

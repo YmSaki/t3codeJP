@@ -141,6 +141,7 @@ import {
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
   type SelectTimelinePageResult,
+  type ThreadHistoryPagePolicy,
   type ThreadHistoryPrefix,
 } from "./threadHistoryPaging.ts";
 
@@ -1441,6 +1442,11 @@ type ShellItemCountRow = {
   readonly thread_id: string;
   readonly item_count: number;
   readonly runless_item_count: number;
+};
+
+const workPagePolicy = {
+  ...THREAD_HISTORY_PAGE_POLICY,
+  maxItems: THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
 };
 
 const encodeTimelineSources = Schema.encodeEffect(
@@ -8319,12 +8325,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             const select = (
               indexed: ReadonlyArray<IndexedTimelineRow>,
               prefix?: ThreadHistoryPrefix,
+              workPolicy: ThreadHistoryPagePolicy = workPagePolicy,
             ) =>
               Effect.try({
                 try: () => {
                   const historyItems =
                     workMode === "deferred" ? deferWorkHistoryRows(indexed) : indexed;
-                  const policy = olderHistoryPagePolicy({ items: indexed, cursor, throughEntryId });
+                  const policy =
+                    workMode === "work"
+                      ? workPolicy
+                      : olderHistoryPagePolicy({ items: indexed, cursor, throughEntryId });
                   // Folding can hide the cursor's row: a snapshot folds no work in a thread with no
                   // user turn. The page then ends at the first row kept from the cursor on.
                   const cursorRow =
@@ -8342,6 +8352,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                           cursor,
                           throughEntryId,
                           snapshotSequence,
+                          policy,
                           rowEncodedBytes: () => 0,
                         })
                       : selectHistoryPageFromCursor({
@@ -8442,8 +8453,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             });
             const { indexed, selection, olderUserTurn, interruptRequests } =
               window ?? (yield* whole);
-            const { page } = selection;
-            const policy = workMode === "work" ? THREAD_HISTORY_PAGE_POLICY : selection.policy;
+            let { page, policy } = selection;
+            if (workMode === "work" && page.items.length > THREAD_HISTORY_PAGE_POLICY.maxItems) {
+              // Wire projection can hide large outputs. Check their stored size before loading a wider page.
+              const sources = yield* encodeTimelineSources(
+                page.items.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
+              );
+              const [size] = yield* sql<{ bytes: number }>`
+                SELECT COALESCE(SUM(octet_length(item.payload_json)), 0) AS bytes
+                FROM json_each(${sources}) AS wanted
+                CROSS JOIN orchestration_v2_projection_turn_items AS item
+                  ON item.thread_id = json_extract(wanted.value, '$.threadId')
+                  AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+              if (!size || size.bytes > policy.maxEncodedBytes) {
+                // The selected rows have page-relative positions. Reuse the original index for the cursor.
+                ({ page, policy } = yield* select(
+                  selection.historyItems,
+                  undefined,
+                  THREAD_HISTORY_PAGE_POLICY,
+                ));
+              }
+            }
             const end = (page.items.at(-1)?.canonicalPosition ?? -1) + 1;
             const hasUserTurns =
               conversationOnly === true &&
