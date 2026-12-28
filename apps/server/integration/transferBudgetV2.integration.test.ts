@@ -110,6 +110,7 @@ const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Req
 >;
 const PROJECT_RECENT_HIDDEN_TAGS = ["private"] as const;
 const CLIENT_SHELL_OPT_INS = {
+  shellDefaults: "1",
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
   keepRecentSettledByProject: "1",

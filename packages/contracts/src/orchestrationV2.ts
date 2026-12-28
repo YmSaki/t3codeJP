@@ -2,6 +2,7 @@ import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaGetter from "effect/SchemaGetter";
@@ -2739,11 +2740,129 @@ export const OrchestrationV2ShellSnapshot = Schema.Struct({
 });
 export type OrchestrationV2ShellSnapshot = typeof OrchestrationV2ShellSnapshot.Type;
 
+// These defaults are part of wire version 1. PR links are detached before decoding.
+const shellDefaults = {
+  branch: null,
+  worktreePath: null,
+  forkedFrom: null,
+  activeProviderThreadId: null,
+  latestRunId: null,
+  latestRunRequestedAt: null,
+  latestRunStartedAt: null,
+  latestRunCompletedAt: null,
+  latestRunStopRequested: false,
+  latestRunBackgroundWake: false,
+  latestRunUsageLimitContinuation: false,
+  activeRunId: null,
+  activityRunStartedAt: null,
+  activityRunStatus: null,
+  blockedOnThreadWait: false,
+  lastError: null,
+  lastErrorClass: null,
+  lastErrorCode: null,
+  usageLimitResetAt: null,
+  pendingRuntimeRequest: null,
+  pendingGuestMessageCount: 0,
+  latestVisibleMessage: null,
+  latestUserMessageAt: null,
+  latestUserAuthoredMessageAt: null,
+  hasActionableProposedPlan: false,
+  goal: null,
+  itemCount: 0,
+  visibleItemCount: 0,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  unsettledAt: null,
+  snoozedUntil: null,
+  snoozedAt: null,
+  limitRecovery: null,
+  pinnedAt: null,
+  autoSettleDisabledAt: null,
+  pinOrderKey: null,
+  lastVisitedAt: null,
+  opens: null,
+  titleRegeneration: null,
+  lastTitleRegeneration: null,
+  deletedAt: null,
+} satisfies Partial<OrchestrationV2ThreadShell>;
+const shellDefaultKeys = Object.keys(shellDefaults) as Array<keyof typeof shellDefaults>;
+
+const shellHttp = Schema.toCodecJson(
+  Schema.Struct({
+    ...OrchestrationV2ShellSnapshot.fields,
+    projectIdentities: Schema.optionalKey(Schema.String),
+    shellDefaults: Schema.optionalKey(Schema.Literal(1)),
+  }),
+);
+type ShellJson = typeof shellHttp.Encoded;
+
+function compactShell(encoded: ShellJson) {
+  const snapshot = encoded as Schema.JsonObject & {
+    readonly threads: ReadonlyArray<Schema.JsonObject>;
+    readonly archivedThreads: ReadonlyArray<Schema.JsonObject>;
+  };
+  if (snapshot.shellDefaults !== 1) return snapshot;
+  if (snapshot.threads.length === 0 && snapshot.archivedThreads.length === 0) {
+    const { shellDefaults: _version, ...empty } = snapshot;
+    return empty;
+  }
+  // An absent optional value differs from an explicit null or false. Keep such keys on every row.
+  const keep = shellDefaultKeys.filter(
+    (key) =>
+      snapshot.threads.some((row) => row[key] === undefined) ||
+      snapshot.archivedThreads.some((row) => row[key] === undefined),
+  );
+  const keys = shellDefaultKeys.filter((key) => !keep.includes(key));
+  const compact = (row: Schema.JsonObject) => {
+    const copy: Record<string, unknown> = { ...row };
+    for (const key of keys) {
+      if (row[key] === shellDefaults[key]) delete copy[key];
+    }
+    return copy;
+  };
+  return {
+    ...snapshot,
+    shellKeep: keep,
+    threads: snapshot.threads.map(compact),
+    archivedThreads: snapshot.archivedThreads.map(compact),
+  };
+}
+
+// The inner codec validates each expanded row, including dates and non-default values.
+const parsedShell = Schema.declare(
+  (json: unknown): json is Record<string, unknown> =>
+    Predicate.isObject(json) &&
+    (json.shellDefaults === undefined ||
+      (json.shellDefaults === 1 &&
+        Array.isArray(json.shellKeep) &&
+        json.shellKeep.every(
+          (key: unknown) => typeof key === "string" && Object.hasOwn(shellDefaults, key),
+        ))),
+  { toCodecJson: () => undefined },
+);
+
 /** The HTTP shell snapshot. `projectIdentities` names its repository identities; see `knownProjectIdentities`. */
-export const OrchestrationV2ShellHttpSnapshot = Schema.Struct({
-  ...OrchestrationV2ShellSnapshot.fields,
-  projectIdentities: Schema.optionalKey(Schema.String),
-});
+export const OrchestrationV2ShellHttpSnapshot = parsedShell.pipe(
+  Schema.decodeTo(shellHttp, {
+    encode: SchemaGetter.transform(compactShell),
+    decode: SchemaGetter.transform((raw): ShellJson => {
+      if (raw.shellDefaults !== 1) return raw as ShellJson;
+      const { shellDefaults: _version, shellKeep, ...snapshot } = raw;
+      const defaults: Record<string, unknown> = { ...shellDefaults };
+      for (const key of shellKeep as string[]) delete defaults[key];
+      const expand = (rows: unknown) =>
+        Array.isArray(rows)
+          ? rows.map((row: unknown) => (Predicate.isObject(row) ? { ...defaults, ...row } : row))
+          : rows;
+      return {
+        ...snapshot,
+        threads: expand(snapshot.threads),
+        archivedThreads: expand(snapshot.archivedThreads),
+      } as ShellJson;
+    }),
+  }),
+);
 export type OrchestrationV2ShellHttpSnapshot = typeof OrchestrationV2ShellHttpSnapshot.Type;
 
 /**

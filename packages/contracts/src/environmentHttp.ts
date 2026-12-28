@@ -813,6 +813,7 @@ const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
 });
 
 export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
+  shellDefaults: Schema.optionalKey(Schema.String),
   omitIdleSubagents: Schema.optionalKey(Schema.String),
   omitOlderSettled: Schema.optionalKey(Schema.String),
   keepRecentSettledByProject: Schema.optionalKey(Schema.String),

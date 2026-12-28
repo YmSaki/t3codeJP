@@ -1,5 +1,6 @@
 import {
-  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellHttpSnapshot,
+  type OrchestrationV2ShellSnapshot,
   type ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -72,7 +73,7 @@ export function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
 }
 
 const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ShellSnapshot),
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
 
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (

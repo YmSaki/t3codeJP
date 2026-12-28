@@ -10,6 +10,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   OrchestrationV2AppThread,
   OrchestrationV2Run,
+  OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
@@ -49,6 +50,7 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 class TranscriptTestApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.orchestration,
 ) {}
+const decodeShell = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 const decodeTranscript = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadTranscript),
 );
@@ -474,9 +476,19 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     );
     expect(cut.olderSettled?.counts).toEqual([{ projectId: thread.projectId, count: 1 }]);
 
+    const compact = yield* shell("?omitOlderSettled=1&shellDefaults=1");
+    expect(compact.threads[0]).not.toHaveProperty("activeRunId");
+    expect(decodeShell(compact)).toStrictEqual(decodeShell(cut));
+    expect(() => decodeShell({ ...compact, shellDefaults: 2 })).toThrow();
+    expect(() => decodeShell({ ...compact, shellKeep: ["id"] })).toThrow();
+    expect(yield* shell("?shellDefaults=unknown")).toStrictEqual(full);
+
     // A client that holds rows the socket can replay from keeps them; any other cursor reloads.
     expect(full.projectIdentities).toBeTypeOf("string");
     expect(yield* shell(`?resumeFrom=${full.snapshotSequence}`)).toEqual({ resumable: true });
+    expect(yield* shell(`?shellDefaults=1&resumeFrom=${full.snapshotSequence}`)).toEqual({
+      resumable: true,
+    });
     expect(yield* shell(`?resumeFrom=${full.snapshotSequence - 1}`)).toEqual({ resumable: true });
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);

@@ -113,6 +113,7 @@ export const layer = HttpApiBuilder.group(
 
     // A client that holds rows names their cursor; a small answer tells it to keep them.
     const answerShellSnapshot = Effect.fn("http.orchestration.answerShellSnapshot")((query: {
+      readonly shellDefaults?: string;
       readonly omitIdleSubagents?: string;
       readonly omitOlderSettled?: string;
       readonly keepRecentSettledByProject?: string;
@@ -130,7 +131,11 @@ export const layer = HttpApiBuilder.group(
           ...(query.projectRecentHiddenTags === undefined
             ? {}
             : { projectRecentHiddenTags: query.projectRecentHiddenTags }),
-        }),
+        }).pipe(
+          Effect.map((snapshot) =>
+            query.shellDefaults === "1" ? { ...snapshot, shellDefaults: 1 as const } : snapshot,
+          ),
+        ),
       });
     });
 

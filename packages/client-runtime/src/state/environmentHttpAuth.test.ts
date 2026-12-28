@@ -7,6 +7,7 @@ import {
   ThreadId,
   type AuthSessionState,
   type OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadTranscript,
@@ -42,9 +43,10 @@ import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 import { fetchEnvironmentBoundedThreadSnapshot } from "./boundedThreadSnapshotHttp.ts";
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
-import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
 const encodeBoundedSnapshot = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
+const encodeShell = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 const encodeThreadTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
 
 const TARGET = new RelayConnectionTarget({
@@ -268,6 +270,58 @@ const LOADERS: ReadonlyArray<{
 ];
 
 describe("authenticated environment HTTP requests", () => {
+  it.effect(
+    "restores compact shell rows without filling in absent fields or losing deferred PRs",
+    () =>
+      Effect.gen(function* () {
+        const link = {
+          host: "github.com",
+          repository: "example/demo",
+          number: 42,
+          url: "https://github.com/example/demo/pull/42",
+          source: "agent" as const,
+          linkedAt: "2026-01-01T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        };
+        const encoded = encodeShell({
+          ...SHELL,
+          shellDefaults: 1,
+          projectIdentities: "identities",
+          threads: [
+            { ...v2ThreadShell, pullRequests: [link], latestRunUsageLimitContinuation: false },
+          ],
+          archivedThreads: [
+            {
+              ...v2ThreadShell,
+              id: ThreadId.make("archived"),
+              archivedAt: v2ThreadShell.createdAt,
+            },
+          ],
+        });
+        const harness = makeHarness(() => Response.json(encoded));
+        const answer = yield* fetchEnvironmentShellSnapshot(harness.input).pipe(
+          Effect.provide(harness.httpLayer),
+        );
+        const sent = harness.calls[0]!.url;
+        expect(new URL(sent).searchParams.get("shellDefaults")).toBe("1");
+        expect(harness.proofs.map((proof) => proof.url)).toEqual([sent]);
+        if ("resumable" in answer || !answer.loadPullRequests) throw new Error("Expected rows");
+        expect(answer.projectIdentities).toBe("identities");
+        expect(answer.threads[0]).toMatchObject({
+          branch: null,
+          latestRunUsageLimitContinuation: false,
+        });
+        expect(answer.archivedThreads[0]).not.toHaveProperty("latestRunUsageLimitContinuation");
+        expect(answer.archivedThreads[0]?.archivedAt).toEqual(v2ThreadShell.createdAt);
+        expect(answer.threads[0]).not.toHaveProperty("pullRequests");
+        const loading = yield* Effect.forkChild(answer.loadPullRequests);
+        yield* TestClock.adjust("1 millis");
+        const links = yield* Fiber.join(loading);
+        expect(links.get(v2ThreadShell.id)).toEqual([link]);
+      }),
+  );
+
   it.effect.each(LOADERS)("rejects an invalid $name response", (loader) =>
     Effect.gen(function* () {
       const harness = makeHarness(() => Response.json({}));
