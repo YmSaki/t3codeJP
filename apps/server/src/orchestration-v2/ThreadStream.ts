@@ -1,5 +1,6 @@
 import {
   OrchestrationV2DomainEvent,
+  type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadWireItem,
@@ -7,7 +8,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import {
+  heldReplies,
+  sameHeldReplies,
+  omitLocalVisibleTurnItems,
+} from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import {
   appendThreadText,
@@ -28,7 +33,10 @@ export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
 
 const sameEvent = Schema.toEquivalence(OrchestrationV2DomainEvent);
 
-export function makeThreadTextEncoder(afterSequence: number | undefined) {
+export function makeThreadTextEncoder(
+  afterSequence: number | undefined,
+  held?: OrchestrationV2SubscribeThreadInput["heldReplies"],
+) {
   let cursor = afterSequence;
   let sentDelta = false;
   const bases = makeThreadTextWindow();
@@ -37,6 +45,26 @@ export function makeThreadTextEncoder(afterSequence: number | undefined) {
       cursor = item.snapshotSequence;
       sentDelta = false;
       bases.clear();
+      if (
+        held &&
+        afterSequence !== undefined &&
+        cursor >= afterSequence &&
+        item.hasMoreHistory &&
+        sameHeldReplies(held, heldReplies(item.projection, held))
+      ) {
+        const { messages } = item.projection;
+        return {
+          ...item,
+          reusedReplies: held,
+          projection: {
+            ...item.projection,
+            messages: [
+              ...messages.slice(0, held.start),
+              ...messages.slice(held.start + held.count),
+            ],
+          },
+        };
+      }
       return item;
     }
     const baseSequence = cursor;

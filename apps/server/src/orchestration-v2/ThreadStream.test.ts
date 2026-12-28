@@ -19,7 +19,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import {
+  boundedSnapshotProjection,
+  heldReplies,
+} from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { decodeThreadTextDeltas } from "@t3tools/shared/orchestrationV2TextDeltas";
 
 import {
@@ -39,6 +42,82 @@ const THREAD_ID = ThreadId.make("thread-stream-test");
 const LARGE_PROJECTABLE_OUTPUT_BYTES = 10 * 1_048_576;
 const LARGE_PROJECTABLE_RAW_PAYLOAD_BYTES = 10_486_214;
 const MAX_PROJECTED_DYNAMIC_REPLAY_BYTES = 2_048;
+
+it("reuses only identical off-window replies on a bounded resume", () => {
+  const reply = {
+    id: MessageId.make("earlier"),
+    role: "assistant" as const,
+    createdBy: "agent" as const,
+    creationSource: "provider" as const,
+    threadId: THREAD_ID,
+    nodeId: null,
+    runId: RunId.make("long"),
+    text: "履歴🙂".repeat(2500),
+    attachments: [],
+    streaming: false,
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  const last = { ...reply, id: MessageId.make("latest"), text: "latest" };
+  const projection = { ...timelineProjection(1), messages: [reply, last] };
+  const snapshot = {
+    kind: "snapshot" as const,
+    snapshotSequence: 9,
+    hasMoreHistory: true,
+    projection,
+  };
+  const held = heldReplies(projection);
+  expect(held).toMatchObject({ start: 0, count: 1 });
+  const send = () => makeThreadTextEncoder(3, held);
+  expect(send()(snapshot)).toMatchObject({ reusedReplies: held, projection: { messages: [last] } });
+  expect(makeThreadTextEncoder(3)(snapshot)).toBe(snapshot);
+  expect(makeThreadTextEncoder(undefined, held)(snapshot)).toBe(snapshot);
+  expect(makeThreadTextEncoder(10, held)(snapshot)).toBe(snapshot);
+  for (const changed of [
+    { text: reply.text.replace("履歴", "訂正") },
+    { creationSource: "server" as const },
+    { streaming: true },
+    { workflowScript: true },
+    { threadId: ThreadId.make("other") },
+  ]) {
+    const full = {
+      ...snapshot,
+      projection: { ...projection, messages: [{ ...reply, ...changed }, last] },
+    };
+    expect(send()(full)).toBe(full);
+  }
+  const complete = { ...snapshot, hasMoreHistory: false };
+  expect(send()(complete)).toBe(complete);
+  const row = projection.visibleTurnItems[0]!;
+  if (row.item.type !== "command_execution") throw new Error("Unexpected timeline fixture");
+  const item = {
+    ...row.item,
+    type: "assistant_message" as const,
+    messageId: reply.id,
+    text: "",
+    textOmitted: true as const,
+    streaming: false,
+  };
+  const visible = {
+    ...snapshot,
+    projection: { ...projection, turnItems: [], visibleTurnItems: [{ ...row, item }] },
+  };
+  expect(send()(visible)).toBe(visible);
+  const appended = { ...last, id: MessageId.make("appended") };
+  expect(
+    send()({ ...snapshot, projection: { ...projection, messages: [reply, last, appended] } }),
+  ).toMatchObject({ reusedReplies: held, projection: { messages: [last, appended] } });
+  expect(heldReplies({ ...projection, messages: [reply] })).toBeUndefined();
+  expect(
+    heldReplies({
+      ...projection,
+      messages: [{ ...reply, text: "x".repeat(256 * 1024 + 1) }, last],
+    }),
+  ).toBeUndefined();
+  expect(
+    heldReplies({ ...projection, messages: [{ ...reply, text: "small" }, last] }),
+  ).toBeUndefined();
+});
 
 it.effect("sends only appended text between full records and resets at a snapshot", () =>
   Effect.gen(function* () {

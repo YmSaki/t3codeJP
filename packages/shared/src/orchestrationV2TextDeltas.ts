@@ -1,9 +1,11 @@
 import type {
+  OrchestrationV2SubscribeThreadInput,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2ThreadWireItem,
 } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
+import { sameHeldReplies } from "./orchestrationV2BoundedSnapshot.ts";
 
 type EventItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>;
 type Delta = Extract<OrchestrationV2ThreadWireItem, { kind: "text-delta" }>;
@@ -107,7 +109,10 @@ export function appendThreadText(source: EventItem, delta: Delta): EventItem | u
 }
 
 export const decodeThreadTextDeltas =
-  (afterSequence: number | undefined) =>
+  (
+    afterSequence: number | undefined,
+    offered?: OrchestrationV2SubscribeThreadInput["heldReplies"],
+  ) =>
   <E, R>(stream: Stream.Stream<OrchestrationV2ThreadWireItem, E, R>) =>
     Stream.suspend(() => {
       let cursor = afterSequence;
@@ -115,6 +120,15 @@ export const decodeThreadTextDeltas =
       return stream.pipe(
         Stream.map((item): OrchestrationV2ThreadStreamItem | undefined => {
           if (item.kind === "snapshot") {
+            if (
+              item.reusedReplies &&
+              (afterSequence === undefined ||
+                item.snapshotSequence < afterSequence ||
+                !item.hasMoreHistory ||
+                !sameHeldReplies(item.reusedReplies, offered))
+            ) {
+              throw new Error("Unexpected thread reply reference");
+            }
             cursor = item.snapshotSequence;
             bases.clear();
             return item;

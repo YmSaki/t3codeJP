@@ -4805,9 +4805,16 @@ export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
 });
 export type OrchestrationV2WorktreeThreadIds = typeof OrchestrationV2WorktreeThreadIds.Type;
 
+const HeldReplies = Schema.Struct({
+  start: NonNegativeInt,
+  count: PositiveInt,
+  digest: Schema.String,
+});
+
 export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   threadId: ThreadId,
   afterSequence: Schema.optionalKey(NonNegativeInt),
+  heldReplies: Schema.optionalKey(HeldReplies),
   requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
   acceptBoundedSnapshot: Schema.optionalKey(Schema.Boolean),
   acceptDeferredWork: Schema.optionalKey(Schema.Boolean),
@@ -4932,6 +4939,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       kind: Schema.Literal("snapshot"),
       snapshotSequence: NonNegativeInt,
       projection: OrchestrationV2ThreadProjection,
+      reusedReplies: Schema.optionalKey(HeldReplies),
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),

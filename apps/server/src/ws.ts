@@ -1416,7 +1416,15 @@ export const subscribeThreadWire = (input: OrchestrationV2SubscribeThreadInput) 
   subscribeOrchestrationV2Thread(input).pipe(
     Effect.map((stream) =>
       input.textDeltas === 1
-        ? Stream.suspend(() => Stream.map(stream, makeThreadTextEncoder(input.afterSequence)))
+        ? Stream.suspend(() =>
+            Stream.map(
+              stream,
+              makeThreadTextEncoder(
+                input.afterSequence,
+                input.acceptBoundedSnapshot ? input.heldReplies : undefined,
+              ),
+            ),
+          )
         : stream,
     ),
   );

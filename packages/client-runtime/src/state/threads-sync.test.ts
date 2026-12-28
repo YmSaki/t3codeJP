@@ -32,6 +32,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { heldReplies } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import {
@@ -2525,6 +2526,69 @@ describe("EnvironmentThreads", () => {
         expect(Option.getOrThrow(live.data).thread.title).toBe(BASE_PROJECTION.thread.title);
         expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(2);
       }),
+  );
+
+  it.effect("restores held replies before saving a replacement and rejects stale references", () =>
+    Effect.gen(function* () {
+      const reply = {
+        id: MessageId.make("prior"),
+        threadId: THREAD_ID,
+        runId: RunId.make("run"),
+        nodeId: null,
+        createdBy: "agent" as const,
+        creationSource: "server" as const,
+        role: "assistant" as const,
+        text: "再接続🙂".repeat(2000),
+        streaming: false,
+        attachments: [],
+        createdAt: v2Now,
+        updatedAt: v2Now,
+      };
+      const latest = { ...reply, id: MessageId.make("latest"), text: "new" };
+      const cached = { ...BASE_PROJECTION, messages: [reply, latest] };
+      const saved = yield* Deferred.make<OrchestrationV2ThreadDetailSnapshot>();
+      const h = yield* makeHarness({
+        cached,
+        saveThread: (_environmentId, thread) => Deferred.succeed(saved, thread),
+        cachedHistory: { hasMoreHistory: true, historyCursor: "before" },
+        completionMarker: true,
+      });
+      const held = heldReplies(cached)!;
+      const replacement = {
+        ...snapshot({ ...BASE_PROJECTION, messages: [latest] }, 9),
+        hasMoreHistory: true,
+        historyCursor: "after",
+        reusedReplies: held,
+      };
+      yield* Queue.offer(h.inputs, replacement);
+      yield* Queue.offer(h.inputs, synchronized());
+      const live = yield* awaitThreadState(
+        h.observed,
+        (s) => s.status === "live" && s.sequence === 9,
+      );
+      expect(Option.getOrThrow(live.data).messages).toEqual(cached.messages);
+      yield* TestClock.adjust("500 millis");
+      expect((yield* Deferred.await(saved)).projection.messages).toEqual(cached.messages);
+
+      yield* Queue.offer(h.inputs, {
+        ...replacement,
+        snapshotSequence: 10,
+        reusedReplies: { ...held, digest: "wrong" },
+      });
+      yield* SubscriptionRef.changes(h.subscriptionCount).pipe(
+        Stream.filter((n) => n === 2),
+        Stream.runHead,
+      );
+      expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBeUndefined();
+      expect((yield* Ref.get(h.savedThreads)).at(-1)?.snapshotSequence).toBe(9);
+      yield* Queue.offer(h.inputs, snapshot(BASE_PROJECTION, 11));
+      yield* Queue.offer(h.inputs, synchronized());
+      const full = yield* awaitThreadState(
+        h.observed,
+        (s) => s.status === "live" && s.sequence === 11,
+      );
+      expect(Option.getOrThrow(full.data).messages).toEqual(BASE_PROJECTION.messages);
+    }),
   );
 
   it.effect("reloads the full snapshot after a resumed replay hits a defect", () =>
