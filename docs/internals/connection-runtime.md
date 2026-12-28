@@ -17,8 +17,12 @@ client that can never connect retries all day. Offline states and authentication
 failures wait for a wakeup instead of spending attempts on unchanged conditions.
 
 Foregrounding, a network change, an explicit retry, and an offline report probe
-the established session, and only a failed probe reconnects. Offline reports are
-often wrong, for example for a loopback server. The OS can kill a suspended
+the established session. Offline reports can be wrong, especially for loopback.
+On mobile resume, a probe still pending after 150 ms starts a replacement
+alongside it. The first session to answer wins. A failed replacement leaves
+the existing probe and its deadlines in charge.
+
+The OS can kill a suspended
 socket without a close event, so a probe still unanswered after 500 ms asks the
 host for its public descriptor over a fresh request, again each second until it
 answers. If the host answers while the socket delivers no frame, the socket is
