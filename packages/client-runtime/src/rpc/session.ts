@@ -68,6 +68,7 @@ export interface RpcSession {
 
 export interface RpcSessionOptions {
   readonly environmentThemes?: boolean;
+  readonly omitKeybindings?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -187,6 +188,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
   const serverConfigInput: ServerConfigSubscriptionInput = {
     ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
+    ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
     ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
     ...(options.hostPressure === true ? { hostPressure: true } : {}),
     ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),

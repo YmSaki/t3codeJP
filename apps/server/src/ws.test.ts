@@ -1489,6 +1489,7 @@ it.live.each([
 
 it.effect.each([
   "pending",
+  "pending-mobile",
   "cached",
   "direct-pending",
   "direct-cached",
@@ -1517,6 +1518,7 @@ it.effect.each([
       const remoteDiscoveryStarted = yield* Deferred.make<void>();
       const finishRemoteDiscovery = yield* Deferred.make<void>();
       const targets = [{ kind: "mdns" as const, host: "test.local" }];
+      const omitKeybindings = discovery === "pending-mobile";
       const direct = discovery.startsWith("direct-");
       const bound = [{ kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" }];
       const endpoints = [
@@ -1678,7 +1680,7 @@ it.effect.each([
         _tag: "Request",
         id: requestId,
         tag: WS_METHODS.subscribeServerConfig,
-        payload: {},
+        payload: omitKeybindings ? { omitKeybindings: true } : {},
         headers: Headers.empty,
       });
       yield* Deferred.await(discoveryStarted);
@@ -1705,7 +1707,7 @@ it.effect.each([
         discovery === "direct-cached" ? endpoints : bound,
       );
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
-      assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
+      assert.deepEqual(snapshot.config.keybindings, omitKeybindings ? [] : initialKeybindings);
       if (discovery === "shell-relay-opt-out") {
         assert.isTrue(snapshot.config.observability.relayTracingAllowed);
         assert.deepEqual(snapshot.config.telemetry, { source: "unconfigured" });
@@ -1730,7 +1732,7 @@ it.effect.each([
             command: "terminal.toggle",
           });
       yield* acknowledge;
-      yield* Deferred.await(keybindingsSubscribed);
+      if (!omitKeybindings) yield* Deferred.await(keybindingsSubscribed);
       yield* Deferred.await(settingsSubscribed);
       yield* Deferred.await(shellSubscribed);
 
@@ -1760,12 +1762,15 @@ it.effect.each([
       ).map((value) =>
         ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
       );
-      const expectedKeybindings = shellRace
-        ? [latestKeybindings.keybindings]
-        : [duringAck.keybindings, latestKeybindings.keybindings];
+      const expectedKeybindings = omitKeybindings
+        ? []
+        : shellRace
+          ? [latestKeybindings.keybindings]
+          : [duringAck.keybindings, latestKeybindings.keybindings];
       // The two sources can interleave, but each must retain its own publication order.
       // A stale pre-read shell notification must never follow the forced-ON snapshot with OFF.
-      for (let i = 0; i < (shellRace ? 2 : 4); i++) {
+      const updateCount = expectedSettings.length + expectedKeybindings.length;
+      for (let i = 0; i < updateCount; i++) {
         const event = yield* Queue.take(responses);
         if (discovery === "shell-stale" && event.type === "snapshot") {
           assert.deepEqual(event.config.telemetry, { source: "environment", enabled: true });
@@ -1783,7 +1788,7 @@ it.effect.each([
       }
       assert.isEmpty(expectedSettings);
       assert.isEmpty(expectedKeybindings);
-      if (discovery === "pending") {
+      if (discovery === "pending" || omitKeybindings) {
         yield* Deferred.await(remoteDiscoveryStarted);
         yield* Deferred.succeed(finishRemoteDiscovery, undefined);
         const resolved = yield* Queue.take(responses);
@@ -1794,7 +1799,11 @@ it.effect.each([
           resolved.config.settings,
           ServerSettings.redactServerSettingsForClient(latestSettings, { secretReferences: true }),
         );
-        assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
+        assert.deepEqual(
+          resolved.config.keybindings,
+          omitKeybindings ? [] : latestKeybindings.keybindings,
+        );
+        assert.equal(yield* Deferred.isDone(keybindingsSubscribed), !omitKeybindings);
         yield* acknowledge;
       }
       if (direct) {
@@ -2762,6 +2771,8 @@ it.effect.each(["thread", "shell"] as const)(
       const [second] = yield* insert(1);
       yield* insert(2);
 
+      const metadataStarted = yield* Deferred.make<void>();
+      const metadataCancelled = yield* Deferred.make<void>();
       const readStarted = yield* Deferred.make<void>();
       const releaseRead = yield* Deferred.make<void>();
       let gated = false;
@@ -2793,7 +2804,11 @@ it.effect.each(["thread", "shell"] as const)(
           listActiveSubagentThreadIds: () => Effect.succeed([]),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
         Effect.provideService(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([]),
+          listShells: () =>
+            Deferred.succeed(metadataStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(metadataCancelled, undefined)),
+            ),
         } as unknown as ProjectStore.ProjectStoreV2["Service"]),
         Effect.provideService(
           ProjectService.ProjectService,
@@ -2806,6 +2821,11 @@ it.effect.each(["thread", "shell"] as const)(
         Effect.forkChild,
       );
       const fiber = yield* subscription;
+      if (scope === "shell") {
+        yield* Deferred.await(metadataStarted);
+        yield* TestClock.adjust(0);
+        assert.isTrue(yield* Deferred.isDone(readStarted));
+      }
       yield* Deferred.await(readStarted);
       // A pass publishes its boundary, then deletes the rows it covers.
       yield* sql`
@@ -2817,6 +2837,7 @@ it.effect.each(["thread", "shell"] as const)(
       yield* Deferred.succeed(releaseRead, undefined);
       const exit = yield* Fiber.join(fiber);
       assert.deepEqual(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit, "snapshot");
+      if (scope === "shell") assert.isTrue(yield* Deferred.isDone(metadataCancelled));
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
