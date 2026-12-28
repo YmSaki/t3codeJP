@@ -106,6 +106,7 @@ overrides:
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   "@generaltranslation/icu": 0.1.2
+  "@react-native/normalize-colors": 0.88.1
   "@vitest/browser": 5.0.5
   "@vitest/browser-playwright": 5.0.5
   react-native-image-viewing: 0.2.2
@@ -234,6 +235,7 @@ packageExtensions:
 
 patchedDependencies:
   "@generaltranslation/icu@0.1.2": patches/@generaltranslation__icu@0.1.2.patch
+  "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
   expo-observe@58.0.18: patches/expo-observe@58.0.18.patch
   react-native-image-viewing@0.2.2: patches/react-native-image-viewing@0.2.2.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
