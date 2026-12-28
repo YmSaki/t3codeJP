@@ -10,7 +10,8 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 // During an active turn the thread's updatedAt advances several times per
 // second, and every server-side visit is a full command dispatch plus a
 // broadcast to all shell subscribers.
-export const VISIT_DISPATCH_THROTTLE_MS = 10_000;
+export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
+const VISIT_RETRY_THROTTLE_MS = 10_000;
 
 const IDLE_TRACKER: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-visit-tracker:idle"),
@@ -22,12 +23,7 @@ interface VisitedShell {
   readonly updatedAt: string;
   readonly lastVisitedAt?: string | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
-  /**
-   * When a scheduled wake the user is looking at took effect. A wake later
-   * than `updatedAt` is an update the server never sent, so the watermark
-   * advances to it, and at once: leaving within the throttle would cancel
-   * the dispatch and keep the thread marked Woke.
-   */
+  /** A scheduled wake can advance the watermark past the server's updatedAt. */
   readonly wokeAt?: string | null | undefined;
 }
 
@@ -153,10 +149,10 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         // A rejected visit waits for a new session, even if streaming changes the shell.
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
         const elapsed = Date.now() - lastDispatchAt;
-        if (retryPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
+        if (retryPending && elapsed < VISIT_RETRY_THROTTLE_MS) {
           timer = setTimeout(
             () => onShell(registry.get(options.threadShellAtom(ref))),
-            VISIT_DISPATCH_THROTTLE_MS - elapsed,
+            VISIT_RETRY_THROTTLE_MS - elapsed,
           );
           return;
         }
@@ -174,20 +170,24 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
             lastDispatchedUpdatedAt = visitedAt;
           return;
         }
-        if (
-          !retryPending &&
-          lastDispatchedUpdatedAt !== null &&
-          Date.parse(lastDispatchedUpdatedAt) >= updatedAtMs
-        )
-          return;
+        const dispatchedThrough =
+          lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt);
+        if (!retryPending && dispatchedThrough >= updatedAtMs) return;
 
         const completedAtMs = shell.latestRun?.completedAt
           ? Date.parse(shell.latestRun.completedAt)
           : NaN;
-        const hasUnseenCompletion =
-          !Number.isNaN(completedAtMs) &&
-          (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
-        if (hasUnseenCompletion || wakeIsLatest || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
+        // Shell echoes can lag behind visits already sent while the thread is open.
+        const seenThrough = Math.max(
+          dispatchedThrough,
+          lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
+        );
+        if (
+          retryPending ||
+          completedAtMs > seenThrough ||
+          wokeAtMs > seenThrough ||
+          elapsed >= VISIT_DISPATCH_THROTTLE_MS
+        ) {
           dispatch(shell, visitedAt, false);
           return;
         }

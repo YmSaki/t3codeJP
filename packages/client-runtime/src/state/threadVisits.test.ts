@@ -101,7 +101,9 @@ it("records the open once, then throttles streaming visits", () => {
   t.update({ updatedAt: at(12) });
   expect(t.visits).toHaveLength(1);
 
-  vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS - 1_000);
+  vi.advanceTimersByTime(58_999);
+  expect(t.visits).toHaveLength(1);
+  vi.advanceTimersByTime(1);
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(12) }]);
 });
 
@@ -114,6 +116,11 @@ it("sends an unseen completion without waiting for the throttle", () => {
   t.mount();
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+
+  t.update({ updatedAt: at(21) });
+  expect(t.visits).toHaveLength(2);
+  t.update({ updatedAt: at(23), latestRun: { completedAt: at(22) } });
+  expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(23) }]);
 });
 
 it("does not resend the open a palette pick already sent", () => {
@@ -214,6 +221,32 @@ it("advances the watermark to a wake without waiting for the throttle", () => {
   vi.advanceTimersByTime(1_000);
   t.update({ updatedAt: at(16) });
   expect(t.visits).toHaveLength(2);
+  t.update({ updatedAt: at(20), wokeAt: at(20) });
+  t.update({ updatedAt: at(21) });
+  t.update({ updatedAt: at(25), wokeAt: at(24) });
+  expect(t.visits.slice(2)).toEqual([
+    { threadId: t.ref.threadId, visitedAt: at(20) },
+    { threadId: t.ref.threadId, visitedAt: at(25) },
+  ]);
+});
+
+it("retries a rejected visit after reconnect without waiting for the streaming throttle", async () => {
+  using t = setup("thread-retry-update", {
+    updatedAt: at(1),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  t.mount();
+  t.setOnline(false);
+  t.update({ updatedAt: at(2), wokeAt: at(3) });
+  await vi.advanceTimersByTimeAsync(2_000);
+  t.setOnline(true);
+  t.reconnect();
+  t.update({ updatedAt: at(4) });
+  await vi.advanceTimersByTimeAsync(7_999);
+  expect(t.attempts).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(4) }]);
 });
 
 it("retries a failed visit when the same shell returns after reconnect", async () => {
