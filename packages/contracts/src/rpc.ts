@@ -318,6 +318,7 @@ import {
   OrchestrationV2CommandOutputError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2ThreadStreamItem,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadHandoff,
   OrchestrationV2ThreadLaunchError,
@@ -1255,7 +1256,7 @@ const WsPeerLinksUnlinkRpc = Rpc.make(WS_METHODS.peerLinksUnlink, {
 /** A linked environment's thread, as its own thread subscription streams it. */
 const WsPeerLinksSubscribeThreadRpc = Rpc.make(WS_METHODS.peerLinksSubscribeThread, {
   payload: PeerLinkSubscribeThreadInput,
-  success: OrchestrationV2RpcSchemas.subscribeThread.output,
+  success: OrchestrationV2ThreadStreamItem,
   error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
   stream: true,
 });

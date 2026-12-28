@@ -1,10 +1,19 @@
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
+import {
+  OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ThreadWireItem,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import {
+  appendThreadText,
+  makeThreadTextWindow,
+  streamingText,
+} from "@t3tools/shared/orchestrationV2TextDeltas";
 
 import {
   buildBoundedThreadProjection,
@@ -16,6 +25,55 @@ import {
 } from "./WireProjection.ts";
 
 export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
+
+const sameEvent = Schema.toEquivalence(OrchestrationV2DomainEvent);
+
+export function makeThreadTextEncoder(afterSequence: number | undefined) {
+  let cursor = afterSequence;
+  let sentDelta = false;
+  const bases = makeThreadTextWindow();
+  return (item: OrchestrationV2ThreadStreamItem): OrchestrationV2ThreadWireItem => {
+    if (item.kind === "snapshot") {
+      cursor = item.snapshotSequence;
+      sentDelta = false;
+      bases.clear();
+      return item;
+    }
+    const baseSequence = cursor;
+    if ("sequence" in item) {
+      if (cursor !== undefined && item.sequence <= cursor) return item;
+      cursor = item.sequence;
+    }
+    if (baseSequence === undefined) return item;
+    // Start the delivery chain with the first delta. Idle resumes and full-only replays stay unchanged.
+    const full = sentDelta ? { ...item, baseSequence } : item;
+    if (item.kind !== "event") return full;
+    const source = bases.remember(item);
+    if (source === undefined) return full;
+    const original = streamingText(source.event);
+    const text = streamingText(item.event);
+    if (original === undefined || text === undefined || !text.startsWith(original)) return full;
+    const { type: _type, payload, ...event } = item.event;
+    const delta = {
+      kind: "text-delta" as const,
+      sequence: item.sequence,
+      baseSequence,
+      sourceSequence: source.sequence,
+      event,
+      chunk: text.slice(original.length),
+      ...("updatedAt" in payload &&
+      payload.updatedAt &&
+      !DateTime.Equivalence(payload.updatedAt, event.occurredAt)
+        ? { updatedAt: payload.updatedAt }
+        : {}),
+    };
+    // A change to any other field, including provider-specific metadata, needs a full record.
+    const restored = appendThreadText(source, delta);
+    if (!restored || !sameEvent(item.event, restored.event)) return full;
+    sentDelta = true;
+    return delta;
+  };
+}
 
 export const THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES = 1_048_576;
 

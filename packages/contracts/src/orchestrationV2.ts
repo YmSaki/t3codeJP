@@ -4815,6 +4815,7 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  textDeltas: Schema.optionalKey(Schema.Literal(1)),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4889,6 +4890,7 @@ export function isKnownOrchestrationV2EventType(type: string): boolean {
 const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
   kind: Schema.Literal("event"),
   sequence: NonNegativeInt,
+  baseSequence: Schema.optionalKey(NonNegativeInt),
   event: Schema.Struct({
     type: Schema.String,
     payload: Schema.optional(Schema.Unknown),
@@ -4905,12 +4907,14 @@ const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
     Schema.Struct({
       kind: Schema.Literal("unknown-event"),
       sequence: NonNegativeInt,
+      baseSequence: Schema.optionalKey(NonNegativeInt),
       eventType: Schema.String,
     }),
     {
       decode: SchemaGetter.transform((item) => ({
         kind: "unknown-event" as const,
         sequence: item.sequence,
+        ...(item.baseSequence === undefined ? {} : { baseSequence: item.baseSequence }),
         eventType: item.event.type,
       })),
       encode: SchemaGetter.forbidden(() => "Servers never send unknown thread events."),
@@ -4922,6 +4926,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   Schema.Union([
     Schema.Struct({
       kind: Schema.Literal("synchronized"),
+      baseSequence: Schema.optionalKey(NonNegativeInt),
     }),
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
@@ -4936,6 +4941,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     Schema.Struct({
       kind: Schema.Literal("event"),
       sequence: NonNegativeInt,
+      baseSequence: Schema.optionalKey(NonNegativeInt),
       event: OrchestrationV2DomainEvent,
     }),
     OrchestrationV2UnknownThreadStreamEvent,
@@ -4943,6 +4949,22 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   (item) => (item.kind === "snapshot" ? "projection" : undefined),
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
+
+// The previous delivery detects gaps. The source names the record being extended across interleaved updates.
+const ThreadTextDelta = Schema.Struct({
+  kind: Schema.Literal("text-delta"),
+  sequence: NonNegativeInt,
+  baseSequence: NonNegativeInt,
+  sourceSequence: NonNegativeInt,
+  event: OrchestrationV2EventBase,
+  chunk: Schema.String,
+  updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+});
+export const OrchestrationV2ThreadWireItem = Schema.Union([
+  ThreadTextDelta,
+  OrchestrationV2ThreadStreamItem,
+]);
+export type OrchestrationV2ThreadWireItem = typeof OrchestrationV2ThreadWireItem.Type;
 
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
@@ -5341,7 +5363,7 @@ export const OrchestrationV2RpcSchemas = {
   },
   subscribeThread: {
     input: OrchestrationV2SubscribeThreadInput,
-    output: OrchestrationV2ThreadStreamItem,
+    output: OrchestrationV2ThreadWireItem,
   },
   subscribeCommandOutput: {
     input: OrchestrationV2SubscribeCommandOutputInput,

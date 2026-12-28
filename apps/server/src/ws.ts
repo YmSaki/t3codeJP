@@ -89,6 +89,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2SubscribeThreadInput,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
   type ProjectFileFailure,
@@ -193,6 +194,7 @@ import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
   isThreadReplayRawPayloadSafe,
+  makeThreadTextEncoder,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
 } from "./orchestration-v2/ThreadStream.ts";
@@ -1408,6 +1410,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     return yield* snapshotThenLive();
   },
 );
+
+// A linked thread can skip unreadable events. Only direct subscribers negotiate text deltas.
+export const subscribeThreadWire = (input: OrchestrationV2SubscribeThreadInput) =>
+  subscribeOrchestrationV2Thread(input).pipe(
+    Effect.map((stream) =>
+      input.textDeltas === 1
+        ? Stream.suspend(() => Stream.map(stream, makeThreadTextEncoder(input.afterSequence)))
+        : stream,
+    ),
+  );
 
 const SHELL_EVENT_BATCH_SIZE = 512;
 
@@ -2783,7 +2795,7 @@ export const layerWsRpc = (
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
-              Effect.andThen(subscribeOrchestrationV2Thread(input)),
+              Effect.andThen(subscribeThreadWire(input)),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>

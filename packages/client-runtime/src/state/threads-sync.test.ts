@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ThreadWireItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -83,7 +84,7 @@ const BASE_PROJECTION: OrchestrationV2ThreadProjection = {
 
 const TEST_DEFECT = { defect: "Malformed snapshot" } as const;
 
-type TestThreadInput = OrchestrationV2ThreadStreamItem | Error | typeof TEST_DEFECT;
+type TestThreadInput = OrchestrationV2ThreadWireItem | Error | typeof TEST_DEFECT;
 
 function testSession(
   client: WsRpcProtocolClient,
@@ -2486,6 +2487,43 @@ describe("EnvironmentThreads", () => {
             value.data.value.thread.title === "Recovered thread",
         );
         expect(Option.isNone(recovered.error)).toBe(true);
+      }),
+  );
+
+  it.effect.each(["change", "completion", "source"] as const)(
+    "drops a broken text stream before %s and reloads the full thread",
+    (kind) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+        const subscribed = (count: number) =>
+          SubscriptionRef.changes(h.subscriptionCount).pipe(
+            Stream.filter((n) => n >= count),
+            Stream.runHead,
+          );
+        yield* subscribed(1);
+        const base = CACHED_SNAPSHOT_SEQUENCE;
+        const next = base + 3;
+        const broken =
+          kind === "completion"
+            ? { kind: "synchronized" as const, baseSequence: next }
+            : {
+                kind: "text-delta" as const,
+                baseSequence: kind === "source" ? base : next,
+                sourceSequence: base,
+                sequence: next + 1,
+                chunk: "!",
+                event: { id: EventId.make("missing-base"), threadId: THREAD_ID, occurredAt: v2Now },
+              };
+        yield* Queue.offerAll(h.inputs, [broken, titleUpdated("Ignored", next + 2)]);
+        yield* subscribed(2);
+        expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBeUndefined();
+        yield* Queue.offerAll(h.inputs, [snapshot(BASE_PROJECTION, next + 2), synchronized()]);
+        const live = yield* awaitThreadState(
+          h.observed,
+          (s) => s.status === "live" && s.sequence === next + 2,
+        );
+        expect(Option.getOrThrow(live.data).thread.title).toBe(BASE_PROJECTION.thread.title);
+        expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(2);
       }),
   );
 

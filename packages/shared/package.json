@@ -476,6 +476,10 @@
       "types": "./src/orchestrationV2DedupedBodies.ts",
       "import": "./src/orchestrationV2DedupedBodies.ts"
     },
+    "./orchestrationV2TextDeltas": {
+      "types": "./src/orchestrationV2TextDeltas.ts",
+      "import": "./src/orchestrationV2TextDeltas.ts"
+    },
     "./orchestrationV2Timeline": {
       "types": "./src/orchestrationV2Timeline.ts",
       "import": "./src/orchestrationV2Timeline.ts"
