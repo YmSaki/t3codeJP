@@ -141,6 +141,15 @@ export function allowsRelayTraceDestination(value: string): boolean {
   }
 }
 
+export function allowsOtlpDestination(value: string): boolean {
+  const url = URL.parse(value);
+  return (
+    !!url &&
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    !isUpstreamHost(url.hostname)
+  );
+}
+
 function isUpstreamHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   return host === "t3.codes" || host.endsWith(".t3.codes");

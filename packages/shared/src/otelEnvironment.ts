@@ -9,6 +9,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import type { OtlpEndpointSource } from "@t3tools/contracts";
 
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
+import { allowsOtlpDestination } from "./productConfig.ts";
 
 type OtlpSignalName = "TRACES" | "METRICS" | "LOGS";
 
@@ -392,6 +393,7 @@ export const resolveSignalEndpoint = (
   }
   const t3Url = blankAsUnset(t3.url);
   if (t3Url !== undefined) {
+    if (!allowsOtlpDestination(t3Url)) return undefined;
     return {
       url: t3Url,
       export: t3.export,
@@ -399,7 +401,7 @@ export const resolveSignalEndpoint = (
       variable: `T3CODE_OTLP_${signal.toUpperCase()}_URL`,
     };
   }
-  return OtelSignal.$match(otel[signal], {
+  const endpoint = OtelSignal.$match(otel[signal], {
     Export: ({ url, variable, protocol, headers }): SignalEndpoint => ({
       url,
       export: { protocol, headers, exportIntervalMs: t3.export.exportIntervalMs },
@@ -416,6 +418,7 @@ export const resolveSignalEndpoint = (
       return { url, export: t3.export, source: url === settingsUrl ? "settings" : "bootstrap" };
     },
   });
+  return endpoint && allowsOtlpDestination(endpoint.url) ? endpoint : undefined;
 };
 
 /** Give OTLP exporters the accepted resource attributes so their own decoding cannot fail. */
