@@ -15,7 +15,8 @@ interface Shell {
   readonly id: ThreadId;
   readonly updatedAt: string;
   readonly lastVisitedAt?: string | null;
-  readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly latestRun: { readonly completedAt: string | null; readonly status?: string } | null;
+  readonly snoozedUntil?: string | null;
   readonly wokeAt?: string | null;
 }
 
@@ -105,6 +106,28 @@ it("records the open once, then throttles streaming visits", () => {
   expect(t.visits).toHaveLength(1);
   vi.advanceTimersByTime(1);
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(12) }]);
+});
+
+it.each([
+  { name: "wake without a wake clock", patch: { snoozedUntil: at(14) } },
+  {
+    name: "failure without a completion time",
+    patch: { latestRun: { status: "failed", completedAt: null } },
+  },
+])("keeps the ten-second visit for a $name", ({ name, patch }) => {
+  using t = setup(`thread-${name}`, {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    latestRun: null,
+  });
+  t.mount();
+  vi.advanceTimersByTime(4_000);
+  t.update({ ...patch, updatedAt: at(14) });
+  vi.advanceTimersByTime(5_999);
+  t.update({ updatedAt: at(19) });
+  expect(t.visits).toHaveLength(1);
+  vi.advanceTimersByTime(1);
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(19) }]);
 });
 
 it("sends an unseen completion without waiting for the throttle", () => {

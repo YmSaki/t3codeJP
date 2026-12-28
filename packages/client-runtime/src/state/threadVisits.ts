@@ -11,7 +11,7 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 // second, and every server-side visit is a full command dispatch plus a
 // broadcast to all shell subscribers.
 export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
-const VISIT_RETRY_THROTTLE_MS = 10_000;
+const VISIT_SHORT_THROTTLE_MS = 10_000;
 
 const IDLE_TRACKER: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-visit-tracker:idle"),
@@ -22,7 +22,8 @@ interface VisitedShell {
   readonly id: ThreadId;
   readonly updatedAt: string;
   readonly lastVisitedAt?: string | null | undefined;
-  readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly latestRun: { readonly completedAt: string | null; readonly status?: string } | null;
+  readonly snoozedUntil?: string | null;
   /** A scheduled wake can advance the watermark past the server's updatedAt. */
   readonly wokeAt?: string | null | undefined;
 }
@@ -149,10 +150,10 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         // A rejected visit waits for a new session, even if streaming changes the shell.
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
         const elapsed = Date.now() - lastDispatchAt;
-        if (retryPending && elapsed < VISIT_RETRY_THROTTLE_MS) {
+        if (retryPending && elapsed < VISIT_SHORT_THROTTLE_MS) {
           timer = setTimeout(
             () => onShell(registry.get(options.threadShellAtom(ref))),
-            VISIT_RETRY_THROTTLE_MS - elapsed,
+            VISIT_SHORT_THROTTLE_MS - elapsed,
           );
           return;
         }
@@ -182,19 +183,22 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           dispatchedThrough,
           lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
         );
+        // Web wakes and older failed runs can show an unread badge without either timestamp.
+        const throttleMs =
+          (shell.snoozedUntil != null && shell.wokeAt === undefined) ||
+          (shell.latestRun?.status === "failed" && shell.latestRun.completedAt === null)
+            ? VISIT_SHORT_THROTTLE_MS
+            : VISIT_DISPATCH_THROTTLE_MS;
         if (
           retryPending ||
           completedAtMs > seenThrough ||
           wokeAtMs > seenThrough ||
-          elapsed >= VISIT_DISPATCH_THROTTLE_MS
+          elapsed >= throttleMs
         ) {
           dispatch(shell, visitedAt, false);
           return;
         }
-        timer = setTimeout(
-          () => dispatch(shell, visitedAt, false),
-          VISIT_DISPATCH_THROTTLE_MS - elapsed,
-        );
+        timer = setTimeout(() => dispatch(shell, visitedAt, false), throttleMs - elapsed);
       };
 
       // `subscribe`, not `get`: a rebuild would reset the open and throttle
