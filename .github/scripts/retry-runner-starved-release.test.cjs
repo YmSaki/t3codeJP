@@ -1,7 +1,10 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { retryRunnerStarvedRelease } = require("./retry-runner-starved-release.cjs");
+const {
+  RETRY_DELAY_MINUTES,
+  retryRunnerStarvedRelease,
+} = require("./retry-runner-starved-release.cjs");
 
 const starved = {
   annotation_level: "failure",
@@ -23,6 +26,7 @@ async function retries({
   latest = {},
   jobs = [job],
   annotations = { [job.id]: [starved] },
+  waits = [],
 } = {}) {
   const reruns = [];
   const actions = {
@@ -45,7 +49,8 @@ async function retries({
   };
   const context = { repo, payload: { workflow_run: event } };
   const core = { info() {}, notice() {}, warning() {} };
-  await retryRunnerStarvedRelease({ github, context, core });
+  const sleep = async (ms) => waits.push(ms);
+  await retryRunnerStarvedRelease({ github, context, core, sleep });
   return reruns;
 }
 
@@ -60,6 +65,18 @@ test("requests only failed jobs after attempts 1–4 and stops at attempt 5", as
     });
     assert.deepEqual(reruns, attempt < 5 ? [{ ...repo, run_id: run.id }] : []);
   }
+});
+
+test("waits longer before each retry and re-checks the run after the wait", async () => {
+  for (const attempt of [1, 2, 3, 4]) {
+    const waits = [];
+    await retries({ event: { ...run, run_attempt: attempt }, waits });
+    assert.deepEqual(waits, [RETRY_DELAY_MINUTES[attempt - 1] * 60_000]);
+  }
+  assert.deepEqual(RETRY_DELAY_MINUTES, [15, 45, 90, 120]);
+  const waits = [];
+  assert.deepEqual(await retries({ waits, latest: { run_attempt: 2 } }), []);
+  assert.equal(waits.length, 1);
 });
 
 test("requires the hosted runner failure for every unsuccessful job", async () => {

@@ -41,7 +41,8 @@ signatures. Release assets are written using the workflow token. Disabling publi
 again stops subsequent publication and scheduled builds.
 
 If a release fails because GitHub could not assign a hosted runner, `fork-release-retry.yml`
-requests up to four retries (five attempts in total). GitHub reuses successful jobs and
+requests up to four retries (five attempts in total), waiting 15, 45, 90 and then 120 minutes
+before each one, because Apple Silicon runner shortages often last about an hour. GitHub reuses successful jobs and
 reruns the failed jobs and their dependents. Every job other than successful or skipped
 jobs must have been cancelled before starting, with a check annotation confirming that
 GitHub could not assign a hosted runner. Manual cancellations, build or test failures,
