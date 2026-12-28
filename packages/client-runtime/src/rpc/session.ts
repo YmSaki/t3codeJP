@@ -9,6 +9,7 @@ import {
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { keybindingsDefaultsDigest } from "@t3tools/shared/keybindings";
 import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -80,6 +81,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -364,7 +366,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     });
     const configRequestedAtMs = yield* Clock.currentTimeMillis;
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(serverConfigInput),
+      onDemandSnapshots(
+        options.keybindingsOverridesOnly && !serverConfigInput.omitKeybindings
+          ? {
+              ...serverConfigInput,
+              keybindingsOverridesOnly: true,
+              keybindingsDefaultsDigest: keybindingsDefaultsDigest(),
+            }
+          : serverConfigInput,
+      ),
     ).pipe(
       Stream.runForEach((wireEvent) =>
         Effect.gen(function* () {

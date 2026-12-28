@@ -9,6 +9,7 @@ import {
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 
 export {
   EVENT_CODE_SHORTCUT_KEYS,
@@ -403,6 +404,15 @@ export function compileResolvedKeybindingsConfig(
 }
 
 export const DEFAULT_RESOLVED_KEYBINDINGS = compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS);
+
+let defaultsDigest: string | undefined;
+
+export function keybindingsDefaultsDigest(): string {
+  return (defaultsDigest ??= canonicalJsonDigest({
+    maxCount: MAX_KEYBINDINGS_COUNT,
+    defaults: DEFAULT_RESOLVED_KEYBINDINGS,
+  }));
+}
 
 export function mergeWithDefaultKeybindings(
   custom: ResolvedKeybindingsConfig,

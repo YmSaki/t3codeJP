@@ -1038,6 +1038,7 @@ export type ServerConfig = typeof ServerConfig.Type;
 /** The snapshot a client that asked for a compact encoding gets, as a `compactSnapshot` event. */
 export const CompactServerConfig = ServerConfig.mapFields((fields) => ({
   ...fields,
+  keybindingsOverridesOnly: Schema.optionalKey(Schema.Literal(true)),
   modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
 }));
 export type CompactServerConfig = typeof CompactServerConfig.Type;
@@ -1094,6 +1095,7 @@ export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 
 export const ServerConfigKeybindingsUpdatedPayload = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
+  overridesOnly: Schema.optionalKey(Schema.Literal(true)),
   issues: ServerConfigIssues,
 });
 export type ServerConfigKeybindingsUpdatedPayload =

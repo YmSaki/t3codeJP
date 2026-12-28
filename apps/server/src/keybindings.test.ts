@@ -64,6 +64,15 @@ function scriptBindingsAtChatNewCutoff(hiddenChatNewBindings: 0 | 1) {
 }
 
 it.layer(NodeServices.layer)("keybindings", (it) => {
+  it.effect("keeps the full keymap when merging overrides would restore or reorder defaults", () =>
+    Effect.sync(() => {
+      const defaults = SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS;
+      assert.isUndefined(Keybindings.extractKeybindingOverrides(defaults.slice(1)));
+      assert.isUndefined(Keybindings.extractKeybindingOverrides(defaults.toReversed()));
+      assert.isUndefined(Keybindings.extractKeybindingOverrides([]));
+    }),
+  );
+
   it.effect("parses shortcuts including plus key", () =>
     Effect.sync(() => {
       assert.deepEqual(SharedKeybindings.parseKeybindingShortcut("mod+j"), {

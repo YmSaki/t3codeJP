@@ -6,6 +6,7 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
+import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -113,8 +114,27 @@ export function expandServerConfigStreamEvent(
   event: ServerConfigStreamEvent,
 ): ServerConfigStreamEvent {
   switch (event.type) {
-    case "compactSnapshot":
-      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+    case "compactSnapshot": {
+      const { keybindingsOverridesOnly, ...config } = event.config;
+      const expanded = expandCompactServerConfig(config);
+      return {
+        version: 1,
+        type: "snapshot",
+        config: keybindingsOverridesOnly
+          ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
+          : expanded,
+      };
+    }
+    case "keybindingsUpdated":
+      return event.payload.overridesOnly
+        ? {
+            ...event,
+            payload: {
+              keybindings: mergeWithDefaultKeybindings(event.payload.keybindings),
+              issues: event.payload.issues,
+            },
+          }
+        : event;
     case "providerStatuses": {
       const { providers, modelCapabilityProfiles: profiles } = event.payload;
       return profiles === undefined

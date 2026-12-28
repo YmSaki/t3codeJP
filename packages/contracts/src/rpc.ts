@@ -2657,6 +2657,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
      * With provider deltas, timestamp-only probes can be coalesced for up to five minutes.
      */
     modelCapabilityProfiles: Schema.optional(Schema.Boolean),
+    keybindingsOverridesOnly: Schema.optional(Schema.Boolean),
+    keybindingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),

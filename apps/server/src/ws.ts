@@ -7,6 +7,7 @@ import {
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { keybindingsDefaultsDigest } from "@t3tools/shared/keybindings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -665,6 +666,29 @@ const withModelCapabilityProfiles = (event: ServerConfigStreamEvent): ServerConf
     return modelCapabilityProfiles === undefined
       ? event
       : { ...event, payload: { providers, modelCapabilityProfiles } };
+  }
+  return event;
+};
+
+const withKeybindingOverrides = (event: ServerConfigStreamEvent): ServerConfigStreamEvent => {
+  if (event.type === "snapshot" || event.type === "compactSnapshot") {
+    const keybindings = Keybindings.extractKeybindingOverrides(event.config.keybindings);
+    return keybindings === undefined
+      ? event
+      : {
+          version: 1,
+          type: "compactSnapshot",
+          config: { ...event.config, keybindings, keybindingsOverridesOnly: true },
+        };
+  }
+  if (event.type === "keybindingsUpdated") {
+    const keybindings = Keybindings.extractKeybindingOverrides(event.payload.keybindings);
+    return keybindings === undefined
+      ? event
+      : {
+          ...event,
+          payload: { ...event.payload, keybindings, overridesOnly: true },
+        };
   }
   return event;
 };
@@ -4087,9 +4111,15 @@ export const layerWsRpc = (
                     )
                   : updates,
               );
-              return input.modelCapabilityProfiles === true
-                ? events.pipe(Stream.map(withModelCapabilityProfiles))
-                : events;
+              const profiled =
+                input.modelCapabilityProfiles === true
+                  ? events.pipe(Stream.map(withModelCapabilityProfiles))
+                  : events;
+              return input.omitKeybindings !== true &&
+                input.keybindingsOverridesOnly === true &&
+                input.keybindingsDefaultsDigest === keybindingsDefaultsDigest()
+                ? profiled.pipe(Stream.map(withKeybindingOverrides))
+                : profiled;
             }),
           ),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>
