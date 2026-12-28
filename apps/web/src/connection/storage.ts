@@ -17,7 +17,7 @@ import {
   Persistence,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
+  makeCacheWriteOrder,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import { msg } from "gt-react";
@@ -760,7 +760,7 @@ export const layer = Layer.effectContext(
       format: "full",
       yieldToHost: yieldToBrowserTask,
     });
-    const threadWriteOrder = makeThreadCacheWriteOrder();
+    const threadWriteOrder = makeCacheWriteOrder();
 
     const targetStore = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
@@ -1090,7 +1090,7 @@ export const layer = Layer.effectContext(
       ),
       removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
         function (environmentId, threadId) {
-          threadWriteOrder.removeThread(environmentId, threadId);
+          threadWriteOrder.remove(environmentId, threadId);
           return removeDatabaseValue(
             database,
             THREAD_STORE_NAME,

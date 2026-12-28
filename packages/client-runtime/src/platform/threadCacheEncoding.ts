@@ -111,27 +111,27 @@ interface EncodedRow {
 }
 
 /**
- * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Each takes a ticket when it starts; a save
- * writes only while no newer ticket exists for its thread or environment.
+ * Saves can yield while encoding or scrolling. A later save, removal or
+ * environment clear must invalidate the older write before it resumes.
  */
-export function makeThreadCacheWriteOrder() {
-  let latest = 0;
-  const tickets = new Map<string, number>();
-  const threadKey = (environmentId: string, threadId: string) =>
-    `${environmentId}\u0000${threadId}`;
+export function makeCacheWriteOrder() {
+  const tickets = new Map<string, Map<string, symbol>>();
   return {
-    beginSave: (environmentId: string, threadId: string) => {
-      const ticket = ++latest;
-      const key = threadKey(environmentId, threadId);
-      tickets.set(key, ticket);
-      return () => tickets.get(key) === ticket && (tickets.get(environmentId) ?? 0) < ticket;
+    beginSave: (environmentId: string, key: string) => {
+      let entries = tickets.get(environmentId);
+      if (!entries) {
+        entries = new Map();
+        tickets.set(environmentId, entries);
+      }
+      const ticket = Symbol();
+      entries.set(key, ticket);
+      return () => tickets.get(environmentId)?.get(key) === ticket;
     },
-    removeThread: (environmentId: string, threadId: string) => {
-      tickets.set(threadKey(environmentId, threadId), ++latest);
+    remove: (environmentId: string, key: string) => {
+      tickets.get(environmentId)?.delete(key);
     },
     clearEnvironment: (environmentId: string) => {
-      tickets.set(environmentId, ++latest);
+      tickets.delete(environmentId);
     },
   };
 }
