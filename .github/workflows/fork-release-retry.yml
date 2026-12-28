@@ -23,7 +23,8 @@ jobs:
       github.event.workflow_run.conclusion == 'failure'
     concurrency: fork-release-retry-${{ github.event.workflow_run.id }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The longest wait in retry-runner-starved-release.cjs plus a few minutes of work.
+    timeout-minutes: 130
     steps:
       # actions/checkout's credential cleanup enumerates orphaned submodules in .repos.
       - name: Checkout trusted script

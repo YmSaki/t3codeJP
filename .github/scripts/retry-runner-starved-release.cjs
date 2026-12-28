@@ -1,6 +1,9 @@
 const RUNNER_NOT_ACQUIRED =
   "The job was not acquired by Runner of type hosted even after multiple attempts";
 const MAX_ATTEMPTS = 5;
+// Apple Silicon shortages usually ended within about 80 minutes, so spread the
+// attempts over about 5 hours instead of running them back to back.
+const RETRY_DELAY_MINUTES = [15, 45, 90, 120];
 
 function neverStarted(job) {
   return (
@@ -24,7 +27,9 @@ function onlyRunnerFailure(annotations) {
   );
 }
 
-async function retryRunnerStarvedRelease({ github, context, core }) {
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function retryRunnerStarvedRelease({ github, context, core, sleep = wait }) {
   const run = context.payload.workflow_run;
   if (run?.conclusion !== "failure" || !Number.isInteger(run.run_attempt) || run.run_attempt < 1) {
     return;
@@ -58,7 +63,12 @@ async function retryRunnerStarvedRelease({ github, context, core }) {
     }
   }
 
-  // The rerun endpoint targets the latest attempt, even if this event was delayed.
+  const delay = RETRY_DELAY_MINUTES[run.run_attempt - 1];
+  core.info(`Waiting ${delay} minutes before retrying run ${run.id}.`);
+  await sleep(delay * 60_000);
+
+  // The rerun endpoint targets the latest attempt, even if this event was delayed
+  // or someone re-ran the jobs during the wait.
   const { data: latest } = await github.rest.actions.getWorkflowRun(target);
   if (
     latest.run_attempt !== run.run_attempt ||
@@ -74,4 +84,4 @@ async function retryRunnerStarvedRelease({ github, context, core }) {
   );
 }
 
-module.exports = { retryRunnerStarvedRelease };
+module.exports = { RETRY_DELAY_MINUTES, retryRunnerStarvedRelease };
