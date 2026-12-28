@@ -80,7 +80,13 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 describe("cooperative thread cache encoding", () => {
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
-      const encode = makeStoredThreadSnapshotEncoder({ format: "full" });
+      let yields = 0;
+      const encode = makeStoredThreadSnapshotEncoder({
+        format: "full",
+        yieldToHost: Effect.sync(() => {
+          yields++;
+        }),
+      });
       const original = (projection: OrchestrationV2ThreadProjection) =>
         encodeOriginal({
           ...stored(projection),
@@ -88,6 +94,8 @@ describe("cooperative thread cache encoding", () => {
         });
       const cold = projectionWith(70);
       expect(yield* encode(stored(cold))).toEqual(Option.some(yield* original(cold)));
+      // With the test clock fixed, all chunks fit one slice before the final envelope.
+      expect(yields).toBe(1);
 
       const [first, ...rest] = cold.turnItems;
       const replaced = { ...first!, message: "Edited" };

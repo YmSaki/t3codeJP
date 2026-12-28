@@ -482,11 +482,17 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
 
       yield* projections.apply(
-        message(threadId, "sync", "assistant", "streaming draft", { streaming: true }),
+        message(threadId, "sync", "assistant", `${quote} streaming draft`, { streaming: true }),
       );
       assert.deepEqual(yield* threadIds("draft"), []);
+      const sql = yield* SqlClient.SqlClient;
+      const storedText = () => sql<{ readonly search_text: string | null }>`
+        SELECT search_text FROM orchestration_v2_projection_messages WHERE message_id = 'sync'
+      `;
+      assert.equal((yield* storedText())[0]?.search_text, null);
 
-      yield* projections.apply(message(threadId, "sync", "assistant", "finished answer"));
+      yield* projections.apply(message(threadId, "sync", "assistant", `${quote} finished answer`));
+      assert.deepEqual(yield* threadIds("lighthouse"), [threadId]);
       assert.deepEqual(yield* threadIds("finished"), [threadId]);
 
       yield* projections.apply(message(threadId, "sync", "assistant", "edited reply"));

@@ -54,9 +54,16 @@ describe("ElectronProtocol", () => {
       });
       assert.equal(yield* Effect.promise(() => dottedRoute.text()), "<html>app</html>");
 
+      using stat = vi.spyOn(fileSystem, "stat");
       const script = yield* request("/app.js?v=1");
       assert.equal(yield* Effect.promise(() => script.text()), "export default 1;");
       assert.include(script.headers.get("content-type") ?? "", "javascript");
+      assert.equal(
+        script.headers.get("content-security-policy"),
+        page.headers.get("content-security-policy"),
+      );
+      assert.equal((yield* request("/app.js", { method: "HEAD" })).body, null);
+      assert.equal(stat.mock.calls.length, 0);
 
       assert.equal((yield* request("/missing.js")).status, 404);
       assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);

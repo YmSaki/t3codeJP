@@ -446,11 +446,16 @@ export function resolveThreadWorkingStartedAt(input: {
   return null;
 }
 
+export function workingDurationShownMs(elapsedMs: number): number {
+  const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
+  return (seconds < 60 ? seconds : seconds - (seconds % 60)) * 1000;
+}
+
 export function formatWorkingDurationLabel(
   elapsedMs: number,
   resolve: MFunctionType = mFallback,
 ): string {
-  const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
+  const seconds = workingDurationShownMs(elapsedMs) / 1000;
   if (seconds < 60) return resolve(msg("{count}s", { count: seconds }));
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return resolve(msg("{count}m", { count: minutes }));
