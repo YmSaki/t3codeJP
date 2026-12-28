@@ -48,7 +48,7 @@ import {
   ComboboxTrigger,
   useComboboxFilter,
 } from "../ui/combobox";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
@@ -239,27 +239,22 @@ export function DraftHeroHeadline({
         selectProject(entry.targetProject, entry.group.projectKey);
       }}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ComboboxTrigger
-              render={<InlineButton tone="picker" />}
-              data-draft-project-trigger=""
-              className="pointer-events-auto min-w-0 max-w-full align-baseline"
-            />
-          }
-        >
-          <DraftProjectName
-            value={
-              isScratchDraft ? gt("No project") : (activeProjectTitle ?? gt("Choose a project"))
-            }
-            singleLine
+      <SharedTooltipTrigger
+        disabled={!activeProjectTitle || isScratchDraft}
+        render={
+          <ComboboxTrigger
+            render={<InlineButton tone="picker" />}
+            data-draft-project-trigger=""
+            className="pointer-events-auto min-w-0 max-w-full align-baseline"
           />
-        </TooltipTrigger>
-        {activeProjectTitle && !isScratchDraft ? (
-          <TooltipPopup side="top">{activeProjectTitle}</TooltipPopup>
-        ) : null}
-      </Tooltip>
+        }
+        label={activeProjectTitle}
+      >
+        <DraftProjectName
+          value={isScratchDraft ? gt("No project") : (activeProjectTitle ?? gt("Choose a project"))}
+          singleLine
+        />
+      </SharedTooltipTrigger>
       <ComboboxPopup align="center" className="w-72 overflow-hidden">
         <ComboboxSearchInput
           aria-label={gt("Search projects")}
@@ -290,12 +285,12 @@ export function DraftHeroHeadline({
                 ) : entry ? (
                   <ProjectFavicon project={entry.group} className="size-4 shrink-0" />
                 ) : null}
-                <Tooltip>
-                  <TooltipTrigger render={<span className="min-w-0 flex-1 text-sm" />}>
-                    <DraftProjectName value={item.label} />
-                  </TooltipTrigger>
-                  <TooltipPopup side="top">{item.label}</TooltipPopup>
-                </Tooltip>
+                <SharedTooltipTrigger
+                  render={<span className="min-w-0 flex-1 text-sm" />}
+                  label={item.label}
+                >
+                  <DraftProjectName value={item.label} />
+                </SharedTooltipTrigger>
                 {entry && canPinProjectGroup(entry.group) ? (
                   <ProjectPinButton
                     name={entry.group.displayName}
@@ -330,26 +325,26 @@ export function DraftHeroHeadline({
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
     scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <InlineButton
-              tone="muted"
-              className="pointer-events-auto"
-              onClick={() =>
-                void startScratch().then((started) => {
-                  if (started) {
-                    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
-                  }
-                })
-              }
-            />
-          }
-        >
-          <T>or start without a project</T>
-        </TooltipTrigger>
-        {noProjectShortcut ? <TooltipPopup side="bottom">{noProjectShortcut}</TooltipPopup> : null}
-      </Tooltip>
+      <SharedTooltipTrigger
+        disabled={!noProjectShortcut}
+        side="bottom"
+        render={
+          <InlineButton
+            tone="muted"
+            className="pointer-events-auto"
+            onClick={() =>
+              void startScratch().then((started) => {
+                if (started) {
+                  document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+                }
+              })
+            }
+          />
+        }
+        label={noProjectShortcut}
+      >
+        <T>or start without a project</T>
+      </SharedTooltipTrigger>
     ) : null;
 
   if (isScratchDraft && isTriageDraftPrompt) {

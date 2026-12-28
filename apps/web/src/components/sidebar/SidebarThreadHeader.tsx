@@ -23,7 +23,7 @@ import { Kbd } from "../ui/kbd";
 import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
 import { MenuItemLabel, MenuSeparator, Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
@@ -78,24 +78,18 @@ export function SidebarThreadHeader({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <SidebarMenuButton
-                type="button"
-                aria-label={gt("New thread")}
-                disabled={newThreadDisabled}
-                onClick={onNewThread}
-                className="min-w-0 flex-1"
-              />
-            }
-          >
-            <SquarePenIcon />
-            <span className="min-w-0 flex-1 truncate">{gt("New thread")}</span>
-            {newThreadShortcutLabel ? <Kbd aria-hidden>{newThreadShortcutLabel}</Kbd> : null}
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            {showNewThreadInProjectHint ? (
+        <SharedTooltipTrigger
+          render={
+            <SidebarMenuButton
+              type="button"
+              aria-label={gt("New thread")}
+              disabled={newThreadDisabled}
+              onClick={onNewThread}
+              className="min-w-0 flex-1"
+            />
+          }
+          label={
+            showNewThreadInProjectHint ? (
               <span className="flex flex-col gap-0.5">
                 <span>{newThreadLabel}</span>
                 <span className="text-muted-foreground">
@@ -108,9 +102,13 @@ export function SidebarThreadHeader({
               </span>
             ) : (
               newThreadLabel
-            )}
-          </TooltipPopup>
-        </Tooltip>
+            )
+          }
+        >
+          <SquarePenIcon />
+          <span className="min-w-0 flex-1 truncate">{gt("New thread")}</span>
+          {newThreadShortcutLabel ? <Kbd aria-hidden>{newThreadShortcutLabel}</Kbd> : null}
+        </SharedTooltipTrigger>
         <Menu>
           <MenuTrigger
             render={<SidebarHeaderIconButton label={gt("More ways to start a thread")} />}
@@ -228,25 +226,23 @@ export function SidebarHeaderIconButton({
   "children" | "className" | "tooltip" | "isActive" | "aria-label"
 >) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <SidebarMenuButton
-            size="icon"
-            type="button"
-            aria-label={label}
-            {...rest}
-            className={cn("relative size-7 shrink-0", className)}
-          />
-        }
-      >
-        {children}
-        <span
-          aria-hidden
-          className="pointer-events-none absolute left-1/2 top-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
+    <SharedTooltipTrigger
+      render={
+        <SidebarMenuButton
+          size="icon"
+          type="button"
+          aria-label={label}
+          {...rest}
+          className={cn("relative size-7 shrink-0", className)}
         />
-      </TooltipTrigger>
-      <TooltipPopup side="top">{tooltip}</TooltipPopup>
-    </Tooltip>
+      }
+      label={tooltip}
+    >
+      {children}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
+      />
+    </SharedTooltipTrigger>
   );
 }

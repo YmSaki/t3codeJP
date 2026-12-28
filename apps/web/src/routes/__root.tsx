@@ -42,6 +42,7 @@ import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
+import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
@@ -162,7 +163,9 @@ function RootRouteView() {
         <WebPushServiceWorkerRegistration />
         {isElectron && <WindowInputCoordinator />}
         <WindowSharingStatusHost>
-          <RootRouteBranch />
+          <SharedTooltipProvider>
+            <RootRouteBranch />
+          </SharedTooltipProvider>
         </WindowSharingStatusHost>
       </AnchoredToastProvider>
     </ToastProvider>
