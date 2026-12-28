@@ -105,6 +105,7 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 
 // This preference takes effect on relaunch. Avoid synchronous IPC on every render.
 let officialConnect: boolean | null | undefined;
+let cachedLocalEnvironmentEnabled: boolean | undefined;
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   getAppBranding: () => {
@@ -168,10 +169,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   setOfficialConnectEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.SET_OFFICIAL_CONNECT_CHANNEL, enabled),
-  getLocalEnvironmentEnabled: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
+  getLocalEnvironmentEnabled: () => {
+    cachedLocalEnvironmentEnabled ??=
+      ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false;
+    return cachedLocalEnvironmentEnabled;
+  },
   setLocalEnvironmentEnabled: (enabled) =>
-    ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),
+    ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled).finally(() => {
+      cachedLocalEnvironmentEnabled = undefined;
+    }),
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
