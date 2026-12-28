@@ -11,12 +11,15 @@ Needs `SIMLOCK_AGENT_DEVICE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN`, like `mob
 ```sh
 vp run mobile:behavior                                    # both devices, 3 samples per case
 vp run mobile:behavior --device iphone-18-pro --samples 1 --case scroll-up-never-teleports
+vp run mobile:behavior --device iphone-18-pro --case scroll-home,fling-home
 vp run mobile:behavior --list                             # devices and cases
 ```
 
 Output lands in `artifacts/mobile-behavior/<run>/`: `summary.md` is the scoreboard. Each device's folder holds `results.jsonl` (one row per case sample), `run.log`, `metro.log`, and the server under `env/`. A full run takes about 15 minutes.
 
 A case fails when half or more of its graded samples fail, and is `incomplete` when errors outnumber graded samples. The run fails on a `guard` or `control` case that fails or is incomplete. `bad` cases reproduce known bugs and fail until those are fixed.
+
+The opt-in `scroll-home` and `fling-home` cases seed 60 empty inbox threads per sample. The first sends four separate swipes. The second batches four swipes 300 ms apart. Only the forward pass contributes to frame metrics. A stationary list or an insufficient frame sample is incomplete.
 
 ## Metrics
 

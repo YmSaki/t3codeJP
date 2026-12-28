@@ -1,10 +1,31 @@
 import { expect, it } from "@effect/vitest";
 
 import { scriptOf } from "./fake-fx.ts";
-import { caseResult, checkFails, feedMotion, frameStats, type SampleRow } from "./grade.ts";
+import {
+  caseResult,
+  checkFails,
+  feedMotion,
+  firstInboxRow,
+  frameStats,
+  type SampleRow,
+} from "./grade.ts";
 
 const steady = (count: number, gap: number) =>
   Array.from({ length: count }, (_, index) => index * gap);
+
+it("tracks the top visible inbox row across recycling and changes to its spoken time", () => {
+  const screen = { rect: { x: 0, y: 0, width: 1024, height: 768 } };
+  const row = (n: number, y: number, time: string) => ({
+    label: `Bench inbox thread ${n}, ${time}`,
+    rect: { x: 8, y, width: 320, height: 72 },
+  });
+  const hidden = [row(1, -72, "2m"), row(2, 768, "2m")];
+  expect(firstInboxRow([screen, ...hidden])).toBeUndefined();
+  const first = firstInboxRow([screen, ...hidden, row(4, 70, "1m"), row(3, -2, "1m")]);
+  expect(first).toMatchObject({ title: "Bench inbox thread 3", x: 168 });
+  expect(firstInboxRow([screen, row(3, 0, "2m")])?.title).toBe(first?.title);
+  expect(firstInboxRow([screen, row(4, 0, "2m")])?.title).not.toBe(first?.title);
+});
 
 it("counts the frames a long gap swallowed, against the device's own refresh rate", () => {
   const at120 = steady(120, 1000 / 120);

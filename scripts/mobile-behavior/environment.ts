@@ -386,6 +386,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (input:
         Effect.asVoid,
       ),
     projection,
+    createEmptyThread: (title: string) => create(title),
     launch,
     send,
     settled,

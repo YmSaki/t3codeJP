@@ -20,6 +20,7 @@ export interface MobileBehaviorCase {
   readonly checks: ReadonlyArray<Check>;
   /** Omit to run on every pose. */
   readonly poses?: ReadonlyArray<Pose>;
+  readonly inboxBenchmark?: true;
 }
 
 /**
@@ -32,6 +33,17 @@ const smooth: ReadonlyArray<Check> = [
 ];
 
 export const CASES: ReadonlyArray<MobileBehaviorCase> = [
+  ...(["scroll-home", "fling-home"] as const).map((id): MobileBehaviorCase => ({
+    id,
+    area: "jank",
+    kind: "control",
+    source: "#389",
+    experience: "Scrolling a populated inbox drops frames.",
+    scenario: id === "scroll-home" ? "scrollInbox" : "flingInbox",
+    key: "jsP99Ms",
+    checks: [{ metric: "jsDroppedPct", max: 10 }],
+    inboxBenchmark: true,
+  })),
   {
     id: "scroll-up-never-moves-backward",
     area: "scroll",
