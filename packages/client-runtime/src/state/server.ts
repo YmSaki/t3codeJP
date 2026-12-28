@@ -487,6 +487,7 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 
 export interface ServerConfigSubscriptionOptions {
   readonly environmentThemes?: boolean;
+  readonly omitKeybindings?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -691,6 +692,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       Effect.succeed({
         ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
         ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
+        ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
         ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
         ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
         ...(subscription.providerCatalogsOnDemand === true
@@ -1038,6 +1040,7 @@ export function createServerEnvironmentAtoms<R, E>(
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
     readonly environmentThemes?: boolean;
+    readonly omitKeybindings?: boolean;
     readonly usageLimitSources?: boolean;
     readonly hostPressure?: boolean;
     readonly usageLimitsCommand?: boolean;
@@ -1068,6 +1071,7 @@ export function createServerEnvironmentAtoms<R, E>(
           environmentId,
           {
             ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
+            ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
             ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
             ...(options.hostPressure === true ? { hostPressure: true } : {}),
             ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
