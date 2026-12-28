@@ -578,6 +578,83 @@ describe("server state projection", () => {
       }),
   );
 
+  it.effect(
+    "limits writes for provider checks while preserving workspace expiry and status changes",
+    () =>
+      Effect.gen(function* () {
+        const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
+        const firstCheck = "2026-11-28T00:00:00.000Z";
+        const laterCheck = "2026-11-28T00:00:10.000Z";
+        const snapshot = (
+          checkedAt: string,
+          workspaceCheck = firstCheck,
+          enabled = true,
+          zeroSpendCap = false,
+        ) =>
+          snapshotEvent({
+            ...CONFIG,
+            providers: [
+              {
+                instanceId: ProviderInstanceId.make("codex"),
+                driver: ProviderDriverKind.make("codex"),
+                installed: true,
+                version: null,
+                status: "ready",
+                auth: { status: "authenticated" },
+                models: [],
+                slashCommands: [],
+                skills: [],
+                enabled,
+                checkedAt,
+                usageLimits: { checkedAt, windows: [], zeroSpendCap },
+                workspaceSnapshots: [
+                  { cwd: "/project", checkedAt: workspaceCheck, skills: [], slashCommands: [] },
+                ],
+              },
+            ],
+          });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeConfigPersistenceHarness((_id, config) =>
+              Ref.update(saved, (values) => [...values, config]),
+            );
+            const first = yield* h.send(snapshot(firstCheck));
+            yield* TestClock.adjust("10 seconds");
+            const checked = yield* h.send(snapshot(laterCheck));
+            expect(checked.config.providers[0]?.checkedAt).toBe(laterCheck);
+            expect(checked.config.providers[0]?.usageLimits?.checkedAt).toBe(laterCheck);
+            yield* TestClock.adjust("10 seconds");
+            expect(yield* Ref.get(saved)).toEqual([first.config]);
+
+            const workspace = yield* h.send(snapshot(laterCheck, laterCheck));
+            yield* TestClock.adjust("10 seconds");
+            const capped = yield* h.send(snapshot(laterCheck, laterCheck, true, true));
+            yield* TestClock.adjust("10 seconds");
+            const disabled = yield* h.send(snapshot(laterCheck, laterCheck, false, true));
+            yield* TestClock.adjust("10 seconds");
+            expect(yield* Ref.get(saved)).toEqual([
+              first.config,
+              workspace.config,
+              capped.config,
+              disabled.config,
+            ]);
+            yield* TestClock.adjust("5 minutes");
+            const refreshed = yield* h.send(
+              snapshot("2026-11-28T00:05:50.000Z", laterCheck, false, true),
+            );
+            yield* TestClock.adjust("10 seconds");
+            expect(yield* Ref.get(saved)).toEqual([
+              first.config,
+              workspace.config,
+              capped.config,
+              disabled.config,
+              refreshed.config,
+            ]);
+          }),
+        );
+      }),
+  );
+
   it.effect("saves once across transient themes, usage sources and stall updates", () =>
     Effect.gen(function* () {
       const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);

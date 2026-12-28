@@ -30,6 +30,7 @@ import {
 } from "@t3tools/contracts";
 import { getHiddenThreadTags } from "./threadTagFilter.ts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Deferred from "effect/Deferred";
@@ -566,6 +567,27 @@ function sameCacheValue(previous: unknown, next: unknown): boolean {
   );
 }
 
+const PROVIDER_CHECK_SAVE_INTERVAL_MS = 5 * 60_000;
+
+// Only the provider and usage checks are periodic. Workspace checkedAt controls snapshot expiry.
+function sameExceptProviderChecks(before: ServerConfig, after: ServerConfig): boolean {
+  const { providers: previous, ...priorConfig } = before;
+  const { providers: next, ...nextConfig } = after;
+  return (
+    previous.length === next.length &&
+    sameCacheValue(priorConfig, nextConfig) &&
+    previous.every((provider, index) => {
+      const updated = next[index]!;
+      if (provider === updated) return true;
+      const usageLimits =
+        provider.usageLimits && updated.usageLimits
+          ? { ...provider.usageLimits, checkedAt: updated.usageLimits.checkedAt }
+          : provider.usageLimits;
+      return sameCacheValue({ ...provider, checkedAt: updated.checkedAt, usageLimits }, updated);
+    })
+  );
+}
+
 export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConfigState.make")(
   function* (
     subscription: ServerConfigSubscriptionOptions,
@@ -595,7 +617,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     );
     const persistence = yield* Queue.sliding<ServerConfig>(1);
     const pendingPersistence = yield* Ref.make<Option.Option<ServerConfig>>(Option.none());
-    let lastPersisted: ServerConfig | undefined;
+    let lastPersisted: { config: ServerConfig; savedAt: number } | undefined;
 
     const persist = Effect.fn("EnvironmentServerConfigState.persist")(function* (
       config: ServerConfig,
@@ -611,8 +633,14 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         serverTime: _serverTime,
         ...cacheable
       } = config;
-      if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
-        return true;
+      const now = yield* Clock.currentTimeMillis;
+      if (lastPersisted !== undefined) {
+        const elapsed = now - lastPersisted.savedAt;
+        const sameConfig =
+          elapsed >= 0 && elapsed < PROVIDER_CHECK_SAVE_INTERVAL_MS
+            ? sameExceptProviderChecks
+            : sameCacheValue;
+        if (sameConfig(lastPersisted.config, cacheable)) return true;
       }
       const saved = yield* cache.saveServerConfig(environmentId, cacheable).pipe(
         Effect.as(true),
@@ -626,7 +654,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
           ),
         ),
       );
-      if (saved) lastPersisted = cacheable;
+      if (saved) lastPersisted = { config: cacheable, savedAt: now };
       return saved;
     });
 
