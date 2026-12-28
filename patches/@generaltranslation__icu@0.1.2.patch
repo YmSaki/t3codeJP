@@ -1,0 +1,100 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 1d25722..64de0c2 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -750,11 +750,43 @@ const TIME_STYLES = {
+ 	long: LONG_TIME_STYLE,
+ 	full: LONG_TIME_STYLE
+ };
++// Keep parsed messages per locale. Date formatters must follow system time zone changes.
++const MAX_CACHED_MESSAGES = 2e3;
++const MAX_CACHED_LOCALES = 16;
++const localeCaches = /* @__PURE__ */ new Map();
++function localeCacheFor(locales) {
++	const key = JSON.stringify(locales);
++	let cache = localeCaches.get(key);
++	if (cache) return cache;
++	const locale = resolveLocale(locales);
++	if (localeCaches.size >= MAX_CACHED_LOCALES) localeCaches.clear();
++	localeCaches.set(key, cache = {
++		locale,
++		messages: /* @__PURE__ */ new Map(),
++		numberFormats: /* @__PURE__ */ new Map(),
++		pluralRules: /* @__PURE__ */ new Map()
++	});
++	return cache;
++}
++function parseCached(cache, message) {
++	let elements = cache.messages.get(message);
++	if (elements) return elements;
++	elements = parse(message, { locale: cache.locale });
++	if (cache.messages.size >= MAX_CACHED_MESSAGES) cache.messages.clear();
++	cache.messages.set(message, elements);
++	return elements;
++}
+ function formatMessage(message, locales = "en", variables = {}) {
+-	const parts = formatElements(parse(message, { locale: resolveLocale(locales) }), {
++	const cache = localeCacheFor(locales);
++	if (typeof message === "string" && message.indexOf("{") === -1 && message.indexOf("}") === -1 && message.indexOf("'") === -1 && message.indexOf("<") === -1) {
++		return message;
++	}
++	const parts = formatElements(parseCached(cache, message), {
+ 		message,
+ 		locales,
+-		variables
++		variables,
++		numberFormats: cache.numberFormats,
++		pluralRules: cache.pluralRules
+ 	});
+ 	if (parts.length === 1) return parts[0];
+ 	return parts.length ? parts : "";
+diff --git a/dist/index.mjs b/dist/index.mjs
+index a54f223..49b1b13 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -749,11 +749,43 @@ const TIME_STYLES = {
+ 	long: LONG_TIME_STYLE,
+ 	full: LONG_TIME_STYLE
+ };
++// Keep parsed messages per locale. Date formatters must follow system time zone changes.
++const MAX_CACHED_MESSAGES = 2e3;
++const MAX_CACHED_LOCALES = 16;
++const localeCaches = /* @__PURE__ */ new Map();
++function localeCacheFor(locales) {
++	const key = JSON.stringify(locales);
++	let cache = localeCaches.get(key);
++	if (cache) return cache;
++	const locale = resolveLocale(locales);
++	if (localeCaches.size >= MAX_CACHED_LOCALES) localeCaches.clear();
++	localeCaches.set(key, cache = {
++		locale,
++		messages: /* @__PURE__ */ new Map(),
++		numberFormats: /* @__PURE__ */ new Map(),
++		pluralRules: /* @__PURE__ */ new Map()
++	});
++	return cache;
++}
++function parseCached(cache, message) {
++	let elements = cache.messages.get(message);
++	if (elements) return elements;
++	elements = parse(message, { locale: cache.locale });
++	if (cache.messages.size >= MAX_CACHED_MESSAGES) cache.messages.clear();
++	cache.messages.set(message, elements);
++	return elements;
++}
+ function formatMessage(message, locales = "en", variables = {}) {
+-	const parts = formatElements(parse(message, { locale: resolveLocale(locales) }), {
++	const cache = localeCacheFor(locales);
++	if (typeof message === "string" && message.indexOf("{") === -1 && message.indexOf("}") === -1 && message.indexOf("'") === -1 && message.indexOf("<") === -1) {
++		return message;
++	}
++	const parts = formatElements(parseCached(cache, message), {
+ 		message,
+ 		locales,
+-		variables
++		variables,
++		numberFormats: cache.numberFormats,
++		pluralRules: cache.pluralRules
+ 	});
+ 	if (parts.length === 1) return parts[0];
+ 	return parts.length ? parts : "";
