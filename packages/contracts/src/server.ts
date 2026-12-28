@@ -1146,6 +1146,7 @@ export type ServerConfigStreamKeybindingsUpdatedEvent =
 export const ServerConfigStreamProviderStatusesEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("providerStatuses"),
+  baseRevision: Schema.optionalKey(NonNegativeInt),
   payload: ServerConfigProviderStatusesPayload,
 });
 export type ServerConfigStreamProviderStatusesEvent =
@@ -1154,10 +1155,25 @@ export type ServerConfigStreamProviderStatusesEvent =
 export const ServerConfigStreamProviderStatusDeltasEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("providerStatusDeltas"),
+  baseRevision: Schema.optionalKey(NonNegativeInt),
   payload: ServerConfigProviderStatusDeltasPayload,
 });
 export type ServerConfigStreamProviderStatusDeltasEvent =
   typeof ServerConfigStreamProviderStatusDeltasEvent.Type;
+
+const ServerConfigStreamProviderCheckStampsEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("providerCheckStamps"),
+  /** Number of snapshots and provider updates already sent on this subscription. */
+  baseRevision: NonNegativeInt,
+  payload: Schema.Struct({
+    digest: TrimmedNonEmptyString,
+    /** Provider, usage limits and version advisory checkedAt, in snapshot order. */
+    times: Schema.Array(
+      Schema.Tuple([IsoDateTime, Schema.NullOr(IsoDateTime), Schema.NullOr(IsoDateTime)]),
+    ),
+  }),
+});
 
 export const ServerConfigStreamSettingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
@@ -1209,6 +1225,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamKeybindingsUpdatedEvent,
   ServerConfigStreamProviderStatusesEvent,
   ServerConfigStreamProviderStatusDeltasEvent,
+  ServerConfigStreamProviderCheckStampsEvent,
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,

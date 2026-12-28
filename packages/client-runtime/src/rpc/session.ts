@@ -50,6 +50,7 @@ import {
 import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
+  makeProviderUpdateDecoder,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
@@ -365,20 +366,32 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       detail: `${connection.label} config subscription ended.`,
     });
     const configRequestedAtMs = yield* Clock.currentTimeMillis;
-    const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(
-        options.keybindingsOverridesOnly && !serverConfigInput.omitKeybindings
-          ? {
-              ...serverConfigInput,
-              keybindingsOverridesOnly: true,
-              keybindingsDefaultsDigest: keybindingsDefaultsDigest(),
-            }
-          : serverConfigInput,
-      ),
+    const configInput = onDemandSnapshots(
+      options.keybindingsOverridesOnly && !serverConfigInput.omitKeybindings
+        ? {
+            ...serverConfigInput,
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: keybindingsDefaultsDigest(),
+          }
+        : serverConfigInput,
+    );
+    const subscribe = protocolClient[WS_METHODS.subscribeServerConfig];
+    const decodeUpdate = makeProviderUpdateDecoder();
+    const serverConfigSource = subscribe(
+      options.modelCapabilityProfiles ? { ...configInput, providerCheckStamps: true } : configInput,
     ).pipe(
-      Stream.runForEach((wireEvent) =>
+      Stream.mapEffect((wireEvent) => {
+        const decoded = decodeUpdate(expandServerConfigStreamEvent(wireEvent));
+        return decoded === undefined
+          ? Effect.fail({ _tag: "MissingProviderBase" as const })
+          : Effect.succeed(decoded);
+      }),
+      Stream.catchTag("MissingProviderBase", () => {
+        const { providerStatusDeltas: _deltas, ...full } = configInput;
+        return subscribe(full).pipe(Stream.map(expandServerConfigStreamEvent));
+      }),
+      Stream.runForEach((event) =>
         Effect.gen(function* () {
-          const event = expandServerConfigStreamEvent(wireEvent);
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),

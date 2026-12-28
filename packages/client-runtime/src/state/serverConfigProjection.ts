@@ -7,6 +7,7 @@ import {
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
+import { providerCheckDigest, uniqueProviderIds } from "@t3tools/shared/providerCheckStamps";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -82,6 +83,71 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
 }
 
 type ServerProviders = ServerConfig["providers"];
+
+// Track only what the server sent. The projection may also hold locally loaded catalogs.
+export function makeProviderUpdateDecoder() {
+  let providers: ServerProviders | undefined;
+  let revision = 0;
+  let digest: string | undefined;
+  return (event: ServerConfigStreamEvent): ServerConfigStreamEvent | undefined => {
+    if (event.type === "snapshot") {
+      providers = event.config.providers;
+      digest = undefined;
+      revision++;
+      return event;
+    }
+    if (
+      event.type !== "providerStatuses" &&
+      event.type !== "providerStatusDeltas" &&
+      event.type !== "providerCheckStamps"
+    )
+      return event;
+    if (event.baseRevision === undefined) {
+      providers = undefined;
+      digest = undefined;
+      return event;
+    }
+    if (!providers || event.baseRevision !== revision) return undefined;
+    revision++;
+    if (event.type === "providerCheckStamps") {
+      const { times } = event.payload;
+      if (times.length !== providers.length || !uniqueProviderIds(providers)) return undefined;
+      digest ??= providerCheckDigest(providers);
+      if (event.payload.digest !== digest) return undefined;
+      const updated = [];
+      for (const [index, provider] of providers.entries()) {
+        const [checkedAt, usageAt, versionAt] = times[index]!;
+        if (
+          (usageAt === null) !== (provider.usageLimits === undefined) ||
+          (!provider.versionAdvisory && versionAt !== null)
+        )
+          return undefined;
+        updated.push({
+          ...provider,
+          checkedAt,
+          ...(provider.usageLimits && usageAt !== null
+            ? { usageLimits: { ...provider.usageLimits, checkedAt: usageAt } }
+            : {}),
+          ...(provider.versionAdvisory
+            ? { versionAdvisory: { ...provider.versionAdvisory, checkedAt: versionAt } }
+            : {}),
+        });
+      }
+      providers = updated;
+    } else {
+      digest = undefined;
+      if (event.type === "providerStatuses") {
+        providers = event.payload.providers;
+      } else {
+        if (!uniqueProviderIds(providers)) return undefined;
+        providers = applyServerProviderDeltas(providers, event.payload.providers);
+        if (providers.length !== event.payload.providers.length || !uniqueProviderIds(providers))
+          return undefined;
+      }
+    }
+    return { version: 1, type: "providerStatuses", payload: { providers } };
+  };
+}
 
 /**
  * A provider sent with a catalog digest comes without its slash commands and skills. Keep the
@@ -271,8 +337,9 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
-    // Callers expand it into a `snapshot` first.
+    // Wire-only events are expanded before projection.
     case "compactSnapshot":
+    case "providerCheckStamps":
       return current;
   }
 }

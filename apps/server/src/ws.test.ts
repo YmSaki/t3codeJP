@@ -2227,6 +2227,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         providerCatalogDigests: true,
         providerStatusDeltas: true,
         modelCapabilityProfiles: true,
+        providerCheckStamps: true,
       },
       headers: Headers.empty,
     });
@@ -2293,6 +2294,33 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       return yield* Effect.die("Expected provider deltas");
     }
     assert.notEqual(redescribed.payload.providers[0]?.catalogDigest, digest);
+    yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
+
+    const other = {
+      ...provider,
+      instanceId: ProviderInstanceId.make("other"),
+      usageLimits: { checkedAt: provider.checkedAt, windows: [] },
+    };
+    yield* Queue.offer(providerChanges, [heavy, other]);
+    yield* Queue.take(pulled);
+    yield* TestClock.adjust("1 second");
+    assert.include(yield* Queue.take(responses), { type: "providerStatusDeltas" });
+    yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
+    const checkedAt = "2026-10-25T00:30:00.000Z";
+    yield* Queue.offer(providerChanges, [
+      { ...heavy, checkedAt },
+      { ...other, usageLimits: { ...other.usageLimits, checkedAt } },
+    ]);
+    yield* Queue.take(pulled);
+    yield* TestClock.adjust("1 second");
+    const stamps = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+    assert.equal(stamps.type, "providerCheckStamps");
+    if (stamps.type === "providerCheckStamps") {
+      assert.deepEqual(stamps.payload.times, [
+        [checkedAt, null, null],
+        [provider.checkedAt, checkedAt, null],
+      ]);
+    }
     yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
     // A caller that only waits for a machine refresh gets no provider list back.

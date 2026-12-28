@@ -520,6 +520,10 @@
       "types": "./src/gitPatchPath.ts",
       "import": "./src/gitPatchPath.ts"
     },
+    "./providerCheckStamps": {
+      "types": "./src/providerCheckStamps.ts",
+      "import": "./src/providerCheckStamps.ts"
+    },
     "./providerAuthReturnUrl": {
       "types": "./src/providerAuthReturnUrl.ts",
       "import": "./src/providerAuthReturnUrl.ts"

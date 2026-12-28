@@ -8,6 +8,11 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import { keybindingsDefaultsDigest } from "@t3tools/shared/keybindings";
+import {
+  providerCheckBase,
+  providerCheckDigest,
+  uniqueProviderIds,
+} from "@t3tools/shared/providerCheckStamps";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -25,6 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -700,32 +706,81 @@ const withKeybindingOverrides = (event: ServerConfigStreamEvent): ServerConfigSt
   return event;
 };
 
-// Deltas are taken from the list this client last received, which a late snapshot replaces.
-const withProviderStatusDeltas = (
+interface ProviderStreamState {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly revision: number;
+  readonly digest?: string;
+}
+
+// Count the initial snapshot, then each late snapshot and provider update that reaches the wire.
+const withProviderUpdates = (
   sent: ReadonlyArray<ServerProvider>,
-  coalesceProbeTimestamps: boolean,
+  options: {
+    readonly providerStatusDeltas?: boolean | undefined;
+    readonly providerCheckStamps?: boolean | undefined;
+    readonly modelCapabilityProfiles?: boolean | undefined;
+  },
 ) =>
   Stream.mapAccum(
-    () => sent,
+    (): ProviderStreamState => ({ providers: sent, revision: 1 }),
     (
       previous,
       event: ServerConfigStreamEvent,
-    ): readonly [ReadonlyArray<ServerProvider>, ReadonlyArray<ServerConfigStreamEvent>] => {
-      if (event.type === "snapshot") return [event.config.providers, [event]];
+    ): readonly [ProviderStreamState, ReadonlyArray<ServerConfigStreamEvent>] => {
+      const revision = previous.revision + 1;
+      if (event.type === "snapshot")
+        return [{ providers: event.config.providers, revision }, [event]];
       if (event.type !== "providerStatuses") return [previous, [event]];
       const { providers } = event.payload;
-      if (coalesceProbeTimestamps && onlyCheckedAtChanged(previous, providers))
+      if (
+        options.providerStatusDeltas &&
+        options.modelCapabilityProfiles &&
+        onlyCheckedAtChanged(previous.providers, providers)
+      )
         return [previous, []];
-      return [
-        providers,
-        [
-          {
-            version: 1,
-            type: "providerStatusDeltas",
-            payload: { providers: serverProviderDeltas(previous, providers) },
-          },
-        ],
-      ];
+      const ordered = options.providerCheckStamps === true;
+      const unique =
+        !ordered || (uniqueProviderIds(previous.providers) && uniqueProviderIds(providers));
+      if (
+        ordered &&
+        unique &&
+        providers.length >= 2 &&
+        Equal.equals(providerCheckBase(previous.providers), providerCheckBase(providers))
+      ) {
+        const digest = previous.digest ?? providerCheckDigest(previous.providers);
+        return [
+          { providers, revision, digest },
+          [
+            {
+              version: 1,
+              type: "providerCheckStamps",
+              baseRevision: previous.revision,
+              payload: {
+                digest,
+                times: providers.map(
+                  (provider) =>
+                    [
+                      provider.checkedAt,
+                      provider.usageLimits?.checkedAt ?? null,
+                      provider.versionAdvisory?.checkedAt ?? null,
+                    ] as const,
+                ),
+              },
+            },
+          ],
+        ];
+      }
+      const base = ordered ? { baseRevision: previous.revision } : {};
+      const update: ServerConfigStreamEvent =
+        options.providerStatusDeltas && unique
+          ? {
+              version: 1,
+              type: "providerStatusDeltas",
+              ...base,
+              payload: { providers: serverProviderDeltas(previous.providers, providers) },
+            }
+          : { ...event, ...base };
+      return [{ providers, revision }, [update]];
     },
   );
 
@@ -4115,13 +4170,8 @@ export const layerWsRpc = (
                 rpcInitialItems([
                   { version: 1 as const, type: "snapshot" as const, config: initialConfig },
                 ]),
-                input.providerStatusDeltas === true
-                  ? updates.pipe(
-                      withProviderStatusDeltas(
-                        initialConfig.providers,
-                        input.modelCapabilityProfiles === true,
-                      ),
-                    )
+                input.providerStatusDeltas === true || input.providerCheckStamps === true
+                  ? updates.pipe(withProviderUpdates(initialConfig.providers, input))
                   : updates,
               );
               const profiled =
