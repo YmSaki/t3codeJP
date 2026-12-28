@@ -8,6 +8,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -102,8 +103,12 @@ const streamRoute = HttpRouter.add(
     const items = yield* subscribeOrchestrationV2Thread({
       threadId: admitted.threadId,
       acceptBoundedSnapshot: true,
+      acceptCompactTurnItems: admitted.params.get("compactTurnItems") === "1",
+      acceptCompactIds: admitted.params.get("compactIds") === "1",
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
+    // The relay can skip unreadable events, so a live item must not rely on an earlier body.
+    const compactBodies = admitted.params.get("dedupeSnapshotBodies") === "1";
     return withLinkExpiry(
       eventStreamResponse(
         items.value.pipe(
@@ -111,7 +116,12 @@ const streamRoute = HttpRouter.add(
           Stream.catchCause(() => Stream.empty),
           Stream.interruptWhen(admitted.revoked),
         ),
-        encodeStreamItem,
+        (item) =>
+          encodeStreamItem(
+            compactBodies && item.kind === "snapshot"
+              ? { ...item, projection: dedupeSnapshotBodies(item.projection) }
+              : item,
+          ),
       ),
       admitted.linkExpiresAt,
     );
