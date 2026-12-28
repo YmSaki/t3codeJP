@@ -1877,6 +1877,45 @@ describe("environment shell cold start", () => {
     }),
   );
 
+  it.effect.each(["row", "completion"] as const)(
+    "reloads once on a missing shell update before a %s",
+    (kind) =>
+      Effect.gen(function* () {
+        const h = yield* makeColdStart(RECENT_ORIGIN);
+        const sub = yield* Queue.take(h.subscriptions);
+        expect(sub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE, shellDefaults: 1 });
+        const missing = CACHED_SEQUENCE + 1;
+        const newer = {
+          kind: "thread.updated" as const,
+          sequence: missing + 1,
+          baseSequence: missing,
+          thread: { ...v2ThreadShell, title: "Out of order" },
+          location: "active" as const,
+        };
+        yield* Queue.offerAll(sub.events, [
+          kind === "row" ? newer : { kind: "synchronized", baseSequence: missing },
+          { ...newer, sequence: missing + 2, baseSequence: missing + 1 },
+        ]);
+        const next = yield* Queue.take(h.subscriptions);
+        expect(next.input).toMatchObject({ afterSequence: HTTP_SEQUENCE });
+        expect(yield* Queue.take(h.loadOptions)).not.toHaveProperty("resumeFrom");
+        const valid = {
+          ...newer,
+          sequence: HTTP_SEQUENCE + 3,
+          baseSequence: HTTP_SEQUENCE,
+          thread: v2ThreadShell,
+        };
+        yield* Queue.offerAll(next.events, [
+          valid,
+          valid,
+          { kind: "synchronized", baseSequence: valid.sequence },
+        ]);
+        const live = yield* h.liveAt(valid.sequence);
+        expect(Option.getOrThrow(live.snapshot).threads[0]?.title).toBe(v2ThreadShell.title);
+        expect(yield* Ref.get(h.httpLoads)).toBe(1);
+      }),
+  );
+
   it.effect("reloads over HTTP when the server answers a resume with snapshot-required", () =>
     Effect.gen(function* () {
       const h = yield* makeColdStart(RECENT_ORIGIN);

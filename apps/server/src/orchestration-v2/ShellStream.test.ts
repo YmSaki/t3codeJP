@@ -2,10 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 import type {
   ApplicationStoredEvent,
   OrchestrationV2ShellSnapshot,
-  OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2ShellStreamItem,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -13,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -28,7 +33,12 @@ import {
   shellStreamItemsFromInitialSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
+  withShellRowDefaults,
 } from "./ShellStream.ts";
+
+const shellCodec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
+const encodeShell = Schema.encodeSync(shellCodec);
+const decodeShell = Schema.decodeUnknownSync(shellCodec);
 
 const emptyShellSnapshot = {
   schemaVersion: 1,
@@ -839,10 +849,10 @@ describe("skipUnchangedThreadShells", () => {
         OrchestrationV2ShellStreamItem,
         { readonly kind: "synchronized" | "snapshot-required" }
       >;
-  const updated = (sequence: number, thread: OrchestrationV2ThreadShell): Step => ({
-    kind: "thread.updated",
+  const updated = (sequence: number, thread: OrchestrationV2ThreadShell) => ({
+    kind: "thread.updated" as const,
     sequence,
-    location: "active",
+    location: "active" as const,
     thread,
   });
   const run = (steps: ReadonlyArray<Step>) =>
@@ -857,6 +867,48 @@ describe("skipUnchangedThreadShells", () => {
       Stream.runCollect,
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
+
+  it.effect("bases compact rows on delivered changes across filtering and snapshot resets", () =>
+    Effect.gen(function* () {
+      const first = shell("a", { latestRunUsageLimitContinuation: false });
+      const items: OrchestrationV2ShellStreamItem[] = [
+        updated(5, first),
+        updated(6, first),
+        {
+          kind: "snapshot",
+          snapshot: { ...emptyShellSnapshot, snapshotSequence: 20 },
+          resolvedRepositoryIdentityRoots: [],
+        },
+        { kind: "thread.removed", sequence: 9, location: "active", threadId: first.id },
+        { kind: "synchronized" },
+        { kind: "snapshot", snapshot: { ...emptyShellSnapshot, snapshotSequence: 3 } },
+        updated(7, shell("b")),
+      ];
+      const sent = yield* Stream.fromIterable(items).pipe(
+        skipUnchangedThreadShells,
+        withShellRowDefaults(2),
+        Stream.runCollect,
+      );
+      expect(sent.map((item) => ("baseSequence" in item ? item.baseSequence : undefined))).toEqual([
+        2,
+        5,
+        5,
+        9,
+        undefined,
+        3,
+      ]);
+      const encoded = encodeShell(sent[0]!);
+      expect(encoded).not.toHaveProperty("thread.activeRunId");
+      expect(decodeShell(encoded)).toMatchObject({
+        kind: "thread.updated",
+        thread: first,
+        baseSequence: 2,
+      });
+      const last = decodeShell(encodeShell(sent[5]!));
+      expect(last).not.toHaveProperty("thread.latestRunUsageLimitContinuation");
+      expect(encodeShell(items[0]!)).toHaveProperty("thread.activeRunId", null);
+    }),
+  );
 
   it.effect("sends the next update after a removal or an authoritative snapshot", () =>
     Effect.gen(function* () {

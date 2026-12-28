@@ -880,12 +880,36 @@ export function shellStreamItemsFromResumeSnapshot(input: {
 
 const sameThreadShell = Schema.toEquivalence(ThreadShellSchema);
 
+export const withShellRowDefaults = (afterSequence: number | undefined) =>
+  Stream.mapAccum(
+    () => afterSequence,
+    (
+      baseSequence,
+      item: OrchestrationV2ShellStreamItem,
+    ): readonly [number | undefined, ReadonlyArray<OrchestrationV2ShellStreamItem>] => {
+      if (item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined) {
+        return [item.snapshot.snapshotSequence, [item]];
+      }
+      if (baseSequence === undefined || item.kind === "snapshot-required")
+        return [baseSequence, [item]];
+      const cursor = "sequence" in item ? Math.max(item.sequence, baseSequence) : baseSequence;
+      return [
+        cursor,
+        [
+          item.kind === "thread.updated"
+            ? { ...item, shellDefaults: 1, baseSequence }
+            : { ...item, baseSequence },
+        ],
+      ];
+    },
+  );
+
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
 
 /** Resend unchanged shells after UNCHANGED_THREAD_SHELL_RESEND_MS so skipped deltas cannot leave resume cursors behind. */
-export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamItem, E, R>(
-  stream: Stream.Stream<A, E, R>,
-): Stream.Stream<A, E, R> {
+export function skipUnchangedThreadShells<E, R>(
+  stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
+): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
     const lastSent = new Map<
       OrchestrationV2ThreadShell["id"],

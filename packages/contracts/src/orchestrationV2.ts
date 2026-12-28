@@ -2788,30 +2788,24 @@ const shellDefaults = {
 } satisfies Partial<OrchestrationV2ThreadShell>;
 const shellDefaultKeys = Object.keys(shellDefaults) as Array<keyof typeof shellDefaults>;
 
-const shellHttp = Schema.toCodecJson(
-  Schema.Struct({
-    ...OrchestrationV2ShellSnapshot.fields,
-    projectIdentities: Schema.optionalKey(Schema.String),
-    shellDefaults: Schema.optionalKey(Schema.Literal(1)),
-  }),
-);
-type ShellJson = typeof shellHttp.Encoded;
-
-function compactShell(encoded: ShellJson) {
+function compactShell(encoded: Schema.Json) {
   const snapshot = encoded as Schema.JsonObject & {
     readonly threads: ReadonlyArray<Schema.JsonObject>;
     readonly archivedThreads: ReadonlyArray<Schema.JsonObject>;
   };
   if (snapshot.shellDefaults !== 1) return snapshot;
-  if (snapshot.threads.length === 0 && snapshot.archivedThreads.length === 0) {
+  const single = snapshot.kind === "thread.updated";
+  const threads = single ? [snapshot.thread as Schema.JsonObject] : snapshot.threads;
+  const archived = single ? [] : snapshot.archivedThreads;
+  if (threads.length === 0 && archived.length === 0) {
     const { shellDefaults: _version, ...empty } = snapshot;
     return empty;
   }
   // An absent optional value differs from an explicit null or false. Keep such keys on every row.
   const keep = shellDefaultKeys.filter(
     (key) =>
-      snapshot.threads.some((row) => row[key] === undefined) ||
-      snapshot.archivedThreads.some((row) => row[key] === undefined),
+      threads.some((row) => row[key] === undefined) ||
+      archived.some((row) => row[key] === undefined),
   );
   const keys = shellDefaultKeys.filter((key) => !keep.includes(key));
   const compact = (row: Schema.JsonObject) => {
@@ -2821,11 +2815,12 @@ function compactShell(encoded: ShellJson) {
     }
     return copy;
   };
+  if (single) return { ...snapshot, shellKeep: keep, thread: compact(threads[0]!) };
   return {
     ...snapshot,
     shellKeep: keep,
-    threads: snapshot.threads.map(compact),
-    archivedThreads: snapshot.archivedThreads.map(compact),
+    threads: threads.map(compact),
+    archivedThreads: archived.map(compact),
   };
 }
 
@@ -2842,25 +2837,36 @@ const parsedShell = Schema.declare(
   { toCodecJson: () => undefined },
 );
 
-/** The HTTP shell snapshot. `projectIdentities` names its repository identities; see `knownProjectIdentities`. */
-export const OrchestrationV2ShellHttpSnapshot = parsedShell.pipe(
-  Schema.decodeTo(shellHttp, {
-    encode: SchemaGetter.transform(compactShell),
-    decode: SchemaGetter.transform((raw): ShellJson => {
-      if (raw.shellDefaults !== 1) return raw as ShellJson;
-      const { shellDefaults: _version, shellKeep, ...snapshot } = raw;
-      const defaults: Record<string, unknown> = { ...shellDefaults };
-      for (const key of shellKeep as string[]) delete defaults[key];
-      const expand = (rows: unknown) =>
-        Array.isArray(rows)
-          ? rows.map((row: unknown) => (Predicate.isObject(row) ? { ...defaults, ...row } : row))
-          : rows;
-      return {
-        ...snapshot,
-        threads: expand(snapshot.threads),
-        archivedThreads: expand(snapshot.archivedThreads),
-      } as ShellJson;
+const withShellDefaults = <S extends Schema.Top>(schema: S) =>
+  parsedShell.pipe(
+    Schema.decodeTo(Schema.toCodecJson(schema), {
+      encode: SchemaGetter.transform(compactShell),
+      decode: SchemaGetter.transform((raw): Schema.Json => {
+        if (raw.shellDefaults !== 1) return raw as Schema.Json;
+        const { shellDefaults: _version, shellKeep, ...snapshot } = raw;
+        const defaults: Record<string, unknown> = { ...shellDefaults };
+        for (const key of shellKeep as string[]) delete defaults[key];
+        const row = (value: unknown) =>
+          Predicate.isObject(value) ? { ...defaults, ...value } : value;
+        if (snapshot.kind === "thread.updated") {
+          return { ...snapshot, thread: row(snapshot.thread) } as Schema.Json;
+        }
+        const expand = (rows: unknown) => (Array.isArray(rows) ? rows.map(row) : rows);
+        return {
+          ...snapshot,
+          threads: expand(snapshot.threads),
+          archivedThreads: expand(snapshot.archivedThreads),
+        } as Schema.Json;
+      }),
     }),
+  );
+
+/** The HTTP shell snapshot. `projectIdentities` names its repository identities; see `knownProjectIdentities`. */
+export const OrchestrationV2ShellHttpSnapshot = withShellDefaults(
+  Schema.Struct({
+    ...OrchestrationV2ShellSnapshot.fields,
+    projectIdentities: Schema.optionalKey(Schema.String),
+    shellDefaults: Schema.optionalKey(Schema.Literal(1)),
   }),
 );
 export type OrchestrationV2ShellHttpSnapshot = typeof OrchestrationV2ShellHttpSnapshot.Type;
@@ -2874,45 +2880,56 @@ export const OrchestrationV2ShellResumable = Schema.Struct({
 });
 export type OrchestrationV2ShellResumable = typeof OrchestrationV2ShellResumable.Type;
 
-export const OrchestrationV2ShellStreamItem = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("synchronized"),
-  }),
-  /**
-   * The only item of a resume the server cannot replay when the client asked for
-   * `httpSnapshotFallback`: load the HTTP snapshot and subscribe again from its cursor.
-   */
-  Schema.Struct({
-    kind: Schema.Literal("snapshot-required"),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("snapshot"),
-    snapshot: OrchestrationV2ShellSnapshot,
-    resolvedRepositoryIdentityRoots: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("project.updated"),
-    sequence: NonNegativeInt,
-    project: OrchestrationProjectShell,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("project.removed"),
-    sequence: NonNegativeInt,
-    projectId: ProjectId,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread.updated"),
-    sequence: NonNegativeInt,
-    location: Schema.Literals(["active", "archive"]),
-    thread: OrchestrationV2ThreadShell,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread.removed"),
-    sequence: NonNegativeInt,
-    location: Schema.Literals(["active", "archive"]),
-    threadId: ThreadId,
-  }),
-]);
+// Filtering and coalescing leave gaps in the global event log. Name the last delivered cursor.
+const shellBaseSequence = Schema.optionalKey(NonNegativeInt);
+export const OrchestrationV2ShellStreamItem = withShellDefaults(
+  Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("synchronized"),
+      baseSequence: shellBaseSequence,
+    }),
+    /**
+     * The only item of a resume the server cannot replay when the client asked for
+     * `httpSnapshotFallback`: load the HTTP snapshot and subscribe again from its cursor.
+     */
+    Schema.Struct({
+      kind: Schema.Literal("snapshot-required"),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("snapshot"),
+      snapshot: OrchestrationV2ShellSnapshot,
+      baseSequence: shellBaseSequence,
+      resolvedRepositoryIdentityRoots: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("project.updated"),
+      baseSequence: shellBaseSequence,
+      sequence: NonNegativeInt,
+      project: OrchestrationProjectShell,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("project.removed"),
+      baseSequence: shellBaseSequence,
+      sequence: NonNegativeInt,
+      projectId: ProjectId,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("thread.updated"),
+      baseSequence: shellBaseSequence,
+      shellDefaults: Schema.optionalKey(Schema.Literal(1)),
+      sequence: NonNegativeInt,
+      location: Schema.Literals(["active", "archive"]),
+      thread: OrchestrationV2ThreadShell,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("thread.removed"),
+      baseSequence: shellBaseSequence,
+      sequence: NonNegativeInt,
+      location: Schema.Literals(["active", "archive"]),
+      threadId: ThreadId,
+    }),
+  ]),
+);
 export type OrchestrationV2ShellStreamItem = typeof OrchestrationV2ShellStreamItem.Type;
 
 export const OrchestrationV2StoredEvent = Schema.Struct({
@@ -4647,6 +4664,7 @@ export type OrchestrationV2GetThreadProjectionInput =
   typeof OrchestrationV2GetThreadProjectionInput.Type;
 
 export const OrchestrationV2SubscribeShellInput = Schema.Struct({
+  shellDefaults: Schema.optionalKey(Schema.Literal(1)),
   afterSequence: Schema.optionalKey(NonNegativeInt),
   /**
    * With `afterSequence`, a gap the server cannot replay answers `snapshot-required` instead of

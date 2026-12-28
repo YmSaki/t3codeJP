@@ -179,6 +179,7 @@ import {
   shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
+  withShellRowDefaults,
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
@@ -1412,6 +1413,7 @@ const SHELL_EVENT_BATCH_SIZE = 512;
 
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
+    readonly shellDefaults?: 1;
     readonly afterSequence?: number;
     readonly httpSnapshotFallback?: true;
     readonly knownProjectIdentities?: string;
@@ -1746,6 +1748,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     return guarded.pipe(
       skipUnchangedThreadShells,
       dedupeShellEnrichment,
+      (delivered) =>
+        input.shellDefaults === 1
+          ? delivered.pipe(withShellRowDefaults(input.afterSequence))
+          : delivered,
       Stream.mapError(
         (cause) =>
           new OrchestrationV2GetShellSnapshotError({

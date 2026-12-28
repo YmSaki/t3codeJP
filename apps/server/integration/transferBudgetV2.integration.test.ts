@@ -126,6 +126,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
+  shellDefaults: 1,
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,

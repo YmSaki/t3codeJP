@@ -451,26 +451,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       }
     };
     let deltas: Array<ShellStreamEvent> = [];
+    let removedAt: Map<ThreadId, number> | undefined;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
-        let sequence = next.snapshot.value.snapshotSequence;
-        let removedAt: Map<ThreadId, number> | undefined;
-        for (const delta of deltas) {
-          if (delta.sequence <= sequence) continue;
-          switch (delta.kind) {
-            case "thread.removed":
-              removedAt ??= new Map(next.removedAt);
-              removedAt.set(delta.threadId, delta.sequence);
-              break;
-            case "thread.updated":
-            case "project.updated":
-            case "project.removed":
-              break;
-            default:
-              continue;
-          }
-          sequence = delta.sequence;
-        }
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
@@ -488,13 +471,33 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         };
       }
       deltas = [];
+      removedAt = undefined;
     };
+    let cursor = Option.getOrUndefined(initial.snapshot)?.snapshotSequence;
     for (const item of items) {
-      if (item.kind === "snapshot-required") {
+      if ("sequence" in item && cursor !== undefined && item.sequence <= cursor) continue;
+      if (
+        item.kind === "snapshot-required" ||
+        (item.baseSequence !== undefined && item.baseSequence !== cursor)
+      ) {
         snapshotRequired = true;
-        continue;
+        yield* Ref.set(activeSubscription, null);
+        break;
       }
       if (item.kind !== "snapshot" && item.kind !== "synchronized") {
+        switch (item.kind) {
+          case "thread.removed":
+            removedAt ??= new Map(next.removedAt);
+            removedAt.set(item.threadId, item.sequence);
+            break;
+          case "thread.updated":
+          case "project.updated":
+          case "project.removed":
+            break;
+          default:
+            continue;
+        }
+        cursor = item.sequence;
         deltas.push(item);
         continue;
       }
@@ -522,6 +525,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
       );
       if (authoritative) {
+        cursor = nextSnapshot.snapshotSequence;
         receivedAuthoritativeSnapshot = true;
         omittedSettledProjects = identity?.keepRecentSettledByProject
           ? projectsWithOmittedSettledRows(nextSnapshot)
@@ -885,6 +889,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
         const current = yield* SubscriptionRef.get(state);
         const omission = {
+          shellDefaults: 1 as const,
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
           ...(identity?.keepRecentSettledByProject
