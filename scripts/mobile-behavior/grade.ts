@@ -1,5 +1,5 @@
 /** Pure grading for the mobile behavior eval: frame and scroll math, checks, and the summary. */
-import type { FeedSample } from "./device.ts";
+import type { AxNode, FeedSample } from "./device.ts";
 
 export type Metrics = Readonly<Record<string, number | boolean | string | null>>;
 
@@ -53,6 +53,31 @@ export function frameStats(
 
 /** Fastest real fling step: about 8000 pt/s at 60 Hz. A bigger one-frame move is a jump. */
 export const TELEPORT_PX = 400;
+
+export const INBOX_TITLE = "Bench inbox thread ";
+
+export function firstInboxRow(nodes: ReadonlyArray<AxNode>) {
+  const screen = nodes[0]?.rect;
+  if (!screen) return undefined;
+  let first: { title: string; x: number; y: number } | undefined;
+  for (const { rect, label } of nodes) {
+    if (!label?.startsWith(INBOX_TITLE) || !rect || rect.width <= 0 || rect.height <= 0) continue;
+    if (
+      rect.x >= screen.x + screen.width ||
+      rect.x + rect.width <= screen.x ||
+      rect.y >= screen.y + screen.height ||
+      rect.y + rect.height <= screen.y ||
+      (first && rect.y >= first.y)
+    )
+      continue;
+    first = {
+      title: label.split(",")[0]!,
+      x: Math.round(rect.x + rect.width / 2),
+      y: rect.y,
+    };
+  }
+  return first;
+}
 
 /**
  * How visible rows moved between JS frames. A row's screen y is its list position minus the

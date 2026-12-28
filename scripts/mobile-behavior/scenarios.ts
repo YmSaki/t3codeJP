@@ -17,7 +17,7 @@ import {
   type ProbeState,
 } from "./device.ts";
 import { uuid, type EvalEnvironment } from "./environment.ts";
-import { feedMotion, frameStats, type Metrics } from "./grade.ts";
+import { feedMotion, firstInboxRow, frameStats, INBOX_TITLE, type Metrics } from "./grade.ts";
 
 export type Pose = "phone" | "duo-closed" | "duo-open" | "ipad";
 
@@ -161,7 +161,65 @@ type Scenario = (
   ctx: ScenarioContext,
 ) => Effect.Effect<Metrics, ScenarioFailure, SecureRandom.SecureRandom>;
 
+const INBOX_THREAD_COUNT = 60;
+
+const scrollInbox = (fling: boolean) =>
+  Effect.fn("scenario.scrollInbox")(function* (ctx: ScenarioContext) {
+    const { device, env } = ctx;
+    const threads = new Set<string>();
+    for (let index = 1; index <= INBOX_THREAD_COUNT; index++) {
+      threads.add(yield* env.createEmptyThread(`${INBOX_TITLE}${index}`));
+    }
+    yield* device.waitFor(
+      "the populated inbox",
+      (state) =>
+        state.homeList?.filter(
+          (row) =>
+            row.type === "v2-thread" && row.threadId !== undefined && threads.has(row.threadId),
+        ).length === INBOX_THREAD_COUNT,
+      15_000,
+    );
+    const nodes = yield* device.nodes;
+    const viewport = nodes[0]?.rect;
+    const before = firstInboxRow(nodes);
+    if (!viewport || !before)
+      return yield* new ScenarioFailure({ message: "No benchmark row visible in the inbox." });
+    const x = before.x;
+    const top = Math.round(viewport.y + viewport.height * 0.3);
+    const bottom = Math.round(viewport.y + viewport.height * 0.8);
+    const swipe = Effect.fn("scenario.swipeInbox")(function* (from: number, to: number) {
+      if (fling) {
+        yield* device.run([
+          "swipe",
+          String(x),
+          String(from),
+          String(x),
+          String(to),
+          "--count",
+          "4",
+          "--pause-ms",
+          "300",
+        ]);
+      } else {
+        for (let i = 0; i < 4; i++) yield* device.swipe(x, from, to);
+      }
+    });
+    const recording = yield* recordFor(ctx, false, swipe(bottom, top));
+    const after = firstInboxRow(yield* device.nodes);
+    if (!after || after.title === before.title)
+      return yield* new ScenarioFailure({
+        message: "Scrolling did not advance the visible inbox rows.",
+      });
+    yield* swipe(top, bottom);
+    const metrics = frameMetrics(recording);
+    if (metrics.jsDroppedPct === undefined)
+      return yield* new ScenarioFailure({ message: "Not enough JS frames to measure the scroll." });
+    return metrics;
+  }, failure);
+
 export const SCENARIOS = {
+  scrollInbox: scrollInbox(false),
+  flingInbox: scrollInbox(true),
   /** Six upward flings in the long settled thread. */
   scrollUpLongThread: Effect.fn("scenario.scrollUpLongThread")(function* (ctx: ScenarioContext) {
     yield* openThread(ctx, ctx.fixtures.longThread);

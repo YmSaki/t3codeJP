@@ -148,7 +148,10 @@ const command = Command.make(
     const wanted = Option.map(flags.cases, (ids) => new Set(ids.split(",").map((id) => id.trim())));
     const selected = CASES.filter(
       (testCase) =>
-        Option.match(wanted, { onNone: () => true, onSome: (ids) => ids.has(testCase.id) }) &&
+        Option.match(wanted, {
+          onNone: () => !testCase.inboxBenchmark,
+          onSome: (ids) => ids.has(testCase.id),
+        }) &&
         (testCase.poses?.includes(flags.pose) ?? true),
     );
     const unknown = Option.match(wanted, {
@@ -163,8 +166,11 @@ const command = Command.make(
 
     const env = yield* startEnvironment({ baseDir: NodePath.join(out, "env"), deviceHost: host });
     const tag = (yield* uuid).slice(0, 4);
-    yield* Console.error(`Seeding a 60-turn thread on ${env.origin}...`);
-    const longThread = yield* env.longThread(`Long settled thread ${tag}`, 60);
+    const inboxOnly = selected.every((testCase) => testCase.inboxBenchmark);
+    if (!inboxOnly) yield* Console.error(`Seeding a 60-turn thread on ${env.origin}...`);
+    const longThread = inboxOnly
+      ? yield* env.createEmptyThread(`Inbox anchor ${tag}`)
+      : yield* env.longThread(`Long settled thread ${tag}`, 60);
 
     const metro = yield* startMetro(host, out);
     const device = makeDevice({
