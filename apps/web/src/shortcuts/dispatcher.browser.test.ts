@@ -42,6 +42,7 @@ describe("command dispatcher", () => {
 
     press("Process");
     press("a");
+    press("j");
     expect(context).not.toHaveBeenCalled();
     press("k");
 

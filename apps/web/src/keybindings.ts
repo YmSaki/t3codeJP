@@ -48,6 +48,8 @@ interface ShortcutMatchOptions {
 interface ShortcutResolveOptions extends ShortcutMatchOptions {
   /** Context that is costly to read; only read once a shortcut matches the key. */
   readContext?: () => Partial<ShortcutMatchContext>;
+  /** Skip context when the caller handles no candidate. Other commands can still win. */
+  matchCommand?: (command: KeybindingCommand) => boolean;
 }
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
@@ -201,9 +203,14 @@ function matchesCommandShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): boolean {
-  return resolveShortcutCommand(event, keybindings, options) === command;
+  return (
+    resolveShortcutCommand(event, keybindings, {
+      ...options,
+      matchCommand: (candidate) => candidate === command,
+    }) === command
+  );
 }
 
 const bindingIndexesByKeyCache = new WeakMap<
@@ -251,24 +258,26 @@ export function resolveShortcutCommand(
     if (indexes) candidates.push(...indexes);
   }
   if (candidates.length === 0) return null;
+  const handles = options?.matchCommand;
+  const canMatch = (index: number) => {
+    const binding = keybindings[index];
+    if (!binding || (handles && !handles(binding.command))) return false;
+    const { shortcut } = binding;
+    if (matchesKeybindingShortcut(event, shortcut, platform)) return true;
+    const modifierShortcut = shortcutForContext(binding, { composerRequiresModifier: true });
+    return (
+      modifierShortcut !== shortcut && matchesKeybindingShortcut(event, modifierShortcut, platform)
+    );
+  };
+  if (!candidates.some(canMatch)) return null;
+
+  const context = resolveEventContext(event, options);
   // A layout symbol and its physical key can both match. The last binding still wins.
   candidates.sort((left, right) => right - left);
-  let context: ShortcutMatchContext | undefined;
-
   for (const index of candidates) {
     const binding = keybindings[index];
-    if (!binding) continue;
-    const { shortcut } = binding;
-    const modifierShortcut = shortcutForContext(binding, { composerRequiresModifier: true });
-    const contextDependent = modifierShortcut !== shortcut;
     if (
-      !matchesKeybindingShortcut(event, shortcut, platform) &&
-      !(contextDependent && matchesKeybindingShortcut(event, modifierShortcut, platform))
-    )
-      continue;
-    context ??= resolveEventContext(event, options);
-    if (
-      contextDependent &&
+      !binding ||
       !matchesKeybindingShortcut(event, shortcutForContext(binding, context), platform)
     )
       continue;
@@ -282,14 +291,27 @@ export function resolveChatShortcutCommand(
   event: ShortcutEventLike,
   primaryKeybindings: ResolvedKeybindingsConfig,
   activeKeybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
-  const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, options);
+  if (primaryKeybindings === activeKeybindings) {
+    return resolveShortcutCommand(event, primaryKeybindings, options);
+  }
+  // Even a primary command this caller ignores can block an active environment's script.
+  const { matchCommand, ...context } = options ?? {};
+  const primaryCommand = resolveShortcutCommand(
+    event,
+    primaryKeybindings,
+    activeKeybindings.length === 0 ? options : context,
+  );
   if (primaryCommand !== null && projectScriptIdFromCommand(primaryCommand) === null) {
     return primaryCommand;
   }
 
-  const activeCommand = resolveShortcutCommand(event, activeKeybindings, options);
+  const activeCommand = resolveShortcutCommand(event, activeKeybindings, {
+    ...context,
+    matchCommand: (candidate) =>
+      projectScriptIdFromCommand(candidate) !== null && (!matchCommand || matchCommand(candidate)),
+  });
   return activeCommand !== null && projectScriptIdFromCommand(activeCommand) !== null
     ? activeCommand
     : null;
@@ -481,11 +503,27 @@ export function isDiffToggleShortcut(
 export function isSidebarToggleShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): boolean {
+  let terminalFocus = options?.context?.terminalFocus;
+  const read = options?.readContext;
+  const matched = matchesCommandShortcut(
+    event,
+    keybindings,
+    "sidebar.toggle",
+    read
+      ? {
+          ...options,
+          readContext: () => {
+            const context = read();
+            terminalFocus = context.terminalFocus ?? terminalFocus;
+            return context;
+          },
+        }
+      : options,
+  );
   // A focused terminal owns Ctrl chords, such as tmux's Ctrl+B prefix; Cmd never reaches it.
-  if (event.ctrlKey && options?.context?.terminalFocus) return false;
-  return matchesCommandShortcut(event, keybindings, "sidebar.toggle", options);
+  return matched && !(event.ctrlKey && terminalFocus);
 }
 
 export function isOpenFavoriteEditorShortcut(

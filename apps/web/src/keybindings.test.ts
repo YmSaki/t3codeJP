@@ -498,6 +498,7 @@ describe("cross-command precedence", () => {
       resolveShortcutCommand(event({ key: "n", metaKey: true }), keybindings, {
         platform: "MacIntel",
         context: { terminalFocus: true },
+        matchCommand: (candidate) => candidate === "chat.new",
       }),
       "terminal.new",
     );
@@ -577,6 +578,7 @@ describe("resolveChatShortcutCommand", () => {
     assert.strictEqual(
       resolveChatShortcutCommand(event({ key: "k", ctrlKey: true }), primary, active, {
         platform: "Linux",
+        matchCommand: (candidate) => candidate === "script.setup.run",
       }),
       "commandPalette.toggle",
     );
@@ -891,6 +893,20 @@ describe("isRichTextBoldShortcut", () => {
 describe("isSidebarToggleShortcut", () => {
   it("leaves Ctrl+B to a focused terminal, where it is the tmux prefix", () => {
     const ctrlB = event({ key: "b", ctrlKey: true });
+    let reads = 0;
+    const options = {
+      platform: "Linux",
+      readContext: () => {
+        reads += 1;
+        return { terminalFocus: true };
+      },
+    };
+    assert.isFalse(
+      isSidebarToggleShortcut(event({ key: "k", ctrlKey: true }), DEFAULT_BINDINGS, options),
+    );
+    assert.strictEqual(reads, 0);
+    assert.isFalse(isSidebarToggleShortcut(ctrlB, DEFAULT_BINDINGS, options));
+    assert.strictEqual(reads, 1);
     assert.isFalse(
       isSidebarToggleShortcut(ctrlB, DEFAULT_BINDINGS, {
         platform: "Linux",
