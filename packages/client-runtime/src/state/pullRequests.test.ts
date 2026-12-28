@@ -1,3 +1,4 @@
+import { createIssueEnvironmentAtoms } from "./issues.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
 import { vi } from "vite-plus/test";
@@ -5,6 +6,7 @@ import {
   EnvironmentId,
   AuthSourceControlWriteScope,
   AuthOrchestrationOperateScope,
+  IssueTrackerKind,
   ProjectId,
   PullRequestOperationError,
   SourceControlProviderKind,
@@ -1845,12 +1847,23 @@ it.effect.each([
   "polls linked threads only on servers without linked-thread refreshes ($linkedThreadRefreshes)",
   ({ linkedThreadRefreshes, polledReads, signalledReads }) =>
     Effect.gen(function* () {
-      let reads = 0;
+      let reads = 0,
+        issueReads = 0,
+        streams = 0;
       const linkedThreadSignal = yield* SubscriptionRef.make(0);
       const client = {
         [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
-        [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: () =>
-          SubscriptionRef.changes(linkedThreadSignal).pipe(Stream.filter((value) => value > 0)),
+        [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: () => {
+          streams++;
+          return SubscriptionRef.changes(linkedThreadSignal).pipe(
+            Stream.filter((value) => value > 0),
+          );
+        },
+        [WS_METHODS.issuesLinkedThreads]: () =>
+          Effect.sync(() => {
+            issueReads++;
+            return { threads: [] };
+          }),
         [WS_METHODS.pullRequestsLinkedThreads]: () =>
           Effect.sync(() => {
             reads++;
@@ -1859,7 +1872,7 @@ it.effect.each([
       } as unknown as WsRpcProtocolClient;
       vi.useFakeTimers();
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
-      const { atoms, registry } = yield* makeTestRuntime(client);
+      const { atoms, registry, runtime, supervisor } = yield* makeTestRuntime(client);
       registry.set(initialConfigs(TARGET.environmentId), {
         environment: { capabilities: { linkedThreadRefreshes } },
       });
@@ -1878,6 +1891,38 @@ it.effect.each([
       yield* SubscriptionRef.set(linkedThreadSignal, 1);
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
       expect(reads).toBe(1 + polledReads + signalledReads);
+      if (!linkedThreadRefreshes) {
+        expect(streams).toBe(0);
+        return;
+      }
+      const issue = createIssueEnvironmentAtoms(runtime).linkedThreads({
+        environmentId: TARGET.environmentId,
+        input: {
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/web",
+          key: "42",
+        },
+      });
+      const closeIssue = registry.mount(issue);
+      yield* Effect.addFinalizer(() => Effect.sync(closeIssue));
+      yield* AtomRegistry.getResult(registry, issue, { suspendOnWaiting: true });
+      expect(streams).toBe(1);
+      expect(issueReads).toBe(1);
+      yield* SubscriptionRef.set(linkedThreadSignal, 2);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+      expect([reads, issueReads]).toEqual([3, 2]);
+      registry.set(initialConfigs(TARGET.environmentId), {
+        environment: { capabilities: { linkedThreadRefreshes: true } },
+      });
+      yield* SubscriptionRef.set(linkedThreadSignal, 2);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+      expect([reads, issueReads]).toEqual([3, 2]);
+      yield* SubscriptionRef.set(supervisor.session, Option.some(session(client)));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+      expect(streams).toBe(2);
+      expect(reads).toBeGreaterThan(3);
+      expect(issueReads).toBeGreaterThan(2);
     }),
 );
 
