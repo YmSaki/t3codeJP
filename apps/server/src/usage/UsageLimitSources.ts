@@ -127,6 +127,17 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
     : "Could not read the management key from its secret provider.";
 }
 
+function watchedSources(settings: ServerSettings | null) {
+  if (settings === null) return null;
+  return Object.entries(settings.usageLimitSources)
+    .filter(([, source]) => source.enabled)
+    .map(([id, source]) => {
+      const key = source.managementKey;
+      const provider = typeof key === "string" ? undefined : settings.secretProviders[key.provider];
+      return { id, source, providerKind: provider?.kind, providerConfig: provider?.config };
+    });
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
@@ -230,20 +241,28 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
-  const refresh = Effect.gen(function* () {
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.orElseSucceed((): ServerSettings | null => null),
-    );
-    const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
-      ([, config]) => config.enabled,
-    );
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config),
-      { concurrency: "unbounded" },
-    );
-    yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
-  }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
+  let lastRead: ReturnType<typeof watchedSources> | undefined;
+  const refreshSources = Effect.fn("UsageLimitSources.refresh")(
+    function* (change: ReturnType<typeof watchedSources> | undefined) {
+      if (change !== undefined && Equal.equals(lastRead, change)) return;
+      const settings = yield* settingsService.getSettings.pipe(
+        Effect.orElseSucceed((): ServerSettings | null => null),
+      );
+      const entries = watchedSources(settings);
+      // Several queued notifications can point to the same current settings.
+      if (change !== undefined && Equal.equals(lastRead, entries)) return;
+      const snapshots = yield* Effect.forEach(
+        entries ?? [],
+        ({ id, source }) => readSource(id as UsageLimitSourceId, source),
+        { concurrency: "unbounded" },
+      );
+      yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      lastRead = entries;
+    },
+    refreshLock.withPermits(1),
+    Effect.ignoreCause({ log: true }),
+  );
+  const refresh = refreshSources(undefined);
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -271,13 +290,16 @@ export const make = Effect.gen(function* () {
     const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);
     yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
+    if (!Equal.equals(lastRead, watchedSources(settings))) lastRead = undefined;
     return result;
   }, refreshLock.withPermits(1));
 
-  yield* settingsService.streamChanges.pipe(
-    Stream.map((settings) => settings.usageLimitSources),
-    Stream.changes,
-    Stream.runForEach(() => refresh),
+  // Subscribe before reading the baseline so edits during startup are queued.
+  const settingsChanges = yield* settingsService.subscribeChanges;
+  yield* refresh.pipe(
+    Effect.andThen(
+      Stream.runForEach(settingsChanges, (settings) => refreshSources(watchedSources(settings))),
+    ),
     Effect.forkScoped,
   );
 
@@ -300,8 +322,6 @@ export const make = Effect.gen(function* () {
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(Effect.forkScoped);
-
-  yield* refresh.pipe(Effect.forkScoped);
 
   return {
     current: Ref.get(stateRef),
