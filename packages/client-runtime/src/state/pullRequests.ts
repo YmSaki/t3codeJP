@@ -50,6 +50,7 @@ import {
   queryPersistenceKey,
   type QueryAnswerHandler,
 } from "./runtime.ts";
+import { createLinkedThreadRefreshesAtomFamily } from "./linkedThreadRefreshes.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -833,17 +834,19 @@ export function createPullRequestEnvironmentAtoms<R, E>(
 ) {
   const refreshes = createPullRequestRefreshAtomFamily(runtime);
   const sessions = createEnvironmentSessionAtoms(runtime);
-  const linkedThreadSignals = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-    label: "environment-data:pull-requests:linked-thread-refreshes",
-    tag: WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
-  });
+  const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
+  const supportsLinkedThreadRefreshes = Atom.family((environmentId: EnvironmentId) =>
+    Atom.map(
+      sessions.initialConfigValueAtom(environmentId),
+      (config) => config?.environment.capabilities.linkedThreadRefreshes === true,
+    ),
+  );
   // Servers without `linkedThreadRefreshes` never signal link changes, so poll them instead.
   const linkedThreadsRefreshes = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): unknown => {
       const signal = get(refreshes({ environmentId, input: {} }));
-      const config = get(sessions.initialConfigValueAtom(environmentId));
-      if (config?.environment.capabilities.linkedThreadRefreshes === true) {
-        return [signal, get(linkedThreadSignals({ environmentId, input: {} }))];
+      if (get(supportsLinkedThreadRefreshes(environmentId))) {
+        return [signal, get(linkedThreadSignals(environmentId))];
       }
       // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
       const handle = setTimeout(() => get.refreshSelf(), 10_000);

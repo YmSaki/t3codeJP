@@ -579,12 +579,14 @@ const refreshOnSignalWhileRead =
       self,
       (get) => {
         const current = get(signal);
-        get.subscribe(self, (value) => get.setSelf(value));
         const changed =
-          readUnder.has(get.registry) && !Object.is(readUnder.get(get.registry), current);
+          readUnder.has(get.registry) &&
+          !signal.equals(readUnder.get(get.registry), current) &&
+          // A cold or invalidated query already runs on read, including after a reconnect.
+          get.registry.getNodes().get(self)?.currentState() === "valid";
         readUnder.set(get.registry, current);
         if (changed && !isFinal(get.once(self))) get.refresh(self);
-        return get.once(self);
+        return get(self);
       },
       { initialValueTarget: self },
     );
@@ -764,6 +766,8 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
   const connectionAtom = environmentConnectionAtoms(runtime);
+  const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
+    options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -903,36 +907,37 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         });
       })
       .pipe(Atom.setIdleTTL(idleTtlMs));
-    const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
-      options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
-    const intervalQuery =
-      options.refreshIntervalMs === undefined
-        ? queryAtom
-        : queryAtom.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
-    const refreshTrigger = options.refreshTrigger?.(target, intervalQuery);
-    return (
-      refreshTrigger === undefined
-        ? intervalQuery
-        : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal))
-    ).pipe(Atom.setIdleTTL(idleTtlMs));
+    // Keep the signal's revision with the cached data so an offscreen invalidation survives.
+    const signal = options.refreshTrigger?.(target, queryAtom);
+    return signal === undefined
+      ? queryAtom
+      : queryAtom.pipe(refreshOnSignalWhileRead(signal, isFinal), Atom.setIdleTTL(idleTtlMs));
   });
   type QueryAtom = ReturnType<typeof cacheFamily>;
-  const membersByCache = new WeakMap<QueryAtom, Map<string | undefined, QueryAtom>>();
+  const entriesByCache = new WeakMap<
+    QueryAtom,
+    { readonly active: QueryAtom; readonly members: Map<string | undefined, QueryAtom> }
+  >();
   return (target, mountScope) => {
     const key = environmentRpcKey(target);
     const cache = cacheFamily(key);
-    let members = membersByCache.get(cache);
-    if (members === undefined) {
-      members = new Map();
-      membersByCache.set(cache, members);
+    let entry = entriesByCache.get(cache);
+    if (entry === undefined) {
+      // Share one timer across views, but never retain it with the cache.
+      const active =
+        options.refreshIntervalMs === undefined
+          ? cache
+          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+      entry = { active, members: new Map() };
+      entriesByCache.set(cache, entry);
     }
-    const existing = members.get(mountScope);
+    const existing = entry.members.get(mountScope);
     if (existing !== undefined) return existing;
-    const member = cache.pipe(
+    const member = entry.active.pipe(
       revalidateOnMount(options.staleTimeMs ?? 30_000),
       Atom.withLabel(`${options.label}:${key}${mountScope === undefined ? "" : `:${mountScope}`}`),
     );
-    members.set(mountScope, member);
+    entry.members.set(mountScope, member);
     return member;
   };
 }
