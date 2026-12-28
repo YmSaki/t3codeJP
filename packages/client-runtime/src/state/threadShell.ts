@@ -15,11 +15,12 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { isListedThreadLineage, OrchestrationV2ThreadShell } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import { isListedThreadLineage, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import { sameData } from "./sameData.ts";
 import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -165,8 +166,6 @@ export function childThreadInputsTitle(
   );
 }
 
-const sameWireThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
-
 // Quiet shells hold through recorded opens (which only rank search, read from live
 // shells) and, while a run streams, through timestamps, item counts and latest message.
 // Only the zero crossing of the counts says whether a running thread has started. Once
@@ -183,10 +182,7 @@ function sameQuietThreadShell(
   }
   const before = previous.source;
   const after = next.source;
-  // Schema equivalence distinguishes an omitted optional field from an explicit undefined.
-  const comparable = { ...before };
-  if ("opens" in after) comparable.opens = after.opens;
-  else delete comparable.opens;
+  const comparable = { ...before, opens: after.opens };
   if (threadRuntimeIsActive(next.runtime)) {
     if (
       before.itemCount > 0 !== after.itemCount > 0 ||
@@ -198,7 +194,7 @@ function sameQuietThreadShell(
     comparable.visibleItemCount = after.visibleItemCount;
     comparable.latestVisibleMessage = after.latestVisibleMessage;
   }
-  return sameWireThreadShell(comparable, after);
+  return sameData(comparable, after);
 }
 
 export function createEnvironmentThreadShellAtoms(input: {
