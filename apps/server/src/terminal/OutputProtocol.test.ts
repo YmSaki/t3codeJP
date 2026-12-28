@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 
-import { terminalOutputStream, withOutputWindow } from "./OutputProtocol.ts";
+import { terminalOutputStream, withCoalescedOutput, withOutputWindow } from "./OutputProtocol.ts";
 
 const eventWith = (
   field: "data" | "message" | "threadId",
@@ -347,6 +347,44 @@ describe("terminal output stream", () => {
         assert.equal(publisher.listeners.size, 0);
       }
     }),
+  );
+
+  it.effect.each([false, true])(
+    "keeps output gaps and session boundaries intact (coalesce %s)",
+    (coalesceOutput) =>
+      Effect.gen(function* () {
+        const publisher = makePublisher();
+        const pull = yield* Stream.toPull(
+          terminalOutputStream(attach(publisher, "")).pipe(withCoalescedOutput(coalesceOutput)),
+        );
+        yield* pull;
+        const part = (
+          sequence: number,
+          data: string,
+          terminalId = "default",
+          threadId = "thread-1",
+        ) => ({ type: "output", sequence, data, threadId, terminalId }) as const;
+        const events = [
+          part(1, "a"),
+          part(2, "界"),
+          part(3, "🚀"),
+          part(5, "gap"),
+          part(5, "repeat"),
+          part(4, "late"),
+          part(5, "other", "term-2"),
+          part(6, "another", "term-2", "thread-2"),
+          output("x"),
+          output("y"),
+          snapshot("new session"),
+          part(1, "c"),
+          part(2, "d"),
+        ];
+        for (const event of events) yield* publisher.publish(event);
+        assert.deepEqual(
+          Array.from(yield* pull),
+          coalesceOutput ? [part(3, "a界🚀"), ...events.slice(3, -2), part(2, "cd")] : events,
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("emits idle output immediately and batches a burst until a fixed deadline", () =>

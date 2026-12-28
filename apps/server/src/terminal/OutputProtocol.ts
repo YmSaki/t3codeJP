@@ -148,6 +148,35 @@ export function withOutputWindow(
   };
 }
 
+function coalesceOutputBatch(
+  batch: Arr.NonEmptyReadonlyArray<TerminalAttachStreamEvent>,
+): Arr.NonEmptyReadonlyArray<TerminalAttachStreamEvent> {
+  if (batch.length === 1) return batch;
+  const merged: Arr.NonEmptyArray<TerminalAttachStreamEvent> = [batch[0]];
+  for (let index = 1; index < batch.length; index++) {
+    const previous = merged[merged.length - 1]!;
+    const next = batch[index]!;
+    if (
+      previous.type === "output" &&
+      next.type === "output" &&
+      previous.sequence !== undefined &&
+      next.sequence === previous.sequence + 1 &&
+      next.threadId === previous.threadId &&
+      next.terminalId === previous.terminalId
+    ) {
+      merged[merged.length - 1] = { ...next, data: previous.data + next.data };
+    } else {
+      merged.push(next);
+    }
+  }
+  return merged;
+}
+
+export const withCoalescedOutput =
+  (enabled: boolean | undefined) =>
+  <E, R>(stream: Stream.Stream<TerminalAttachStreamEvent, E, R>) =>
+    enabled ? Stream.mapArray(stream, coalesceOutputBatch) : stream;
+
 const MAX_QUEUED_OUTPUT = 8 * 1024 * 1024;
 // Output that follows an emission this closely waits and rides along in one batch,
 // so a PTY that delivers one line per callback (ConPTY) is not sent one frame per line.

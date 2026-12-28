@@ -82,7 +82,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
       subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.terminalObserve>) =>
         Stream.suspend(() =>
-          subscribe(WS_METHODS.terminalObserve, input).pipe(
+          subscribe(WS_METHODS.terminalObserve, { ...input, coalesceOutput: true }).pipe(
             Stream.scan(nextTerminalAttachSeedState, applyTerminalAttachStreamEvent),
           ),
         ),
@@ -99,6 +99,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
             ...input,
             ...(replied ? { resume: true } : {}),
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+            coalesceOutput: true,
           })),
         ).pipe(
           Stream.onFirst(() =>
