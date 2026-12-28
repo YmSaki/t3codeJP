@@ -45,6 +45,7 @@ import {
 } from "../connection/model.ts";
 import {
   applyServerConfigProjection,
+  expandServerConfigStreamEvent,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
@@ -75,6 +76,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -195,6 +197,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
     ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
     ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+    ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
   };
   // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
   const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
@@ -324,8 +327,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
       onDemandSnapshots(serverConfigInput),
     ).pipe(
-      Stream.runForEach((event) =>
+      Stream.runForEach((wireEvent) =>
         Effect.gen(function* () {
+          const event = expandServerConfigStreamEvent(wireEvent);
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
