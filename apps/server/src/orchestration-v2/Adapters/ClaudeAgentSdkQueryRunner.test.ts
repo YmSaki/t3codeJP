@@ -31,7 +31,7 @@ import {
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkQueryOpenInput,
   layerQueryRunner,
-  makeClaudeDescendantTracker,
+  makeClaudeDescendantPoll,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapterV2.ts";
 
@@ -758,124 +758,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  const processRow = (pid: number, ppid: number, startedSecond: number) => ({
-    pid,
-    ppid,
-    pgid: pid,
-    started: `Sun Nov 15 10:00:0${startedSecond} 2026`,
-  });
-  const byNumber = (left: number, right: number) => left - right;
-
-  it.effect(
-    "keeps only the descendants the CLI still has running, however many jobs it ran",
-    () => {
-      let table: ReadonlyArray<ReturnType<typeof processRow>> = [];
-      const tracker = makeClaudeDescendantTracker(
-        1000,
-        Effect.sync(() => table),
-      );
-      const jobs = (poll: number) => [0, 1, 2, 3].map((job) => 1100 + poll * 4 + job);
-      return Effect.gen(function* () {
-        for (let poll = 0; poll < 50; poll++) {
-          table = [
-            processRow(1000, 10, 0),
-            processRow(1001, 1000, 0),
-            // A job that outlives the shell that started it is re-parented.
-            ...(poll === 0 ? [processRow(1003, 1000, 0)] : []),
-            processRow(1002, poll === 0 ? 1003 : 1, 0),
-            ...jobs(poll).map((pid) => processRow(pid, 1001, 1)),
-          ];
-          yield* tracker.refresh;
-          // A failed `ps` reads as no rows.
-          table = [];
-          yield* tracker.refresh;
-        }
-        assert.strictEqual(tracker.tracked.size, 6);
-        assert.deepStrictEqual(
-          [...tracker.tracked.values()].map((row) => row.pid).toSorted(byNumber),
-          [1001, 1002, ...jobs(49)],
-        );
-      });
-    },
-  );
-
-  it.effect(
-    "stops at exit only what the CLI left running, never a process that took a job's pid",
-    () => {
-      const orphan = processRow(1300, 1, 1);
-      // Unrelated processes take both finished jobs' pids, one in the second its job started.
-      const unrelated = [processRow(1100, 1, 2), processRow(1200, 1, 1)];
-      const tables = [
-        [
-          processRow(1000, 10, 0),
-          processRow(1001, 1000, 0),
-          processRow(1100, 1001, 1),
-          processRow(1200, 1001, 1),
-          processRow(1300, 1001, 1),
-        ],
-        [processRow(1000, 10, 0), orphan],
-        [processRow(1000, 10, 0), ...unrelated, orphan],
-        [...unrelated, orphan],
-      ];
-      const tracker = makeClaudeDescendantTracker(
-        1000,
-        Effect.sync(() => tables.shift() ?? []),
-      );
-      return Effect.gen(function* () {
-        yield* tracker.refresh;
-        yield* tracker.refresh;
-        yield* tracker.refresh;
-        assert.deepStrictEqual(
-          (yield* tracker.leftovers).map((row) => row.pid),
-          [1300],
-        );
-      });
-    },
-  );
-
-  // The poll and a session close read the table independently. The older table still lists a
-  // re-parented job and the child it just started; the newer one lists a job started since.
-  it.effect(
-    "stops at exit what the poll and a session close found, reading at the same time",
-    () => {
-      type Table = ReadonlyArray<ReturnType<typeof processRow>>;
-      const cli = processRow(1000, 10, 0);
-      const olderReadStarted = Deferred.makeUnsafe<void>();
-      const olderRead = Deferred.makeUnsafe<Table>();
-      let read: Effect.Effect<Table> = Effect.succeed([
-        cli,
-        processRow(1001, 1000, 0),
-        processRow(1100, 1001, 1),
-      ]);
-      const tracker = makeClaudeDescendantTracker(
-        1000,
-        Effect.suspend(() => read),
-      );
-      return Effect.gen(function* () {
-        yield* tracker.refresh;
-        read = Deferred.succeed(olderReadStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(olderRead)),
-        );
-        const older = yield* tracker.refresh.pipe(Effect.forkChild);
-        yield* Deferred.await(olderReadStarted);
-        read = Effect.succeed([cli, processRow(1200, 1, 1), processRow(1300, 1000, 2)]);
-        const newer = yield* tracker.refresh.pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.succeed(olderRead, [
-          cli,
-          processRow(1100, 1, 1),
-          processRow(1200, 1100, 1),
-        ]);
-        yield* Fiber.join(older);
-        yield* Fiber.join(newer);
-        read = Effect.succeed([processRow(1200, 1, 1), processRow(1300, 1, 2)]);
-        assert.deepStrictEqual(
-          (yield* tracker.leftovers).map((row) => row.pid).toSorted(byNumber),
-          [1200, 1300],
-        );
-      });
-    },
-  );
-
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
@@ -1110,5 +992,185 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* Effect.promise(() => agentReleased);
       assert.equal(runningAgents, 0);
     }).pipe(Effect.provide(runner));
+  });
+});
+
+describe("Claude CLI descendant tracking", () => {
+  const processRow = (pid: number, ppid: number, startedSecond: number) => ({
+    pid,
+    ppid,
+    pgid: pid,
+    started: `Sun Nov 15 10:00:0${startedSecond} 2026`,
+  });
+  const byNumber = (left: number, right: number) => left - right;
+
+  it.effect(
+    "keeps only the descendants the CLI still has running, however many jobs it ran",
+    () => {
+      let table: ReadonlyArray<ReturnType<typeof processRow>> = [];
+      const tracker = makeClaudeDescendantPoll(Effect.sync(() => table)).track(1000);
+      const jobs = (poll: number) => [0, 1, 2, 3].map((job) => 1100 + poll * 4 + job);
+      return Effect.gen(function* () {
+        for (let poll = 0; poll < 50; poll++) {
+          table = [
+            processRow(1000, 10, 0),
+            processRow(1001, 1000, 0),
+            // A job that outlives the shell that started it is re-parented.
+            ...(poll === 0 ? [processRow(1003, 1000, 0)] : []),
+            processRow(1002, poll === 0 ? 1003 : 1, 0),
+            ...jobs(poll).map((pid) => processRow(pid, 1001, 1)),
+          ];
+          yield* tracker.refresh;
+          // A failed `ps` reads as no rows.
+          table = [];
+          yield* tracker.refresh;
+        }
+        assert.strictEqual(tracker.tracked.size, 6);
+        assert.deepStrictEqual(
+          [...tracker.tracked.values()].map((row) => row.pid).toSorted(byNumber),
+          [1001, 1002, ...jobs(49)],
+        );
+      });
+    },
+  );
+
+  it.effect(
+    "stops at exit only what the CLI left running, never a process that took a job's pid",
+    () => {
+      const orphan = processRow(1300, 1, 1);
+      // Unrelated processes take both finished jobs' pids, one in the second its job started.
+      const unrelated = [processRow(1100, 1, 2), processRow(1200, 1, 1)];
+      const tables = [
+        [
+          processRow(1000, 10, 0),
+          processRow(1001, 1000, 0),
+          processRow(1100, 1001, 1),
+          processRow(1200, 1001, 1),
+          processRow(1300, 1001, 1),
+        ],
+        [processRow(1000, 10, 0), orphan],
+        [processRow(1000, 10, 0), ...unrelated, orphan],
+        [...unrelated, orphan],
+        [orphan, processRow(1400, 1000, 2)],
+      ];
+      const tracker = makeClaudeDescendantPoll(Effect.sync(() => tables.shift() ?? [])).track(1000);
+      return Effect.gen(function* () {
+        yield* tracker.refresh;
+        yield* tracker.refresh;
+        yield* tracker.refresh;
+        assert.deepStrictEqual(
+          (yield* tracker.leftovers).map((row) => row.pid),
+          [1300],
+        );
+        // A close already in flight may refresh after exit, when the CLI pid has a new owner.
+        yield* tracker.refresh;
+        assert.deepStrictEqual(
+          [...tracker.tracked.values()].map((row) => row.pid),
+          [1300],
+        );
+      });
+    },
+  );
+
+  // The poll and a session close read the table independently. The older table still lists a
+  // re-parented job and the child it just started; the newer one lists a job started since.
+  it.effect(
+    "stops at exit what the poll and a session close found, reading at the same time",
+    () => {
+      type Table = ReadonlyArray<ReturnType<typeof processRow>>;
+      const cli = processRow(1000, 10, 0);
+      const olderReadStarted = Deferred.makeUnsafe<void>();
+      const olderRead = Deferred.makeUnsafe<Table>();
+      let read: Effect.Effect<Table> = Effect.succeed([
+        cli,
+        processRow(1001, 1000, 0),
+        processRow(1100, 1001, 1),
+      ]);
+      const tracker = makeClaudeDescendantPoll(Effect.suspend(() => read)).track(1000);
+      return Effect.gen(function* () {
+        yield* tracker.refresh;
+        read = Deferred.succeed(olderReadStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(olderRead)),
+        );
+        const older = yield* tracker.refresh.pipe(Effect.forkChild);
+        yield* Deferred.await(olderReadStarted);
+        read = Effect.succeed([cli, processRow(1200, 1, 1), processRow(1300, 1000, 2)]);
+        const newer = yield* tracker.refresh.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(olderRead, [
+          cli,
+          processRow(1100, 1, 1),
+          processRow(1200, 1100, 1),
+        ]);
+        yield* Fiber.join(older);
+        yield* Fiber.join(newer);
+        read = Effect.succeed([processRow(1200, 1, 1), processRow(1300, 1, 2)]);
+        assert.deepStrictEqual(
+          (yield* tracker.leftovers).map((row) => row.pid).toSorted(byNumber),
+          [1200, 1300],
+        );
+      });
+    },
+  );
+
+  it.effect("reads the process table once per poll for every running CLI", () => {
+    let reads = 0;
+    const descendantPoll = makeClaudeDescendantPoll(
+      Effect.sync(() => {
+        reads++;
+        return [
+          processRow(1000, 10, 0),
+          processRow(1100, 1000, 1),
+          processRow(2000, 10, 0),
+          processRow(2100, 2000, 1),
+        ];
+      }),
+    );
+    const first = descendantPoll.track(1000);
+    const second = descendantPoll.track(2000);
+    return Effect.gen(function* () {
+      yield* descendantPoll.poll;
+      assert.strictEqual(reads, 1);
+      assert.deepStrictEqual(
+        [...first.tracked.values()].map((row) => row.pid),
+        [1100],
+      );
+      assert.deepStrictEqual(
+        [...second.tracked.values()].map((row) => row.pid),
+        [2100],
+      );
+      yield* first.leftovers;
+      assert.isTrue(descendantPoll.hasLive());
+      yield* second.leftovers;
+      assert.isFalse(descendantPoll.hasLive());
+      yield* descendantPoll.poll;
+      assert.strictEqual(reads, 3);
+    });
+  });
+
+  it.effect("does not record a poll's table into a CLI tracked after the read began", () => {
+    const readStarted = Deferred.makeUnsafe<void>();
+    const table = Deferred.makeUnsafe<ReadonlyArray<ReturnType<typeof processRow>>>();
+    const descendantPoll = makeClaudeDescendantPoll(
+      Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(table))),
+    );
+    return Effect.gen(function* () {
+      const first = descendantPoll.track(1000);
+      const polling = yield* descendantPoll.poll.pipe(Effect.forkChild);
+      yield* Deferred.await(readStarted);
+      // The earlier process at pid 2000 exited and the pid went to a newly tracked CLI.
+      const late = descendantPoll.track(2000);
+      yield* Deferred.succeed(table, [
+        processRow(1000, 10, 0),
+        processRow(1100, 1000, 1),
+        processRow(2000, 10, 0),
+        processRow(2100, 2000, 1),
+      ]);
+      yield* Fiber.join(polling);
+      assert.deepStrictEqual(
+        [...first.tracked.values()].map((row) => row.pid),
+        [1100],
+      );
+      assert.strictEqual(late.tracked.size, 0);
+    });
   });
 });
