@@ -270,6 +270,64 @@ const LOADERS: ReadonlyArray<{
 ];
 
 describe("authenticated environment HTTP requests", () => {
+  it.effect("retries incomplete history once without omissions on the signed endpoint", () =>
+    Effect.gen(function* () {
+      const threadId = THREAD.projection.thread.id;
+      const item = {
+        id: "child-row",
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: "Review",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        type: "subagent",
+        subagentId: "child",
+        origin: "provider_native",
+        driver: "codex",
+        providerInstanceId: "codex",
+        childThreadId: null,
+        prompt: "",
+        result: null,
+        resultOmitted: true,
+      };
+      const incomplete = {
+        ...THREAD_HISTORY,
+        items: [
+          {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          },
+        ],
+      };
+      const harness = makeHarness((n) => Response.json(n === 1 ? incomplete : THREAD_HISTORY));
+      const load = fetchEnvironmentThreadHistoryPage({
+        ...harness.input,
+        threadId,
+        cursor: "older-page",
+      });
+      const page = yield* load.pipe(Effect.provide(harness.httpLayer));
+      expect(page).toEqual(THREAD_HISTORY);
+      const urls = harness.calls.map((call) => new URL(call.url));
+      expect(urls.map((url) => url.searchParams.get("dedupeBodies"))).toEqual(["1", null]);
+      urls[0]!.searchParams.delete("dedupeBodies");
+      expect(urls[0]!.href).toBe(urls[1]!.href);
+      expect(harness.proofs.map((proof) => proof.url)).toEqual(
+        harness.calls.map((call) => call.url),
+      );
+    }),
+  );
+
   it.effect(
     "restores compact shell rows without filling in absent fields or losing deferred PRs",
     () =>
