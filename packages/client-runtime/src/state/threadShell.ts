@@ -167,37 +167,38 @@ export function childThreadInputsTitle(
 
 const sameWireThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
 
-// While a run streams, the server bumps the shell's timestamps, item counts and
-// latest message several times a second. Only the zero crossing of the counts
-// says anything (whether the thread has started). Once the run stops every
-// field counts again, so snooze wakes and failure times read the current value.
-function sameApartFromStreaming(
+// Quiet shells hold through recorded opens (which only rank search, read from live
+// shells) and, while a run streams, through timestamps, item counts and latest message.
+// Only the zero crossing of the counts says whether a running thread has started. Once
+// the run stops every other field counts again, so snooze wakes and failure times update.
+function sameQuietThreadShell(
   previous: EnvironmentThreadShell,
   next: EnvironmentThreadShell,
 ): boolean {
   if (
     previous.environmentId !== next.environmentId ||
-    previous.pendingSubagentRequest !== next.pendingSubagentRequest ||
-    !threadRuntimeIsActive(next.runtime)
+    previous.pendingSubagentRequest !== next.pendingSubagentRequest
   ) {
     return false;
   }
   const before = previous.source;
   const after = next.source;
-  return (
-    before.itemCount > 0 === after.itemCount > 0 &&
-    before.visibleItemCount > 0 === after.visibleItemCount > 0 &&
-    sameWireThreadShell(
-      {
-        ...before,
-        updatedAt: after.updatedAt,
-        itemCount: after.itemCount,
-        visibleItemCount: after.visibleItemCount,
-        latestVisibleMessage: after.latestVisibleMessage,
-      },
-      after,
+  // Schema equivalence distinguishes an omitted optional field from an explicit undefined.
+  const comparable = { ...before };
+  if ("opens" in after) comparable.opens = after.opens;
+  else delete comparable.opens;
+  if (threadRuntimeIsActive(next.runtime)) {
+    if (
+      before.itemCount > 0 !== after.itemCount > 0 ||
+      before.visibleItemCount > 0 !== after.visibleItemCount > 0
     )
-  );
+      return false;
+    comparable.updatedAt = after.updatedAt;
+    comparable.itemCount = after.itemCount;
+    comparable.visibleItemCount = after.visibleItemCount;
+    comparable.latestVisibleMessage = after.latestVisibleMessage;
+  }
+  return sameWireThreadShell(comparable, after);
 }
 
 export function createEnvironmentThreadShellAtoms(input: {
@@ -420,14 +421,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });
 
-  // Keeps the previous shell while only streaming ticks changed. During a run,
-  // its timestamps, item counts and latest message are as of the last kept
-  // change; anything that needs them current reads threadShellAtom.
+  // Keeps the previous shell while only recorded opens or (during a run) streaming
+  // ticks changed; anything that needs live opens or counts reads threadShellAtom.
   const quietThreadShellAtomFamily = Atom.family((key: string) => {
     let previous: EnvironmentThreadShell | null = null;
     return Atom.make((get) => {
       const next = get(threadShellAtomFamily(key));
-      if (previous !== null && next !== null && sameApartFromStreaming(previous, next)) {
+      if (previous !== null && next !== null && sameQuietThreadShell(previous, next)) {
         return previous;
       }
       previous = next;
@@ -706,8 +706,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-delegated-under-parent"));
 
-  let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
-  const navigationThreadShellsAtom = Atom.make((get) => {
+  // Lists that arrange threads read navigationThreadShellsAtom; search paths read
+  // liveNavigationThreadShellsAtom so open recency stays current while searching.
+  let previousLiveNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const liveNavigationThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
@@ -733,7 +735,29 @@ export function createEnvironmentThreadShellAtoms(input: {
       next.length = 0;
       next.push(...listed);
     }
-    if (arrayElementsEqual(previousNavigationShells, next)) return previousNavigationShells;
+    if (arrayElementsEqual(previousLiveNavigationShells, next)) {
+      return previousLiveNavigationShells;
+    }
+    previousLiveNavigationShells = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-live-navigation-thread-shells"));
+
+  // Like quietThreadShellAtom, a row keeps its shell through recorded opens and a running
+  // thread's streaming ticks, so those leave the array and its lists alone.
+  let previousNavigationInputs: ReadonlyArray<EnvironmentThreadShell> = [];
+  let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const navigationThreadShellsAtom = Atom.make((get) => {
+    const previous = previousNavigationShells;
+    const live = get(liveNavigationThreadShellsAtom);
+    const next = live.map((shell, index) => {
+      const held = previous[index];
+      if (held === undefined || held === shell) return shell;
+      // A held row can lag its live input for many updates to other threads.
+      if (previousNavigationInputs[index] === shell) return held;
+      return held.id === shell.id && sameQuietThreadShell(held, shell) ? held : shell;
+    });
+    previousNavigationInputs = live;
+    if (arrayElementsEqual(previous, next)) return previous;
     previousNavigationShells = next;
     return next;
   }).pipe(Atom.withLabel("environment-navigation-thread-shells"));
@@ -749,6 +773,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     hiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
+    liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,
