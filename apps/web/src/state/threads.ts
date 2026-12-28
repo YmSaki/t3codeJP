@@ -1,6 +1,9 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import {
+  type EnvironmentCatalogState,
+  enabledEnvironmentIds,
+} from "@t3tools/client-runtime/state/connections";
 import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -23,6 +26,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
+import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
@@ -159,10 +163,25 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
 }
 
+export function createLocalKeepAliveEnvironmentIdsAtom(
+  catalogAtom: Atom.Atom<EnvironmentCatalogState>,
+) {
+  return Atom.make((get): ReadonlyArray<EnvironmentId> => {
+    const catalog = get(catalogAtom);
+    const ids = [...enabledEnvironmentIds(catalog)].filter((id) => {
+      const target = catalog.entries.get(id)?.target;
+      return (
+        target !== undefined &&
+        (target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target))
+      );
+    });
+    const previous = Option.getOrUndefined(get.self<ReadonlyArray<EnvironmentId>>());
+    return previous && arrayElementsEqual(previous, ids) ? previous : ids;
+  }).pipe(Atom.withLabel("web-local-keep-alive-environment-ids"));
+}
+
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
-  environmentIdsAtom: Atom.map(environmentCatalog.catalogValueAtom, (catalog) => [
-    ...enabledEnvironmentIds(catalog),
-  ]),
+  environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });

@@ -24,6 +24,8 @@ export function createPreviewEnvironmentAtoms<R, E>(
     list: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:preview:list",
       tag: WS_METHODS.previewList,
+      // Unmounted previews miss events and need an authoritative list on the next visit.
+      idleTtlMs: 0,
       staleTimeMs: 5_000,
     }),
     events: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
