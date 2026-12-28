@@ -39,6 +39,7 @@ import { useRender } from "@base-ui/react/use-render";
 import { type ReactNode, type AnimationEvent, type MouseEvent, type ReactElement } from "react";
 import { cn } from "../lib/utils";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
+import { preloadThreadTerminalDrawer } from "./terminal/terminalDrawerPreload";
 
 import { useEnvironmentQuery } from "../state/query";
 import { linkedPullRequestDetailAtom, useSharedPullRequestSummary } from "../state/pullRequests";
@@ -773,6 +774,8 @@ export function ThreadTerminalStatusButton({
             )}
             onPointerDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
+            onPointerEnter={preloadThreadTerminalDrawer}
+            onFocus={preloadThreadTerminalDrawer}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();

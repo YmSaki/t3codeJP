@@ -22,8 +22,9 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { ChatCanvas } from "../chat/ChatCanvas";
 import { createChatCanvasStore } from "../chat/canvasStore";
-import { deviceStreamScreenAtom } from "../device/deviceStreamSession";
-import { ThreadPreviewMiniPlayer, useThreadPreviewCanvasSource } from "./ThreadPreviewMiniPlayer";
+import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
+import { ThreadPreviewMiniPlayerHost } from "./ThreadPreviewMiniPlayerHost";
+import { useThreadPreviewCanvasSource } from "./threadPreviewMiniPlayerState";
 
 vi.mock(import("../device/DeviceStreamView"), () => ({
   DeviceStreamView: (({ viewId }: { viewId: string }) => (
@@ -56,7 +57,7 @@ function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: Scoped
       composerOverlayElement={null}
     >
       {miniPlayer ? (
-        <ThreadPreviewMiniPlayer threadRef={threadRef} miniPlayer={miniPlayer} />
+        <ThreadPreviewMiniPlayerHost threadRef={threadRef} miniPlayer={miniPlayer} />
       ) : null}
     </ChatCanvas>
   );
@@ -78,6 +79,7 @@ it("holds its frame through a source change and stops when the gesture is interr
     </RegistryContext.Provider>,
     { container },
   );
+  await expect.element(screen.getByTestId("stream")).toBeInTheDocument();
   const player = screen.container.querySelector<HTMLElement>("[data-preview-mini-player]")!;
   const handle = (direction: string) =>
     player.querySelector<HTMLElement>(`[data-preview-mini-player-resize="${direction}"]`)!;
@@ -153,6 +155,7 @@ it("keeps one stream when switching between threads floating the same device", a
   const container = document.createElement("div");
   container.style.cssText = "display:flex;position:fixed;inset:0;width:1200px;height:800px";
   await using screen = await render(harness(threadRef), { container });
+  await expect.element(screen.getByTestId("stream")).toBeInTheDocument();
   const viewId = () => screen.getByTestId("stream").element().getAttribute("data-view-id");
   const first = viewId();
 
