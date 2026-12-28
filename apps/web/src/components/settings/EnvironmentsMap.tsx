@@ -78,7 +78,6 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   buildFleetGraph,
   anchorFleetView,
@@ -140,6 +139,7 @@ import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvi
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 import { SettingsSearchTarget } from "./settingsLayout";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type GT = ReturnType<typeof useGT>;
 type Messages = ReturnType<typeof useMessages>;
@@ -955,32 +955,28 @@ export function FleetCanvas({
             </span>
           ) : null}
           {sources.length === 0 ? null : source !== undefined ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button size="xs" variant="outline" onClick={() => onLinkSeveral(source.id)}>
-                    {gt("Link several…")}
-                  </Button>
-                }
-              />
-              <TooltipPopup>{selectSeveral}</TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <Button size="xs" variant="outline" onClick={() => onLinkSeveral(source.id)}>
+                  {gt("Link several…")}
+                </Button>
+              }
+              label={selectSeveral}
+            />
           ) : (
             <Menu>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <MenuTrigger
-                      render={
-                        <Button size="xs" variant="outline">
-                          {gt("Link several…")}
-                        </Button>
-                      }
-                    />
-                  }
-                />
-                <TooltipPopup>{selectSeveral}</TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={
+                      <Button size="xs" variant="outline">
+                        {gt("Link several…")}
+                      </Button>
+                    }
+                  />
+                }
+                label={selectSeveral}
+              />
               <MenuPopup align="end">
                 {sources.map((node) => (
                   <MenuItem key={node.id} onClick={() => onLinkSeveral(node.id)}>
@@ -1778,35 +1774,36 @@ const FleetScene = memo(function FleetScene({
         ) {
           const connect = gt("Connect to {environment}", { environment: node.label });
           return (
-            <Tooltip key={edge.id}>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    data-fleet-item=""
-                    aria-label={connect}
-                    aria-description={edge.offerHost}
-                    style={style}
-                    className={cn(
-                      "absolute flex cursor-pointer items-center justify-center gap-1 rounded-full border bg-background px-1 text-2xs leading-none font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                      ROUTE_STYLES.offered.pill,
-                      routeLit(edge) && "z-1",
-                      fadeName(!routeLit(edge)),
-                    )}
-                    onFocus={(event) => {
-                      if (event.currentTarget.matches(":focus-visible")) onReveal(pill);
-                    }}
-                    onClick={() => onConnectMachine(node.environmentId)}
-                  >
-                    <PlusIcon aria-hidden className="size-3 shrink-0" />
-                    <span className="truncate">T3 Connect</span>
-                  </button>
-                }
-              />
-              <TooltipPopup>
-                {connect} · {edge.offerHost}
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              key={edge.id}
+              label={
+                <>
+                  {connect} · {edge.offerHost}
+                </>
+              }
+              render={
+                <button
+                  type="button"
+                  data-fleet-item=""
+                  aria-label={connect}
+                  aria-description={edge.offerHost}
+                  style={style}
+                  className={cn(
+                    "absolute flex cursor-pointer items-center justify-center gap-1 rounded-full border bg-background px-1 text-2xs leading-none font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                    ROUTE_STYLES.offered.pill,
+                    routeLit(edge) && "z-1",
+                    fadeName(!routeLit(edge)),
+                  )}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(":focus-visible")) onReveal(pill);
+                  }}
+                  onClick={() => onConnectMachine(node.environmentId)}
+                >
+                  <PlusIcon aria-hidden className="size-3 shrink-0" />
+                  <span className="truncate">T3 Connect</span>
+                </button>
+              }
+            />
           );
         }
         return (

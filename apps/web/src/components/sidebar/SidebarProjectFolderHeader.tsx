@@ -25,7 +25,7 @@ import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -218,26 +218,24 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           }}
           onNewThread={() => props.onNewThread(group)}
         />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                data-sidebar-action-for={rowId}
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt("New thread in {project}", { project: group.displayName })}
-                onClick={() => props.onNewThread(group)}
-              />
-            }
-          >
-            <SquarePenIcon aria-hidden />
-          </TooltipTrigger>
-          <TooltipPopup>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              data-sidebar-action-for={rowId}
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt("New thread in {project}", { project: group.displayName })}
+              onClick={() => props.onNewThread(group)}
+            />
+          }
+          label={
             <T>
               New thread in <Var>{group.displayName}</Var>
             </T>
-          </TooltipPopup>
-        </Tooltip>
+          }
+        >
+          <SquarePenIcon aria-hidden />
+        </SharedTooltipTrigger>
       </span>
     </li>
   );

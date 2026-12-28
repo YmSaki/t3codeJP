@@ -2,9 +2,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
-import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipProvider,
+  TooltipScrollDismissArea,
+  TooltipTrigger,
+} from "./tooltip";
 
 function TimelineAction({ shared }: { shared: boolean }) {
   if (shared) {
@@ -135,4 +141,88 @@ it("closes the shared tooltip when its open trigger is removed", async () => {
 
   await screen.rerender(tree(false));
   await expect.element(page.getByText("Ada reacted")).not.toBeInTheDocument();
+});
+
+it("uses the trigger's local open and close delays for the shared popup", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <TooltipProvider delay={150} closeDelay={150}>
+        <SharedTooltipTrigger label="Thread details" render={<button type="button" />}>
+          Thread
+        </SharedTooltipTrigger>
+      </TooltipProvider>
+    </SharedTooltipProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Thread" }).element();
+  using _timers = fakeTimers();
+  const advance = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  await userEvent.hover(trigger);
+  await advance(149);
+  expect(trigger.hasAttribute("aria-describedby")).toBe(false);
+  await advance(1);
+  expect(trigger.hasAttribute("aria-describedby")).toBe(true);
+  await userEvent.unhover(trigger);
+  await advance(149);
+  expect(trigger.hasAttribute("aria-describedby")).toBe(true);
+  await advance(1);
+  expect(trigger.hasAttribute("aria-describedby")).toBe(false);
+});
+
+it("closes the shared tooltip when its control becomes disabled", async () => {
+  const tree = (disabled: boolean) => (
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label="Refresh status"
+        render={<button type="button" disabled={disabled} />}
+      >
+        Refresh
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>
+  );
+  await using screen = await render(tree(false));
+  // Hover, not focus: disabling a focused button blurs it, which would close the tooltip anyway.
+  await userEvent.hover(screen.getByRole("button", { name: "Refresh" }));
+  await expect.element(page.getByText("Refresh status")).toBeVisible();
+
+  await screen.rerender(tree(true));
+  await expect.element(page.getByText("Refresh status")).not.toBeInTheDocument();
+});
+
+it("keeps another trigger's pending open when a trigger is disabled", async () => {
+  const tree = (firstDisabled: boolean) => (
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label="First tip"
+        disabled={firstDisabled}
+        render={<button type="button" />}
+      >
+        First
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger label="Second tip" render={<button type="button" />}>
+        Second
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>
+  );
+  await using screen = await render(tree(false));
+  await userEvent.hover(screen.getByRole("button", { name: "First" }));
+  await userEvent.hover(screen.getByRole("button", { name: "Second" }));
+  // The second tooltip is now waiting out its open delay when the first trigger is disabled.
+  await screen.rerender(tree(true));
+  await expect.element(page.getByText("Second tip")).toBeVisible();
+});
+
+it("shows the shared tooltip when keyboard focus lands on a control inside a wrapper", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger label="Maximize panel" render={<span />}>
+        <button type="button">Maximize</button>
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: "Maximize" })).toHaveFocus();
+  await expect.element(page.getByText("Maximize panel")).toBeVisible();
 });

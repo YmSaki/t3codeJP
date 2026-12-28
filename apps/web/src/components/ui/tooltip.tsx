@@ -15,7 +15,22 @@ import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 // Base UI's default, restated because a padding object zeroes the sides it omits.
 const COLLISION_PADDING = 5;
 
-const TooltipProvider = TooltipPrimitive.Provider;
+type TooltipTiming = Omit<ComponentProps<typeof TooltipPrimitive.Provider>, "children">;
+const TooltipTimingContext = createContext<TooltipTiming>({});
+
+// The shared popup lives above local providers, so its trigger supplies the timing.
+function TooltipProvider({
+  children,
+  ...timing
+}: ComponentProps<typeof TooltipPrimitive.Provider>) {
+  return (
+    <TooltipTimingContext value={timing}>
+      <TooltipPrimitive.Provider {...timing}>{children}</TooltipPrimitive.Provider>
+    </TooltipTimingContext>
+  );
+}
+
+const useTooltipTiming = () => use(TooltipTimingContext);
 
 type TooltipActionsRef = RefObject<TooltipPrimitive.Root.Actions | null>;
 
@@ -171,4 +186,5 @@ export {
   TooltipPopup,
   TooltipScrollDismissArea,
   useTooltipScrollTracker,
+  useTooltipTiming,
 };

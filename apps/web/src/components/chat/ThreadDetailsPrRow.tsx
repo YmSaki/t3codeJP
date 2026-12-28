@@ -83,6 +83,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -476,25 +477,20 @@ export function ThreadDetailsPrRow({
       watch.mode === "holding" ? [EyeIcon, EyeOffIcon] : [BellIcon, BellOffIcon];
     return (
       <>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <ThreadDetailsControl
-                type="button"
-                variant="ghost"
-                size="sm"
-                part={part}
-                className="group/watch"
-                aria-label={gt("Stop watching #{number}", { number })}
-                onClick={watch.onStop}
-              />
-            }
-          >
-            <ShownIcon aria-hidden className={cn(iconSize, "group-hover/watch:hidden")} />
-            <StopIcon aria-hidden className={cn(iconSize, "hidden group-hover/watch:block")} />
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            {watch.mode === "holding" ? (
+        <SharedTooltipTrigger
+          render={
+            <ThreadDetailsControl
+              type="button"
+              variant="ghost"
+              size="sm"
+              part={part}
+              className="group/watch"
+              aria-label={gt("Stop watching #{number}", { number })}
+              onClick={watch.onStop}
+            />
+          }
+          label={
+            watch.mode === "holding" ? (
               <T>
                 Watching: the agent wakes when checks finish, someone comments, or the branch
                 conflicts. Click to stop.
@@ -506,37 +502,38 @@ export function ThreadDetailsPrRow({
               </T>
             ) : (
               <T>Handed back to you: new comments and reviews start the agent. Click to stop.</T>
-            )}
-          </TooltipPopup>
-        </Tooltip>
+            )
+          }
+        >
+          <ShownIcon aria-hidden className={cn(iconSize, "group-hover/watch:hidden")} />
+          <StopIcon aria-hidden className={cn(iconSize, "hidden group-hover/watch:block")} />
+        </SharedTooltipTrigger>
         {watch.mode === "holding" ? null : (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  part={part}
-                  aria-label={gt("Start the agent on new comments for #{number}", { number })}
-                  aria-pressed={watch.mode === "resume"}
-                  onClick={() => watch.onHandOff(watch.mode === "resume" ? "notify" : "resume")}
-                />
-              }
-            >
-              <ZapIcon
-                aria-hidden
-                className={cn(iconSize, watch.mode === "resume" ? "" : "opacity-40")}
+          <SharedTooltipTrigger
+            render={
+              <ThreadDetailsControl
+                type="button"
+                variant="ghost"
+                size="sm"
+                part={part}
+                aria-label={gt("Start the agent on new comments for #{number}", { number })}
+                aria-pressed={watch.mode === "resume"}
+                onClick={() => watch.onHandOff(watch.mode === "resume" ? "notify" : "resume")}
               />
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              {watch.mode === "resume" ? (
+            }
+            label={
+              watch.mode === "resume" ? (
                 <T>New comments and reviews start the agent. Click to only notify.</T>
               ) : (
                 <T>New comments and reviews only notify. Click to start the agent on them.</T>
-              )}
-            </TooltipPopup>
-          </Tooltip>
+              )
+            }
+          >
+            <ZapIcon
+              aria-hidden
+              className={cn(iconSize, watch.mode === "resume" ? "" : "opacity-40")}
+            />
+          </SharedTooltipTrigger>
         )}
       </>
     );
@@ -598,25 +595,23 @@ export function ThreadDetailsPrRow({
             {watchControl("icon")}
             <span className="flex-1" />
             {trailingAction ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <ThreadDetailsControl
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      part="meta"
-                      tone={trailingAction.destructive ? "destructive" : "primary"}
-                      disabled={actionPending || handoff !== null}
-                      onClick={trailingAction.onClick}
-                    />
-                  }
-                >
-                  {trailingAction.pending ? trailingAction.pendingLabel : trailingAction.label}
-                  {trailingAction.suffix}
-                </TooltipTrigger>
-                <TooltipPopup side="top">{trailingAction.tooltip}</TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    part="meta"
+                    tone={trailingAction.destructive ? "destructive" : "primary"}
+                    disabled={actionPending || handoff !== null}
+                    onClick={trailingAction.onClick}
+                  />
+                }
+                label={trailingAction.tooltip}
+              >
+                {trailingAction.pending ? trailingAction.pendingLabel : trailingAction.label}
+                {trailingAction.suffix}
+              </SharedTooltipTrigger>
             ) : null}
           </div>
         </div>
