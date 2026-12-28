@@ -5,7 +5,8 @@ import {
   Persistence,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
+  makeCacheWriteOrder,
+  yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { type EnvironmentId, ServerConfig, VcsListRefsResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -13,12 +14,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import * as MobileDatabase from "../persistence/mobile-database";
 import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
 import { decodeStoredShellSnapshot } from "./shell-cache-decoding";
+
+const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
@@ -96,9 +100,16 @@ function loadDecodedCache<A, B, E>(input: {
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
-  const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder();
-  const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({ format: "compact" });
-  const threadWriteOrder = makeThreadCacheWriteOrder();
+  const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
+    yieldToHost: yieldToScrollIdle,
+  });
+  const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
+    format: "compact",
+    yieldToHost: yieldToScrollIdle,
+  });
+  const threadWriteOrder = makeCacheWriteOrder();
+  const metadataWriteOrder = makeCacheWriteOrder();
+  const vcsWriteOrder = makeCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
@@ -126,12 +137,17 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
+        const isLatest = metadataWriteOrder.beginSave(environmentId, "shell");
+        yield* waitUntilScrollIdle;
+        if (!isLatest()) return;
         const payload = yield* encodeStoredShellSnapshot({
           schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
           environmentId,
           snapshot,
           ...(origin === undefined ? {} : { origin }),
         }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+        yield* waitUntilScrollIdle;
+        if (!isLatest()) return;
         yield* database
           .saveCache(
             environmentId,
@@ -160,11 +176,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+      yield* waitUntilScrollIdle;
+      if (!isLatest()) return;
       const payload = yield* encodeStoredThreadSnapshot({
         environmentId,
         threadId,
         snapshot,
       }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+      yield* waitUntilScrollIdle;
       if (!isLatest()) return;
       // An older copy of a thread now too large to keep would paint stale on reopen.
       yield* Option.match(payload, {
@@ -180,7 +199,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
     }),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
-      threadWriteOrder.removeThread(environmentId, threadId);
+      threadWriteOrder.remove(environmentId, threadId);
       return database
         .removeCache(environmentId, "thread", threadId)
         .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
@@ -199,11 +218,16 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
+        const isLatest = metadataWriteOrder.beginSave(environmentId, "server-config");
+        yield* waitUntilScrollIdle;
+        if (!isLatest()) return;
         const payload = yield* encodeStoredServerConfig({
           schemaVersion: SERVER_CONFIG_CACHE_SCHEMA_VERSION,
           environmentId,
           config,
         }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+        yield* waitUntilScrollIdle;
+        if (!isLatest()) return;
         yield* database
           .saveCache(
             environmentId,
@@ -231,29 +255,38 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveVcsRefs: Effect.fn("MobileEnvironmentCache.saveVcsRefs")(
       function* (environmentId, cwd, refs) {
+        const isLatest = vcsWriteOrder.beginSave(environmentId, cwd);
+        yield* waitUntilScrollIdle;
+        if (!isLatest()) return;
         const payload = yield* encodeStoredVcsRefs({
           schemaVersion: VCS_REFS_CACHE_SCHEMA_VERSION,
           environmentId,
           cwd,
           refs,
         }).pipe(Effect.mapError((cause) => persistenceError("save-vcs-refs", cause)));
+        yield* waitUntilScrollIdle;
+        if (!isLatest()) return;
         yield* database
           .saveCache(environmentId, "vcs-refs", cwd, VCS_REFS_CACHE_SCHEMA_VERSION, payload)
           .pipe(Effect.mapError(mapDatabaseError("save-vcs-refs")));
       },
     ),
-    removeVcsRefs: Effect.fn("MobileEnvironmentCache.removeVcsRefs")((environmentId, cwd) =>
-      database
+    removeVcsRefs: Effect.fn("MobileEnvironmentCache.removeVcsRefs")((environmentId, cwd) => {
+      vcsWriteOrder.remove(environmentId, cwd);
+      return database
         .removeCache(environmentId, "vcs-refs", cwd)
-        .pipe(Effect.mapError(mapDatabaseError("remove-vcs-refs"))),
-    ),
-    clearVcsRefs: Effect.fn("MobileEnvironmentCache.clearVcsRefs")((environmentId) =>
-      database
+        .pipe(Effect.mapError(mapDatabaseError("remove-vcs-refs")));
+    }),
+    clearVcsRefs: Effect.fn("MobileEnvironmentCache.clearVcsRefs")((environmentId) => {
+      vcsWriteOrder.clearEnvironment(environmentId);
+      return database
         .clearCacheKind(environmentId, "vcs-refs")
-        .pipe(Effect.mapError(mapDatabaseError("clear-vcs-refs"))),
-    ),
+        .pipe(Effect.mapError(mapDatabaseError("clear-vcs-refs")));
+    }),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
+      metadataWriteOrder.clearEnvironment(environmentId);
+      vcsWriteOrder.clearEnvironment(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),

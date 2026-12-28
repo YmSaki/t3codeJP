@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { setListScrolling } from "../lib/list-scroll-activity";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { make } from "./environment-cache-store";
 
@@ -642,6 +643,62 @@ describe("mobile SQLite environment cache store", () => {
       expect(memory.removed).toEqual([]);
     }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
   });
+
+  it.effect("defers writes during scrolling and respects later invalidations", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const owner = {};
+      const refs = {
+        refs: [],
+        isRepo: true,
+        hasPrimaryRemote: false,
+        nextCursor: null,
+        totalCount: 0,
+      };
+      const saveRefs = (cwd: string) =>
+        store
+          .saveVcsRefs(ENVIRONMENT_ID, cwd, refs)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+      setListScrolling(true, owner);
+      try {
+        const clearedShell = yield* store
+          .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const cleared = yield* saveRefs("/cleared");
+        expect(memory.values.size).toBe(0);
+        yield* store.clear(ENVIRONMENT_ID);
+        const older = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 1 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const newer = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const stale = yield* saveRefs("/stale");
+        yield* store.clearVcsRefs(ENVIRONMENT_ID);
+        const removed = yield* saveRefs("/removed");
+        yield* store.removeVcsRefs(ENVIRONMENT_ID, "/removed");
+        const current = yield* saveRefs("/current");
+        expect(memory.values.size).toBe(0);
+        setListScrolling(false, owner);
+        yield* Effect.forEach(
+          [clearedShell, cleared, older, newer, stale, removed, current],
+          Fiber.join,
+          { discard: true },
+        );
+        expect(memory.values.size).toBe(2);
+        expect(
+          Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).snapshotSequence,
+        ).toBe(2);
+        expect(yield* store.loadVcsRefs(ENVIRONMENT_ID, "/current")).toEqual(Option.some(refs));
+      } finally {
+        setListScrolling(false, owner);
+      }
+    }),
+  );
 
   it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
     Effect.gen(function* () {
