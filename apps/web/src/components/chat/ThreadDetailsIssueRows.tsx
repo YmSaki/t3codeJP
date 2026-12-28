@@ -1,3 +1,4 @@
+import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT, useMessages } from "gt-react";
@@ -50,6 +51,8 @@ function LinkedIssueRow({
     target: "_blank",
     rel: "noopener noreferrer",
     "aria-label": gt("Issue {key}: {title}", { key: link.displayKey, title }),
+    onPointerEnter: preloadIssueDetailPanel,
+    onFocus: preloadIssueDetailPanel,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

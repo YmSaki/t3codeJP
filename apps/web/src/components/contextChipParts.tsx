@@ -1,3 +1,4 @@
+import { preloadPullRequestDetailPanel } from "./chat/rightPanelSurfacePreload";
 import type { EnvironmentId, PullRequestContextMetadata } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CircleDashedIcon, FilmIcon, ImageIcon } from "lucide-react";
@@ -125,6 +126,8 @@ export function PullRequestChip(props: {
         title: props.metadata.title,
       })}
       data-markdown-copy={props.copyMarkdown}
+      onPointerEnter={preloadPullRequestDetailPanel}
+      onFocus={preloadPullRequestDetailPanel}
       onClick={(event) => props.onOpen(event, props.metadata.url)}
       onAuxClick={(event) => props.onOpen(event, props.metadata.url)}
     >
