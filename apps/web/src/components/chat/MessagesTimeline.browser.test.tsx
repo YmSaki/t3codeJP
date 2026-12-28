@@ -521,6 +521,12 @@ describe("MessagesTimeline messages", () => {
       expect(props.listRef.current!.getState().sizeAtIndex(0)).toBeGreaterThan(0);
     });
     expect(maxNestedCommits).toBeLessThan(20);
+    using scrollTop = vi.spyOn(viewport, "scrollTop", "get");
+    const state = props.listRef.current!.getState();
+    expect(state.sizeAtIndex(0)).toBeGreaterThan(0);
+    expect(scrollTop).not.toHaveBeenCalled();
+    expect(state.distanceFromEnd).toBeGreaterThan(0);
+    expect(scrollTop).toHaveBeenCalledOnce();
   });
 
   it("folds a user message only when the fold hides at least as much as it shows", async () => {

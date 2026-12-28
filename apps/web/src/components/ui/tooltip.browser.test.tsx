@@ -114,3 +114,25 @@ it("refreshes a pending shared tooltip if its label changes during the open dela
   await expect.element(page.getByText("Copy code")).toBeVisible();
   expect(page.getByText("Copied").query()).toBeNull();
 });
+
+it("closes the shared tooltip when its open trigger is removed", async () => {
+  const tree = (showReaction: boolean) => (
+    <SharedTooltipProvider>
+      {showReaction ? (
+        <SharedTooltipTrigger label="Ada reacted" render={<button type="button" />}>
+          Reaction
+        </SharedTooltipTrigger>
+      ) : null}
+      <SharedTooltipTrigger label="Add reaction" render={<button type="button" />}>
+        Add
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>
+  );
+  await using screen = await render(tree(true));
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: "Reaction" })).toHaveFocus();
+  await expect.element(page.getByText("Ada reacted")).toBeVisible();
+
+  await screen.rerender(tree(false));
+  await expect.element(page.getByText("Ada reacted")).not.toBeInTheDocument();
+});
