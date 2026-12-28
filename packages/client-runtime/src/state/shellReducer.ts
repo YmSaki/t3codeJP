@@ -1,29 +1,16 @@
-import {
-  LocalRepository,
+import type {
   OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
-  RepositoryIdentity,
-  ThreadPullRequestLink,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-
-const sameThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
-const sameProjectShell = Schema.toEquivalence(OrchestrationProjectShell);
-const sameLinks = Schema.toEquivalence(Schema.UndefinedOr(Schema.Array(ThreadPullRequestLink)));
-const sameRepositoryIdentity = Schema.toEquivalence(
-  Schema.UndefinedOr(Schema.NullOr(RepositoryIdentity)),
-);
-const sameLocalRepository = Schema.toEquivalence(
-  Schema.UndefinedOr(Schema.NullOr(LocalRepository)),
-);
+import { sameData } from "./sameData.ts";
 
 export function sameThreadPullRequests(
   left: OrchestrationV2ThreadShell["pullRequests"],
   right: OrchestrationV2ThreadShell["pullRequests"],
 ): boolean {
-  return left === right || sameLinks(left, right);
+  return left === right || sameData(left, right);
 }
 
 /**
@@ -44,7 +31,7 @@ export function reuseUnchangedThreadShells(
       thread.pullRequests === undefined && prior.pullRequests !== undefined
         ? { ...thread, pullRequests: prior.pullRequests }
         : thread;
-    const retained = sameThreadShell(prior, candidate) ? prior : candidate;
+    const retained = sameData(prior, candidate) ? prior : candidate;
     if (retained !== thread) changed = true;
     return retained;
   });
@@ -105,8 +92,8 @@ export function mergeShellSnapshotProjects(
         // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
         // so every subscriber (each pull request row, the sidebar) skips re-rendering.
         if (
-          sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity) &&
-          sameLocalRepository(project.localRepository, candidate.localRepository)
+          sameData(project.repositoryIdentity, candidate.repositoryIdentity) &&
+          sameData(project.localRepository, candidate.localRepository)
         ) {
           return project;
         }
@@ -128,7 +115,7 @@ export function mergeShellSnapshotProjects(
   const projects = next.projects.map((project) => {
     const prior = previousById.get(project.id);
     const merged = retainRepositoryMetadata(prior, project);
-    return prior !== undefined && sameProjectShell(prior, merged) ? prior : merged;
+    return prior !== undefined && sameData(prior, merged) ? prior : merged;
   });
   const unchanged =
     projects.length === previous.projects.length &&
@@ -182,7 +169,7 @@ function applyOneShellStreamEvent(
           : undefined;
       const next = event.location === "active" ? event.thread : undefined;
       if (existing !== undefined) {
-        if (next !== undefined && sameThreadShell(existing, next)) {
+        if (next !== undefined && sameData(existing, next)) {
           return { ...snapshot, snapshotSequence: event.sequence };
         }
         onThreadChanged?.(existing, next);
@@ -273,7 +260,7 @@ export function applyShellStreamEvents(
         const previous = threads.get(id);
         const next = event.location === "active" ? event.thread : undefined;
         if (previous !== undefined) {
-          if (next !== undefined && sameThreadShell(previous, next)) break;
+          if (next !== undefined && sameData(previous, next)) break;
           onThreadChanged?.(previous, next);
         }
         if (next === undefined) threads.remove(id);

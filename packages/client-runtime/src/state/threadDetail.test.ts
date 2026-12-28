@@ -242,7 +242,7 @@ describe("timelineVisibleTurnItemsAtom", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({
         ...EMPTY_ENVIRONMENT_THREAD_STATE,
-        data: Option.some<OrchestrationV2ThreadProjection>(withItem(assistant)),
+        data: Option.some<OrchestrationV2ThreadProjection>(withItem({ ...assistant, text: "" })),
       }),
     );
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
@@ -259,7 +259,13 @@ describe("timelineVisibleTurnItemsAtom", () => {
           data: Option.some(withItem(item, later)),
         }),
       );
+    const blank = registry.get(timelineAtom);
+    push({ ...assistant, text: "\n", updatedAt: later });
+    expect(registry.get(timelineAtom)).toBe(blank);
+
+    push({ ...assistant, text: "\nHi", updatedAt: later });
     const first = registry.get(timelineAtom);
+    expect(first[0]?.item).toMatchObject({ text: "\nHi" });
 
     push({ ...assistant, text: "Hello", updatedAt: later });
     expect(registry.get(timelineAtom)).toBe(first);
