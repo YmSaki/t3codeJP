@@ -117,6 +117,7 @@ import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
+import { useDiffPanelValue } from "./diffs/useDiffPanelValue";
 import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { useThreadRouteRef } from "../hooks/useThreadRouteTarget";
@@ -276,6 +277,10 @@ export default function DiffPanel({
       : null,
   );
   const activeCwd = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const workspaceKey =
+    activeThread && canReadFiles
+      ? JSON.stringify([activeThread.environmentId, activeThread.id, activeProjectId, activeCwd])
+      : null;
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(activeThread?.environmentId ?? null),
   );
@@ -286,20 +291,26 @@ export default function DiffPanel({
   );
   const getDiffFileContents = useAtomCommand(reviewEnvironment.diffFileContents);
   const gitStatusQuery = useEnvironmentQuery(
-    activeThread !== null && activeThread !== undefined && activeCwd != null
+    visible && activeThread != null && activeCwd != null
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
           input: { cwd: activeCwd },
         })
       : null,
   );
+  const gitStatus = useDiffPanelValue(
+    workspaceKey,
+    gitStatusQuery.data,
+    visible,
+    gitStatusQuery.isPending,
+  );
   const activeRepositoryRoot =
-    gitStatusQuery.data?.workingTree.rootPath ??
+    gitStatus?.workingTree.rootPath ??
     (activeThread?.worktreePath ? undefined : activeProject?.repositoryIdentity?.rootPath);
   const storedDiffSelection = useDiffPanelStore((state) =>
     selectThreadDiffPanelSelection(state.byThreadKey, routeThreadRef),
   );
-  const threadFolderIsRepo = gitStatusQuery.data?.isRepo ?? true;
+  const threadFolderIsRepo = gitStatus?.isRepo ?? true;
   // The checkout the Git scopes read: the thread's folder, or a repository the thread changed.
   // A plain folder has no history of its own, so it starts on the latest one changed.
   const repositoryStructure = useQuietThreadProjection(routeThreadRef);
@@ -322,13 +333,26 @@ export default function DiffPanel({
         })
       : null,
   );
+  const foldersKey = tracksFolders ? workspaceKey : null;
+  const taskFolder = useDiffPanelValue(
+    foldersKey,
+    taskFolderQuery.data?.taskFolder ?? null,
+    visible,
+    taskFolderQuery.isPending,
+  );
+  const folders = useDiffPanelValue(
+    foldersKey,
+    projectFoldersQuery.data?.folders ?? null,
+    visible,
+    projectFoldersQuery.isPending,
+  );
   const gitRepositories = threadGitRepositories({
     changed:
       repositoryStructure === null
         ? NO_GIT_REPOSITORIES
         : threadChangedRepositories(repositoryStructure.projection),
-    taskFolder: taskFolderQuery.data?.taskFolder ?? null,
-    folders: projectFoldersQuery.data?.folders ?? null,
+    taskFolder,
+    folders,
     threadCwd: activeCwd ?? null,
   });
   const [gitRepositoryPath, setGitRepositoryPath] = useState<string | null>(null);
@@ -370,15 +394,20 @@ export default function DiffPanel({
     diffSelection.kind === "unstaged" ||
     diffSelection.kind === "commit";
   const toolCallItems = useQuietThreadVisibleTurnItems(toolCallSelection ? routeThreadRef : null);
-  const toolCallDetail = useTurnItemDetail(
+  const toolCallTarget =
     toolCallSelection && routeThreadRef
       ? {
           ...resolveToolCallDiffTarget(toolCallSelection, toolCallItems),
           environmentId: routeThreadRef.environmentId,
         }
-      : null,
+      : null;
+  const toolCallDetail = useTurnItemDetail(visible ? toolCallTarget : null);
+  const toolCallItem = useDiffPanelValue(
+    workspaceKey && toolCallTarget ? JSON.stringify([workspaceKey, toolCallTarget]) : null,
+    toolCallDetail.data?.item ?? null,
+    visible,
+    toolCallDetail.isPending,
   );
-  const toolCallItem = toolCallDetail.data?.item;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection to the latest turn when the selected turn disappears
   useEffect(() => {
@@ -435,7 +464,21 @@ export default function DiffPanel({
       ignoreWhitespace: diffIgnoreWhitespace,
       cacheScope: selectedTurn ? `turn:${selectedTurn.runId}` : null,
     },
-    { enabled: (isGitRepo || hasRepositoryChanges) && selectedTurn !== undefined },
+    { enabled: visible && (isGitRepo || hasRepositoryChanges) && selectedTurn !== undefined },
+  );
+  const checkpointDiff = useDiffPanelValue(
+    workspaceKey && selectedTurn
+      ? JSON.stringify([
+          workspaceKey,
+          selectedRunId,
+          selectedTurn.runId,
+          selectedCheckpointTurnCount,
+          diffIgnoreWhitespace,
+        ])
+      : null,
+    activeCheckpointDiff.data,
+    visible,
+    activeCheckpointDiff.isPending,
   );
   const branchDiffPreviewInput =
     canReadFiles && isGitSelection && activeThread && gitCwd
@@ -456,10 +499,9 @@ export default function DiffPanel({
         }
       : undefined;
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
-  // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
-  // mounted while hidden, so a mutation made then is already reflected when it shows.
+  // On reopen, compare the latest mutation with the last revision actually read.
   const branchDiffPreviewAtom =
-    branchDiffPreviewInput && activeThread
+    visible && branchDiffPreviewInput && activeThread
       ? revisionedQuery(
           reviewEnvironment.diffPreview({
             environmentId: activeThread.environmentId,
@@ -469,6 +511,14 @@ export default function DiffPanel({
         )
       : null;
   const branchDiffPreview = useEnvironmentQuery(branchDiffPreviewAtom, messages);
+  const preview = useDiffPanelValue(
+    workspaceKey && branchDiffPreviewInput
+      ? JSON.stringify([workspaceKey, branchDiffPreviewInput])
+      : null,
+    branchDiffPreview.data,
+    visible,
+    branchDiffPreview.isPending,
+  );
   const branchDiffPreviewIsPending = useEnvironmentQueryRefresh(branchDiffPreviewAtom).isPending;
   const branchCommitsQuery = useEnvironmentQuery(
     visible && isGitRepo && canReadFiles && activeThread && gitCwd
@@ -487,7 +537,7 @@ export default function DiffPanel({
     ? `${routeThreadRef.environmentId}:${routeThreadRef.threadId}`
     : null;
 
-  const selectedGitSource = branchDiffPreview.data?.sources.find(
+  const selectedGitSource = preview?.sources.find(
     (source) =>
       source.kind ===
       (selectedGitScope === "unstaged"
@@ -497,9 +547,7 @@ export default function DiffPanel({
           : "branch-range"),
   );
   const comparisonHeadRef =
-    selectedGitSource?.headRef ??
-    (gitRepository === null ? gitStatusQuery.data?.refName : null) ??
-    "HEAD";
+    selectedGitSource?.headRef ?? (gitRepository === null ? gitStatus?.refName : null) ?? "HEAD";
   const comparisonBaseRef =
     selectedGitSource?.baseRef ??
     selectedBaseRef ??
@@ -547,7 +595,6 @@ export default function DiffPanel({
   const refreshDiffFromUserAction = refreshPreviewQuery;
 
   const threadFolderName = activeProject?.title ?? gt("Project folder");
-  const preview = branchDiffPreview.data;
   const gitDiff = selectedGitSource?.diff;
 
   const toolCallPreview =
@@ -555,8 +602,8 @@ export default function DiffPanel({
       ? toolCallDiff(toolCallItem, activeCwd, messages)
       : null;
   const turnSections =
-    selectedTurn && activeCheckpointDiff.data
-      ? turnDiffSections(activeCheckpointDiff.data, threadFolderName)
+    selectedTurn && checkpointDiff
+      ? turnDiffSections(checkpointDiff, threadFolderName)
       : NO_TURN_DIFF_SECTIONS;
   // Sections only matter when a repository changed; otherwise the turn has its one patch.
   const repositorySections = turnSections.some((section) => section.repositoryPath !== null)
@@ -572,7 +619,7 @@ export default function DiffPanel({
     : selectedTurn
       ? shownSections.length > 0
         ? shownSections.map((section) => section.diff).join("\n")
-        : activeCheckpointDiff.data?.diff
+        : checkpointDiff?.diff
       : gitDiff;
   const isSelectedPatchTruncated =
     toolCallPreview?.truncated === true ||
@@ -655,9 +702,9 @@ export default function DiffPanel({
     return currentLoadDiffFiles(fileDiff);
   });
   const canSelectBranchBase = canReadFiles && canRefreshGitDiff && selectedGitScope === "branch";
-  const branchRefsCwd = branchDiffPreview.data?.cwd ?? gitCwd;
+  const branchRefsCwd = preview?.cwd ?? gitCwd;
   const localBranchRefs = useEnvironmentQuery(
-    canSelectBranchBase && activeThread && branchRefsCwd
+    visible && canSelectBranchBase && activeThread && branchRefsCwd
       ? vcsEnvironment.listRefs({
           environmentId: activeThread.environmentId,
           input: {
@@ -671,7 +718,7 @@ export default function DiffPanel({
       : null,
   );
   const remoteBranchRefs = useEnvironmentQuery(
-    canSelectBranchBase && activeThread && branchRefsCwd
+    visible && canSelectBranchBase && activeThread && branchRefsCwd
       ? vcsEnvironment.listRefs({
           environmentId: activeThread.environmentId,
           input: {
@@ -707,8 +754,9 @@ export default function DiffPanel({
     remainingFileCount,
     loadNextFiles,
   } = useReviewFilePatches({
+    enabled: visible && branchDiffPreview.data !== null,
     environmentId: activeThread?.environmentId,
-    cwd: branchDiffPreview.data?.cwd,
+    cwd: preview?.cwd,
     source: lazySource,
     baseRef:
       selectedCommitSha !== null ? selectedBaseRef : (lazySource?.baseRef ?? selectedBaseRef),
@@ -720,10 +768,7 @@ export default function DiffPanel({
   const refreshBranchDiffPreview = refreshPreviewQuery;
   const diffRefreshKey = `diff:${activeThreadRefreshKey ?? ""}`;
 
-  // The panel stays mounted while hidden, and edits made outside T3 Code bump no mutation id, so
-  // showing it revalidates the diff; that also stands in for focus events missed while hidden.
-  // A git diff is too costly to repeat on a timer nobody asked for. A diff read within the floor,
-  // such as a mutation's refetch while hidden, already counts as that revalidation.
+  // Edits made outside T3 Code do not bump the mutation id, so revalidate on show.
   useLiveRefresh(
     branchDiffPreview.data !== null && !branchDiffPreview.isPending
       ? () => {
