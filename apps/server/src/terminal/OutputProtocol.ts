@@ -1,5 +1,7 @@
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  STREAM_ACK_BATCH_SIZE,
+  STREAM_ACK_HEADER,
+  supportsBatchedAcks,
   type TerminalAttachStreamEvent,
   type TerminalEvent,
   WS_METHODS,
@@ -27,11 +29,8 @@ const BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.terminalObserve,
 ]);
 // One ACK round trip per chunk stalls sync on high-latency links.
-const COUNT_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
-  WS_METHODS.subscribeServerConfig,
-  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
-  ORCHESTRATION_V2_WS_METHODS.subscribeThread,
-]);
+const countWindowed = (tag: string) =>
+  tag === WS_METHODS.subscribeServerConfig || supportsBatchedAcks(tag);
 
 const byteLengthOf = (value: unknown) => (typeof value === "string" ? Buffer.byteLength(value) : 0);
 
@@ -65,6 +64,7 @@ const chunkSize = (values: ReadonlyArray<unknown>) =>
 
 interface Window {
   readonly bytes: boolean;
+  readonly ackSize: number;
   readonly sizes: number[];
 }
 
@@ -80,12 +80,13 @@ export function withOutputWindow(
     clientId: number,
     requestId: string,
     bytes: boolean,
+    ackSize: number,
   ) {
     const connected = yield* protocol.clientIds;
     for (const id of clients.keys()) if (!connected.has(id)) clients.delete(id);
     let windows = clients.get(clientId);
     if (!windows) clients.set(clientId, (windows = new Map()));
-    if (!windows.has(requestId)) windows.set(requestId, { bytes, sizes: [] });
+    if (!windows.has(requestId)) windows.set(requestId, { bytes, ackSize, sizes: [] });
   });
   return {
     ...protocol,
@@ -95,16 +96,25 @@ export function withOutputWindow(
         Effect.suspend(() => {
           if (message._tag === "Request") {
             const bytes = BYTE_WINDOWED_STREAMS.has(message.tag);
-            if (bytes || COUNT_WINDOWED_STREAMS.has(message.tag)) {
-              return openWindow(clientId, String(message.id), bytes).pipe(
-                Effect.andThen(write(clientId, message)),
-              );
+            if (bytes || countWindowed(message.tag)) {
+              const batched =
+                supportsBatchedAcks(message.tag) &&
+                message.headers.some(
+                  ([key, value]) =>
+                    key === STREAM_ACK_HEADER && value === String(STREAM_ACK_BATCH_SIZE),
+                );
+              return openWindow(
+                clientId,
+                String(message.id),
+                bytes,
+                batched ? STREAM_ACK_BATCH_SIZE : 1,
+              ).pipe(Effect.andThen(write(clientId, message)));
             }
           } else if (message._tag === "Ack") {
             const window = windowFor(clientId, String(message.requestId));
             if (window) {
               const wasFull = isFull(window.sizes);
-              window.sizes.shift();
+              window.sizes.splice(0, window.ackSize);
               if (!wasFull || isFull(window.sizes)) return Effect.void;
             }
           }

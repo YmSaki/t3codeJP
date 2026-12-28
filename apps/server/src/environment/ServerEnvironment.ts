@@ -227,6 +227,7 @@ export const make = Effect.gen(function* () {
     capabilities: {
       repositoryIdentity: true,
       connectionProbe: true,
+      rpcStreamAck4: true,
       attachmentUploads: true,
       accessTokenRenewal: true,
       questionAttachments: true,

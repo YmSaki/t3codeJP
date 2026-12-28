@@ -1,6 +1,8 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
@@ -292,6 +294,57 @@ const publishConfigEvents = Effect.fn("TestRpcSessionFactory.publishConfigEvents
 });
 
 describe("RpcSessionFactory", () => {
+  it.effect.each([false, true])(
+    "only batches thread acknowledgements on a supporting server (%s)",
+    (supported) =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket, {
+          ...ENCODED_SERVER_CONFIG,
+          environment: {
+            ...ENCODED_SERVER_CONFIG.environment,
+            capabilities: {
+              ...ENCODED_SERVER_CONFIG.environment.capabilities,
+              ...(supported ? { rpcStreamAck4: true } : {}),
+            },
+          },
+        });
+        yield* session.ready;
+        const received = yield* Queue.unbounded<void>();
+        yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+          threadId: ThreadId.make("thread-1"),
+        }).pipe(
+          Stream.runForEach(() => Queue.offer(received, undefined)),
+          Effect.forkScoped,
+        );
+        const request = yield* awaitRequest(socket, 1);
+        const header = expect.arrayContaining([["t3-ack-window", "4"]]);
+        if (supported) expect(request).toMatchObject({ headers: header });
+        else expect(request).not.toMatchObject({ headers: header });
+        const isAck = Schema.is(
+          Schema.TaggedStruct("Ack", { requestId: Schema.Union([Schema.String, Schema.Number]) }),
+        );
+        for (let count = 1; count <= 9; count++) {
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: request.id,
+              values: [{ kind: "synchronized" }],
+            }),
+          );
+          yield* Queue.take(received);
+          yield* TestClock.adjust(0);
+          const acks = socket.sent.map((frame) => decodeJson(frame)).filter(isAck);
+          expect(acks.filter((ack) => ack.requestId === request.id)).toHaveLength(
+            supported ? Math.floor(count / 4) : count,
+          );
+        }
+      }),
+  );
+
   it.effect("connects while a large config snapshot downloads at 4000 bytes per second", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();

@@ -4412,6 +4412,13 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
 } as const;
 
+// Only count-windowed streams can grant credit for multiple chunks per Ack.
+export const STREAM_ACK_HEADER = "t3-ack-window";
+export const STREAM_ACK_BATCH_SIZE = 4;
+export const supportsBatchedAcks = (tag: string) =>
+  tag === ORCHESTRATION_V2_WS_METHODS.subscribeShell ||
+  tag === ORCHESTRATION_V2_WS_METHODS.subscribeThread;
+
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   threadId: ThreadId,
   itemId: TurnItemId,
