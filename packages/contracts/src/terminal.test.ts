@@ -1,9 +1,10 @@
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   chunkTerminalWrite,
   DEFAULT_TERMINAL_ID,
+  retainedTerminalHistory,
   TERMINAL_WRITE_MAX_LENGTH,
   TerminalError,
   TerminalOpenInput,
@@ -49,6 +50,19 @@ describe("TerminalOpenInput", () => {
       env: { "bad-key": "1", GOOD_KEY: "2" },
     });
     expect(parsed.env).toEqual({ GOOD_KEY: "2" });
+  });
+});
+
+describe("retainedTerminalHistory", () => {
+  it("bounds encoding while discarding the rest of an escape sequence that began before the tail", () => {
+    const maxBytes = 8;
+    const history = "\u001b]0;" + "x".repeat(1000) + "\u0007OK";
+    using encode = vi.spyOn(TextEncoder.prototype, "encode");
+    const tail = retainedTerminalHistory(history, maxBytes);
+    const encodedUnits = encode.mock.calls.reduce((sum, [text]) => sum + (text?.length ?? 0), 0);
+    expect(tail).toBe("OK");
+    expect(encodedUnits).toBeLessThanOrEqual(maxBytes + 1);
+    expect(retainedTerminalHistory("prefix😀tail", 4)).toBe("tail");
   });
 });
 
