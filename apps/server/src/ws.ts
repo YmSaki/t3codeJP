@@ -198,6 +198,7 @@ import {
   makeLiveBodyDeduper,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
+  selectThreadProjectionFields,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
@@ -2557,6 +2558,9 @@ export const layerWsRpc = (
                         projection: projectThreadProjectionForWire(snapshot.projection),
                         snapshotSequence: snapshot.snapshotSequence,
                       }).projection,
+                  ),
+                  Effect.map((projection) =>
+                    selectThreadProjectionFields(projection, input.fields),
                   ),
                   Effect.mapError(
                     (cause) =>

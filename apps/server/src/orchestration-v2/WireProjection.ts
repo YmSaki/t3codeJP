@@ -1,9 +1,11 @@
+import { OrchestrationV2ProjectionRecordField } from "@t3tools/contracts";
 import type {
   CheckpointId,
   MessageId,
   NodeId,
   OrchestrationV2Checkpoint,
   OrchestrationV2DomainEvent,
+  OrchestrationV2GetThreadProjectionInput,
   OrchestrationV2ContextHandoff,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
@@ -323,6 +325,18 @@ export function projectThreadProjectionForWire(
       item: project(row.item),
     })),
   };
+}
+
+export function selectThreadProjectionFields(
+  projection: OrchestrationV2ThreadProjection,
+  fields: OrchestrationV2GetThreadProjectionInput["fields"],
+): OrchestrationV2ThreadProjection {
+  if (fields === undefined) return projection;
+  const selected = { ...projection, visibleTurnItems: [] };
+  for (const field of OrchestrationV2ProjectionRecordField.literals) {
+    if (!fields.includes(field)) selected[field] = [];
+  }
+  return selected;
 }
 
 export function projectDomainEventForWire(
