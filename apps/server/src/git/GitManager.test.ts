@@ -4956,7 +4956,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["checkout", "main"]);
       yield* Deferred.succeed(gate.release, undefined);
       const error = yield* Fiber.join(action);
-      expect(error.detail).toContain("checked-out branch changed");
+      expect(error).toMatchObject({
+        _tag: "GitManagerError",
+        detail: expect.stringContaining("checked-out branch changed"),
+      });
       expect(created(providerCalls)).toHaveLength(0);
     }),
   );
