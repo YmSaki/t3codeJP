@@ -3344,9 +3344,60 @@ export default function ChatView(props: ChatViewProps) {
     if (hasNewMessage && timelineLiveFollowEnabled) scrollToEnd(true);
   }, [routeThreadKey, pendingGuestMessageKey, timelineLiveFollowEnabled, scrollToEnd]);
   const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
-    openExpandedImagePreview(routeThreadKey, preview);
+    openExpandedImagePreview(routeThreadKey, preview, true);
   };
   const onExpandTimelineImageStable = useStableCallback(onExpandTimelineImage);
+  const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
+    openExpandedImagePreview(routeThreadKey, preview);
+  });
+  const canAttachPreviewFile =
+    canOperateThread &&
+    supportsAttachmentUploads &&
+    !queuedRunEdit.isSaving &&
+    !isProviderSubagent &&
+    activeThreadRef !== null;
+  const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
+    const draftKey = composerRef.current?.getAttachmentTargetKey();
+    if (!canAttachPreviewFile || draftKey === undefined) return;
+    // Claims the clicked draft so it cannot be sent or stashed while the file is read.
+    pendingDraftWork.begin(draftKey);
+    const attach = async () => {
+      const file = await readFile();
+      if (
+        currentRouteThreadKeyRef.current !== routeThreadKey ||
+        composerRef.current?.getAttachmentTargetKey() !== draftKey ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      )
+        return;
+      const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+        focus: false,
+      });
+      if (staging) {
+        await staging;
+        return;
+      }
+      toastManager.add({
+        type: "error",
+        title: gt("Unable to add to chat"),
+        description: gt("The chat isn't ready to accept input right now."),
+      });
+    };
+    // A .finally() call, since the React Compiler cannot compile try/finally.
+    await attach()
+      .catch((error: unknown) => {
+        if (
+          currentRouteThreadKeyRef.current !== routeThreadKey ||
+          composerRef.current?.getAttachmentTargetKey() !== draftKey
+        )
+          return;
+        toastManager.add({
+          type: "error",
+          title: gt("Unable to add to chat"),
+          description: thrownErrorMessage(error, m) ?? gt("The attachment is unavailable."),
+        });
+      })
+      .finally(() => pendingDraftWork.end(draftKey));
+  });
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
   });
@@ -3389,7 +3440,7 @@ export default function ChatView(props: ChatViewProps) {
           onCancelEdit={queuedRunEdit.cancelEdit}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
-          onImageExpand={onExpandTimelineImageStable}
+          onImageExpand={onExpandDraftImage}
         />
       </>
     ) : null;
@@ -3621,6 +3672,7 @@ export default function ChatView(props: ChatViewProps) {
         availableEditors,
         pendingSurfaceIds: pendingFileSurfaceIds,
         onOpenFile: openFileSurfaceStable,
+        onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
         onPendingChange: handleFilePendingChangeStable,
       }}
     />
@@ -4164,7 +4216,7 @@ export default function ChatView(props: ChatViewProps) {
                                 focusComposer={focusComposerStable}
                                 scheduleComposerFocus={scheduleComposerFocusStable}
                                 setThreadError={setThreadError}
-                                onExpandImage={onExpandTimelineImageStable}
+                                onExpandImage={onExpandDraftImage}
                                 onFileOpen={openFileAttachmentStable}
                                 editingQueuedAttachments={queuedRunEdit.editingAttachments}
                                 onRemoveEditingQueuedAttachment={
@@ -4468,7 +4520,10 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
-      <ExpandedImageDialogHost threadKey={routeThreadKey} />
+      <ExpandedImageDialogHost
+        threadKey={routeThreadKey}
+        onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+      />
     </div>
   );
   return (
