@@ -34,6 +34,7 @@ import {
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  resolveAntigravityLoginSpawn,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -47,6 +48,22 @@ const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 describe("Antigravity process environment", () => {
+  it.effect("starts Windows login through the command shim without a display", () =>
+    Effect.gen(function* () {
+      const login = yield* resolveAntigravityLoginSpawn({
+        command: "C:\\Program Files\\Antigravity\\agy.cmd",
+        args: ["acp"],
+        cwd: ".",
+        env: { DISPLAY: ":1", WAYLAND_DISPLAY: "wayland-0", HOME: "profile" },
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      expect(login.shell).toBe(true);
+      expect(login.args).toEqual([]);
+      expect(login.command).toContain("agy.cmd");
+      expect(login.command).toContain("--login");
+      expect(login.env).toEqual({ HOME: "profile" });
+    }),
+  );
+
   const profile: AntigravityProfile = {
     platform: "linux",
     geminiHome: "/t3/userdata/providers/antigravity/profile",
