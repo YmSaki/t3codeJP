@@ -1,8 +1,8 @@
-import { japaneseVoiceInfo } from "@t3tools/client-runtime/read-aloud";
+import { japaneseVoiceInfo, readAloudSelection } from "@t3tools/client-runtime/read-aloud";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useLocale } from "gt-react-native";
 import { Linking, ScrollView, TextInput, View } from "react-native";
 import {
   AuthSettingsWriteScope,
@@ -85,7 +85,7 @@ export function ReadAloudSection() {
           )
         : catalog.error || ""
       : "";
-  const model = settings.model || catalog.defaultModel;
+  const { model, selectVoice } = readAloudSelection(settings, catalog, useLocale());
   const [voices, setVoices] = useState<Speech.Voice[]>([]);
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
@@ -660,7 +660,7 @@ export function ReadAloudSection() {
             ) : sheet === "model" ? (
               <CatalogPicker
                 items={catalog.models}
-                value={settings.model || catalog.defaultModel}
+                value={model}
                 onChange={(model) => {
                   change({ model: model.id, voice: "" });
                   setSheet(null);
@@ -680,7 +680,7 @@ export function ReadAloudSection() {
                     accessibilityLabel={gt("Read-aloud voice")}
                     placeholder={gt("Default voice")}
                     value={settings.voice}
-                    onChangeText={(voice) => change({ voice })}
+                    onChangeText={(voice) => change(selectVoice(voice))}
                     autoCapitalize="none"
                     autoCorrect={false}
                     className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
@@ -690,7 +690,7 @@ export function ReadAloudSection() {
                   label={gt("Default", { $context: "default voice" })}
                   selected={!settings.voice}
                   onPress={() => {
-                    change({ voice: "" });
+                    change(selectVoice(""));
                     setSheet(null);
                   }}
                 />
@@ -707,7 +707,7 @@ export function ReadAloudSection() {
                 }
                 value={settings.voice}
                 onChange={(voice) => {
-                  change({ voice: voice.id });
+                  change(selectVoice(voice.id));
                   setSheet(null);
                 }}
                 searchLabel={gt("Search voices")}

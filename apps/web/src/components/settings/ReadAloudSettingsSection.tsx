@@ -1,4 +1,4 @@
-import { japaneseVoiceInfo } from "@t3tools/client-runtime/read-aloud";
+import { japaneseVoiceInfo, readAloudSelection } from "@t3tools/client-runtime/read-aloud";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 function useDeviceLock() {
   const gt = useGT();
@@ -611,7 +611,7 @@ export function ReadAloudSettingsSection() {
           )
         : catalog.error || ""
       : "";
-  const model = settings.model || catalog.defaultModel;
+  const { model, selectVoice } = readAloudSelection(settings, catalog, useLocale());
   const localModels =
     settings.provider === "local" ? catalog.models.filter((entry) => entry.install) : [];
   const refreshCatalog = () => setCatalogVersion((value) => value + 1);
@@ -1007,7 +1007,7 @@ export function ReadAloudSettingsSection() {
                       }
                       value={settings.voice}
                       onChange={(voice) => {
-                        if (voice !== settings.voice) change({ voice });
+                        if (voice !== settings.voice) change(selectVoice(voice));
                       }}
                       label={gt("Read-aloud voice")}
                       placeholder={gt("Search voices")}
@@ -1019,7 +1019,7 @@ export function ReadAloudSettingsSection() {
                       aria-label={gt("Read-aloud voice")}
                       placeholder={gt("Default voice")}
                       value={settings.voice}
-                      onChange={(event) => change({ voice: event.target.value })}
+                      onChange={(event) => change(selectVoice(event.target.value))}
                     />
                   )}
                 </div>

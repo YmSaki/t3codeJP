@@ -1,4 +1,4 @@
-import { m as resolveMessage } from "../../i18n/messages";
+import { getActiveLocale, m as resolveMessage } from "../../i18n/messages";
 import {
   appleSystemSpeechRate,
   createEnvironmentReadAloud,
@@ -9,7 +9,6 @@ import {
 import { speakSpeechMath } from "@t3tools/client-runtime/voice-input";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { spokenWordAt, type SpeakMath } from "@t3tools/shared/read-aloud";
-import { getLocale } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import { createAudioPlayer } from "expo-audio";
 import { File, Paths } from "expo-file-system";
@@ -138,7 +137,11 @@ const connection = (environmentId: EnvironmentId) =>
   Option.getOrNull(
     appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
   );
-const environmentReadAloud = createEnvironmentReadAloud({ connection, run: runSpeech });
+const environmentReadAloud = createEnvironmentReadAloud({
+  connection,
+  run: runSpeech,
+  locale: getActiveLocale,
+});
 
 export const warmReadAloud = environmentReadAloud.warm;
 
@@ -155,7 +158,7 @@ function prepareReadAloudMath(markdown: string): Promise<SpeakMath> | undefined 
   const prepared = environmentId ? connection(environmentId) : null;
   const formulas = markdownMathRanges(markdown);
   if (!prepared || formulas.length === 0) return undefined;
-  return runSpeech(speakSpeechMath(prepared, formulas, getLocale())).then(
+  return runSpeech(speakSpeechMath(prepared, formulas, getActiveLocale())).then(
     ({ words }) => {
       const spoken = new Map(formulas.map((formula, index) => [formula.tex, words[index]]));
       return (tex: string) => spoken.get(tex) ?? undefined;

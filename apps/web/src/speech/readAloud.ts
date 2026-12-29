@@ -1,4 +1,4 @@
-import { m as resolveMessage } from "../i18n/messages";
+import { getActiveLocale, m as resolveMessage } from "../i18n/messages";
 
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
@@ -71,6 +71,7 @@ function systemPlayback(
 const CLOCK_EVENTS = ["play", "playing", "pause", "seeked", "ratechange", "waiting"] as const;
 
 const environmentReadAloud = createEnvironmentReadAloud({
+  locale: getActiveLocale,
   connection: readPreparedConnection,
   run: (effect, signal) => runEnvironmentSpeech(effect, signal && { signal }),
 });
