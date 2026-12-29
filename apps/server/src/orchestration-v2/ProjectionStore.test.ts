@@ -6612,7 +6612,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       `;
       for (let ordinal = 0; ordinal < itemCount; ordinal += 1) {
         const id = `turn-item:paged-scrollback:${ordinal}`;
-        const message = ordinal % 9 === 0;
+        const message = ordinal % 4 === 0;
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
             turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,

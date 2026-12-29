@@ -214,7 +214,12 @@ export type ThreadSearchShell = Pick<
   | "latestUserAuthoredMessageAt"
   | "opens"
 > &
-  Partial<Pick<EnvironmentThreadShell, "pullRequests" | "linkedPullRequest" | "branchPullRequest">>;
+  Partial<
+    Pick<
+      EnvironmentThreadShell,
+      "settledOverride" | "pinnedAt" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
+    >
+  >;
 
 /**
  * What the web and mobile palettes rank a thread shell by. Pass the
@@ -262,8 +267,16 @@ function buildThreadSearchSubject(
 ): ThreadSearchSubject {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
   const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
+  const untouchedAutomated =
+    thread.latestUserMessageAt !== null &&
+    thread.latestUserAuthoredMessageAt === null &&
+    !thread.opens &&
+    localOpenedAt === 0;
   return {
     id: thread.id,
+    ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
+    ...(thread.settledOverride === "settled" ? { settled: true } : {}),
+    ...(thread.pinnedAt != null ? { pinned: true } : {}),
     title: thread.title,
     branch: thread.branch,
     projectTitle: projectTitle ?? null,
