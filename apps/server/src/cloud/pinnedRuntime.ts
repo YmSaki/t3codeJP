@@ -27,6 +27,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProcessRunner from "../processRunner.ts";
+import type { CliPreview } from "./cliReleaseIndex.ts";
 import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
 
 const PINNED_RUNTIME_DIR = "runtime";
@@ -117,6 +118,7 @@ interface PinnedRuntimeInstallInput {
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
+  readonly preview?: CliPreview | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
@@ -150,7 +152,7 @@ const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8A
 
 const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(function* (
   httpClient: HttpClient.HttpClient,
-  url: string,
+  request: HttpClientRequest.HttpClientRequest,
   step: string,
   // Only a digest-checked asset resumes; anything else restarts at byte 0 on each retry.
   resume: boolean,
@@ -167,11 +169,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
       received = 0;
     }
     return httpClient.execute(
-      received > 0
-        ? HttpClientRequest.get(url).pipe(
-            HttpClientRequest.setHeader("range", `bytes=${received}-`),
-          )
-        : HttpClientRequest.get(url),
+      received > 0 ? HttpClientRequest.setHeader(request, "range", `bytes=${received}-`) : request,
     );
   }).pipe(
     // A resume answered 416 has nothing after the held bytes to send; the archive
@@ -254,9 +252,9 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
               ? cause.reason.response.status
               : undefined,
           downloadHost: URL.parse(
-            HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
+            HttpClientError.isHttpClientError(cause) ? cause.request.url : request.url,
           )?.host,
-          cause,
+          ...(request.headers.authorization === undefined ? { cause } : {}),
         }),
     ),
   );
@@ -278,7 +276,8 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   const { fileName, expected } = yield* publishedArchive(input, platformKey);
   const archive = yield* fetchReleaseAsset(
     httpClient,
-    cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
+    input.preview?.archive ??
+      HttpClientRequest.get(cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl)),
     "downloading the t3 release archive",
     true,
     input.onProgress,
@@ -338,7 +337,10 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
     new TextDecoder().decode(
       yield* fetchReleaseAsset(
         input.httpClient,
-        cliReleaseAssetUrl(input.version, CLI_RELEASE_CHECKSUMS_FILE, input.releaseBaseUrl),
+        input.preview?.checksums ??
+          HttpClientRequest.get(
+            cliReleaseAssetUrl(input.version, CLI_RELEASE_CHECKSUMS_FILE, input.releaseBaseUrl),
+          ),
         "downloading the t3 release checksums",
         false,
       ),
@@ -359,9 +361,7 @@ const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
 export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInstallError =>
   isPinnedRuntimeInstallError(error) &&
   (error.step.startsWith("finding ") ||
-    (error.step.startsWith("downloading the t3 release") &&
-      HttpClientError.isHttpClientError(error.cause) &&
-      error.cause.response?.status === 404));
+    (error.step.startsWith("downloading the t3 release") && error.httpStatus === 404));
 
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,

@@ -49,6 +49,14 @@ The confirmation counts the running threads that the restarts will interrupt,
 and how many can resume afterwards. See **Continue threads after restarts**
 below.
 
+## Install a CLI preview
+
+For a T3CodeJP draft release, set `GH_TOKEN` or `GITHUB_TOKEN` in your shell
+to a token with access to the repository's drafts. Run `t3 update --channel preview`
+for the latest compatible preview or `t3 update <exact-preview-version>` for a
+specific build. Keep the token out of the command line. Drafts are excluded from
+automatic updates and are unavailable through an update mirror.
+
 ## Switch between Stable and Nightly
 
 In the desktop app, change **Settings → About → Update track**. T3 Code shows each
