@@ -42,8 +42,19 @@ export function ThreadDetailsMachineLoad({
   if (!connected || sample === null || sample === staleSample) return null;
   const snapshot = sample;
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
-  const diskFree = snapshot.diskFreeBytes ?? null;
   const diskTotal = snapshot.diskTotalBytes ?? null;
+  const diskFree =
+    diskTotal !== null && snapshot.diskFreeBytes != null
+      ? Math.max(0, Math.min(snapshot.diskFreeBytes, diskTotal))
+      : null;
+  const storage =
+    diskFree !== null && diskTotal !== null && diskTotal > 0
+      ? {
+          fill: percent((diskTotal - diskFree) / diskTotal),
+          value: `${formatBytes(diskTotal - diskFree)} / ${formatBytes(diskTotal)}`,
+          free: gt("{free} free", { free: formatBytes(diskFree) }),
+        }
+      : null;
   // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
   const cpuTone =
     pressure === undefined
@@ -94,15 +105,17 @@ export function ThreadDetailsMachineLoad({
             </span>
           }
         />
-        {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
+        {storage !== null ? (
           <UsageRow
             label={gt("Disk", { $context: "machine load row label" })}
-            fill={percent((diskTotal - diskFree) / diskTotal)}
+            fill={storage.fill}
             tone={toneOf(pressure?.disk)}
             muted
-            value={gt("{free} free", { free: formatBytes(diskFree) })}
+            value={storage.value}
+            ariaValue={`${storage.value} · ${storage.free}`}
             tooltip={
               <span className="text-foreground">
+                {storage.free} ·{" "}
                 {gt("Where {productName} keeps its data and worktrees", {
                   productName: PRODUCT_NAME,
                 })}

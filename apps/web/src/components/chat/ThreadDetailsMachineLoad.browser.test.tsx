@@ -66,9 +66,11 @@ const sample = (cpuUtilization: number) =>
 describe("ThreadDetailsMachineLoad", () => {
   it("hides the sample held across a reconnect until a fresh one arrives", async () => {
     state.phase = "connected";
-    state.sample = sample(0.42);
+    state.sample = { ...sample(0.42), diskFreeBytes: 40 * GiB, diskTotalBytes: 256 * GiB };
     await using screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
     expect(screen.container.textContent).toContain("42%");
+    expect(screen.container.textContent).toContain("216 GB / 256 GB");
+    expect(screen.container.querySelector('[aria-label*="40.0 GB free"]')).not.toBeNull();
 
     state.phase = "backoff";
     await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
@@ -82,5 +84,6 @@ describe("ThreadDetailsMachineLoad", () => {
     state.sample = sample(0.17);
     await screen.rerender(<ThreadDetailsMachineLoad environmentId={environmentId} />);
     expect(screen.container.textContent).toContain("17%");
+    expect(screen.container.textContent).not.toContain("256 GB");
   });
 });

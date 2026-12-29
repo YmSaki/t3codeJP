@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -541,6 +542,15 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
   }
   return profile;
+});
+
+export const resolveAntigravityLoginSpawn = Effect.fn("Antigravity.resolveLoginSpawn")(function* (
+  spawn: AcpSessionRuntime.AcpSpawnInput,
+) {
+  // Without a display the CLI prints the link instead of opening a browser on the host.
+  const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
+  const resolved = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], { env });
+  return { ...resolved, env };
 });
 
 export function buildAntigravityAcpSpawnInput(input: {
