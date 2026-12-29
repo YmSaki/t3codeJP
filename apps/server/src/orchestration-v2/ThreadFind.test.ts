@@ -903,7 +903,7 @@ describe("V2 history materialization", () => {
           position: items.length,
         });
         const ordinary = yield* projection.getThreadHistoryPage(threadId, cursor);
-        assert.equal(ordinary.items[0]?.sourceItemId, "user:25");
+        assert.equal(ordinary.items[0]?.sourceItemId, "user:5");
         const targeted = yield* projection.getThreadHistoryPage(threadId, cursor, "message:10");
         assert.equal(targeted.items[0]?.sourceItemId, "user:10");
         assert.deepEqual(
