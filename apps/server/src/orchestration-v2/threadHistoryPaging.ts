@@ -22,7 +22,8 @@ export const THREAD_HISTORY_PAGE_POLICY = {
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
-export const OLDER_THREAD_USER_TURN_LIMIT = 20;
+export const OLDER_THREAD_USER_TURN_LIMIT = 40;
+const TARGETED_HISTORY_MIN_TURNS = 20;
 
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
@@ -442,9 +443,8 @@ export function findCursorEndIndex(
 }
 
 /**
- * Older pages allow twice the turns, and a targeted page widens further so it
- * reaches `throughEntryId`. Callers that re-bound a page must reuse this policy
- * or they drop the target again.
+ * A targeted page can widen its row budget to reach `throughEntryId`. Callers
+ * that re-bound a page must reuse this policy or they drop the target again.
  */
 export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
@@ -468,9 +468,9 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   return {
     ...policy,
     maxUserTurns: Math.min(
-      OLDER_THREAD_USER_TURN_LIMIT * 2,
+      OLDER_THREAD_USER_TURN_LIMIT,
       Math.max(
-        OLDER_THREAD_USER_TURN_LIMIT,
+        TARGETED_HISTORY_MIN_TURNS,
         turns + (isThreadHistoryUserTurn(input.items[targetIndex]!.item) ? 0 : 1),
       ),
     ),

@@ -310,6 +310,27 @@ describe("threadHistoryPaging", () => {
     );
   });
 
+  it("loads forty older user turns without widening the initial page or losing the oldest row", () => {
+    const items = Array.from({ length: 51 }, (_, index) => makeTurnStart(index, "user"));
+    const recent = selectRecentTimelineWindow({ items, snapshotSequence: 1 });
+    expect(recent.items).toHaveLength(10);
+    const older = selectHistoryPageFromCursor({
+      items,
+      cursor: recent.nextCursor!,
+      snapshotSequence: 1,
+    });
+    expect(older.items).toHaveLength(40);
+    const oldest = selectHistoryPageFromCursor({
+      items,
+      cursor: older.nextCursor!,
+      snapshotSequence: 1,
+    });
+    expect(oldest.nextCursor).toBeNull();
+    expect(
+      [...oldest.items, ...older.items, ...recent.items].map((row) => row.sourceItemId),
+    ).toEqual(items.map((row) => row.sourceItemId));
+  });
+
   it("keeps background turns with user turns, with main's 150-turn fan-out ceiling", () => {
     const items = Array.from({ length: 161 }, (_, turn) => {
       const row = makeRow(turn * 2);

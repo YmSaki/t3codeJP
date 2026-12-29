@@ -225,7 +225,14 @@ it("counts recency from what the user wrote, else from when the thread began", (
       null,
     ).activityAt,
   ).toBe(Date.parse("2026-10-05T00:00:00.000Z"));
+  const automated = { ...thread, latestUserAuthoredMessageAt: null };
+  expect(threadSearchSubject(automated, null).untouchedAutomated).toBe(true);
+  claimThreadOpen(envA, automated.id, 8_000);
+  expect(threadSearchSubject(automated, null).untouchedAutomated).toBeUndefined();
   // An older server omits the field.
+  expect(
+    threadSearchSubject({ ...thread, id: ThreadId.make("legacy") }, null).untouchedAutomated,
+  ).toBeUndefined();
   expect(threadSearchSubject(thread, null).activityAt).toBe(Date.parse("2026-10-20T00:00:00.000Z"));
 });
 
