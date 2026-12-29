@@ -1400,6 +1400,38 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect("signing out waits for an in-flight T3 Connect registration and removes it", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const harness = yield* makeHarness([], [], [], {
+        beforeRegistrationRegister: () =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      });
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const saving = yield* registry
+          .register(new RelayConnectionRegistration({ target: RELAY_TARGET }))
+          .pipe(Effect.forkChild());
+        yield* Deferred.await(started);
+        const signingOut = yield* registry
+          .removeRelayEnvironments()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(saving);
+        yield* Fiber.join(signingOut);
+
+        expect(hasRoutes(yield* Ref.get(harness.storedTargets), RELAY_TARGET.environmentId)).toBe(
+          false,
+        );
+        expect((yield* SubscriptionRef.get(registry.entries)).has(RELAY_TARGET.environmentId)).toBe(
+          false,
+        );
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("removes all relay-owned data without touching non-cloud connections", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(
@@ -2206,11 +2238,23 @@ describe("EnvironmentRegistry routes", () => {
       }),
   );
 
-  it.effect("signing out of T3 Connect keeps an environment that still has a LAN route", () =>
+  it.effect.each([true, false])("signing out keeps the LAN route (relay present: %s)", (hasRelay) =>
     Effect.gen(function* () {
+      const learned = new BearerConnectionTarget({
+        ...LAN_TARGET,
+        connectionId: "learned:relay-only",
+      });
+      const learnedProfile = new BearerConnectionProfile({
+        ...LAN_PROFILE,
+        connectionId: learned.connectionId,
+        httpBaseUrl: "https://desk.test/",
+        wsBaseUrl: "wss://desk.test/",
+        learned: true,
+        authorization: "t3-connect",
+      });
       const harness = yield* makeHarness(
-        [LAN_TARGET, RELAY_TARGET, SECOND_RELAY_TARGET],
-        [LAN_PROFILE],
+        [LAN_TARGET, ...(hasRelay ? [RELAY_TARGET] : []), learned, SECOND_RELAY_TARGET],
+        [LAN_PROFILE, learnedProfile],
         [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
       );
       yield* Effect.gen(function* () {

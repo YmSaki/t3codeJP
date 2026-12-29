@@ -400,6 +400,16 @@ describe("learned routes", () => {
     })!;
     expect(removedWithRelay(relayOnly)).toBe(true);
     expect(removedWithRelay(entryWithRoutes(relayOnly, learned))).toBe(true);
+    const directOnly = learned.filter((route) => route.target._tag !== "RelayConnectionTarget");
+    expect(removedWithRelay(entryWithRoutes(relayOnly, directOnly))).toBe(true);
+    expect(
+      mergeLearnedRoutes({
+        entry: entryWithRoutes(relayOnly, [LAN]),
+        activeRoute: RELAY,
+        reported: [{ httpBaseUrl: "https://desk.test/" }],
+        allowInsecure: true,
+      }),
+    ).toBeNull();
     expect(removedWithRelay(entryWithRoutes(relayOnly, [LAN, RELAY]))).toBe(false);
   });
 
