@@ -177,6 +177,10 @@ export function useComposerAttachmentIntake(input: {
     let error: string | null = null;
     for (const file of files) {
       const attachmentKind = classifyComposerAttachmentFile(file);
+      if (attachmentKind === "image" && file.size === 0) {
+        error = m(msg("''{name}'' could not be read as an image.", { name: file.name }));
+        continue;
+      }
       const fileMimeType =
         attachmentKind === "file" ? composerFileAttachmentMimeType(file) : file.type;
       const matchingReattachMarker =
