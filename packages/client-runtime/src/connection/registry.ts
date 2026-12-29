@@ -45,7 +45,6 @@ import {
   pullRequestRoutingConnectionKey,
 } from "./pullRequestRoutingPermissions.ts";
 import {
-  RELAY_ROUTE_ID,
   connectionRouteId,
   connectionRoutes,
   credentialConnectionId,
@@ -56,6 +55,7 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesWithLabel,
+  signsInThroughConnect,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -588,6 +588,8 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // Sign-out must see relay registrations that are still being persisted.
+  const relayRegistrationLock = yield* Semaphore.make(1);
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
     options?: { readonly knownAddressOnly?: boolean },
@@ -596,7 +598,7 @@ export const make = Effect.gen(function* () {
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
     const reported = registered.target.label;
-    return yield* withLeaseLock(
+    const save = withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
@@ -630,6 +632,9 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
+    return yield* incoming.target._tag === "RelayConnectionTarget"
+      ? relayRegistrationLock.withPermits(1)(save)
+      : save;
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
@@ -1111,23 +1116,30 @@ export const make = Effect.gen(function* () {
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
-        .filter((entry) =>
-          connectionRoutes(entry).some((route) => route.target._tag === "RelayConnectionTarget"),
-        )
+        .filter((entry) => connectionRoutes(entry).some(signsInThroughConnect))
         .map((entry) => entry.target.environmentId);
 
       yield* Effect.forEach(
         relayEnvironmentIds,
         (environmentId) =>
-          removeRoute(environmentId, RELAY_ROUTE_ID).pipe(
-            Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
-          ),
+          withLeaseLock(
+            environmentId,
+            Effect.gen(function* () {
+              const entry = yield* userEntry(environmentId);
+              const routes = connectionRoutes(entry);
+              const remaining = routes.filter((route) => !signsInThroughConnect(route));
+              if (remaining.length === routes.length) return;
+              if (remaining.length === 0) return yield* removeLocked(environmentId);
+              yield* replaceRoutesLocked(entry, remaining);
+            }),
+          ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
         {
           concurrency: "unbounded",
           discard: true,
         },
       );
     },
+    relayRegistrationLock.withPermits(1),
   );
 
   const retryNow = (environmentId: EnvironmentId) =>

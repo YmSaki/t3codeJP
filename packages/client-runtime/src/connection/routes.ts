@@ -31,7 +31,7 @@ export type ConnectionRouteKind =
   | "public"
   | "ssh";
 
-export const RELAY_ROUTE_ID = "relay";
+const RELAY_ROUTE_ID = "relay";
 
 export function connectionRouteId(target: ConnectionTarget): string {
   switch (target._tag) {
@@ -302,13 +302,11 @@ export function mergeLearnedRoutes(input: {
   if (active._tag !== "RelayConnectionTarget" && active._tag !== "BearerConnectionTarget") {
     return null;
   }
-  const activeProfile = Option.getOrNull(input.activeRoute.profile);
-  const authorization =
-    active._tag === "RelayConnectionTarget" ||
-    (activeProfile?._tag === "BearerConnectionProfile" &&
-      activeProfile.authorization === "t3-connect")
-      ? ("t3-connect" as const)
-      : undefined;
+  const authorization = signsInThroughConnect(input.activeRoute)
+    ? ("t3-connect" as const)
+    : undefined;
+  // A report can arrive after sign-out removed the route it was learned over.
+  if (authorization && !saved.some(signsInThroughConnect)) return null;
   const sharedCredential =
     authorization === undefined && active._tag === "BearerConnectionTarget"
       ? credentialConnectionId(active.connectionId)
@@ -529,8 +527,14 @@ export function pendingRouteOrder(
   return pending.some((id, index) => id !== savedIds[index]) ? pending : null;
 }
 
+export function signsInThroughConnect(route: ConnectionRoute): boolean {
+  if (route.target._tag === "RelayConnectionTarget") return true;
+  const profile = Option.getOrNull(route.profile);
+  return profile?._tag === "BearerConnectionProfile" && profile.authorization === "t3-connect";
+}
+
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
-  return routesAfterRemoving(connectionRoutes(entry), RELAY_ROUTE_ID).length === 0;
+  return connectionRoutes(entry).every(signsInThroughConnect);
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {
