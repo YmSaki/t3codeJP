@@ -25,7 +25,7 @@ export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
 // into a closed connection, and a slow client reconnects in the middle of a connect.
 const HTTP_KEEP_ALIVE_TIMEOUT_MS = 95_000;
 
-/** Install before `rejectRequestsUntilServing`, whose handoff starts at the next request listener. */
+/** Install before the serving handlers so every response is tracked. */
 export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
   // `close` drops only the connections idle at that moment. One that finishes
@@ -64,7 +64,8 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(server: T)
   server.on("upgrade", rejectUpgrade);
   // Node emits newListener before adding the handler, making the handoff synchronous.
   server.on("newListener", function onNewListener(event) {
-    if (event === "request") server.off("request", rejectRequest);
+    // NodeHttpServer adds a fallback before listen that yields to our passive listeners.
+    if (event === "request" && server.listening) server.off("request", rejectRequest);
     if (event === "upgrade") server.off("upgrade", rejectUpgrade);
     if (
       !server.listeners("request").includes(rejectRequest) &&
