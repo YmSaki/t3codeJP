@@ -61,6 +61,32 @@ describe("ExpandedImageDialog", () => {
     expect(opener.element().matches(":focus-visible")).toBe(c.focusVisible);
   });
 
+  it("adds the selected gallery image to chat without closing the preview", async () => {
+    const files: File[] = [];
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{
+          images: [
+            { src: PIXEL, name: "first.png", originalUrl: "https://example.invalid/first.png" },
+            { src: PIXEL.replace("image/png", "application/octet-stream"), name: "second.png" },
+          ],
+          index: 0,
+        }}
+        onClose={vi.fn()}
+        onAttachFile={async (read) => {
+          files.push(await read());
+        }}
+      />,
+    );
+    const add = screen.getByRole("button", { name: "Add to chat" });
+    await expect.element(add).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Next media" }).click();
+    await add.click();
+    await vi.waitFor(() => expect(files).toHaveLength(1));
+    expect(files[0]).toMatchObject({ name: "second.png", type: "image/png" });
+    await expect.element(add).toBeVisible();
+  });
+
   it.each(["/work/pipeline.svg", "/work/diagram#v2.svg", "/work/diagram?v2.svg"])(
     "fits a markdown SVG without intrinsic size to the viewer: %s",
     async (path) => {

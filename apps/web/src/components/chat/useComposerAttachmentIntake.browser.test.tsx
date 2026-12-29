@@ -305,10 +305,13 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(composerImagesRef.current).toHaveLength(1);
 
   // Same name, type and size, different pixels: it compresses differently and is kept.
-  const different = intake.addComposerAttachments([pastedImage(7)]);
+  input.countReservedAttachments = () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1;
+  const empty = new File([], "empty.png", { type: "image/png" });
+  const different = intake.addComposerAttachments([empty, pastedImage(7)]);
   expect(visiblePreparing(target)).toHaveLength(0);
   await act(() => different);
   expect(composerImagesRef.current).toHaveLength(2);
+  expect(composerImagesRef.current[1]?.sizeBytes).toBe(67);
 });
 
 // The thread row's discard runs after the composer left that thread; a draft session's discard

@@ -1367,6 +1367,34 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
   }
 });
 
+it("renews the attachment URL and reads the original bytes when adding a preview to chat", async () => {
+  const original = URL.createObjectURL(new Blob(["old"]));
+  const renewed = URL.createObjectURL(new Blob(["new"]));
+  using _urls = {
+    [Symbol.dispose]: () => {
+      URL.revokeObjectURL(original);
+      URL.revokeObjectURL(renewed);
+    },
+  };
+  refresh.mockReset().mockResolvedValueOnce(original).mockResolvedValue(renewed);
+  const files: File[] = [];
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="notes.txt"
+      mimeType="text/plain"
+      sizeBytes={3}
+      asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "notes" }}
+      onAttachFile={async (read) => {
+        files.push(await read());
+      }}
+    />,
+  );
+  await screen.getByRole("button", { name: "Add to chat" }).click();
+  await vi.waitFor(() => expect(files).toHaveLength(1));
+  expect(files[0]).toMatchObject({ name: "notes.txt", type: "text/plain" });
+  expect(await files[0]?.text()).toBe("new");
+});
+
 it("opens a known empty attachment even when its range response is inaccessible", async () => {
   refresh.mockResolvedValue("https://unreachable.invalid/empty.txt");
   await using screen = await render(
