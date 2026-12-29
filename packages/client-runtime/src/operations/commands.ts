@@ -15,7 +15,9 @@ import {
   type NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2ProjectionRecordField,
   type OrchestrationV2ReorderProjectThreadsInput,
+  type OrchestrationV2ThreadProjection,
   type PlanId,
   type ProjectId,
   type ProjectIconOverride,
@@ -380,8 +382,13 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
   return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
 });
 
-const getProjection = (threadId: ThreadId) =>
-  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, { threadId });
+const getProjection = <Field extends typeof OrchestrationV2ProjectionRecordField.Type>(
+  threadId: ThreadId,
+  fields: readonly Field[],
+) =>
+  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, { threadId, fields }).pipe(
+    Effect.map((projection): Pick<OrchestrationV2ThreadProjection, "thread" | Field> => projection),
+  );
 
 const persistAttachments = Effect.fn("EnvironmentCommands.persistAttachments")(function* (
   threadId: ThreadId,
@@ -824,9 +831,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   const bootstrap = input.bootstrap?.createThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
-    const existingProjection =
-      bootstrap === undefined ? yield* getProjection(input.threadId) : null;
-    const thread = bootstrap ?? existingProjection!.thread;
+    const thread = bootstrap ?? (yield* getProjection(input.threadId, [])).thread;
     const workspaceStrategy =
       prepareWorktree !== undefined
         ? {
@@ -945,7 +950,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
 ) {
   let threadId = input.threadId;
   if (input.subagentId !== undefined) {
-    const projection = yield* getProjection(input.threadId);
+    const projection = yield* getProjection(input.threadId, ["subagents"]);
     const subagent = projection.subagents.find((agent) => agent.id === input.subagentId);
     if (subagent?.origin === "app_owned" && subagent.childThreadId !== null) {
       // The parent ends the task even when its child lost track of it. Older
@@ -986,7 +991,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     }
   }
   if (runId === undefined) {
-    const projection = yield* getProjection(threadId);
+    const projection = yield* getProjection(threadId, ["runs", "providerThreads", "turnItems"]);
     runId = projection.runs.findLast(
       (run) =>
         run.status === "preparing" ||
@@ -1082,7 +1087,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
       scopeId = CheckpointScopeId.make(input.scopeId);
       checkpointId = CheckpointId.make(input.checkpointId);
     } else {
-      const projection = yield* getProjection(input.threadId);
+      const projection = yield* getProjection(input.threadId, ["checkpoints", "checkpointScopes"]);
       if (input.checkpointId !== undefined) {
         const checkpoint = projection.checkpoints.find(
           (candidate) => candidate.id === input.checkpointId,
@@ -1134,7 +1139,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
 export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSession")(function* (
   input: StopThreadSessionInput,
 ) {
-  const projection = yield* getProjection(input.threadId);
+  const projection = yield* getProjection(input.threadId, ["providerSessions"]);
   const commandId = yield* allocateCommandId(input);
   let result = { sequence: 0 };
   for (const session of projection.providerSessions) {

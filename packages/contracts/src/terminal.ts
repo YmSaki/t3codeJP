@@ -186,10 +186,15 @@ export const TerminalAttachInput = Schema.Struct({
   resume: Schema.optional(Schema.Boolean),
   // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
   maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Consecutive output events may share a payload carrying the last sequence.
+  coalesceOutput: Schema.optional(Schema.Boolean),
 });
 export type TerminalAttachInput = typeof TerminalAttachInput.Type;
 
-export const TerminalObserveInput = TerminalSessionInput;
+export const TerminalObserveInput = Schema.Struct({
+  ...TerminalSessionInput.fields,
+  coalesceOutput: TerminalAttachInput.fields.coalesceOutput,
+});
 export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
 
 /** Longest `data` one `terminal.write` carries, in UTF-16 code units. */

@@ -1,6 +1,8 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
@@ -11,6 +13,7 @@ import {
   CALM_HOST_PRESSURE,
 } from "@t3tools/contracts";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
+import { providerCheckDigest } from "@t3tools/shared/providerCheckStamps";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -199,6 +202,11 @@ const PROVIDER = Schema.decodeSync(ServerProvider)({
   models: [{ slug: "gpt", name: "GPT", isCustom: false, capabilities: null }],
   slashCommands: [{ name: "compact" }],
 });
+const OTHER_PROVIDER = Schema.decodeSync(ServerProvider)({
+  ...PROVIDER,
+  instanceId: "other",
+  usageLimits: { checkedAt: PROVIDER.checkedAt, windows: [] },
+});
 const SOURCE_EVENT: ServerConfigStreamEventType = {
   version: 1,
   type: "usageLimitSourcesUpdated",
@@ -292,6 +300,57 @@ const publishConfigEvents = Effect.fn("TestRpcSessionFactory.publishConfigEvents
 });
 
 describe("RpcSessionFactory", () => {
+  it.effect.each([false, true])(
+    "only batches thread acknowledgements on a supporting server (%s)",
+    (supported) =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket, {
+          ...ENCODED_SERVER_CONFIG,
+          environment: {
+            ...ENCODED_SERVER_CONFIG.environment,
+            capabilities: {
+              ...ENCODED_SERVER_CONFIG.environment.capabilities,
+              ...(supported ? { rpcStreamAck4: true } : {}),
+            },
+          },
+        });
+        yield* session.ready;
+        const received = yield* Queue.unbounded<void>();
+        yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+          threadId: ThreadId.make("thread-1"),
+        }).pipe(
+          Stream.runForEach(() => Queue.offer(received, undefined)),
+          Effect.forkScoped,
+        );
+        const request = yield* awaitRequest(socket, 1);
+        const header = expect.arrayContaining([["t3-ack-window", "4"]]);
+        if (supported) expect(request).toMatchObject({ headers: header });
+        else expect(request).not.toMatchObject({ headers: header });
+        const isAck = Schema.is(
+          Schema.TaggedStruct("Ack", { requestId: Schema.Union([Schema.String, Schema.Number]) }),
+        );
+        for (let count = 1; count <= 9; count++) {
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: request.id,
+              values: [{ kind: "synchronized" }],
+            }),
+          );
+          yield* Queue.take(received);
+          yield* TestClock.adjust(0);
+          const acks = socket.sent.map((frame) => decodeJson(frame)).filter(isAck);
+          expect(acks.filter((ack) => ack.requestId === request.id)).toHaveLength(
+            supported ? Math.floor(count / 4) : count,
+          );
+        }
+      }),
+  );
+
   it.effect("connects while a large config snapshot downloads at 4000 bytes per second", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();
@@ -806,6 +865,90 @@ describe("RpcSessionFactory", () => {
       expect(Option.getOrThrow(projection).config.environmentThemes).toEqual([]);
       expect(Option.getOrThrow(projection).config.usageLimitSources).toBeUndefined();
     }),
+  );
+
+  it.effect.each(["missing update", "stale catalog"])(
+    "resubscribes on the same socket after a %s",
+    (fault) =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory({
+          modelCapabilityProfiles: true,
+          providerStatusDeltas: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        const other = OTHER_PROVIDER;
+        const providers = [PROVIDER, other];
+        yield* completeInitialConfig(
+          socket,
+          { ...ENCODED_SERVER_CONFIG, providers },
+          { providerCheckStamps: true },
+        );
+        yield* session.ready;
+        const updates = yield* Queue.unbounded<ServerConfigStreamEventType>();
+        yield* session.subscribeServerConfig().pipe(
+          Stream.runForEach((event) => Queue.offer(updates, event)),
+          Effect.forkChild,
+        );
+        expect((yield* Queue.take(updates)).type).toBe("snapshot");
+        const checkedAt = "2026-04-10T00:05:00.000Z";
+        const stamp: ServerConfigStreamEventType = {
+          version: 1,
+          type: "providerCheckStamps",
+          baseRevision: 1,
+          payload: {
+            digest: providerCheckDigest(providers),
+            times: [
+              [checkedAt, null, null],
+              [other.checkedAt, checkedAt, null],
+            ],
+          },
+        };
+        yield* publishConfigEvents(socket, [stamp]);
+        expect(yield* Queue.take(updates)).toEqual({
+          version: 1,
+          type: "providerStatuses",
+          payload: {
+            providers: [
+              { ...PROVIDER, checkedAt },
+              { ...other, usageLimits: { checkedAt, windows: [] } },
+            ],
+          },
+        });
+        yield* publishConfigEvents(socket, [
+          fault === "missing update"
+            ? {
+                version: 1,
+                type: "providerStatusDeltas",
+                baseRevision: 3,
+                payload: { providers: [PROVIDER] },
+              }
+            : {
+                ...stamp,
+                baseRevision: 2,
+                payload: {
+                  ...stamp.payload,
+                  digest: providerCheckDigest([{ ...PROVIDER, models: [] }, other]),
+                },
+              },
+        ]);
+        const fallback = yield* awaitRequest(socket, 1);
+        expect(fallback.tag).toBe(WS_METHODS.subscribeServerConfig);
+        expect(fallback.payload).not.toHaveProperty("providerCheckStamps");
+        expect(fallback.payload).not.toHaveProperty("providerStatusDeltas");
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: fallback.id,
+            values: [{ version: 1, type: "snapshot", config: ENCODED_SERVER_CONFIG }],
+          }),
+        );
+        expect(yield* Queue.take(updates)).toMatchObject({
+          type: "snapshot",
+          config: { providers: [] },
+        });
+      }),
   );
 
   it.effect("closes the session when the config source dies", () =>

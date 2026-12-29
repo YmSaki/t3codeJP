@@ -7,6 +7,12 @@ import {
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { keybindingsDefaultsDigest } from "@t3tools/shared/keybindings";
+import {
+  providerCheckBase,
+  providerCheckDigest,
+  uniqueProviderIds,
+} from "@t3tools/shared/providerCheckStamps";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -24,6 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -82,6 +89,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2SubscribeThreadInput,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
   type ProjectFileFailure,
@@ -118,6 +126,8 @@ import {
   type RepoMonitorFilter,
   ThreadId,
   TrimmedNonEmptyString,
+  type TerminalAttachStreamEvent,
+  type TerminalError,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
@@ -170,6 +180,7 @@ import {
   shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
+  withShellRowDefaults,
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
@@ -183,6 +194,7 @@ import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
   isThreadReplayRawPayloadSafe,
+  makeThreadTextEncoder,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
 } from "./orchestration-v2/ThreadStream.ts";
@@ -195,6 +207,7 @@ import {
   makeLiveBodyDeduper,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
+  selectThreadProjectionFields,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
@@ -222,7 +235,11 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
-import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
+import {
+  terminalOutputStream,
+  withCoalescedOutput,
+  withOutputWindow,
+} from "./terminal/OutputProtocol.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -669,32 +686,104 @@ const withModelCapabilityProfiles = (event: ServerConfigStreamEvent): ServerConf
   return event;
 };
 
-// Deltas are taken from the list this client last received, which a late snapshot replaces.
-const withProviderStatusDeltas = (
+const withKeybindingOverrides = (event: ServerConfigStreamEvent): ServerConfigStreamEvent => {
+  if (event.type === "snapshot" || event.type === "compactSnapshot") {
+    const keybindings = Keybindings.extractKeybindingOverrides(event.config.keybindings);
+    return keybindings === undefined
+      ? event
+      : {
+          version: 1,
+          type: "compactSnapshot",
+          config: { ...event.config, keybindings, keybindingsOverridesOnly: true },
+        };
+  }
+  if (event.type === "keybindingsUpdated") {
+    const keybindings = Keybindings.extractKeybindingOverrides(event.payload.keybindings);
+    return keybindings === undefined
+      ? event
+      : {
+          ...event,
+          payload: { ...event.payload, keybindings, overridesOnly: true },
+        };
+  }
+  return event;
+};
+
+interface ProviderStreamState {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly revision: number;
+  readonly digest?: string;
+}
+
+// Count the initial snapshot, then each late snapshot and provider update that reaches the wire.
+const withProviderUpdates = (
   sent: ReadonlyArray<ServerProvider>,
-  coalesceProbeTimestamps: boolean,
+  options: {
+    readonly providerStatusDeltas?: boolean | undefined;
+    readonly providerCheckStamps?: boolean | undefined;
+    readonly modelCapabilityProfiles?: boolean | undefined;
+  },
 ) =>
   Stream.mapAccum(
-    () => sent,
+    (): ProviderStreamState => ({ providers: sent, revision: 1 }),
     (
       previous,
       event: ServerConfigStreamEvent,
-    ): readonly [ReadonlyArray<ServerProvider>, ReadonlyArray<ServerConfigStreamEvent>] => {
-      if (event.type === "snapshot") return [event.config.providers, [event]];
+    ): readonly [ProviderStreamState, ReadonlyArray<ServerConfigStreamEvent>] => {
+      const revision = previous.revision + 1;
+      if (event.type === "snapshot")
+        return [{ providers: event.config.providers, revision }, [event]];
       if (event.type !== "providerStatuses") return [previous, [event]];
       const { providers } = event.payload;
-      if (coalesceProbeTimestamps && onlyCheckedAtChanged(previous, providers))
+      if (
+        options.providerStatusDeltas &&
+        options.modelCapabilityProfiles &&
+        onlyCheckedAtChanged(previous.providers, providers)
+      )
         return [previous, []];
-      return [
-        providers,
-        [
-          {
-            version: 1,
-            type: "providerStatusDeltas",
-            payload: { providers: serverProviderDeltas(previous, providers) },
-          },
-        ],
-      ];
+      const ordered = options.providerCheckStamps === true;
+      const unique =
+        !ordered || (uniqueProviderIds(previous.providers) && uniqueProviderIds(providers));
+      if (
+        ordered &&
+        unique &&
+        providers.length >= 2 &&
+        Equal.equals(providerCheckBase(previous.providers), providerCheckBase(providers))
+      ) {
+        const digest = previous.digest ?? providerCheckDigest(previous.providers);
+        return [
+          { providers, revision, digest },
+          [
+            {
+              version: 1,
+              type: "providerCheckStamps",
+              baseRevision: previous.revision,
+              payload: {
+                digest,
+                times: providers.map(
+                  (provider) =>
+                    [
+                      provider.checkedAt,
+                      provider.usageLimits?.checkedAt ?? null,
+                      provider.versionAdvisory?.checkedAt ?? null,
+                    ] as const,
+                ),
+              },
+            },
+          ],
+        ];
+      }
+      const base = ordered ? { baseRevision: previous.revision } : {};
+      const update: ServerConfigStreamEvent =
+        options.providerStatusDeltas && unique
+          ? {
+              version: 1,
+              type: "providerStatusDeltas",
+              ...base,
+              payload: { providers: serverProviderDeltas(previous.providers, providers) },
+            }
+          : { ...event, ...base };
+      return [{ providers, revision }, [update]];
     },
   );
 
@@ -1322,10 +1411,29 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
   },
 );
 
+// A linked thread can skip unreadable events. Only direct subscribers negotiate text deltas.
+export const subscribeThreadWire = (input: OrchestrationV2SubscribeThreadInput) =>
+  subscribeOrchestrationV2Thread(input).pipe(
+    Effect.map((stream) =>
+      input.textDeltas === 1
+        ? Stream.suspend(() =>
+            Stream.map(
+              stream,
+              makeThreadTextEncoder(
+                input.afterSequence,
+                input.acceptBoundedSnapshot ? input.heldReplies : undefined,
+              ),
+            ),
+          )
+        : stream,
+    ),
+  );
+
 const SHELL_EVENT_BATCH_SIZE = 512;
 
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (input: {
+    readonly shellDefaults?: 1;
     readonly afterSequence?: number;
     readonly httpSnapshotFallback?: true;
     readonly knownProjectIdentities?: string;
@@ -1660,6 +1768,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     return guarded.pipe(
       skipUnchangedThreadShells,
       dedupeShellEnrichment,
+      (delivered) =>
+        input.shellDefaults === 1
+          ? delivered.pipe(withShellRowDefaults(input.afterSequence))
+          : delivered,
       Stream.mapError(
         (cause) =>
           new OrchestrationV2GetShellSnapshotError({
@@ -2528,6 +2640,9 @@ export const layerWsRpc = (
                         snapshotSequence: snapshot.snapshotSequence,
                       }).projection,
                   ),
+                  Effect.map((projection) =>
+                    selectThreadProjectionFields(projection, input.fields),
+                  ),
                   Effect.mapError(
                     (cause) =>
                       new OrchestrationV2GetThreadProjectionError({
@@ -2688,7 +2803,7 @@ export const layerWsRpc = (
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
-              Effect.andThen(subscribeOrchestrationV2Thread(input)),
+              Effect.andThen(subscribeThreadWire(input)),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -3814,7 +3929,10 @@ export const layerWsRpc = (
               Effect.map((launch) =>
                 terminalManager
                   .attachOutputStream(launch.input, terminalViewerId(metadata))
-                  .pipe(Stream.provideService(TerminalManager.TerminalCwdRecovery, launch.recover)),
+                  .pipe(
+                    Stream.provideService(TerminalManager.TerminalCwdRecovery, launch.recover),
+                    withCoalescedOutput(input.coalesceOutput),
+                  ),
               ),
             ),
           ),
@@ -3825,12 +3943,12 @@ export const layerWsRpc = (
         [WS_METHODS.terminalClear]: (input) => terminalManager.clear(input),
         [WS_METHODS.terminalClose]: (input) => terminalManager.close(input),
         [WS_METHODS.terminalObserve]: (input) =>
-          terminalOutputStream(
+          terminalOutputStream<TerminalAttachStreamEvent, TerminalError>(
             (listener, registerCleanup) =>
               terminalManager.observeStream(input, listener, registerCleanup),
             (listener, registerCleanup) =>
               terminalManager.resyncStream(input, listener, registerCleanup),
-          ),
+          ).pipe(withCoalescedOutput(input.coalesceOutput)),
         [WS_METHODS.subscribeTerminalMetadata]: (_input) =>
           Stream.callback<TerminalMetadataStreamEvent>((queue) =>
             Effect.acquireRelease(
@@ -4078,18 +4196,19 @@ export const layerWsRpc = (
                 rpcInitialItems([
                   { version: 1 as const, type: "snapshot" as const, config: initialConfig },
                 ]),
-                input.providerStatusDeltas === true
-                  ? updates.pipe(
-                      withProviderStatusDeltas(
-                        initialConfig.providers,
-                        input.modelCapabilityProfiles === true,
-                      ),
-                    )
+                input.providerStatusDeltas === true || input.providerCheckStamps === true
+                  ? updates.pipe(withProviderUpdates(initialConfig.providers, input))
                   : updates,
               );
-              return input.modelCapabilityProfiles === true
-                ? events.pipe(Stream.map(withModelCapabilityProfiles))
-                : events;
+              const profiled =
+                input.modelCapabilityProfiles === true
+                  ? events.pipe(Stream.map(withModelCapabilityProfiles))
+                  : events;
+              return input.omitKeybindings !== true &&
+                input.keybindingsOverridesOnly === true &&
+                input.keybindingsDefaultsDigest === keybindingsDefaultsDigest()
+                ? profiled.pipe(Stream.map(withKeybindingOverrides))
+                : profiled;
             }),
           ),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>

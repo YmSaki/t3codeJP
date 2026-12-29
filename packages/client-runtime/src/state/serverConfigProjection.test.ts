@@ -6,6 +6,7 @@ import {
   CALM_HOST_PRESSURE,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -201,9 +202,34 @@ describe("expandServerConfigStreamEvent", () => {
     const snapshot = expandServerConfigStreamEvent({
       version: 1,
       type: "compactSnapshot",
-      config: { providers, modelCapabilityProfiles },
+      config: {
+        providers,
+        modelCapabilityProfiles,
+        keybindings: [],
+        keybindingsOverridesOnly: true,
+      },
     } as unknown as ServerConfigStreamEvent);
-    expect(snapshot).toEqual({ version: 1, type: "snapshot", config: { providers: expected } });
+    expect(snapshot).toEqual({
+      version: 1,
+      type: "snapshot",
+      config: { providers: expected, keybindings: DEFAULT_RESOLVED_KEYBINDINGS },
+    });
+    const reset = expandServerConfigStreamEvent({
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings: [], issues: [], overridesOnly: true },
+    });
+    expect(reset).toEqual({
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings: DEFAULT_RESOLVED_KEYBINDINGS, issues: [] },
+    });
+    const empty = {
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings: [], issues: [] },
+    } as const;
+    expect(expandServerConfigStreamEvent(empty)).toEqual(empty);
 
     const delta = expandServerConfigStreamEvent({
       version: 1,

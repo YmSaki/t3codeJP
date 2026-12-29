@@ -47,6 +47,10 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
+import {
+  keybindingsDefaultsDigest,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
@@ -2223,6 +2227,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         providerCatalogDigests: true,
         providerStatusDeltas: true,
         modelCapabilityProfiles: true,
+        providerCheckStamps: true,
       },
       headers: Headers.empty,
     });
@@ -2289,6 +2294,33 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       return yield* Effect.die("Expected provider deltas");
     }
     assert.notEqual(redescribed.payload.providers[0]?.catalogDigest, digest);
+    yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
+
+    const other = {
+      ...provider,
+      instanceId: ProviderInstanceId.make("other"),
+      usageLimits: { checkedAt: provider.checkedAt, windows: [] },
+    };
+    yield* Queue.offer(providerChanges, [heavy, other]);
+    yield* Queue.take(pulled);
+    yield* TestClock.adjust("1 second");
+    assert.include(yield* Queue.take(responses), { type: "providerStatusDeltas" });
+    yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
+    const checkedAt = "2026-10-25T00:30:00.000Z";
+    yield* Queue.offer(providerChanges, [
+      { ...heavy, checkedAt },
+      { ...other, usageLimits: { ...other.usageLimits, checkedAt } },
+    ]);
+    yield* Queue.take(pulled);
+    yield* TestClock.adjust("1 second");
+    const stamps = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+    assert.equal(stamps.type, "providerCheckStamps");
+    if (stamps.type === "providerCheckStamps") {
+      assert.deepEqual(stamps.payload.times, [
+        [checkedAt, null, null],
+        [provider.checkedAt, checkedAt, null],
+      ]);
+    }
     yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
     // A caller that only waits for a machine refresh gets no provider list back.
@@ -2372,6 +2404,37 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     });
     assert.equal(legacy.type, "snapshot");
     assert.isAbove(legacy.config.keybindings.length, 0);
+    const keybindingsDefaults = {
+      keybindingsOverridesOnly: true,
+      keybindingsDefaultsDigest: keybindingsDefaultsDigest(),
+    };
+    const mismatch = yield* snapshotWith("mismatch-config", {
+      ...keybindingsDefaults,
+      keybindingsDefaultsDigest: "different",
+    });
+    assert.equal(mismatch.type, "snapshot");
+    assert.deepEqual(mismatch.config.keybindings, legacy.config.keybindings);
+    const compact = yield* snapshotWith("overrides-config", {
+      ...keybindingsDefaults,
+      modelCapabilityProfiles: true,
+    });
+    if (compact.type !== "compactSnapshot") return yield* Effect.die("Expected a compact snapshot");
+    assert.isTrue(compact.config.keybindingsOverridesOnly);
+    assert.deepEqual(compact.config.keybindings, []);
+    assert.deepEqual(compact.config.modelCapabilityProfiles, { p0: [effort] });
+    const keybindings = yield* Keybindings.Keybindings;
+    const edited = yield* keybindings.upsertKeybindingRule({
+      command: "sidebar.toggle",
+      key: "mod+shift+9",
+    });
+    const custom = yield* snapshotWith("custom-config", keybindingsDefaults);
+    if (custom.type !== "compactSnapshot") return yield* Effect.die("Expected custom overrides");
+    assert.isTrue(custom.config.keybindingsOverridesOnly);
+    assert.deepEqual(
+      custom.config.keybindings,
+      edited.keybindings.filter((rule) => rule.command === "sidebar.toggle"),
+    );
+    assert.deepEqual(mergeWithDefaultKeybindings(custom.config.keybindings), edited.keybindings);
     assert.deepEqual(
       legacy.config.providers[0]?.models.map((model) => model.capabilities),
       [0, 1, 2].map(() => ({ optionDescriptors: [effort] })),

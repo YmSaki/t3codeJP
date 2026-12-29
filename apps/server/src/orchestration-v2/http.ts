@@ -3,6 +3,7 @@ import {
   EnvironmentHttpApi,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
+import { dedupeHistoryBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
@@ -113,6 +114,7 @@ export const layer = HttpApiBuilder.group(
 
     // A client that holds rows names their cursor; a small answer tells it to keep them.
     const answerShellSnapshot = Effect.fn("http.orchestration.answerShellSnapshot")((query: {
+      readonly shellDefaults?: string;
       readonly omitIdleSubagents?: string;
       readonly omitOlderSettled?: string;
       readonly keepRecentSettledByProject?: string;
@@ -130,7 +132,11 @@ export const layer = HttpApiBuilder.group(
           ...(query.projectRecentHiddenTags === undefined
             ? {}
             : { projectRecentHiddenTags: query.projectRecentHiddenTags }),
-        }),
+        }).pipe(
+          Effect.map((snapshot) =>
+            query.shellDefaults === "1" ? { ...snapshot, shellDefaults: 1 as const } : snapshot,
+          ),
+        ),
       });
     });
 
@@ -311,9 +317,15 @@ export const layer = HttpApiBuilder.group(
                   : undefined,
             )
             .pipe(
-              Effect.map((page) =>
-                args.query.compactIds === "1" ? { ...page, idTable: true as const } : page,
-              ),
+              Effect.map((page) => {
+                const history =
+                  args.query.dedupeBodies === "1"
+                    ? dedupeHistoryBodies(page, args.params.threadId)
+                    : page;
+                return args.query.compactIds === "1"
+                  ? { ...history, idTable: true as const }
+                  : history;
+              }),
               traceLocalHandlerWork,
               Effect.catch(
                 Effect.fnUntraced(function* (cause) {

@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 
-import { terminalOutputStream, withOutputWindow } from "./OutputProtocol.ts";
+import { terminalOutputStream, withCoalescedOutput, withOutputWindow } from "./OutputProtocol.ts";
 
 const eventWith = (
   field: "data" | "message" | "threadId",
@@ -39,11 +39,16 @@ describe("terminal output window", () => {
     { tag: WS_METHODS.subscribeServerConfig, field: "data", size: 1, limit: 8 },
     { tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell, field: "data", size: 1, limit: 8 },
     { tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread, field: "data", size: 64 * 1024, limit: 8 },
+    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell, field: "data", size: 1, limit: 8, ack: 4 },
+    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread, field: "data", size: 1, limit: 8, ack: 4 },
+    { tag: WS_METHODS.terminalAttach, field: "data", size: 1, limit: 8, ack: 1 },
+    { tag: WS_METHODS.subscribeServerConfig, field: "data", size: 1, limit: 8, ack: 1 },
     { tag: WS_METHODS.subscribeTerminalMetadata, field: "data", size: 1, limit: 1 },
   ] as const)(
-    "limits $tag with $size-byte $field values to $limit pending chunks",
-    ({ tag, field, size, limit }) =>
+    "limits $tag with $size-byte $field values to $limit pending chunks and restores credit (%#)",
+    (row) =>
       Effect.gen(function* () {
+        const { tag, field, size, limit } = row;
         const group = RpcGroup.make(
           Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
         );
@@ -74,7 +79,13 @@ describe("terminal output window", () => {
           Effect.forkScoped,
         );
         const write = yield* Deferred.await(receive);
-        yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+        yield* write(0, {
+          _tag: "Request",
+          id: "1",
+          tag,
+          payload: null,
+          headers: "ack" in row ? [["t3-ack-window", "4"]] : [],
+        });
 
         for (let index = 0; index < limit; index++) {
           const value = eventWith(field, String(index).repeat(size));
@@ -96,6 +107,14 @@ describe("terminal output window", () => {
         assert.equal(resumed._tag, "Chunk");
         if (resumed._tag === "Chunk") assert.deepEqual(resumed.values, [resumedValue]);
 
+        if ("ack" in row) {
+          for (let index = 1; index < row.ack; index++) {
+            yield* Queue.offer(output, resumedValue);
+            yield* TestClock.adjust(0);
+            assert.equal(yield* Queue.size(responses), 1);
+            assert.equal((yield* Queue.take(responses))._tag, "Chunk");
+          }
+        }
         yield* Queue.offer(output, eventWith(field, "j"));
         yield* TestClock.adjust(0);
         assert.equal(yield* Queue.size(responses), 0);
@@ -328,6 +347,44 @@ describe("terminal output stream", () => {
         assert.equal(publisher.listeners.size, 0);
       }
     }),
+  );
+
+  it.effect.each([false, true])(
+    "keeps output gaps and session boundaries intact (coalesce %s)",
+    (coalesceOutput) =>
+      Effect.gen(function* () {
+        const publisher = makePublisher();
+        const pull = yield* Stream.toPull(
+          terminalOutputStream(attach(publisher, "")).pipe(withCoalescedOutput(coalesceOutput)),
+        );
+        yield* pull;
+        const part = (
+          sequence: number,
+          data: string,
+          terminalId = "default",
+          threadId = "thread-1",
+        ) => ({ type: "output", sequence, data, threadId, terminalId }) as const;
+        const events = [
+          part(1, "a"),
+          part(2, "界"),
+          part(3, "🚀"),
+          part(5, "gap"),
+          part(5, "repeat"),
+          part(4, "late"),
+          part(5, "other", "term-2"),
+          part(6, "another", "term-2", "thread-2"),
+          output("x"),
+          output("y"),
+          snapshot("new session"),
+          part(1, "c"),
+          part(2, "d"),
+        ];
+        for (const event of events) yield* publisher.publish(event);
+        assert.deepEqual(
+          Array.from(yield* pull),
+          coalesceOutput ? [part(3, "a界🚀"), ...events.slice(3, -2), part(2, "cd")] : events,
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("emits idle output immediately and batches a burst until a fixed deadline", () =>

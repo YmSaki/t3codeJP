@@ -16,7 +16,9 @@ import {
   omitLocalVisibleTurnItems,
 } from "./orchestrationV2BoundedSnapshot.ts";
 import {
+  dedupeHistoryBodies,
   dedupeSnapshotBodies,
+  restoreHistoryBodies,
   restoreSnapshotBodies,
   restoreSubagentBodies,
 } from "./orchestrationV2DedupedBodies.ts";
@@ -154,6 +156,41 @@ function markers(value: OrchestrationV2ThreadProjection) {
     }),
   );
 }
+
+it("restores matching subagent fields only from the same history page and source thread", () => {
+  const prompt = "investigate ".repeat(500);
+  const record = { ...projection.subagents[0]!, threadId: THREAD, prompt, result: "new" };
+  const row = projection.visibleTurnItems.at(-1)!;
+  if (row.item.type !== "subagent") throw new Error("Expected a subagent");
+  const task = { ...row, item: { ...row.item, prompt, result: "old" } };
+  const inherited = {
+    ...task,
+    visibility: "inherited" as const,
+    sourceThreadId: PARENT,
+    item: { ...task.item, threadId: PARENT },
+  };
+  const page = {
+    snapshotSequence: 10,
+    items: [inherited, task],
+    subagents: [record],
+    hasMoreHistory: true,
+    nextCursor: "earlier",
+  };
+  const compact = dedupeHistoryBodies(page, THREAD);
+  expect(compact.items[0]).toBe(inherited);
+  expect(compact.items[1]?.item).toMatchObject({ prompt: "", promptOmitted: true, result: "old" });
+  expect(restoreHistoryBodies(compact, THREAD)).toEqual(page);
+  expect(restoreHistoryBodies({ ...compact, subagents: [] }, THREAD)).toBeUndefined();
+  expect(
+    restoreHistoryBodies(
+      { ...compact, subagents: [record, { ...record, prompt: "wrong" }] },
+      THREAD,
+    ),
+  ).toBeUndefined();
+  expect(restoreHistoryBodies(compact, PARENT)).toBeUndefined();
+  const small = { ...page, items: [row], subagents: [{ ...record, prompt: "do the task" }] };
+  expect(dedupeHistoryBodies(small, THREAD)).toBe(small);
+});
 
 describe("deduped snapshot bodies", () => {
   it("blanks only bodies equal to a record and restores them exactly", () => {

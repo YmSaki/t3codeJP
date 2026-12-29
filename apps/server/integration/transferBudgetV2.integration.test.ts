@@ -33,6 +33,7 @@ import {
   type OrchestrationV2ShellStreamItem,
   type ThreadId,
 } from "@t3tools/contracts";
+import { decodeThreadTextDeltas } from "@t3tools/shared/orchestrationV2TextDeltas";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -59,7 +60,7 @@ import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ServerHttp from "../src/http.ts";
-import { subscribeOrchestrationV2Thread, subscribeOrchestrationV2Shell } from "../src/ws.ts";
+import { subscribeThreadWire, subscribeOrchestrationV2Shell } from "../src/ws.ts";
 import {
   measureHttpGet,
   openMeasuredWsClient,
@@ -105,11 +106,16 @@ const CLIENT_BOUNDED_OPT_INS = {
   compactIds: "1",
   deferWork: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
-const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
+const CLIENT_HISTORY_OPT_INS = {
+  compactIds: "1",
+  deferWork: "1",
+  dedupeBodies: "1",
+} satisfies Required<
   Omit<typeof EnvironmentOrchestrationThreadHistoryQuery.Type, "cursor" | "throughEntryId" | "view">
 >;
 const PROJECT_RECENT_HIDDEN_TAGS = ["private"] as const;
 const CLIENT_SHELL_OPT_INS = {
+  shellDefaults: "1",
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
   keepRecentSettledByProject: "1",
@@ -122,9 +128,13 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactTurnItems: true,
   acceptCompactIds: true,
   acceptDedupedBodies: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
+  textDeltas: 1,
+} satisfies Required<
+  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "heldReplies">
+>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
+  shellDefaults: 1,
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
@@ -246,7 +256,7 @@ const group = RpcGroup.make(
 );
 const layerHandlers = group.toLayer({
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
-    Stream.unwrap(subscribeOrchestrationV2Thread(input)),
+    Stream.unwrap(subscribeThreadWire(input)),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
     Stream.unwrap(subscribeOrchestrationV2Shell(input)),
 });
@@ -299,7 +309,7 @@ function subscriptionStream(
       ...CLIENT_THREAD_SUBSCRIPTION,
       ...resume,
       threadId: thread,
-    });
+    }).pipe(decodeThreadTextDeltas(resume.afterSequence));
   }
   const { shell: _, ...resume } = subscription;
   return client.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({

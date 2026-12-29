@@ -813,6 +813,7 @@ const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
 });
 
 export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
+  shellDefaults: Schema.optionalKey(Schema.String),
   omitIdleSubagents: Schema.optionalKey(Schema.String),
   omitOlderSettled: Schema.optionalKey(Schema.String),
   keepRecentSettledByProject: Schema.optionalKey(Schema.String),
@@ -836,6 +837,7 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   throughEntryId: Schema.optional(TrimmedNonEmptyString),
   view: Schema.optional(Schema.Literals(["conversation", "activity", "work"])),
   deferWork: Schema.optionalKey(Schema.String),
+  dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
 });
 

@@ -1,4 +1,9 @@
 import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
+import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
 } from "@t3tools/client-runtime/state/threads";
@@ -14,7 +19,11 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createRunningThreadKeepAliveAtom } from "./threads";
+import { desktopLocalConnectionId } from "../connection/desktopLocal";
+import {
+  createLocalKeepAliveEnvironmentIdsAtom,
+  createRunningThreadKeepAliveAtom,
+} from "./threads";
 
 const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");
@@ -63,7 +72,7 @@ function detail(id: string, status: Status, overrides: Partial<EnvironmentThread
   });
 }
 
-function makeHarness() {
+function makeHarness(localIds?: Atom.Atom<ReadonlyArray<EnvironmentId>>) {
   const tasks: Array<() => void> = [];
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
@@ -92,7 +101,7 @@ function makeHarness() {
     return states(key);
   };
   const keepAlive = createRunningThreadKeepAliveAtom({
-    environmentIdsAtom: environmentIds,
+    environmentIdsAtom: localIds ?? environmentIds,
     threadsAtom: threads,
     stateAtom,
   });
@@ -111,6 +120,42 @@ function makeHarness() {
 }
 
 describe("createRunningThreadKeepAliveAtom", () => {
+  it("keeps primary and WSL streams open but releases remote streams when leaving the view", () => {
+    const wsl = EnvironmentId.make("wsl");
+    const targets = [
+      new PrimaryConnectionTarget({
+        environmentId: LOCAL,
+        label: LOCAL,
+        httpBaseUrl: "http://localhost",
+        wsBaseUrl: "ws://localhost",
+      }),
+      new BearerConnectionTarget({
+        environmentId: wsl,
+        label: wsl,
+        connectionId: desktopLocalConnectionId("ubuntu"),
+      }),
+      new BearerConnectionTarget({ environmentId: REMOTE, label: REMOTE, connectionId: "remote" }),
+    ];
+    const catalog = Atom.make<EnvironmentCatalogState>({
+      isReady: true,
+      entries: new Map(
+        targets.map((target) => [
+          target.environmentId,
+          { target, profile: Option.none(), enabled: true },
+        ]),
+      ),
+    });
+    const h = makeHarness(createLocalKeepAliveEnvironmentIdsAtom(catalog));
+    for (const { environmentId } of targets) {
+      h.registry.set(h.threads(environmentId), [shell("a", "running")]);
+    }
+    expect(h.openStreams()).toEqual(["local:a", "wsl:a"]);
+    const leave = h.registry.mount(h.stateAtom(REMOTE, "a"));
+    expect(h.openStreams()).toEqual(["local:a", "remote:a", "wsl:a"]);
+    leave();
+    expect(h.openStreams()).toEqual(["local:a", "wsl:a"]);
+  });
+
   it("keeps running threads open across shell updates and thread view visits", () => {
     const h = makeHarness();
     h.registry.set(h.threads(LOCAL), [shell("a", "running"), shell("b", "idle"), shell("c", null)]);

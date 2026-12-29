@@ -1,3 +1,4 @@
+import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -1163,7 +1164,7 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     const fileSystem = yield* FileSystem.FileSystem;
     const directory = yield* fileSystem.makeTempDirectoryScoped();
     const shot = `${directory}/my shot.png`;
-    const fileUrl = `${directory}/file-url.png`;
+    const fileUrl = `${directory}/file-url.png`.replaceAll("\\", "/");
     const page = `${directory}/page.png`;
     const fromUser = `${directory}/from-user.png`;
     const unnamed = `${directory}/unnamed.png`;
@@ -1220,7 +1221,7 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
       events: [
         item("item:agent-images", 1, {
           type: "assistant_message",
-          text: `Done: ![Shot](<${shot}>) ![Other](file://${encodeURI(fileUrl)}) ![Page](${page})`,
+          text: `Done: ![Shot](<${shot}>) ![Other](${NodeURL.pathToFileURL(fileUrl).href}) ![Page](${page})`,
         }),
         // A guest's sent message is a user message; it must not open files on the host.
         item("item:guest-image", 2, { type: "user_message", text: `![Mine](${fromUser})` }),
@@ -1354,8 +1355,32 @@ it.effect("keeps a connected guest's images while other shares come and go", () 
         creationSource: "web",
       });
       const runId = (yield* orchestrator.getThreadRecords(id, ["runs"])).runs[0]!.id;
+      const messageId = MessageId.make(`item:reply:${id}`);
+      const text = `![Shot](${shot})`;
       yield* eventSink.write({
         events: [
+          {
+            id: EventId.make(`event:message:${id}`),
+            type: "message.updated",
+            threadId: id,
+            runId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: messageId,
+              threadId: id,
+              runId,
+              nodeId: null,
+              role: "assistant",
+              text,
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+              createdBy: "agent",
+              creationSource: "provider",
+            },
+          },
           {
             id: EventId.make(`event:reply:${id}`),
             type: "turn-item.updated",
@@ -1379,8 +1404,8 @@ it.effect("keeps a connected guest's images while other shares come and go", () 
               completedAt: now,
               updatedAt: now,
               type: "assistant_message",
-              messageId: MessageId.make(`item:reply:${id}`),
-              text: `![Shot](${shot})`,
+              messageId,
+              text,
               streaming: false,
             },
           },
@@ -1418,7 +1443,24 @@ it.effect("keeps a connected guest's images while other shares come and go", () 
       name: "Kim",
     });
     assert.equal((yield* Effect.flip(guestShares.media(next.token, shot))).reason, "unavailable");
-    yield* Stream.runDrain(Stream.take(yield* guestShares.stream(next.token), 2));
+    const events = yield* guestShares.stream(next.token, {
+      compactTurnItems: true,
+      dedupeBodies: true,
+      compactIds: true,
+    });
+    assert.equal((yield* Effect.flip(guestShares.media(next.token, shot))).reason, "unavailable");
+    const [, opening] = Array.from(yield* Stream.runCollect(Stream.take(events, 2)));
+    if (opening?.type !== "thread" || opening.item.kind !== "snapshot") {
+      return assert.fail("Expected the opening snapshot.");
+    }
+    assert.isTrue(opening.item.turnItemsOmitLocalVisible);
+    assert.isTrue(opening.item.idTable);
+    const reply = opening.item.projection.visibleTurnItems.find(
+      (row) => row.item.type === "assistant_message",
+    );
+    if (reply?.item.type !== "assistant_message") return assert.fail("Expected an agent reply.");
+    assert.equal(reply.item.text, "");
+    assert.isTrue(reply.item.textOmitted);
     assert.equal((yield* guestShares.media(next.token, shot)).mimeType, "image/png");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

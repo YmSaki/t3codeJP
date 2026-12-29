@@ -5,8 +5,10 @@ import {
   type NodeId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -66,6 +68,53 @@ export function restoreSubagentBodies<T extends WithSubagentBodies>(
     ...(prompt ? { prompt: previous.prompt } : promptOmitted === true ? { promptOmitted } : {}),
     ...(result ? { result: previous.result } : resultOmitted === true ? { resultOmitted } : {}),
   } as T;
+}
+
+function historySubagents(page: OrchestrationV2ThreadHistoryPage, threadId: ThreadId) {
+  const records = new Map<NodeId, OrchestrationV2Subagent>();
+  for (const agent of page.subagents ?? []) {
+    if (agent.threadId !== threadId) continue;
+    if (records.has(agent.id)) return undefined;
+    records.set(agent.id, agent);
+  }
+  return records;
+}
+
+export function dedupeHistoryBodies(page: OrchestrationV2ThreadHistoryPage, threadId: ThreadId) {
+  if (!page.subagents?.length) return page;
+  const records = historySubagents(page, threadId);
+  if (!records) return page;
+  let saved = 0;
+  const items = page.items.map((row) => {
+    const item = row.item;
+    if (item.type !== "subagent" || row.sourceThreadId !== threadId || item.threadId !== threadId)
+      return row;
+    const agent = records.get(item.subagentId);
+    if (!agent || agent.promptOmitted || agent.resultOmitted) return row;
+    const compact = dedupeSubagentBodies(item, agent);
+    if (compact === item) return row;
+    if (compact.promptOmitted) saved += item.prompt.length;
+    if (compact.resultOmitted) saved += item.result?.length ?? 0;
+    return { ...row, item: compact };
+  });
+  // On small pages transport compression already removes the repetition more cheaply.
+  return saved < 4096 ? page : { ...page, items };
+}
+
+export function restoreHistoryBodies(page: OrchestrationV2ThreadHistoryPage, threadId: ThreadId) {
+  let items: Array<(typeof page.items)[number]> | undefined;
+  let records: ReturnType<typeof historySubagents>;
+  for (const [index, row] of page.items.entries()) {
+    const item = row.item;
+    if (item.type !== "subagent" || !(item.promptOmitted || item.resultOmitted)) continue;
+    if (row.sourceThreadId !== threadId || item.threadId !== threadId) return undefined;
+    records ??= historySubagents(page, threadId);
+    const restored = restoreSubagentBodies(item, records?.get(item.subagentId));
+    if (restored.promptOmitted || restored.resultOmitted) return undefined;
+    items ??= page.items.slice();
+    items[index] = { ...row, item: restored };
+  }
+  return items ? { ...page, items } : page;
 }
 
 export function dedupeTurnItemBodies(

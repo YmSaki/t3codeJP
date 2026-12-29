@@ -12,6 +12,7 @@ import { useContext, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getRenderablePatch, resolveFileDiffPath, type RenderablePatch } from "~/lib/diffRendering";
 import { reviewEnvironment } from "~/state/review";
+import { useDiffPanelValue } from "./useDiffPanelValue";
 
 const filePathCollator = new Intl.Collator(undefined, {
   numeric: true,
@@ -20,6 +21,7 @@ const filePathCollator = new Intl.Collator(undefined, {
 const INITIAL_FILE_COUNT = 4;
 
 export function useReviewFilePatches({
+  enabled = true,
   environmentId,
   cwd,
   source,
@@ -29,6 +31,7 @@ export function useReviewFilePatches({
   previewInput,
   preview,
 }: {
+  enabled?: boolean;
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
   source: ReviewDiffPreviewSource | null;
@@ -57,20 +60,28 @@ export function useReviewFilePatches({
   if (requested.scope !== scope || paths.length !== previousPaths.length) {
     setRequested({ scope, paths });
   }
-  const queries = reviewFileQueries({
-    environmentId,
-    cwd,
-    source,
-    baseRef,
-    ignoreWhitespace,
-    previewInput,
-    scope,
-    requested,
-  });
+  const queries = enabled
+    ? reviewFileQueries({
+        environmentId,
+        cwd,
+        source,
+        baseRef,
+        ignoreWhitespace,
+        previewInput,
+        scope,
+        requested,
+      })
+    : [];
   const queriedPatchesAtom = reviewPatchesAtom(
     JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
   );
-  const patches = useAtomValue(queriedPatchesAtom);
+  const livePatches = useAtomValue(queriedPatchesAtom);
+  const patches =
+    useDiffPanelValue(
+      source ? JSON.stringify([scope, source.id, source.mergeBase, theme]) : null,
+      livePatches,
+      enabled,
+    ) ?? livePatches;
   const retry = useStableCallback((path: string) => {
     const files = sortedReviewFiles(source);
     const query = queries.find(({ index }) => files[index]?.path === path)?.query;
@@ -153,7 +164,8 @@ export function useReviewFilePatches({
   );
   return {
     fileStates,
-    isPending: [...patches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
+    isPending:
+      enabled && [...patches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
     retry,
     requestFile,
     renderableFiles,

@@ -3,9 +3,13 @@ import { translatableDetail } from "../errors/translatable.ts";
 import {
   type ServerConfig,
   type ServerConfigStreamEvent,
+  STREAM_ACK_BATCH_SIZE,
+  STREAM_ACK_HEADER,
+  supportsBatchedAcks,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { keybindingsDefaultsDigest } from "@t3tools/shared/keybindings";
 import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -46,6 +50,7 @@ import {
 import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
+  makeProviderUpdateDecoder,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
@@ -77,6 +82,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -274,6 +280,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ),
       Layer.provide(Layer.succeed(Socket.WebSocketConstructor, countingWebSocketConstructor)),
     );
+    let canBatchAcks = false;
+    const pendingAcks = new Map<string, number>();
     const layerProtocol = Layer.effect(
       RpcClient.Protocol,
       RpcClient.makeProtocolSocket({
@@ -287,10 +295,44 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // Requests still go through, so they fail with the protocol error.
         Effect.map((protocol) => ({
           ...protocol,
+          run: (clientId, handle) =>
+            protocol.run(clientId, (message) => {
+              if (message._tag === "Exit") pendingAcks.delete(String(message.requestId));
+              return handle(message);
+            }),
           send: (clientId, request, transferables) =>
-            request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)
-              ? Effect.void
-              : protocol.send(clientId, request, transferables),
+            Effect.suspend(() => {
+              if (request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected))
+                return Effect.void;
+              if (request._tag === "Request" && canBatchAcks && supportsBatchedAcks(request.tag)) {
+                const id = String(request.id);
+                pendingAcks.set(id, 0);
+                return protocol
+                  .send(
+                    clientId,
+                    {
+                      ...request,
+                      headers: [
+                        ...request.headers,
+                        [STREAM_ACK_HEADER, String(STREAM_ACK_BATCH_SIZE)],
+                      ],
+                    },
+                    transferables,
+                  )
+                  .pipe(Effect.onError(() => Effect.sync(() => pendingAcks.delete(id))));
+              }
+              if (request._tag === "Interrupt") pendingAcks.delete(String(request.requestId));
+              if (request._tag === "Ack") {
+                const id = String(request.requestId);
+                const count = pendingAcks.get(id);
+                if (count !== undefined) {
+                  const next = (count + 1) % STREAM_ACK_BATCH_SIZE;
+                  pendingAcks.set(id, next);
+                  if (next !== 0) return Effect.void;
+                }
+              }
+              return protocol.send(clientId, request, transferables);
+            }),
         })),
       ),
     ).pipe(
@@ -324,12 +366,32 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       detail: `${connection.label} config subscription ended.`,
     });
     const configRequestedAtMs = yield* Clock.currentTimeMillis;
-    const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(serverConfigInput),
+    const configInput = onDemandSnapshots(
+      options.keybindingsOverridesOnly && !serverConfigInput.omitKeybindings
+        ? {
+            ...serverConfigInput,
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: keybindingsDefaultsDigest(),
+          }
+        : serverConfigInput,
+    );
+    const subscribe = protocolClient[WS_METHODS.subscribeServerConfig];
+    const decodeUpdate = makeProviderUpdateDecoder();
+    const serverConfigSource = subscribe(
+      options.modelCapabilityProfiles ? { ...configInput, providerCheckStamps: true } : configInput,
     ).pipe(
-      Stream.runForEach((wireEvent) =>
+      Stream.mapEffect((wireEvent) => {
+        const decoded = decodeUpdate(expandServerConfigStreamEvent(wireEvent));
+        return decoded === undefined
+          ? Effect.fail({ _tag: "MissingProviderBase" as const })
+          : Effect.succeed(decoded);
+      }),
+      Stream.catchTag("MissingProviderBase", () => {
+        const { providerStatusDeltas: _deltas, ...full } = configInput;
+        return subscribe(full).pipe(Stream.map(expandServerConfigStreamEvent));
+      }),
+      Stream.runForEach((event) =>
         Effect.gen(function* () {
-          const event = expandServerConfigStreamEvent(wireEvent);
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
@@ -369,6 +431,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             // Later snapshots may repeat the first one's serverTime. Record
             // before readiness so the first timers already use its clock.
             if (!(yield* Deferred.isDone(initialConfigDeferred))) {
+              canBatchAcks = event.config.environment.capabilities.rpcStreamAck4 === true;
               const { serverTime } = event.config;
               recordServerClock(connection.environmentId, {
                 serverTimeMs: serverTime === undefined ? undefined : Date.parse(serverTime),

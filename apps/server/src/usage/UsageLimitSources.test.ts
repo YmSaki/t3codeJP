@@ -3,9 +3,11 @@ import { expect, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
   SecretProviderId,
+  SecretProviderKind,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
   type ServerProviderUsageWindow,
+  type ServerSettings as ServerSettingsValue,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -13,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -237,14 +240,29 @@ it.effect("names an anonymous HTTP quota source by its exact path", () =>
   ),
 );
 
-it.effect("reads a management key from its secret provider", () => {
+it.effect("reads a management key again only when its source or secret provider changes", () => {
   const authorizations: Array<string | undefined> = [];
+  let resolvedKey = "resolved-key";
   const keySource = (reference: string) => ({
     provider: SecretProviderId.make("homelab"),
     reference,
   });
   return Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
+    const service = yield* ServerSettings.ServerSettingsService;
+    let settings = yield* service.getSettings;
+    const edits = yield* Queue.unbounded<ServerSettingsValue>();
+    const ready = yield* Queue.unbounded<void>();
+    const changes = Stream.fromEffectRepeat(
+      Queue.offer(ready, undefined).pipe(Effect.andThen(Queue.take(edits))),
+    );
+    const sources = yield* UsageLimitSources.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...service,
+        getSettings: Effect.sync(() => settings),
+        streamChanges: changes,
+        subscribeChanges: Effect.succeed(changes),
+      }),
+    );
     const snapshots = yield* sources.streamChanges.pipe(
       Stream.filter((next) => next.length > 0),
       Stream.runHead,
@@ -258,6 +276,50 @@ it.effect("reads a management key from its secret provider", () => {
       },
     ]);
     expect(authorizations).toEqual(["Bearer resolved-key"]);
+    yield* Queue.take(ready);
+    const notify = Effect.fn("test.notify")(function* (next: ServerSettingsValue) {
+      yield* Queue.offer(edits, next);
+      yield* Queue.take(ready);
+    });
+    settings = {
+      ...settings,
+      defaultAutoPull: !settings.defaultAutoPull,
+      usageLimitSources: structuredClone(settings.usageLimitSources),
+    };
+    yield* notify(settings);
+    const vault = {
+      kind: SecretProviderKind.make("vault"),
+      label: "Vault",
+      config: { url: "https://vault.test" },
+    };
+    settings = { ...settings, secretProviders: { [SecretProviderId.make("other")]: vault } };
+    yield* notify(settings);
+    expect(authorizations).toEqual(["Bearer resolved-key"]);
+    resolvedKey = "updated-key";
+    settings = {
+      ...settings,
+      secretProviders: { ...settings.secretProviders, [SecretProviderId.make("homelab")]: vault },
+    };
+    yield* notify(settings);
+    expect(authorizations).toEqual(["Bearer resolved-key", "Bearer updated-key"]);
+    // Earlier notifications may still be queued when the settings service has the final edit.
+    yield* notify({ ...settings, usageLimitSources: {} });
+    yield* notify({ ...settings, secretProviders: {} });
+    yield* notify(settings);
+    expect(authorizations).toEqual(["Bearer resolved-key", "Bearer updated-key"]);
+    // A manual refresh can observe a removal before the queued removal and undo arrive.
+    const enabled = settings;
+    settings = { ...settings, usageLimitSources: {} };
+    yield* sources.refresh;
+    expect(yield* sources.current).toEqual([]);
+    const removed = settings;
+    settings = enabled;
+    yield* notify(removed);
+    yield* notify(enabled);
+    expect((yield* sources.current).map((source) => source.id)).toEqual([
+      "resolved-hub",
+      "unresolved-hub",
+    ]);
   }).pipe(
     Effect.provide([
       ServerSettings.layerTest({
@@ -284,7 +346,7 @@ it.effect("reads a management key from its secret provider", () => {
         read: (references) =>
           Effect.succeed(
             references.map((reference) =>
-              reference.reference === "cliproxy#key" ? "resolved-key" : undefined,
+              reference.reference === "cliproxy#key" ? resolvedKey : undefined,
             ),
           ),
         invalidate: () => Effect.void,

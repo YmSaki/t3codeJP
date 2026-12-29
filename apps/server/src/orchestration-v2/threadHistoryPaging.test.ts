@@ -1,6 +1,7 @@
 import {
   MessageId,
   NodeId,
+  OrchestrationV2GetThreadProjectionInput,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import {
   buildBoundedThreadProjection,
@@ -25,7 +27,7 @@ import {
   selectRecentTimelineWindow,
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
-import { projectThreadProjectionForWire } from "./WireProjection.ts";
+import { projectThreadProjectionForWire, selectThreadProjectionFields } from "./WireProjection.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const THREAD = ThreadId.make("thread-1");
@@ -656,6 +658,26 @@ describe("threadHistoryPaging", () => {
     expect(bounded.projection.visibleTurnItems.map((row) => row.position)).toEqual([0, 1, 2, 3, 4]);
     expect(bounded.latestLocalTurnOrdinal).toBe(40);
     expect(computeLatestLocalTurnOrdinal(full.turnItems)).toBe(40);
+
+    const decode = Schema.decodeUnknownSync(OrchestrationV2GetThreadProjectionInput);
+    const select = (request: unknown) =>
+      selectThreadProjectionFields(bounded.projection, decode(request).fields);
+    expect(select({ threadId: THREAD, fields: ["runs", "turnItems"] })).toMatchObject({
+      runs: full.runs,
+      turnItems: bounded.projection.turnItems,
+      visibleTurnItems: [],
+      runtimeRequests: [],
+      attempts: [],
+    });
+    expect(select({ threadId: THREAD, fields: [] })).toMatchObject({
+      thread: full.thread,
+      updatedAt: full.updatedAt,
+      runs: [],
+      turnItems: [],
+      visibleTurnItems: [],
+    });
+    expect(select({ threadId: THREAD })).toBe(bounded.projection);
+    expect(bounded.projection.turnItems).toHaveLength(5);
   });
 
   it("carries a full-projection watermark when the bounded window is inherited-only", () => {

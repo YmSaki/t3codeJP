@@ -49,7 +49,7 @@ import {
   PeerThreadHandoffError,
   PeerLinkSummary,
   PeerLinkThreadHistoryInput,
-  PeerLinkThreadInput,
+  PeerLinkSubscribeThreadInput,
   PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
@@ -318,6 +318,7 @@ import {
   OrchestrationV2CommandOutputError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2ThreadStreamItem,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadHandoff,
   OrchestrationV2ThreadLaunchError,
@@ -1254,8 +1255,8 @@ const WsPeerLinksUnlinkRpc = Rpc.make(WS_METHODS.peerLinksUnlink, {
 
 /** A linked environment's thread, as its own thread subscription streams it. */
 const WsPeerLinksSubscribeThreadRpc = Rpc.make(WS_METHODS.peerLinksSubscribeThread, {
-  payload: PeerLinkThreadInput,
-  success: OrchestrationV2RpcSchemas.subscribeThread.output,
+  payload: PeerLinkSubscribeThreadInput,
+  success: OrchestrationV2ThreadStreamItem,
   error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
   stream: true,
 });
@@ -2651,12 +2652,16 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerCatalogDigests: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
+    /** Accept ordered provider updates and timestamp-only probes on this subscription. */
+    providerCheckStamps: Schema.optional(Schema.Boolean),
     /**
      * Send model option descriptors that repeat once, in `modelCapabilityProfiles`, with the models
      * pointing at them by `optionProfileId`. A snapshot that uses it arrives as `compactSnapshot`.
      * With provider deltas, timestamp-only probes can be coalesced for up to five minutes.
      */
     modelCapabilityProfiles: Schema.optional(Schema.Boolean),
+    keybindingsOverridesOnly: Schema.optional(Schema.Boolean),
+    keybindingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),

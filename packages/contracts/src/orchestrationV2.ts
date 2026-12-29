@@ -2,6 +2,7 @@ import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaGetter from "effect/SchemaGetter";
@@ -2739,11 +2740,135 @@ export const OrchestrationV2ShellSnapshot = Schema.Struct({
 });
 export type OrchestrationV2ShellSnapshot = typeof OrchestrationV2ShellSnapshot.Type;
 
+// These defaults are part of wire version 1. PR links are detached before decoding.
+const shellDefaults = {
+  branch: null,
+  worktreePath: null,
+  forkedFrom: null,
+  activeProviderThreadId: null,
+  latestRunId: null,
+  latestRunRequestedAt: null,
+  latestRunStartedAt: null,
+  latestRunCompletedAt: null,
+  latestRunStopRequested: false,
+  latestRunBackgroundWake: false,
+  latestRunUsageLimitContinuation: false,
+  activeRunId: null,
+  activityRunStartedAt: null,
+  activityRunStatus: null,
+  blockedOnThreadWait: false,
+  lastError: null,
+  lastErrorClass: null,
+  lastErrorCode: null,
+  usageLimitResetAt: null,
+  pendingRuntimeRequest: null,
+  pendingGuestMessageCount: 0,
+  latestVisibleMessage: null,
+  latestUserMessageAt: null,
+  latestUserAuthoredMessageAt: null,
+  hasActionableProposedPlan: false,
+  goal: null,
+  itemCount: 0,
+  visibleItemCount: 0,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  unsettledAt: null,
+  snoozedUntil: null,
+  snoozedAt: null,
+  limitRecovery: null,
+  pinnedAt: null,
+  autoSettleDisabledAt: null,
+  pinOrderKey: null,
+  lastVisitedAt: null,
+  opens: null,
+  titleRegeneration: null,
+  lastTitleRegeneration: null,
+  deletedAt: null,
+} satisfies Partial<OrchestrationV2ThreadShell>;
+const shellDefaultKeys = Object.keys(shellDefaults) as Array<keyof typeof shellDefaults>;
+
+function compactShell(encoded: Schema.Json) {
+  const snapshot = encoded as Schema.JsonObject & {
+    readonly threads: ReadonlyArray<Schema.JsonObject>;
+    readonly archivedThreads: ReadonlyArray<Schema.JsonObject>;
+  };
+  if (snapshot.shellDefaults !== 1) return snapshot;
+  const single = snapshot.kind === "thread.updated";
+  const threads = single ? [snapshot.thread as Schema.JsonObject] : snapshot.threads;
+  const archived = single ? [] : snapshot.archivedThreads;
+  if (threads.length === 0 && archived.length === 0) {
+    const { shellDefaults: _version, ...empty } = snapshot;
+    return empty;
+  }
+  // An absent optional value differs from an explicit null or false. Keep such keys on every row.
+  const keep = shellDefaultKeys.filter(
+    (key) =>
+      threads.some((row) => row[key] === undefined) ||
+      archived.some((row) => row[key] === undefined),
+  );
+  const keys = shellDefaultKeys.filter((key) => !keep.includes(key));
+  const compact = (row: Schema.JsonObject) => {
+    const copy: Record<string, unknown> = { ...row };
+    for (const key of keys) {
+      if (row[key] === shellDefaults[key]) delete copy[key];
+    }
+    return copy;
+  };
+  if (single) return { ...snapshot, shellKeep: keep, thread: compact(threads[0]!) };
+  return {
+    ...snapshot,
+    shellKeep: keep,
+    threads: threads.map(compact),
+    archivedThreads: archived.map(compact),
+  };
+}
+
+// The inner codec validates each expanded row, including dates and non-default values.
+const parsedShell = Schema.declare(
+  (json: unknown): json is Record<string, unknown> =>
+    Predicate.isObject(json) &&
+    (json.shellDefaults === undefined ||
+      (json.shellDefaults === 1 &&
+        Array.isArray(json.shellKeep) &&
+        json.shellKeep.every(
+          (key: unknown) => typeof key === "string" && Object.hasOwn(shellDefaults, key),
+        ))),
+  { toCodecJson: () => undefined },
+);
+
+const withShellDefaults = <S extends Schema.Top>(schema: S) =>
+  parsedShell.pipe(
+    Schema.decodeTo(Schema.toCodecJson(schema), {
+      encode: SchemaGetter.transform(compactShell),
+      decode: SchemaGetter.transform((raw): Schema.Json => {
+        if (raw.shellDefaults !== 1) return raw as Schema.Json;
+        const { shellDefaults: _version, shellKeep, ...snapshot } = raw;
+        const defaults: Record<string, unknown> = { ...shellDefaults };
+        for (const key of shellKeep as string[]) delete defaults[key];
+        const row = (value: unknown) =>
+          Predicate.isObject(value) ? { ...defaults, ...value } : value;
+        if (snapshot.kind === "thread.updated") {
+          return { ...snapshot, thread: row(snapshot.thread) } as Schema.Json;
+        }
+        const expand = (rows: unknown) => (Array.isArray(rows) ? rows.map(row) : rows);
+        return {
+          ...snapshot,
+          threads: expand(snapshot.threads),
+          archivedThreads: expand(snapshot.archivedThreads),
+        } as Schema.Json;
+      }),
+    }),
+  );
+
 /** The HTTP shell snapshot. `projectIdentities` names its repository identities; see `knownProjectIdentities`. */
-export const OrchestrationV2ShellHttpSnapshot = Schema.Struct({
-  ...OrchestrationV2ShellSnapshot.fields,
-  projectIdentities: Schema.optionalKey(Schema.String),
-});
+export const OrchestrationV2ShellHttpSnapshot = withShellDefaults(
+  Schema.Struct({
+    ...OrchestrationV2ShellSnapshot.fields,
+    projectIdentities: Schema.optionalKey(Schema.String),
+    shellDefaults: Schema.optionalKey(Schema.Literal(1)),
+  }),
+);
 export type OrchestrationV2ShellHttpSnapshot = typeof OrchestrationV2ShellHttpSnapshot.Type;
 
 /**
@@ -2755,45 +2880,56 @@ export const OrchestrationV2ShellResumable = Schema.Struct({
 });
 export type OrchestrationV2ShellResumable = typeof OrchestrationV2ShellResumable.Type;
 
-export const OrchestrationV2ShellStreamItem = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("synchronized"),
-  }),
-  /**
-   * The only item of a resume the server cannot replay when the client asked for
-   * `httpSnapshotFallback`: load the HTTP snapshot and subscribe again from its cursor.
-   */
-  Schema.Struct({
-    kind: Schema.Literal("snapshot-required"),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("snapshot"),
-    snapshot: OrchestrationV2ShellSnapshot,
-    resolvedRepositoryIdentityRoots: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("project.updated"),
-    sequence: NonNegativeInt,
-    project: OrchestrationProjectShell,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("project.removed"),
-    sequence: NonNegativeInt,
-    projectId: ProjectId,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread.updated"),
-    sequence: NonNegativeInt,
-    location: Schema.Literals(["active", "archive"]),
-    thread: OrchestrationV2ThreadShell,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread.removed"),
-    sequence: NonNegativeInt,
-    location: Schema.Literals(["active", "archive"]),
-    threadId: ThreadId,
-  }),
-]);
+// Filtering and coalescing leave gaps in the global event log. Name the last delivered cursor.
+const shellBaseSequence = Schema.optionalKey(NonNegativeInt);
+export const OrchestrationV2ShellStreamItem = withShellDefaults(
+  Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("synchronized"),
+      baseSequence: shellBaseSequence,
+    }),
+    /**
+     * The only item of a resume the server cannot replay when the client asked for
+     * `httpSnapshotFallback`: load the HTTP snapshot and subscribe again from its cursor.
+     */
+    Schema.Struct({
+      kind: Schema.Literal("snapshot-required"),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("snapshot"),
+      snapshot: OrchestrationV2ShellSnapshot,
+      baseSequence: shellBaseSequence,
+      resolvedRepositoryIdentityRoots: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("project.updated"),
+      baseSequence: shellBaseSequence,
+      sequence: NonNegativeInt,
+      project: OrchestrationProjectShell,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("project.removed"),
+      baseSequence: shellBaseSequence,
+      sequence: NonNegativeInt,
+      projectId: ProjectId,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("thread.updated"),
+      baseSequence: shellBaseSequence,
+      shellDefaults: Schema.optionalKey(Schema.Literal(1)),
+      sequence: NonNegativeInt,
+      location: Schema.Literals(["active", "archive"]),
+      thread: OrchestrationV2ThreadShell,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("thread.removed"),
+      baseSequence: shellBaseSequence,
+      sequence: NonNegativeInt,
+      location: Schema.Literals(["active", "archive"]),
+      threadId: ThreadId,
+    }),
+  ]),
+);
 export type OrchestrationV2ShellStreamItem = typeof OrchestrationV2ShellStreamItem.Type;
 
 export const OrchestrationV2StoredEvent = Schema.Struct({
@@ -4412,6 +4548,13 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
 } as const;
 
+// Only count-windowed streams can grant credit for multiple chunks per Ack.
+export const STREAM_ACK_HEADER = "t3-ack-window";
+export const STREAM_ACK_BATCH_SIZE = 4;
+export const supportsBatchedAcks = (tag: string) =>
+  tag === ORCHESTRATION_V2_WS_METHODS.subscribeShell ||
+  tag === ORCHESTRATION_V2_WS_METHODS.subscribeThread;
+
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   threadId: ThreadId,
   itemId: TurnItemId,
@@ -4494,13 +4637,34 @@ export const OrchestrationV2DispatchCommandResult = Schema.Struct({
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;
 
+export const OrchestrationV2ProjectionRecordField = Schema.Literals([
+  "runs",
+  "attempts",
+  "nodes",
+  "subagents",
+  "providerSessions",
+  "providerThreads",
+  "providerTurns",
+  "runtimeRequests",
+  "messages",
+  "plans",
+  "turnItems",
+  "checkpointScopes",
+  "checkpoints",
+  "contextHandoffs",
+  "contextTransfers",
+]);
+
 export const OrchestrationV2GetThreadProjectionInput = Schema.Struct({
   threadId: ThreadId,
+  /** Command reads always include thread metadata. Omit fields for the full bounded snapshot. */
+  fields: Schema.optionalKey(Schema.Array(OrchestrationV2ProjectionRecordField)),
 });
 export type OrchestrationV2GetThreadProjectionInput =
   typeof OrchestrationV2GetThreadProjectionInput.Type;
 
 export const OrchestrationV2SubscribeShellInput = Schema.Struct({
+  shellDefaults: Schema.optionalKey(Schema.Literal(1)),
   afterSequence: Schema.optionalKey(NonNegativeInt),
   /**
    * With `afterSequence`, a gap the server cannot replay answers `snapshot-required` instead of
@@ -4641,9 +4805,16 @@ export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
 });
 export type OrchestrationV2WorktreeThreadIds = typeof OrchestrationV2WorktreeThreadIds.Type;
 
+const HeldReplies = Schema.Struct({
+  start: NonNegativeInt,
+  count: PositiveInt,
+  digest: Schema.String,
+});
+
 export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   threadId: ThreadId,
   afterSequence: Schema.optionalKey(NonNegativeInt),
+  heldReplies: Schema.optionalKey(HeldReplies),
   requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
   acceptBoundedSnapshot: Schema.optionalKey(Schema.Boolean),
   acceptDeferredWork: Schema.optionalKey(Schema.Boolean),
@@ -4651,6 +4822,7 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  textDeltas: Schema.optionalKey(Schema.Literal(1)),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4725,6 +4897,7 @@ export function isKnownOrchestrationV2EventType(type: string): boolean {
 const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
   kind: Schema.Literal("event"),
   sequence: NonNegativeInt,
+  baseSequence: Schema.optionalKey(NonNegativeInt),
   event: Schema.Struct({
     type: Schema.String,
     payload: Schema.optional(Schema.Unknown),
@@ -4741,12 +4914,14 @@ const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
     Schema.Struct({
       kind: Schema.Literal("unknown-event"),
       sequence: NonNegativeInt,
+      baseSequence: Schema.optionalKey(NonNegativeInt),
       eventType: Schema.String,
     }),
     {
       decode: SchemaGetter.transform((item) => ({
         kind: "unknown-event" as const,
         sequence: item.sequence,
+        ...(item.baseSequence === undefined ? {} : { baseSequence: item.baseSequence }),
         eventType: item.event.type,
       })),
       encode: SchemaGetter.forbidden(() => "Servers never send unknown thread events."),
@@ -4758,11 +4933,13 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   Schema.Union([
     Schema.Struct({
       kind: Schema.Literal("synchronized"),
+      baseSequence: Schema.optionalKey(NonNegativeInt),
     }),
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshotSequence: NonNegativeInt,
       projection: OrchestrationV2ThreadProjection,
+      reusedReplies: Schema.optionalKey(HeldReplies),
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
@@ -4772,6 +4949,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     Schema.Struct({
       kind: Schema.Literal("event"),
       sequence: NonNegativeInt,
+      baseSequence: Schema.optionalKey(NonNegativeInt),
       event: OrchestrationV2DomainEvent,
     }),
     OrchestrationV2UnknownThreadStreamEvent,
@@ -4779,6 +4957,22 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   (item) => (item.kind === "snapshot" ? "projection" : undefined),
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
+
+// The previous delivery detects gaps. The source names the record being extended across interleaved updates.
+const ThreadTextDelta = Schema.Struct({
+  kind: Schema.Literal("text-delta"),
+  sequence: NonNegativeInt,
+  baseSequence: NonNegativeInt,
+  sourceSequence: NonNegativeInt,
+  event: OrchestrationV2EventBase,
+  chunk: Schema.String,
+  updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+});
+export const OrchestrationV2ThreadWireItem = Schema.Union([
+  ThreadTextDelta,
+  OrchestrationV2ThreadStreamItem,
+]);
+export type OrchestrationV2ThreadWireItem = typeof OrchestrationV2ThreadWireItem.Type;
 
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
@@ -5177,7 +5371,7 @@ export const OrchestrationV2RpcSchemas = {
   },
   subscribeThread: {
     input: OrchestrationV2SubscribeThreadInput,
-    output: OrchestrationV2ThreadStreamItem,
+    output: OrchestrationV2ThreadWireItem,
   },
   subscribeCommandOutput: {
     input: OrchestrationV2SubscribeCommandOutputInput,

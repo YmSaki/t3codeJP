@@ -2,8 +2,10 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   type OrchestrationV2StoredEvent,
   OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ThreadProjection,
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
@@ -11,6 +13,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { expect, it } from "@effect/vitest";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -46,7 +49,57 @@ const boxItem = TurnItemId.make("item:box");
 const input = { environmentId: box.environmentId, threadId: boxThread };
 
 const boxShell = { ...liveThreadShell(boxThread, { activeRunId: null }), title: "On the box" };
-const boxProjection = idleThreadProjection(boxShell);
+const now = DateTime.makeUnsafe(0);
+const messageId = MessageId.make("message:box");
+const reply = {
+  type: "assistant_message",
+  id: boxItem,
+  threadId: boxThread,
+  messageId,
+  text: "The current reply",
+  streaming: false,
+  runId: null,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal: 1,
+  status: "completed",
+  title: null,
+  startedAt: now,
+  completedAt: now,
+  updatedAt: now,
+} as const;
+const boxProjection: OrchestrationV2ThreadProjection = {
+  ...idleThreadProjection(boxShell),
+  messages: [
+    {
+      id: messageId,
+      threadId: boxThread,
+      runId: null,
+      nodeId: null,
+      role: "assistant",
+      text: reply.text,
+      attachments: [],
+      streaming: false,
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: now,
+      updatedAt: now,
+    },
+  ],
+  turnItems: [reply],
+  visibleTurnItems: [
+    {
+      sourceThreadId: boxThread,
+      sourceItemId: boxItem,
+      visibility: "local",
+      position: 0,
+      item: reply,
+    },
+  ],
+};
 
 const archived = (sequence: number): OrchestrationV2StoredEvent => ({
   sequence,
@@ -131,7 +184,7 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
       expect(yield* Queue.take(received)).toMatchObject({
         kind: "snapshot",
         snapshotSequence: 7,
-        projection: { thread: { id: boxThread, title: "On the box" } },
+        projection: { thread: { id: boxThread, title: "On the box" }, turnItems: [reply] },
       });
       yield* Queue.offer(b.live, archived(8));
       expect(yield* Queue.take(received)).toMatchObject({
@@ -149,6 +202,38 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
         nextCursor: "cursor-1",
       });
       expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reconstructs a compact linked snapshot and keeps live replies self-contained", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox;
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "read-only");
+      yield* Queue.offer(b.live, {
+        sequence: 8,
+        commandId: null,
+        event: {
+          id: EventId.make("event:reply"),
+          type: "turn-item.updated",
+          threadId: boxThread,
+          occurredAt: now,
+          payload: reply,
+        },
+      });
+      const [snapshot, live] = yield* a.relay
+        .subscribe({ ...input, acceptCompactSnapshot: true })
+        .pipe(Stream.take(2), Stream.runCollect);
+      if (snapshot?.kind !== "snapshot") return expect.fail("Expected a snapshot");
+      expect(snapshot.projection.turnItems).toEqual([]);
+      expect(snapshot.projection.visibleTurnItems[0]?.item).toMatchObject({
+        text: "",
+        textOmitted: true,
+      });
+      expect(boundedSnapshotProjection(snapshot).turnItems).toEqual([reply]);
+      expect(live).toMatchObject({ kind: "event", sequence: 8, event: { payload: reply } });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -1038,6 +1038,7 @@ export type ServerConfig = typeof ServerConfig.Type;
 /** The snapshot a client that asked for a compact encoding gets, as a `compactSnapshot` event. */
 export const CompactServerConfig = ServerConfig.mapFields((fields) => ({
   ...fields,
+  keybindingsOverridesOnly: Schema.optionalKey(Schema.Literal(true)),
   modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
 }));
 export type CompactServerConfig = typeof CompactServerConfig.Type;
@@ -1094,6 +1095,7 @@ export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 
 export const ServerConfigKeybindingsUpdatedPayload = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
+  overridesOnly: Schema.optionalKey(Schema.Literal(true)),
   issues: ServerConfigIssues,
 });
 export type ServerConfigKeybindingsUpdatedPayload =
@@ -1144,6 +1146,7 @@ export type ServerConfigStreamKeybindingsUpdatedEvent =
 export const ServerConfigStreamProviderStatusesEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("providerStatuses"),
+  baseRevision: Schema.optionalKey(NonNegativeInt),
   payload: ServerConfigProviderStatusesPayload,
 });
 export type ServerConfigStreamProviderStatusesEvent =
@@ -1152,10 +1155,25 @@ export type ServerConfigStreamProviderStatusesEvent =
 export const ServerConfigStreamProviderStatusDeltasEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("providerStatusDeltas"),
+  baseRevision: Schema.optionalKey(NonNegativeInt),
   payload: ServerConfigProviderStatusDeltasPayload,
 });
 export type ServerConfigStreamProviderStatusDeltasEvent =
   typeof ServerConfigStreamProviderStatusDeltasEvent.Type;
+
+const ServerConfigStreamProviderCheckStampsEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("providerCheckStamps"),
+  /** Number of snapshots and provider updates already sent on this subscription. */
+  baseRevision: NonNegativeInt,
+  payload: Schema.Struct({
+    digest: TrimmedNonEmptyString,
+    /** Provider, usage limits and version advisory checkedAt, in snapshot order. */
+    times: Schema.Array(
+      Schema.Tuple([IsoDateTime, Schema.NullOr(IsoDateTime), Schema.NullOr(IsoDateTime)]),
+    ),
+  }),
+});
 
 export const ServerConfigStreamSettingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
@@ -1207,6 +1225,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamKeybindingsUpdatedEvent,
   ServerConfigStreamProviderStatusesEvent,
   ServerConfigStreamProviderStatusDeltasEvent,
+  ServerConfigStreamProviderCheckStampsEvent,
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,

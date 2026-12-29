@@ -49,8 +49,10 @@ import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
-import { buildBoundedThreadStreamSnapshot } from "../orchestration-v2/ThreadStream.ts";
+import { buildBoundedThreadProjection } from "../orchestration-v2/threadHistoryPaging.ts";
+import { boundedSnapshotResponseFields } from "../orchestration-v2/ThreadStream.ts";
 import {
+  projectThreadProjectionForWire,
   projectTurnItemForDetail,
   projectTurnItemForWire,
   threadStreamEventItem,
@@ -137,6 +139,12 @@ const SessionClaims = Schema.Struct({
 type SessionClaims = typeof SessionClaims.Type;
 const decodeSessionClaims = Schema.decodeUnknownOption(Schema.fromJsonString(SessionClaims));
 
+interface GuestSnapshotOptions {
+  readonly compactTurnItems?: boolean;
+  readonly dedupeBodies?: boolean;
+  readonly compactIds?: boolean;
+}
+
 const inactive = new GuestShareAccessError({ reason: "inactive" });
 
 export class GuestShareService extends Context.Service<
@@ -162,6 +170,7 @@ export class GuestShareService extends Context.Service<
     ) => Effect.Effect<void, GuestShareAccessError>;
     readonly stream: (
       session: string,
+      options?: GuestSnapshotOptions,
     ) => Effect.Effect<Stream.Stream<GuestStreamEvent>, GuestShareAccessError>;
     /** The file of an HTML render in the shared thread, and its title. */
     readonly render: (
@@ -526,7 +535,10 @@ const make = Effect.gen(function* () {
    * The thread as the owner's thread subscription sends it: a bounded snapshot, then the same
    * wire events, batched the same way. Only the share's own state is added.
    */
-  const stream = Effect.fn("GuestShareService.stream")(function* (session: string) {
+  const stream = Effect.fn("GuestShareService.stream")(function* (
+    session: string,
+    options: GuestSnapshotOptions = {},
+  ) {
     const { thread, share } = yield* authorize(session, "session");
     const snapshot = yield* orchestrator
       .getThreadSnapshotWindow(thread.id, {
@@ -583,13 +595,27 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    const openingSnapshot = buildBoundedThreadStreamSnapshot({
+    const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
-      projection: snapshot.projection,
+      projection: projectThreadProjectionForWire(snapshot.projection),
     });
+    // Image access follows visible replies before their text is omitted on the wire.
+    const openingItems = bounded.projection.visibleTurnItems.map((row) => row.item);
     const opening: ReadonlyArray<GuestStreamEvent> = [
       { type: "view", view: initialView },
-      { type: "thread", item: openingSnapshot },
+      {
+        type: "thread",
+        item: {
+          kind: "snapshot",
+          snapshotSequence: snapshot.snapshotSequence,
+          ...boundedSnapshotResponseFields({
+            bounded,
+            compactTurnItems: options.compactTurnItems === true,
+            dedupeBodies: options.dedupeBodies === true,
+            compactIds: options.compactIds === true,
+          }),
+        },
+      },
     ];
     const events = Stream.fromIterable(opening).pipe(
       Stream.concat(
@@ -617,10 +643,7 @@ const make = Effect.gen(function* () {
         Effect.sync(() => {
           const record = sentRecord(share.id);
           record.openStreams += 1;
-          rememberSent(
-            share.id,
-            openingSnapshot.projection.visibleTurnItems.map((row) => row.item),
-          );
+          rememberSent(share.id, openingItems);
           return record;
         }),
         (record) =>

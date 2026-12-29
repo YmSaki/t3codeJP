@@ -404,6 +404,35 @@ it.effect("keeps manual Issues refresh intent through an overlapping write", () 
 );
 
 describe("preview event subscriptions", () => {
+  it.effect(
+    "reads the current preview list after the last listener leaves and misses an event",
+    () =>
+      Effect.gen(function* () {
+        let revision = 1;
+        const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: {
+            client: {
+              [WS_METHODS.previewList]: () =>
+                Effect.succeed({ serverEpoch: "a", revision, sessions: [] }),
+            },
+          } as unknown as RpcSession.RpcSession,
+        });
+        const list = createPreviewEnvironmentAtoms(harness.runtime).list({
+          environmentId: QUERY_ENVIRONMENT.environmentId,
+          input: { threadId: v2ThreadId },
+        });
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const leave = registry.mount(list);
+        expect((yield* readEnvironmentQuery(registry, list)).revision).toBe(1);
+        leave();
+        yield* afterRegistryTasks(registry);
+        revision = 2;
+        registry.mount(list);
+        expect((yield* readEnvironmentQuery(registry, list)).revision).toBe(2);
+      }),
+  );
+
   it.effect("delivers every open and close when RPC events arrive in batches", () =>
     Effect.gen(function* () {
       const opened: PreviewEvent[] = ["thread-a", "thread-b"].map((threadId, index) => ({
@@ -803,7 +832,11 @@ describe("environment query lifecycle", () => {
         cwd: "/tmp/project",
         restartIfNotRunning: true,
       };
-      const sent = { ...input, maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES };
+      const sent = {
+        ...input,
+        maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        coalesceOutput: true,
+      };
       const atoms = createTerminalEnvironmentAtoms(harness.runtime);
       const registry = AtomRegistry.make();
       const atom = atoms.attach({ environmentId: QUERY_ENVIRONMENT.environmentId, input });

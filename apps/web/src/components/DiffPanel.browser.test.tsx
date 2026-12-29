@@ -30,6 +30,8 @@ import { makeThreadFixture } from "~/test-fixtures";
 type ResultAtom<A> = Atom.Atom<AsyncResult.AsyncResult<A, Error>>;
 
 const state = vi.hoisted(() => ({
+  canReadFiles: true,
+  reads: [] as string[],
   thread: null as ReturnType<typeof makeThreadFixture> | null,
   threadRef: null as ScopedThreadRef | null,
   previews: new Map<string | null, ResultAtom<ReviewDiffPreviewResult>>(),
@@ -76,7 +78,11 @@ vi.mock("~/state/entities", () => ({
   useQuietThreadProjection: () => null,
 }));
 vi.mock("~/state/filesystem", () => ({
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+  useFilesystemReadAccess: () => ({
+    canReadFiles: state.canReadFiles,
+    isPending: false,
+    error: null,
+  }),
   filesystemEnvironment: {},
 }));
 vi.mock("~/hooks/useThreadRouteTarget", () => ({ useThreadRouteRef: () => state.threadRef }));
@@ -91,19 +97,42 @@ vi.mock("~/hooks/useTheme", () => ({
   subscribeRenderedAppearance: () => () => {},
 }));
 vi.mock("~/state/queries", () => ({
-  useCheckpointDiff: () => ({ data: state.checkpointDiff, error: null, isPending: false }),
-  useTurnItemDetail: () => ({
-    data: state.toolCallItem ? { item: state.toolCallItem } : null,
-    error: null,
-    isPending: false,
-  }),
+  useCheckpointDiff: (_input: unknown, options?: { enabled?: boolean }) => {
+    if (options?.enabled) state.reads.push("checkpoint");
+    return { data: options?.enabled ? state.checkpointDiff : null, error: null, isPending: false };
+  },
+  useTurnItemDetail: (target: unknown) => {
+    if (target) state.reads.push("tool");
+    return {
+      data: target && state.toolCallItem ? { item: state.toolCallItem } : null,
+      error: null,
+      isPending: false,
+    };
+  },
   useDebouncedValue: <A,>(value: A) => value,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
 vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async () => {} }));
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
-vi.mock("./diffs/DiffCommentAnnotation", () => ({ DiffCommentAnnotation: () => null }));
+vi.mock("./diffs/DiffCommentAnnotation", () => ({
+  DiffCommentAnnotation: ({
+    kind,
+    text,
+    onTextChange,
+  }: {
+    kind: "draft" | "comment";
+    text: string;
+    onTextChange?: (text: string) => void;
+  }) =>
+    kind === "draft" ? (
+      <textarea
+        aria-label="Review draft"
+        value={text}
+        onChange={(event) => onTextChange?.(event.target.value)}
+      />
+    ) : null,
+}));
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
@@ -145,6 +174,8 @@ function setup(failedBaseRef: string | null) {
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
   };
   reset();
+  state.canReadFiles = true;
+  state.reads = [];
   state.diffFilesCollapsed = false;
   state.project = { workspaceRoot: "/project", repositoryIdentity: null };
   state.toolCallItem = null;
@@ -255,6 +286,119 @@ it.each([
     });
   },
 );
+
+function reviewPanel(context: ReturnType<typeof setup>) {
+  const path = "changed.ts";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path, previousPath: null, additions: 1, deletions: 1 }],
+  };
+  const track = <A,>(name: string, atom: ResultAtom<A>) =>
+    Atom.readable((get) => {
+      state.reads.push(name);
+      return get(atom);
+    });
+  state.previews.set(
+    "main",
+    track("preview", Atom.make(AsyncResult.success({ ...metadata, sources: [source] }))),
+  );
+  state.patch = track(
+    "patch",
+    Atom.make(
+      AsyncResult.success({
+        ...source,
+        diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`,
+      }),
+    ),
+  );
+  state.status = track("status", state.status);
+  state.localRefs = track("local", state.localRefs);
+  state.remoteRefs = track("remote", state.remoteRefs);
+  state.commits = track("commits", state.commits);
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  return (visible: boolean, revision: string) => (
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          composerDraftTarget={state.threadRef!}
+          workspaceMutationId={revision}
+          visible={visible}
+        />
+      </div>
+    </RegistryContext.Provider>
+  );
+}
+
+it("waits for the panel to open before reading a hidden selection or workspace change", async () => {
+  using context = setup("origin/orphan");
+  const panel = reviewPanel(context);
+  state.checkpoints = [
+    {
+      runId: RunId.make("run"),
+      checkpointTurnCount: 1,
+      checkpointRef: CheckpointRef.make("refs/t3/root"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  await using screen = await render(panel(false, "one"));
+  await screen.rerender(panel(false, "two"));
+  await act(() => useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run")));
+  await act(() =>
+    useDiffPanelStore.getState().selectToolCall(context.threadRef, {
+      threadId: context.threadRef.threadId,
+      itemId: TurnItemId.make("edit"),
+      revision: "1",
+    }),
+  );
+  expect(state.reads).toEqual([]);
+  await screen.rerender(panel(true, "two"));
+  expect(state.reads).toContain("tool");
+  await act(() => useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main"));
+  await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
+});
+
+it("keeps the review draft through hidden changes only while its files remain accessible", async () => {
+  using context = setup("origin/orphan");
+  const panel = reviewPanel(context);
+  await using screen = await render(panel(true, "one"));
+  const line = screen.getByText("after", { exact: true });
+  await expect.element(line).toBeVisible();
+  await userEvent.hover(line);
+  const button = await vi.waitFor(() => {
+    const element = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  await userEvent.click(button);
+  const draft = screen.getByRole("textbox", { name: "Review draft" });
+  await userEvent.fill(draft, "Not submitted");
+  await expect.element(draft).toHaveValue("Not submitted");
+  const previous = context.registry.get(state.previews.get("main")!);
+  state.reads.length = 0;
+  await screen.rerender(panel(false, "one"));
+  await screen.rerender(panel(false, "two"));
+  expect(state.reads).toEqual([]);
+  const loading = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewResult, Error>>(
+    AsyncResult.initial(true),
+  );
+  state.previews.set("main", loading);
+  await screen.rerender(panel(true, "two"));
+  await act(() => context.registry.set(loading, previous));
+  await expect.element(line).toBeVisible();
+  expect(draft.query()).not.toBeNull();
+  await expect.element(draft).toHaveValue("Not submitted");
+  await screen.rerender(panel(false, "two"));
+  state.canReadFiles = false;
+  await screen.rerender(panel(false, "two"));
+  await expect.element(draft).not.toBeInTheDocument();
+  await expect.element(line).not.toBeInTheDocument();
+});
 
 it("opens a repository-relative file from a nested project without a remote", async () => {
   using context = setup("origin/orphan");

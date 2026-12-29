@@ -117,6 +117,13 @@ export const PeerLinkThreadInput = Schema.Struct({
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
+export const PeerLinkSubscribeThreadInput = Schema.Struct({
+  ...PeerLinkThreadInput.fields,
+  /** The reader restores local turn items and repeated bodies from the same snapshot. */
+  acceptCompactSnapshot: Schema.optionalKey(Schema.Boolean),
+});
+export type PeerLinkSubscribeThreadInput = typeof PeerLinkSubscribeThreadInput.Type;
+
 export const PeerLinkThreadHistoryInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
   /** The `historyCursor` of the snapshot or of the page before. */

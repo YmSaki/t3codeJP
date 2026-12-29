@@ -2,7 +2,10 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { afterEach, describe, expect } from "vite-plus/test";
 
 import * as HttpResponseErrorGuard from "./httpResponseErrorGuard.ts";
 
@@ -203,6 +206,22 @@ describe("keepIdleConnections", () => {
 });
 
 describe("rejectRequestsUntilServing", () => {
+  it.live("keeps rejecting requests after NodeHttpServer binds and before serve starts", () =>
+    Effect.gen(function* () {
+      const server = HttpResponseErrorGuard.rejectRequestsUntilServing(
+        HttpResponseErrorGuard.keepIdleConnections(
+          guardHttpResponseWriteErrors(NodeHttp.createServer()),
+        ),
+      );
+      yield* NodeHttpServer.make(() => server, { host: "127.0.0.1", port: 0 });
+      const request = new NodeHttp.IncomingMessage(new NodeNet.Socket());
+      const response = new NodeHttp.ServerResponse(request);
+      server.emit("request", request, response);
+      expect(response.writableEnded).toBe(true);
+      expect(response.statusCode).toBe(503);
+    }),
+  );
+
   it("rejects early HTTP and upgrades, then hands each off to its serving handler", async () => {
     const writeErrors: unknown[] = [];
     const server = HttpResponseErrorGuard.rejectRequestsUntilServing(

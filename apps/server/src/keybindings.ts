@@ -16,6 +16,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -36,12 +37,28 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
+  DEFAULT_RESOLVED_KEYBINDINGS,
   mergeWithDefaultKeybindings,
   compileResolvedKeybindingRule,
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
+
+const defaultRules = Map.groupBy(DEFAULT_RESOLVED_KEYBINDINGS, (rule) => rule.command);
+
+export function extractKeybindingOverrides(resolved: ResolvedKeybindingsConfig) {
+  const byCommand = Map.groupBy(resolved, (rule) => rule.command);
+  for (const [command, bindings] of byCommand) {
+    if (Equal.equals(bindings, defaultRules.get(command))) byCommand.delete(command);
+  }
+  const overrides = resolved.filter((rule) => byCommand.has(rule.command));
+  // A removed or reordered default can change which command wins a shortcut.
+  return overrides.length < resolved.length &&
+    Equal.equals(mergeWithDefaultKeybindings(overrides), resolved)
+    ? overrides
+    : undefined;
+}
 
 export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
   Schema.decodeTo(

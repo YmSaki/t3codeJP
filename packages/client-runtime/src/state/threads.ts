@@ -10,7 +10,12 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadId as ThreadIdType,
 } from "@t3tools/contracts";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import {
+  boundedSnapshotProjection,
+  heldReplies,
+  sameHeldReplies,
+} from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { decodeThreadTextDeltas } from "@t3tools/shared/orchestrationV2TextDeltas";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -37,7 +42,7 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   isAuthorizationFailure,
   request,
-  subscribeDynamic,
+  subscribeDynamicMapped,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -674,6 +679,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
+      let projection = item.projection;
+      if (item.reusedReplies) {
+        const data = (yield* SubscriptionRef.get(state)).data;
+        const { start, count } = item.reusedReplies;
+        if (
+          Option.isNone(data) ||
+          projection.thread.id !== threadId ||
+          start >= projection.messages.length ||
+          !sameHeldReplies(item.reusedReplies, heldReplies(data.value, item.reusedReplies))
+        ) {
+          throw new Error("Missing thread reply source");
+        }
+        projection = {
+          ...projection,
+          messages: [
+            ...projection.messages.slice(0, start),
+            ...data.value.messages.slice(start, start + count),
+            ...projection.messages.slice(start),
+          ],
+        };
+      }
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -681,7 +707,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         item.hasMoreHistory !== undefined ||
         item.latestLocalTurnOrdinal !== undefined;
       yield* setThread(
-        boundedSnapshotProjection(item),
+        boundedSnapshotProjection({ ...item, projection }),
         hasProgressiveHistory
           ? {
               history: {
@@ -1028,10 +1054,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     never,
     EnvironmentSupervisor.EnvironmentSupervisor
   > =>
-    subscribeDynamic(
+    subscribeDynamicMapped(
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         let current = yield* SubscriptionRef.get(state);
+        const previous = Option.getOrUndefined(current.data);
         // A delete event already cleared this thread. Park without opening the socket.
         if (current.status === "deleted" && httpMisses === 0) {
           return yield* Effect.never;
@@ -1118,9 +1145,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const canResume = Option.isSome(current.data) && !(yield* Ref.get(forceSnapshot));
         yield* Ref.set(resuming, canResume);
         const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
+        const held =
+          canResume &&
+          acceptBoundedSnapshot &&
+          current.history.hasMoreHistory &&
+          !current.history.expanded &&
+          previous !== undefined
+            ? heldReplies(previous)
+            : undefined;
 
         return {
           threadId,
+          ...(held ? { heldReplies: held } : {}),
           ...(canResume ? { afterSequence: sequence } : {}),
           requestCompletionMarker: true as const,
           ...(acceptBoundedSnapshot
@@ -1132,8 +1168,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
             : {}),
           acceptDedupedBodies: true as const,
+          textDeltas: 1 as const,
         };
       }),
+      (_session, stream, input) =>
+        stream.pipe(decodeThreadTextDeltas(input.afterSequence, input.heldReplies)),
       {
         // A socket-only open that fails retries over HTTP, which tells a
         // missing thread apart from a failure, before showing an error.

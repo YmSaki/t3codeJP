@@ -10,6 +10,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { decodeThreadTextDeltas } from "@t3tools/shared/orchestrationV2TextDeltas";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
@@ -1101,7 +1102,8 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
           acceptCompactTurnItems: true,
           acceptCompactIds: true,
           acceptDedupedBodies: true,
-        }),
+          textDeltas: 1,
+        }).pipe(decodeThreadTextDeltas(undefined)),
         synchronized,
         (item) => onThreadItem(threadId, item),
       ),
