@@ -196,15 +196,20 @@ const ensureNotInUse = Effect.fn("ensureDevDbNotInUse")(function* (databasePath:
   }
 });
 
-const RECOVERY_KINDS: ReadonlyArray<ProjectionStore.ProjectionRecoveryKind> = [
-  "queued-runs",
-  "runtime",
-  "subagent-results",
-  "delegated-completions",
-];
+// A new startup recovery path must also be excluded from development snapshots.
+const RECOVERY_KIND_SET = {
+  "queued-runs": true,
+  runtime: true,
+  "restart-continuations": true,
+  "subagent-results": true,
+  "delegated-completions": true,
+  "unread-steers": true,
+} satisfies Record<ProjectionStore.ProjectionRecoveryKind, true>;
+const RECOVERY_KINDS = Object.keys(RECOVERY_KIND_SET) as ProjectionStore.ProjectionRecoveryKind[];
 
 const CLEARED_TABLES: ReadonlyArray<string> = [
   "scheduled_tasks",
+  "task_folders",
   "orchestration_v2_effect_outbox",
   "orchestration_v2_thread_launch_workflows",
   "orchestration_command_receipts",
@@ -262,7 +267,17 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       const references = yield* sql<{ name: string; parent: string }>`
         SELECT m.name, f."table" AS parent FROM src.sqlite_master m, pragma_foreign_key_list(m.name, 'src') f
         WHERE m.type = 'table'`;
-      const cleared = new Set(CLEARED_TABLES);
+      // The workflow engine journals deliveries separately. Keep its SQL migration history.
+      const cleared = new Set([
+        ...CLEARED_TABLES,
+        "cluster_messages",
+        "cluster_replies",
+        "cluster_runners",
+        "cluster_locks",
+      ]);
+      for (const { name } of tables) {
+        if (name.startsWith("workflow_")) cleared.add(name);
+      }
       for (let grew = true; grew;) {
         grew = false;
         for (const { name, parent } of references) {

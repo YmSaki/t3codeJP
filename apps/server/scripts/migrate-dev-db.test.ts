@@ -107,6 +107,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         ["subagent-parent", "project-kept", "completed", "{}", "2026-08-05"],
         ["subagent-child", "project-kept", "completed", subagentPayload, "2026-08-05"],
         ["deleted-project-thread", "project-deleted", "completed", "{}", "2026-08-05"],
+        ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
       ] as const;
       for (const [threadId, projectId, runStatus, payload, updatedAt] of threads) {
         yield* sql`INSERT INTO orchestration_v2_projection_threads
@@ -119,6 +120,10 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
           (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
           VALUES (${`event-${threadId}`}, 'thread', ${threadId}, 0, 'thread.created', '2026-08-01', 'user', '{}', '{}', 2)`;
       }
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('steer-item', 'steer-thread', 'run-steer-thread', 2, 'user_message', 'pending',
+          '2026-08-09', '{"inputIntent":"steer"}')`;
       // A V1 thread the server already imported must not trip the legacy guard.
       yield* sql`INSERT INTO projection_threads
         (thread_id, project_id, title, model_selection_json, runtime_mode, created_at, updated_at)
@@ -165,6 +170,14 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         source,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO task_folders
+            (root, real_root, project_id, project_root, anchor, project_path, project_is_worktree, created_at)
+            VALUES ('/task', '/task', 'project-kept', '/repo', '/repo', '/repo', 0, '2026-08-01')`;
+          yield* sql`INSERT INTO workflow_runs
+            (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
+            VALUES ('run-1', 'review', 1, 'review', 'one', 'Review', 'running', '2026-08-01', '2026-08-01')`;
+          yield* sql`CREATE TABLE cluster_messages (entity_id TEXT PRIMARY KEY)`;
+          yield* sql`INSERT INTO cluster_messages VALUES ('run-1')`;
           yield* sql`INSERT INTO web_push_subscriptions
             (id, endpoint, keys_json, created_at, updated_at)
             VALUES ('subscription-1', 'https://push.example/test',
@@ -228,6 +241,9 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             monitorCursors: number;
             monitorEvents: number;
             icalFeeds: number;
+            folders: number;
+            workflows: number;
+            messages: number;
           }>`
             SELECT
               (SELECT COUNT(*) FROM auth_sessions) AS auth,
@@ -241,7 +257,10 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
               (SELECT COUNT(*) FROM repo_monitor_rules) AS monitorRules,
               (SELECT COUNT(*) FROM repo_monitor_cursors) AS monitorCursors,
               (SELECT COUNT(*) FROM repo_monitor_events) AS monitorEvents,
-              (SELECT COUNT(*) FROM ical_feeds) AS icalFeeds`;
+              (SELECT COUNT(*) FROM ical_feeds) AS icalFeeds,
+              (SELECT COUNT(*) FROM task_folders) AS folders,
+              (SELECT COUNT(*) FROM workflow_runs) AS workflows,
+              (SELECT COUNT(*) FROM cluster_messages) AS messages`;
           const store = yield* WorklogStore.WorklogStore;
           assert.isNull(yield* store.verifyFeedToken("production-feed-token"));
           return { threads, events, sessions, pullRequest, project, leftovers };
@@ -297,6 +316,9 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         monitorCursors: 0,
         monitorEvents: 0,
         icalFeeds: 0,
+        folders: 0,
+        workflows: 0,
+        messages: 0,
       });
     }),
   );
