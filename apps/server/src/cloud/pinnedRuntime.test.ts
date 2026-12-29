@@ -19,6 +19,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cliArchiveFileName, cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { findCliPreview } from "./cliReleaseIndex.ts";
 import {
   isVersionExecutable,
   ensurePinnedRuntimeInstalled,
@@ -83,6 +84,88 @@ const extractingRunner = (
   });
 
 it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
+  it.effect("installs a draft preview from the fork's asset IDs after checking its digest", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-" });
+      const previewVersion = "1.2.4-preview.20260101.1";
+      const file = cliArchiveFileName(previewVersion, "linux-x64");
+      const checksums = `${yield* archiveHex(archiveBytes)}  ${file}\n`;
+      const requests: string[] = [];
+      const api = "https://api.github.com/repos/YmSaki/t3codeJP/releases";
+      const client = HttpClient.make((request) => {
+        requests.push(request.url);
+        assert.equal(request.headers.authorization, "Bearer test-token");
+        if (request.url.startsWith(`${api}?`)) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json([
+                {
+                  tag_name: "v1.2.5-preview.20260102.1",
+                  draft: true,
+                  assets: [
+                    { name: "SHA256SUMS", id: 10 },
+                    { name: "t3-1.2.5-preview.20260102.1-win32-x64.zip", id: 11 },
+                  ],
+                },
+                {
+                  tag_name: `v${previewVersion}`,
+                  draft: true,
+                  assets: [
+                    { name: "SHA256SUMS", id: 12 },
+                    { name: file, id: 13, url: "https://unrelated.example/file" },
+                  ],
+                },
+              ]),
+            ),
+          );
+        }
+        assert.equal(request.headers.accept, "application/octet-stream");
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(request.url === `${api}/assets/12` ? checksums : archiveBytes),
+          ),
+        );
+      });
+      const preview = yield* findCliPreview("linux-x64", undefined, "test-token").pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+      assert.equal(preview.version, previewVersion);
+      const install = (httpClient: HttpClient.HttpClient) =>
+        ensurePinnedRuntimeInstalled({
+          baseDir,
+          fs,
+          path,
+          version: preview.version,
+          preview,
+          platform: "linux",
+          arch: "x64",
+          httpClient,
+          runner: extractingRunner(fs, path),
+          validate: () => Effect.void,
+        });
+      const missing = yield* install(
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("test-token", { status: 404 })),
+          ),
+        ),
+      ).pipe(Effect.flip);
+      assert.isTrue(isUnpublishedRelease(missing));
+      assert.notInclude(JSON.stringify(missing), "test-token");
+      const paths = yield* install(client);
+      assert.equal(yield* fs.readFileString(paths.sentinelPath), `${previewVersion}\n`);
+      assert.deepStrictEqual(requests, [
+        `${api}?per_page=100&page=1`,
+        `${api}/assets/12`,
+        `${api}/assets/13`,
+      ]);
+    }),
+  );
+
   it.effect("installs the verified release archive as the runtime executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

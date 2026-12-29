@@ -156,7 +156,10 @@ it.effect("reads the newest version from the update feed file a mirror publishes
 it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
   const runWithPolicy = (
     updates: ManagedUpdatesPolicy,
-    input: { readonly channel?: "stable" | "nightly"; readonly requestedVersion?: string } = {},
+    input: {
+      readonly channel?: "stable" | "nightly" | "preview";
+      readonly requestedVersion?: string;
+    } = {},
     httpClient = HttpClient.make(() => Effect.die("unexpected release lookup")),
   ) =>
     runUpdate({
@@ -218,6 +221,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
         { mode: "auto", feedUrl: "https://updates.example.com/t3code" },
         { channel: "stable" },
         HttpClient.make((request) => {
+          assert.isUndefined(request.headers.authorization);
           requested.push(new URL(request.url).origin);
           return Effect.succeed(
             HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
@@ -225,7 +229,54 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
         }),
       );
       assert.include(error.message, "from Example Corp's update mirror");
+      const preview = yield* runWithPolicy(
+        { mode: "auto", feedUrl: "https://updates.example.com/t3code" },
+        { channel: "preview" },
+      ).pipe(Effect.provideService(HostProcess.Environment, { GH_TOKEN: "test-token" }));
+      assert.include(preview.message, "has no preview builds");
       assert.deepStrictEqual(requested, ["https://updates.example.com"]);
+    }),
+  );
+
+  it.effect("does not substitute a different draft for an exact preview or print its token", () =>
+    Effect.gen(function* () {
+      const other = "1.2.3-preview.20260101.1";
+      const pages: string[] = [];
+      const error = yield* runWithPolicy(
+        { mode: "auto" },
+        { requestedVersion: "1.2.3-preview.20260101.2" },
+        HttpClient.make((request) => {
+          assert.equal(request.headers.authorization, "Bearer synthetic-secret");
+          pages.push(request.url);
+          const releases =
+            pages.length === 1
+              ? [
+                  {
+                    tag_name: `v${other}`,
+                    draft: true,
+                    assets: [
+                      { name: "SHA256SUMS", id: 1 },
+                      { name: cliArchiveFileName(other, "linux-x64"), id: 2 },
+                    ],
+                  },
+                ]
+              : [];
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, { GITHUB_TOKEN: "synthetic-secret" }),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
+      );
+      assert.include(error.message, "No matching preview archive");
+      assert.notInclude(JSON.stringify(error), "synthetic-secret");
+      assert.deepStrictEqual(
+        pages,
+        [1, 2].map(
+          (page) =>
+            `https://api.github.com/repos/YmSaki/t3codeJP/releases?per_page=100&page=${page}`,
+        ),
+      );
     }),
   );
 });

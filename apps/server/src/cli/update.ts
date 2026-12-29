@@ -21,7 +21,11 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
-import { findNewestCliReleaseVersion } from "../cloud/cliReleaseIndex.ts";
+import {
+  findCliPreview,
+  findNewestCliReleaseVersion,
+  githubReleaseToken,
+} from "../cloud/cliReleaseIndex.ts";
 import {
   ensurePinnedRuntimeInstalled,
   findPosixLauncher,
@@ -223,7 +227,7 @@ const updateFlags = {
   ...projectLocationFlags,
   channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
     Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t3 was published on.",
+      "Release channel to follow. Defaults to the installed channel. Explicit preview updates can read draft releases with GH_TOKEN or GITHUB_TOKEN.",
     ),
     Flag.optional,
   ),
@@ -350,10 +354,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   const currentVersion = packageJson.version;
   const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
-  const refusal = managedUpdateRefusal(
-    policy,
-    input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),
-  );
+  const explicitChannel =
+    input.requestedVersion === undefined
+      ? input.channel
+      : cliReleaseChannelOf(input.requestedVersion);
+  const refusal = managedUpdateRefusal(policy, explicitChannel ?? channel);
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
@@ -364,13 +369,26 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
-  const targetVersion = yield* (
-    input.requestedVersion !== undefined
-      ? Effect.succeed(input.requestedVersion)
-      : mirror === undefined
+  const releaseBaseUrl =
+    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
+  const { version: targetVersion, preview } = yield* Effect.gen(function* () {
+    if (explicitChannel === "preview" && releaseBaseUrl === undefined) {
+      const token = githubReleaseToken(environment);
+      const archive = cliArchivePlatformKey(platform, arch);
+      if (token !== undefined && archive !== undefined) {
+        const preview = yield* findCliPreview(archive, input.requestedVersion, token).pipe(
+          Effect.mapError(({ reason }) => new CliUpdateError({ reason })),
+        );
+        return { version: preview.version, preview };
+      }
+    }
+    const version =
+      input.requestedVersion ??
+      (yield* mirror === undefined
         ? resolveNewestVersion(channel)
-        : resolveMirrorVersion(mirror, channel)
-  ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+        : resolveMirrorVersion(mirror, channel));
+    return { version, preview: undefined };
+  }).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   const targetChannel = cliReleaseChannelOf(targetVersion);
 
   const currentChannel = cliReleaseChannelOf(currentVersion);
@@ -484,7 +502,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     httpClient,
     platform,
     arch,
-    releaseBaseUrl: mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined),
+    releaseBaseUrl,
+    preview,
     requirePublishedRelease: mirror !== undefined,
     validate: (runtime) =>
       runStagedServicePreflight({
