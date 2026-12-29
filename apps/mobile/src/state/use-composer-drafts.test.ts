@@ -249,6 +249,40 @@ const DRAFT: ComposerDraft = {
   attachments: [],
 };
 
+it.each(["resolved", "unmounted"])(
+  "does not launch the camera if the question is %s while awaiting permission",
+  async (reason) => {
+    const key = questionAttachmentDraftKey(
+      EnvironmentId.make("environment"),
+      ThreadId.make("thread"),
+      RuntimeRequestId.make("input"),
+      "language",
+    );
+    const requested = Promise.withResolvers<void>();
+    const permission = Promise.withResolvers<{ granted: boolean }>();
+    picker.requestCameraPermissionsAsync.mockImplementationOnce(() => {
+      requested.resolve();
+      return permission.promise;
+    });
+    picker.launchCameraAsync.mockReset().mockResolvedValue({ canceled: true });
+    let active = true;
+    const picking = pickQuestionAttachments({
+      key,
+      kind: "camera",
+      isActive: () => active,
+      append: (attachments) => appendComposerDraftAttachments(key, attachments),
+    });
+    await requested.promise;
+    if (reason === "resolved") resolveQuestionImagePreparations(key, "environment:thread");
+    else active = false;
+    permission.resolve({ granted: true });
+    expect(await picking).toEqual({ error: null, rejected: 0 });
+    expect(picker.launchCameraAsync).not.toHaveBeenCalled();
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
+    expect(getComposerDraftSnapshot("environment:thread").attachments).toEqual([]);
+  },
+);
+
 it.each([
   { kind: "library", stage: "picker open" },
   { kind: "library", stage: "reading image" },

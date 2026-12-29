@@ -76,6 +76,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         source,
+        canOpenCamera: () => !signal.aborted,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
       });
       report(

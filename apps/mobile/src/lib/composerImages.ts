@@ -467,6 +467,7 @@ async function isCameraUnavailableIosSimulator(): Promise<boolean> {
 export async function pickComposerMedia(input: {
   readonly existingCount: number;
   readonly source?: ComposerMediaSource;
+  readonly canOpenCamera?: () => boolean;
   readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
 }): Promise<{
@@ -507,7 +508,9 @@ export async function pickComposerMedia(input: {
   let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
   try {
     if (input.source === "camera") {
+      if (input.canOpenCamera?.() === false) return { attachments: [], error: null };
       const permission = await imagePicker.requestCameraPermissionsAsync();
+      if (input.canOpenCamera?.() === false) return { attachments: [], error: null };
       if (!permission.granted) {
         return {
           attachments: [],

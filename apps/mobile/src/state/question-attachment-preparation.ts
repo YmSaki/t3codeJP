@@ -102,6 +102,7 @@ export async function pickQuestionAttachments(
         : await pickComposerMedia({
             existingCount,
             source: input.kind,
+            canOpenCamera: () => input.isActive() && preparation.destination() === input.key,
             maxVideoBytes: input.maxUploadBytes,
             acceptSelection,
           });
