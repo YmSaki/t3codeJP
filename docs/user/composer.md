@@ -434,10 +434,14 @@ Select a file chip in your draft or a sent message to preview it. Code and JSON 
 highlighting; Markdown, HTML, CSV, and TSV offer rendered and raw views. Audio files have
 playback controls. Large text files show a limited preview; save the file to read it in full.
 
-On web and desktop, files open beside the conversation with the same controls as a workspace
-file: a header row with the view toggle, **Copy contents** and **Save file**. On mobile, documents
-open in the same file screen as workspace files; its menu holds **Copy contents**, **Save or
-share** and **Open in file viewer**. Pictures, videos and PDFs keep their native viewers, and
+On web and desktop, files open beside the conversation. Use **Copy contents** or **Save file**
+in the header. To reuse a file, image or video from a message, select **Add to chat** in its
+preview. It goes into your current draft. Enter PDF passwords in the preview. The built-in
+reader asks again when you reopen the PDF. Some browsers use their own PDF viewer.
+
+On mobile, documents open in the same file screen as workspace files. Its menu holds
+**Copy contents**, **Save or share** and **Open in file viewer**. Pictures, videos and PDFs
+keep their native viewers, and
 other document formats such as Word or Pages open in the device's own viewer when it has one.
 If nothing on the device can show a format, save or share it to open it elsewhere. A ZIP up to
 50 MB opens as a folder list on every surface; on mobile, select a file inside it to preview,

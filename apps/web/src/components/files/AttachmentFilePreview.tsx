@@ -533,23 +533,23 @@ export function AttachmentFilePreview(props: {
           </FileSurfaceAction>
         ) : null}
         {props.onAttachFile && url ? (
-        <FileSurfaceAction
-          label={gt("Add to chat")}
-          disabled={attaching}
-          onPress={() => {
-            setAttaching(true);
-            void props
-              .onAttachFile?.(async () => {
-                const blob = await readFile();
-                return new File([blob], props.name, { type: props.mimeType });
-              })
-              .finally(() => setAttaching(false));
-          }}
-        >
-          <MessageSquarePlusIcon className="size-3.5" />
-        </FileSurfaceAction>
-      ) : null}
-      {props.onRemove ? (
+          <FileSurfaceAction
+            label={gt("Add to chat")}
+            disabled={attaching}
+            onPress={() => {
+              setAttaching(true);
+              void props
+                .onAttachFile?.(async () => {
+                  const blob = await readFile();
+                  return new File([blob], props.name, { type: props.mimeType });
+                })
+                .finally(() => setAttaching(false));
+            }}
+          >
+            <MessageSquarePlusIcon className="size-3.5" />
+          </FileSurfaceAction>
+        ) : null}
+        {props.onRemove ? (
           <FileSurfaceAction label={gt("Remove from draft")} onPress={props.onRemove}>
             <Trash2Icon className="size-3.5" />
           </FileSurfaceAction>

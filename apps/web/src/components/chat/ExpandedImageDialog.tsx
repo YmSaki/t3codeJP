@@ -399,7 +399,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   <PencilIcon className="size-3" aria-hidden="true" />
                 </SharedTooltipTrigger>
               ) : null}
-              {onAttachFile ? (
+              {onAttachFile &&
+              !item.originalUrl &&
+              (!item.actionsSource ||
+                actionsSource.asset ||
+                /^(blob|data):/i.test(actionsSource.src ?? "")) ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
                   disabled={

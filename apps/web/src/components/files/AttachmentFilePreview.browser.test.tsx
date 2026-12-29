@@ -1370,10 +1370,12 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
 it("renews the attachment URL and reads the original bytes when adding a preview to chat", async () => {
   const original = URL.createObjectURL(new Blob(["old"]));
   const renewed = URL.createObjectURL(new Blob(["new"]));
-  using _urls = { [Symbol.dispose]: () => {
-    URL.revokeObjectURL(original);
-    URL.revokeObjectURL(renewed);
-  } };
+  using _urls = {
+    [Symbol.dispose]: () => {
+      URL.revokeObjectURL(original);
+      URL.revokeObjectURL(renewed);
+    },
+  };
   refresh.mockReset().mockResolvedValueOnce(original).mockResolvedValue(renewed);
   const files: File[] = [];
   await using screen = await render(

@@ -67,7 +67,7 @@ describe("ExpandedImageDialog", () => {
       <ExpandedImageDialog
         preview={{
           images: [
-            { src: PIXEL, name: "first.png" },
+            { src: PIXEL, name: "first.png", originalUrl: "https://example.invalid/first.png" },
             { src: PIXEL.replace("image/png", "application/octet-stream"), name: "second.png" },
           ],
           index: 0,
@@ -78,8 +78,9 @@ describe("ExpandedImageDialog", () => {
         }}
       />,
     );
-    await screen.getByRole("button", { name: "Next media" }).click();
     const add = screen.getByRole("button", { name: "Add to chat" });
+    await expect.element(add).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Next media" }).click();
     await add.click();
     await vi.waitFor(() => expect(files).toHaveLength(1));
     expect(files[0]).toMatchObject({ name: "second.png", type: "image/png" });
