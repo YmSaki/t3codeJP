@@ -13,6 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
+import * as NetAddress from "effect/net/NetAddress";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -377,6 +379,40 @@ it.layer(testLayer)("AnalyticsService test", (it) => {
     }),
   );
 
+  it.effect("does not forward an analytics batch through a redirect", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const paths: Array<string> = [];
+        const server = yield* HttpServer.HttpServer;
+        yield* server.serve(
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* request.text;
+            paths.push(request.url);
+            return request.url === "/batch/"
+              ? HttpServerResponse.redirect("/other", { status: 307 })
+              : HttpServerResponse.empty({ status: 204 });
+          }),
+        );
+        if (!NetAddress.isInetAddress(server.address)) {
+          return yield* Effect.die(new Error("Expected a TCP address"));
+        }
+        const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+        yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.redirect");
+        }).pipe(
+          Effect.provide(
+            analyticsLayerWith(client, undefined, {
+              T3CODE_POSTHOG_HOST: `http://127.0.0.1:${server.address.port}`,
+            }),
+          ),
+        );
+        assert.deepEqual(paths, ["/batch/"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("drops a batch that keeps failing for 30 minutes", () =>
     Effect.gen(function* () {
       const ingest = failingFor(Infinity);
@@ -505,6 +541,12 @@ it.layer(testLayer)("AnalyticsService test", (it) => {
           sent: false,
         },
         {
+          env: { T3CODE_POSTHOG_HOST: "https://Ingest.T3.Codes.:8443/path" },
+          saved: true,
+          status: { source: "unconfigured", recipientHost: null },
+          sent: false,
+        },
+        {
           env: { T3CODE_POSTHOG_HOST: undefined },
           saved: true,
           status: { source: "unconfigured", recipientHost: null },
@@ -564,7 +606,7 @@ it.layer(testLayer)("AnalyticsService test", (it) => {
   );
 
   it.effect(
-    "disables analytics before acquiring delivery services for missing PostHog config",
+    "disables analytics before acquiring delivery services for missing or invalid PostHog config",
     () =>
       Effect.gen(function* () {
         for (const env of [
@@ -572,6 +614,9 @@ it.layer(testLayer)("AnalyticsService test", (it) => {
           { T3CODE_POSTHOG_HOST: undefined },
           { T3CODE_POSTHOG_KEY: "" },
           { T3CODE_POSTHOG_HOST: " " },
+          { T3CODE_POSTHOG_HOST: "https://t3.codes" },
+          { T3CODE_POSTHOG_HOST: "file:///tmp/batch" },
+          { T3CODE_POSTHOG_HOST: "invalid" },
         ]) {
           const make = AnalyticsService.make.pipe(
             Effect.provideService(

@@ -1,4 +1,5 @@
 import { blocksTelemetry } from "@t3tools/shared/otelEnvironment";
+import { allowsTelemetryDestination } from "@t3tools/shared/productConfig";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   type ClientOs,
@@ -22,12 +23,12 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import { telemetryHttpClient } from "../observability/TelemetryHttpClient.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
@@ -79,7 +80,9 @@ const decodeRecipientDetails = Schema.decodeUnknownOption(TelemetryRecipientDeta
 // No built-in destination: an unconfigured fork must never fall back to upstream ingest.
 const TelemetryEnvConfig = Config.all({
   posthogKey: nonEmptyString("T3CODE_POSTHOG_KEY"),
-  posthogHost: nonEmptyString("T3CODE_POSTHOG_HOST"),
+  posthogHost: nonEmptyString("T3CODE_POSTHOG_HOST").pipe(
+    Config.map(Option.filter(allowsTelemetryDestination)),
+  ),
   operator: Config.String("T3CODE_TELEMETRY_OPERATOR").pipe(Config.option),
   retention: Config.String("T3CODE_TELEMETRY_RETENTION").pipe(Config.option),
   transfers: Config.String("T3CODE_TELEMETRY_TRANSFERS").pipe(Config.option),
@@ -138,7 +141,7 @@ export const make = Effect.gen(function* () {
   // Every client receives the status, so it carries the host, never a path or credentials.
   const recipientHost = Option.match(telemetryConfig.posthogHost, {
     onNone: () => null,
-    onSome: (value) => (URL.canParse(value) ? new URL(value).host || null : null),
+    onSome: (value) => new URL(value).host,
   });
   const details = decodeRecipientDetails({
     operator: Option.getOrUndefined(telemetryConfig.operator),
@@ -150,7 +153,9 @@ export const make = Effect.gen(function* () {
     ...(recipientHost && Option.isSome(details) ? { recipientDetails: details.value } : {}),
   };
   if (Option.isNone(telemetryConfig.posthogKey) || Option.isNone(telemetryConfig.posthogHost)) {
-    yield* Effect.logInfo("Telemetry disabled: T3CODE_POSTHOG_KEY or T3CODE_POSTHOG_HOST is unset");
+    yield* Effect.logInfo(
+      "Telemetry disabled: T3CODE_POSTHOG_KEY or T3CODE_POSTHOG_HOST is missing or invalid",
+    );
     return AnalyticsService.of({
       record: constant(Effect.void),
       flush: Effect.void,
@@ -203,7 +208,7 @@ export const make = Effect.gen(function* () {
       current.source === "settings" && (yield* isServerSettingsTelemetryEnabled),
     );
   });
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = yield* telemetryHttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
   // Resolved on first use while telemetry is on, so an opted-out install never creates its id.
   const telemetryIdentity = yield* Effect.cached(

@@ -141,7 +141,7 @@ export function allowsRelayTraceDestination(value: string): boolean {
   }
 }
 
-export function allowsOtlpDestination(value: string): boolean {
+export function allowsTelemetryDestination(value: string): boolean {
   const url = URL.parse(value);
   return (
     !!url &&
