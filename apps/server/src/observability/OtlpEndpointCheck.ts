@@ -4,7 +4,7 @@ import type {
   OtlpSignal,
 } from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
-import { allowsOtlpDestination } from "@t3tools/shared/productConfig";
+import { allowsTelemetryDestination } from "@t3tools/shared/productConfig";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,7 @@ import { HttpClient } from "effect/http";
 import { OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "../config.ts";
-import { otlpHttpClient } from "./OtlpHttpClient.ts";
+import { telemetryHttpClient } from "./TelemetryHttpClient.ts";
 
 const CHECK_TIMEOUT = "5 seconds";
 
@@ -41,7 +41,7 @@ const emptyExport = (
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
-  const httpClient = yield* otlpHttpClient;
+  const httpClient = yield* telemetryHttpClient;
 
   const running = {
     traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
@@ -53,7 +53,7 @@ const make = Effect.gen(function* () {
     signal,
     url,
   }: OtlpEndpointCheckInput) {
-    if (!allowsOtlpDestination(url)) return { _tag: "Unreachable", timedOut: false } as const;
+    if (!allowsTelemetryDestination(url)) return { _tag: "Unreachable", timedOut: false } as const;
     const { url: runningUrl, export: signalExport } = running[signal];
     const headers = url === runningUrl ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {

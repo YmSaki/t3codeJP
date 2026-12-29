@@ -8,7 +8,7 @@ import type { HttpBody } from "effect/http";
 import { OtlpSerialization } from "effect/observability";
 
 import { otlpExportAttemptFailuresTotal } from "./Metrics.ts";
-import { otlpHttpClient } from "./OtlpHttpClient.ts";
+import { telemetryHttpClient } from "./TelemetryHttpClient.ts";
 
 /**
  * Re-provides the HttpClient and OtlpSerialization one OTLP exporter uses, counting its failed
@@ -19,7 +19,7 @@ export const layer = (signal: OtlpSignal) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const context = yield* Effect.context<never>();
-      const client = yield* otlpHttpClient;
+      const client = yield* telemetryHttpClient;
       const serialization = yield* OtlpSerialization.OtlpSerialization;
       const failures = (reason: string) =>
         Metric.withAttributes(otlpExportAttemptFailuresTotal, { signal, reason });

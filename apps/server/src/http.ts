@@ -40,7 +40,7 @@ import {
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
-import { otlpHttpClient } from "./observability/OtlpHttpClient.ts";
+import { telemetryHttpClient } from "./observability/TelemetryHttpClient.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -375,7 +375,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
     const otlpTracesUrl = config.otlpTracesUrl;
     const otlpHeaders = config.otlpTracesExport.headers;
     const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
-    const httpClient = yield* otlpHttpClient;
+    const httpClient = yield* telemetryHttpClient;
     const serialization = yield* OtlpSerialization.OtlpSerialization;
     const bodyJson = cast<unknown, OtlpTracer.TraceData>(yield* request.json);
 
