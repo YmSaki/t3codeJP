@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
   appleSystemSpeechRate,
@@ -8,9 +12,30 @@ import {
   createTimedWords,
   isAppleWebKit,
   readAloudButtonAction,
+  readAloudSelection,
   type SpeechPlayback,
   type SpokenWord,
 } from "./readAloud.ts";
+
+it("uses the UI language only for automatic local speech without a saved model or voice", () => {
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" } as const;
+  const catalog = {
+    ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+    defaultModel: "kokoro-82m",
+    models: [{ id: "aivis", name: "AivisSpeech", voices: [] }],
+  };
+  const choose = (patch: Partial<typeof DEFAULT_READ_ALOUD_SETTINGS>, locale = "ja-JP") =>
+    readAloudSelection({ ...settings, ...patch }, catalog, locale);
+  expect(choose({}).model).toBe("aivis");
+  expect(choose({}, "en").model).toBe("kokoro-82m");
+  expect(choose({ language: "en" }).model).toBe("kokoro-82m");
+  expect(choose({ model: "voicevox" }).model).toBe("voicevox");
+  expect(choose({ voice: "af_heart" }).model).toBe("kokoro-82m");
+  expect(choose({ provider: "openrouter" }).model).toBe("kokoro-82m");
+  expect(readAloudSelection(settings, { ...catalog, models: [] }, "ja").model).toBe("kokoro-82m");
+  const saved = choose({}).selectVoice("77");
+  expect(choose(saved, "en").model).toBe("aivis");
+});
 
 function deferred<A>() {
   let resolve: (value: A) => void = () => {};

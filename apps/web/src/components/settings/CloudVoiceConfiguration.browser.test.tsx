@@ -267,6 +267,58 @@ it("shows a catalog transport failure instead of empty model controls", async ()
     await updateClientSettings({ readAloud: previous });
   }
 });
+it("keeps the Japanese engine with its chosen speaker when a mirror offers other models", async () => {
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({
+    readAloud: {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "local",
+      environmentId: id,
+      language: "ja",
+    },
+  });
+  try {
+    await withVoicePanel(
+      (url) =>
+        url.pathname === "/api/voice/synthesis/local/models"
+          ? Promise.resolve(
+              Response.json({
+                ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+                defaultModel: "kokoro-82m",
+                supportsModelSelection: true,
+                supportsVoiceSelection: true,
+                models: [
+                  {
+                    id: "kokoro-82m",
+                    name: "Kokoro",
+                    voices: ["af_heart"],
+                    install: { state: "installed", size: 1024 },
+                  },
+                  {
+                    id: "aivis",
+                    name: "AivisSpeech",
+                    voices: ["77"],
+                    voiceNames: { "77": "Example / Normal" },
+                  },
+                ],
+              }),
+            )
+          : null,
+      async (screen) => {
+        await expect
+          .element(screen.getByRole("combobox", { name: "Read-aloud model" }))
+          .toHaveValue("AivisSpeech");
+        await screen.getByRole("combobox", { name: "Read-aloud voice" }).click();
+        await page.getByRole("option", { name: /Example/ }).click();
+        await expect.element(screen.getByText("AivisSpeech:Example")).toBeVisible();
+        expect(getClientSettings().readAloud).toMatchObject({ model: "aivis", voice: "77" });
+      },
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});
+
 it("retries the selected Japanese engine without switching and shows the selected style and credit", async () => {
   const previous = getClientSettings().readAloud;
   await updateClientSettings({

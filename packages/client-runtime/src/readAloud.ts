@@ -279,11 +279,32 @@ export type RunEnvironmentSpeech = <A, E>(
   signal?: AbortSignal,
 ) => Promise<A>;
 
+export function readAloudSelection(
+  settings: ReadAloudSettings,
+  catalog: SpeechSynthesisCatalog,
+  locale: string,
+) {
+  const language = settings.language === "auto" ? locale : settings.language;
+  // A previously saved voice without a model belongs to the server's default.
+  const useJapaneseDefault =
+    settings.provider === "local" &&
+    !settings.model &&
+    !settings.voice &&
+    /^ja(?:-|$)/i.test(language) &&
+    catalog.models.some((entry) => entry.id === "aivis");
+  const model = useJapaneseDefault ? "aivis" : settings.model || catalog.defaultModel;
+  return {
+    model,
+    selectVoice: (voice: string) => (settings.provider === "local" ? { model, voice } : { voice }),
+  };
+}
+
 /**
  * Speech made on the read-aloud environment, for clients to play with their own player.
  * `connection` finds a connected environment, or null.
  */
 export function createEnvironmentReadAloud(options: {
+  readonly locale: () => string;
   readonly connection: (environmentId: EnvironmentId) => PreparedConnection | null;
   readonly run: RunEnvironmentSpeech;
 }) {
@@ -320,7 +341,7 @@ export function createEnvironmentReadAloud(options: {
       const catalog = await pending;
       signal.throwIfAborted();
       if (catalog.error) throw new Error(catalog.error);
-      const model = settings.model || catalog.defaultModel;
+      const { model } = readAloudSelection(settings, catalog, options.locale());
       const { url, token } = await options.run(
         startSpeechSynthesis(prepared, provider, {
           text,
