@@ -438,7 +438,10 @@ describe("composer file attachments", () => {
         uri.endsWith("clip.mov") ? video.fileSize : 3,
       );
 
-      const result = await pickComposerMedia({ existingCount: 0, maxVideoBytes: 50 * 1024 * 1024 });
+      const result = await pickComposerMedia({
+        countAttachments: () => 0,
+        maxVideoBytes: 50 * 1024 * 1024,
+      });
 
       expect(mocks.pickMedia).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -470,7 +473,7 @@ describe("composer file attachments", () => {
     it("does not persist videos when the destination lacks file support", async () => {
       mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [video, image] });
 
-      const result = await pickComposerMedia({ existingCount: 0 });
+      const result = await pickComposerMedia({ countAttachments: () => 0 });
 
       expect(result.attachments).toEqual([expect.objectContaining({ type: "image" })]);
       expect(result.error).toBe("Video attachments are unavailable here.");
@@ -483,7 +486,7 @@ describe("composer file attachments", () => {
         assets: [{ ...video, fileName: null, mimeType: undefined, fileSize: undefined }],
       });
 
-      const result = await pickComposerMedia({ existingCount: 0, maxVideoBytes: 1024 });
+      const result = await pickComposerMedia({ countAttachments: () => 0, maxVideoBytes: 1024 });
 
       expect(result.error).toBeNull();
       expect(result.attachments).toEqual([
@@ -527,7 +530,7 @@ describe("composer file attachments", () => {
         });
         mocks.size.mockImplementation((uri: string) => (uri.endsWith("clip.mov") ? stored : 3));
 
-        const result = await pickComposerMedia({ existingCount: 0, maxVideoBytes: limit });
+        const result = await pickComposerMedia({ countAttachments: () => 0, maxVideoBytes: limit });
 
         expect(result).toEqual({
           attachments: [expect.objectContaining({ type: "image" })],
@@ -545,7 +548,7 @@ describe("composer file attachments", () => {
       mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [image, video] });
 
       const result = await pickComposerMedia({
-        existingCount: 99,
+        countAttachments: () => 99,
         maxVideoBytes: 50 * 1024 * 1024,
       });
 
@@ -558,7 +561,9 @@ describe("composer file attachments", () => {
     it("reports a native video retrieval error and ends the foreground handoff", async () => {
       mocks.pickMedia.mockRejectedValue(new Error("Could not download video from iCloud."));
 
-      await expect(pickComposerMedia({ existingCount: 0, maxVideoBytes: 1024 })).resolves.toEqual({
+      await expect(
+        pickComposerMedia({ countAttachments: () => 0, maxVideoBytes: 1024 }),
+      ).resolves.toEqual({
         attachments: [],
         error: "Could not download video from iCloud.",
       });

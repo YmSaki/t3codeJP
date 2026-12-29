@@ -120,7 +120,60 @@ vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
-import { convertPastedImagesToAttachments, persistComposerAttachmentFile } from "./composerImages";
+import {
+  convertPastedImagesToAttachments,
+  persistComposerAttachmentFile,
+  pickComposerMedia,
+} from "./composerImages";
+import { isForegroundHandoffActive } from "./foreground-handoff";
+
+const camera = vi.hoisted(() => ({
+  requestCameraPermissionsAsync: vi.fn(),
+  launchCameraAsync: vi.fn(),
+  launchImageLibraryAsync: vi.fn(),
+}));
+vi.mock("expo-image-picker", () => camera);
+vi.mock("expo-device", () => ({ isDevice: false }));
+const platform = vi.hoisted(() => ({ OS: "android" }));
+vi.mock("react-native", () => ({ Platform: platform }));
+
+it("does not open the native camera on an iOS simulator", async () => {
+  platform.OS = "ios";
+  camera.requestCameraPermissionsAsync.mockClear();
+  try {
+    const result = await pickComposerMedia({ source: "camera", countAttachments: () => 0 });
+    expect(result.attachments).toEqual([]);
+    expect(result.error).toBeTruthy();
+    expect(camera.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+  } finally {
+    platform.OS = "android";
+  }
+});
+
+it("does not request the camera at capacity or launch a picker after denial", async () => {
+  const full = await pickComposerMedia({
+    source: "camera",
+    countAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  });
+  expect(full.attachments).toEqual([]);
+  expect(camera.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+  const permission = Promise.withResolvers<{ granted: boolean }>();
+  const requested = Promise.withResolvers<void>();
+  camera.requestCameraPermissionsAsync.mockImplementationOnce(() => {
+    requested.resolve();
+    return permission.promise;
+  });
+  const picking = pickComposerMedia({ source: "camera", countAttachments: () => 0 });
+  await Promise.race([requested.promise, picking]);
+  expect(isForegroundHandoffActive()).toBe(true);
+  permission.resolve({ granted: false });
+  const denied = await picking;
+  expect(denied.attachments).toEqual([]);
+  expect(denied.error).toBeTruthy();
+  expect(camera.launchCameraAsync).not.toHaveBeenCalled();
+  expect(camera.launchImageLibraryAsync).not.toHaveBeenCalled();
+  expect(isForegroundHandoffActive()).toBe(false);
+});
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 

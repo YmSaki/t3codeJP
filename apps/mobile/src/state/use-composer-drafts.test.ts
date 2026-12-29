@@ -23,6 +23,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -135,8 +136,14 @@ const composerAttachmentCleanupMocks = vi.hoisted(() => ({
   releaseUploads: vi.fn(async () => undefined),
 }));
 
-const pickMedia = vi.hoisted(() => vi.fn());
-vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: pickMedia }));
+const picker = vi.hoisted(() => ({
+  launchImageLibraryAsync: vi.fn(),
+  launchCameraAsync: vi.fn(),
+  requestCameraPermissionsAsync: vi.fn(async () => ({ granted: true })),
+}));
+vi.mock("expo-image-picker", () => picker);
+vi.mock("expo-device", () => ({ isDevice: true }));
+vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 const incomingShareStorageMocks = vi.hoisted(() => ({
   load: vi.fn<typeof import("../features/sharing/incoming-share-storage").loadIncomingShareDrafts>(
@@ -243,9 +250,66 @@ const DRAFT: ComposerDraft = {
   attachments: [],
 };
 
-it.each(["picker open", "reading image"] as const)(
-  "recovers only accepted screenshots when a question is cancelled while %s",
-  async (stage) => {
+it("skips camera permission when other answers use all attachment slots", async () => {
+  picker.requestCameraPermissionsAsync.mockClear();
+  picker.launchCameraAsync.mockReset().mockResolvedValue({ canceled: true });
+  const result = await pickQuestionAttachments({
+    key: "full-request",
+    kind: "camera",
+    countOtherAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+    isActive: () => true,
+    append: () => 0,
+  });
+  expect(picker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+  expect(picker.launchCameraAsync).not.toHaveBeenCalled();
+  expect(result.error).toBeTruthy();
+});
+
+it.each(["resolved", "unmounted", "full"])(
+  "does not launch the camera if the question is %s while awaiting permission",
+  async (reason) => {
+    const key = questionAttachmentDraftKey(
+      EnvironmentId.make("environment"),
+      ThreadId.make("thread"),
+      RuntimeRequestId.make("input"),
+      "language",
+    );
+    const requested = Promise.withResolvers<void>();
+    const permission = Promise.withResolvers<{ granted: boolean }>();
+    picker.requestCameraPermissionsAsync.mockImplementationOnce(() => {
+      requested.resolve();
+      return permission.promise;
+    });
+    picker.launchCameraAsync.mockReset().mockResolvedValue({ canceled: true });
+    let active = true;
+    let otherCount = 0;
+    const picking = pickQuestionAttachments({
+      key,
+      kind: "camera",
+      countOtherAttachments: () => otherCount,
+      isActive: () => active,
+      append: (attachments) => appendComposerDraftAttachments(key, attachments),
+    });
+    await requested.promise;
+    if (reason === "resolved") resolveQuestionImagePreparations(key, "environment:thread");
+    else if (reason === "unmounted") active = false;
+    else otherCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+    permission.resolve({ granted: true });
+    expect(await picking).toEqual({ error: null, rejected: 0 });
+    expect(picker.launchCameraAsync).not.toHaveBeenCalled();
+    expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
+    expect(getComposerDraftSnapshot("environment:thread").attachments).toEqual([]);
+  },
+);
+
+it.each([
+  { kind: "library", stage: "picker open" },
+  { kind: "library", stage: "reading image" },
+  { kind: "camera", stage: "picker open" },
+  { kind: "camera", stage: "reading image" },
+] as const)(
+  "recovers only accepted $kind images when a question is cancelled while $stage",
+  async ({ kind, stage }) => {
     const questionKey = questionAttachmentDraftKey(
       EnvironmentId.make("environment"),
       ThreadId.make("thread"),
@@ -272,13 +336,15 @@ it.each(["picker open", "reading image"] as const)(
       reading.resolve();
       return bytes.promise;
     });
+    const pickMedia = kind === "camera" ? picker.launchCameraAsync : picker.launchImageLibraryAsync;
     pickMedia.mockImplementationOnce(() => {
       opened.resolve();
       return selection.promise;
     });
     const picking = pickQuestionAttachments({
       key: questionKey,
-      kind: "media",
+      kind,
+      countOtherAttachments: () => 0,
       isActive: () => true,
       append: (attachments) => appendComposerDraftAttachments(questionKey, attachments),
     });

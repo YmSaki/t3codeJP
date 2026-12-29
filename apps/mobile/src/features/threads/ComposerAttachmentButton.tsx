@@ -9,6 +9,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { PaneSheet } from "../../components/ui/PaneSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import type { ComposerMediaSource } from "../../lib/composerImages";
 import { formSheetDetents } from "../../native/sheet-surface";
 import { useComposerPathSearch } from "../../state/queries";
 
@@ -55,7 +56,7 @@ export function ComposerAttachmentButton(props: {
     readonly onFolder: (path: string) => void;
     readonly onPlugin: (plugin: ServerProviderPlugin) => void;
   };
-  readonly onPickMedia: () => Promise<void>;
+  readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
 }) {
   const gt = useGT();
@@ -170,9 +171,14 @@ export function ComposerAttachmentButton(props: {
                   <T>Files and folders</T>
                 </Text>
                 <AddRow
+                  title={gt("Take Photo")}
+                  symbol="camera"
+                  onPress={() => close(() => void props.onPickMedia("camera"))}
+                />
+                <AddRow
                   title={gt("Photo Library")}
                   symbol="photo"
-                  onPress={() => close(() => void props.onPickMedia())}
+                  onPress={() => close(() => void props.onPickMedia("library"))}
                 />
                 {props.supportsFiles && (
                   <AddRow
