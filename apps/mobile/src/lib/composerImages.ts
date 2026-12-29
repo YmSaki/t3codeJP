@@ -447,7 +447,7 @@ export async function pickComposerImages(input: { readonly existingCount: number
   readonly images: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
 }> {
-  const result = await pickComposerMedia(input);
+  const result = await pickComposerMedia({ countAttachments: () => input.existingCount });
   return {
     images: result.attachments.filter((attachment) => attachment.type === "image"),
     error: result.error,
@@ -465,7 +465,7 @@ async function isCameraUnavailableIosSimulator(): Promise<boolean> {
 }
 
 export async function pickComposerMedia(input: {
-  readonly existingCount: number;
+  readonly countAttachments: () => number;
   readonly source?: ComposerMediaSource;
   readonly canOpenCamera?: () => boolean;
   readonly maxVideoBytes?: number;
@@ -474,7 +474,7 @@ export async function pickComposerMedia(input: {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
 }> {
-  const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
+  const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.countAttachments();
   if (remainingSlots <= 0) {
     return {
       attachments: [],
@@ -508,9 +508,12 @@ export async function pickComposerMedia(input: {
   let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
   try {
     if (input.source === "camera") {
-      if (input.canOpenCamera?.() === false) return { attachments: [], error: null };
+      const canOpen = () =>
+        input.canOpenCamera?.() !== false &&
+        input.countAttachments() < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+      if (!canOpen()) return { attachments: [], error: null };
       const permission = await imagePicker.requestCameraPermissionsAsync();
-      if (input.canOpenCamera?.() === false) return { attachments: [], error: null };
+      if (!canOpen()) return { attachments: [], error: null };
       if (!permission.granted) {
         return {
           attachments: [],

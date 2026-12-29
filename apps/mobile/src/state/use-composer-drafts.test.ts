@@ -23,6 +23,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -249,7 +250,22 @@ const DRAFT: ComposerDraft = {
   attachments: [],
 };
 
-it.each(["resolved", "unmounted"])(
+it("skips camera permission when other answers use all attachment slots", async () => {
+  picker.requestCameraPermissionsAsync.mockClear();
+  picker.launchCameraAsync.mockReset().mockResolvedValue({ canceled: true });
+  const result = await pickQuestionAttachments({
+    key: "full-request",
+    kind: "camera",
+    countOtherAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+    isActive: () => true,
+    append: () => 0,
+  });
+  expect(picker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+  expect(picker.launchCameraAsync).not.toHaveBeenCalled();
+  expect(result.error).toBeTruthy();
+});
+
+it.each(["resolved", "unmounted", "full"])(
   "does not launch the camera if the question is %s while awaiting permission",
   async (reason) => {
     const key = questionAttachmentDraftKey(
@@ -266,15 +282,18 @@ it.each(["resolved", "unmounted"])(
     });
     picker.launchCameraAsync.mockReset().mockResolvedValue({ canceled: true });
     let active = true;
+    let otherCount = 0;
     const picking = pickQuestionAttachments({
       key,
       kind: "camera",
+      countOtherAttachments: () => otherCount,
       isActive: () => active,
       append: (attachments) => appendComposerDraftAttachments(key, attachments),
     });
     await requested.promise;
     if (reason === "resolved") resolveQuestionImagePreparations(key, "environment:thread");
-    else active = false;
+    else if (reason === "unmounted") active = false;
+    else otherCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
     permission.resolve({ granted: true });
     expect(await picking).toEqual({ error: null, rejected: 0 });
     expect(picker.launchCameraAsync).not.toHaveBeenCalled();
@@ -325,6 +344,7 @@ it.each([
     const picking = pickQuestionAttachments({
       key: questionKey,
       kind,
+      countOtherAttachments: () => 0,
       isActive: () => true,
       append: (attachments) => appendComposerDraftAttachments(questionKey, attachments),
     });

@@ -74,7 +74,7 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerMedia({
-        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+        countAttachments: () => countComposerDraftAttachmentsAfterSelection(key, insertion),
         source,
         canOpenCamera: () => !signal.aborted,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,

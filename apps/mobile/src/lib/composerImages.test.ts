@@ -141,7 +141,7 @@ it("does not open the native camera on an iOS simulator", async () => {
   platform.OS = "ios";
   camera.requestCameraPermissionsAsync.mockClear();
   try {
-    const result = await pickComposerMedia({ source: "camera", existingCount: 0 });
+    const result = await pickComposerMedia({ source: "camera", countAttachments: () => 0 });
     expect(result.attachments).toEqual([]);
     expect(result.error).toBeTruthy();
     expect(camera.requestCameraPermissionsAsync).not.toHaveBeenCalled();
@@ -153,7 +153,7 @@ it("does not open the native camera on an iOS simulator", async () => {
 it("does not request the camera at capacity or launch a picker after denial", async () => {
   const full = await pickComposerMedia({
     source: "camera",
-    existingCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+    countAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   });
   expect(full.attachments).toEqual([]);
   expect(camera.requestCameraPermissionsAsync).not.toHaveBeenCalled();
@@ -163,7 +163,7 @@ it("does not request the camera at capacity or launch a picker after denial", as
     requested.resolve();
     return permission.promise;
   });
-  const picking = pickComposerMedia({ source: "camera", existingCount: 0 });
+  const picking = pickComposerMedia({ source: "camera", countAttachments: () => 0 });
   await Promise.race([requested.promise, picking]);
   expect(isForegroundHandoffActive()).toBe(true);
   permission.resolve({ granted: false });

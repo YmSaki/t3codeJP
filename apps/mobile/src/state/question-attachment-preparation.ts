@@ -85,22 +85,24 @@ export async function pickQuestionAttachments(
   input: QuestionAttachmentScope & {
     readonly key: string;
     readonly kind: ComposerMediaSource | "files";
+    readonly countOtherAttachments: () => number;
     readonly maxUploadBytes?: number | undefined;
   },
 ): Promise<{ error: string | null; rejected: number }> {
   const preparation = startQuestionImagePreparation(input.key, true);
   try {
-    const existingCount = getComposerDraftSnapshot(input.key).attachments.length;
+    const countAttachments = () =>
+      getComposerDraftSnapshot(input.key).attachments.length + input.countOtherAttachments();
     const acceptSelection = () => input.isActive() && preparation.acceptSelection();
     const result =
       input.kind === "files"
         ? await pickComposerFiles({
-            existingCount,
+            existingCount: countAttachments(),
             maxBytes: input.maxUploadBytes,
             acceptSelection,
           })
         : await pickComposerMedia({
-            existingCount,
+            countAttachments,
             source: input.kind,
             canOpenCamera: () => input.isActive() && preparation.destination() === input.key,
             maxVideoBytes: input.maxUploadBytes,
