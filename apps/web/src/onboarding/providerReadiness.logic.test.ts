@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getOnboardingProviderState,
   resolveOnboardingProviderLoginCommand,
+  resolveOnboardingProviderInstallCommand,
 } from "./providerReadiness.logic";
 
 const readyCodex: ServerProvider = {
@@ -70,6 +71,18 @@ describe("getOnboardingProviderState", () => {
       "install",
     );
   });
+});
+
+it("keeps the Codex installer non-interactive on the selected host", () => {
+  expect(resolveOnboardingProviderInstallCommand("codex", "linux")).toContain(
+    "CODEX_NON_INTERACTIVE=1 sh",
+  );
+  expect(resolveOnboardingProviderInstallCommand("codex", "windows")).toContain(
+    "$env:CODEX_NON_INTERACTIVE='1'",
+  );
+  expect(resolveOnboardingProviderInstallCommand("claudeAgent", "linux")).not.toContain(
+    "CODEX_NON_INTERACTIVE",
+  );
 });
 
 describe("resolveOnboardingProviderLoginCommand", () => {

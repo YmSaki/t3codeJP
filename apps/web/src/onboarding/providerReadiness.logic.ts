@@ -51,8 +51,9 @@ const NATIVE_INSTALL_COMMANDS = {
     posix: "curl -fsSL https://claude.ai/install.sh | bash",
   },
   codex: {
-    windows: "irm https://chatgpt.com/codex/install.ps1 | iex",
-    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    windows:
+      "& { $previous = $env:CODEX_NON_INTERACTIVE; try { $env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex } finally { $env:CODEX_NON_INTERACTIVE=$previous } }",
+    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
   },
 } as const;
 
