@@ -876,8 +876,9 @@ export const make = Effect.gen(function* () {
   const pushCurrentBranch = Effect.fn("GitManager.pushCurrentBranch")(function* (
     cwd: string,
     branch: string | null,
+    expectedBranch?: string,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch);
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -2709,10 +2710,18 @@ export const make = Effect.gen(function* () {
       readonly baseRef: string;
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
+    expectedBranch?: string | null,
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
     const details = yield* gitCore.statusDetails(cwd);
+    if (expectedBranch !== undefined && details.branch !== expectedBranch) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd,
+        detail: "The checked-out branch changed. No pull request was opened. Try again.",
+      });
+    }
     const branch = details.branch ?? fallbackBranch;
     if (!branch) {
       return yield* new GitManagerError({
@@ -2897,7 +2906,7 @@ export const make = Effect.gen(function* () {
       );
     }
     const push = needsPush
-      ? yield* pushCurrentBranch(input.cwd, status.branch).pipe(
+      ? yield* pushCurrentBranch(input.cwd, null, status.branch ?? undefined).pipe(
           Effect.mapError(
             (cause) =>
               new GitManagerError({
@@ -2928,6 +2937,7 @@ export const make = Effect.gen(function* () {
         input.baseBranch,
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
+        status.branch,
       );
     }).pipe(
       // A push changes the ahead count, and a new PR changes the branch's PR lookup, so

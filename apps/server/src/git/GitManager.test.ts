@@ -4927,6 +4927,43 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("refuses to open a pull request if the checkout changed after push", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/to-publish"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Feature"]);
+      const gate = {
+        matches: (args: ReadonlyArray<string>) => args[0] === "push",
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const { manager, providerCalls } = yield* makeManager({ gitSpawnGate: gate });
+      const action = yield* Effect.forkChild(
+        manager
+          .createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Feature",
+            body: "Body",
+          })
+          .pipe(Effect.flip),
+      );
+      yield* Deferred.await(gate.reached);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* Deferred.succeed(gate.release, undefined);
+      const error = yield* Fiber.join(action);
+      expect(error).toMatchObject({
+        _tag: "GitManagerError",
+        detail: expect.stringContaining("checked-out branch changed"),
+      });
+      expect(created(providerCalls)).toHaveLength(0);
+    }),
+  );
+
   it.effect("createPullRequest pushes the branch before opening its PR", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
