@@ -96,6 +96,41 @@ function project(id: string): Project {
   };
 }
 
+it("keeps the sidebar project filter when adding a project and searches only project names", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  const projects = [project("alpha"), project("address")];
+  const scopeKey = buildSidebarProjectSnapshots({
+    projects,
+    settings: DEFAULT_CLIENT_SETTINGS,
+    primaryEnvironmentId: null,
+    resolveEnvironmentLabel: () => null,
+  }).find((group) => group.id === projects[0]!.id)!.projectKey;
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [scopeKey] });
+  vi.mocked(useProjects).mockReturnValue(projects);
+  stack.defer(() => vi.mocked(useProjects).mockReset());
+  vi.mocked(openCommandPalette).mockClear();
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  await screen.getByRole("combobox", { name: /alpha/ }).click();
+  const search = page.getByPlaceholder("Search projects...");
+  const add = page.getByRole("option", { name: "Add project" });
+  await expect.element(add).toBeVisible();
+  await userEvent.type(search, "add");
+  await expect.element(page.getByRole("option", { name: /address/ })).toBeVisible();
+  await expect.element(add).not.toBeInTheDocument();
+  await userEvent.clear(search);
+  await add.click();
+  await expect.element(search).not.toBeInTheDocument();
+  expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "add-project" });
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([scopeKey]);
+});
+
 describe("sidebar header new thread", () => {
   it.each([
     { mode: "list", count: 2, shift: false, scoped: false, picker: true },
