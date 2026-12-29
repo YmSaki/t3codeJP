@@ -1,7 +1,6 @@
 import { useGT } from "gt-react";
 import {
   ChevronDownIcon,
-  FolderPlusIcon,
   FolderSearchIcon,
   HistoryIcon,
   SearchIcon,
@@ -28,7 +27,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
-  onNewProject: () => void;
   onNewThread: (event: ReactMouseEvent) => void;
   onNewThreadIn: () => void;
   onImportSessions: () => void;
@@ -49,7 +47,6 @@ export interface SidebarThreadHeaderProps {
 export function SidebarThreadHeader({
   hasProjects,
   projectScope,
-  onNewProject,
   onNewThread,
   onNewThreadIn,
   onImportSessions,
@@ -197,14 +194,7 @@ export function SidebarThreadHeader({
             </Button>
           ) : null}
         </div>
-        {hasProjects ? (
-          <div className="flex shrink-0 items-center">
-            {projectScope}
-            <SidebarHeaderIconButton label={gt("Add project")} onClick={onNewProject}>
-              <FolderPlusIcon />
-            </SidebarHeaderIconButton>
-          </div>
-        ) : null}
+        {hasProjects ? projectScope : null}
       </div>
     </div>
   );
