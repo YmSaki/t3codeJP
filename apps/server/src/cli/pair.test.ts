@@ -553,7 +553,7 @@ describe("t3 pair", () => {
     withDescriptorServer(
       (origin) =>
         Effect.gen(function* () {
-          const baseDir = yield* makeFixtureDir("t3-pair-protocol-test-");
+          const baseDir = yield* makeFixtureDir("t3 pair protocol test-");
           yield* persistServerRuntimeState({
             path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
             state: yield* makePersistedServerRuntimeState({

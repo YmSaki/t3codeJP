@@ -53,6 +53,9 @@ describe("runMigrations", () => {
     "archived",
     "bad-archive",
     "lost-archive",
+    "lost-history",
+    "empty-history",
+    "orphaned-archive",
     "missing-index",
     "partial-target",
     "future",
@@ -64,6 +67,14 @@ describe("runMigrations", () => {
   ])("imports only verified upstream histories and rolls back failures: %s", (variant) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      if (variant === "orphaned-archive") {
+        yield* sql`CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)`;
+        yield* sql`CREATE TABLE t3codejp_upstream_migrations AS SELECT * FROM effect_sql_migrations`;
+        const failure = yield* Effect.flip(checkMigrations());
+        assert.equal(failure._tag, "MigrationError");
+        assert.deepStrictEqual(yield* history, []);
+        return;
+      }
       const restored =
         variant === "archived" || variant === "bad-archive" || variant === "lost-archive";
       yield* runMigrations({ toMigrationInclusive: restored ? 119 : 105 });
@@ -115,6 +126,14 @@ describe("runMigrations", () => {
         if (variant === "lost-archive") yield* sql`DROP TABLE t3codejp_upstream_migrations`;
         if (variant === "bad-archive")
           yield* sql`DELETE FROM t3codejp_upstream_migrations WHERE migration_id = 111`;
+      }
+      if (variant === "lost-history" || variant === "empty-history") {
+        if (variant === "lost-history") yield* sql`DROP TABLE effect_sql_migrations`;
+        else yield* sql`DELETE FROM effect_sql_migrations`;
+        const failure = yield* Effect.flip(checkMigrations());
+        assert.equal(failure._tag, "MigrationError");
+        assert.include(failure.message, "without matching migration history");
+        return;
       }
       if (variant === "missing-index") yield* sql`DROP INDEX workflow_runs_skipped`;
       if (variant === "missing-column")

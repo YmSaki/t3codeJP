@@ -50,7 +50,8 @@ const toolVersions = (name, requiredVersion, entry, record) => {
   if (unreadable) return null;
   let runningVersion = null;
   if (record?.entryPath && record?.pid) {
-    if (!Number.isSafeInteger(hub.pid) || hub.pid <= 0) throw Error("Invalid hub PID");
+    if (!Number.isSafeInteger(record.pid) || record.pid <= 0)
+      throw Error("Invalid device tool PID");
     const command = run("ps", ["-p", String(record.pid), "-o", "command="]).stdout || "";
     runningVersion =
       installedVersions.find((version) => {

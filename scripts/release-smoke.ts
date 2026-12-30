@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import { vitePlusCommand } from "./check-changed-command.ts";
 
 const repoRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 
@@ -21,18 +22,10 @@ const workspaceFiles = [
   "apps/mobile/modules/t3-source-text/package.json",
   "apps/mobile/modules/t3-review-diff/package.json",
   "apps/mobile/modules/t3-terminal/package.json",
-  "apps/mobile-nitro/package.json",
-  "apps/mobile-nitro/Modules/T3Clerk/package.json",
-  "apps/mobile-nitro/Modules/T3Highlights/package.json",
-  "apps/mobile-nitro/Modules/T3Markdown/package.json",
-  "apps/mobile-nitro/Modules/T3Platform/package.json",
-  "apps/mobile-nitro/Modules/T3ReviewDiff/package.json",
-  "apps/mobile-nitro/Modules/T3Terminal/package.json",
-  "apps/mobile-nitro/Modules/T3UIKit/package.json",
-  "apps/mobile-nitro/Modules/T3Voice/package.json",
-  "apps/docs/package.json",
   "apps/marketing/package.json",
+  "evals/package.json",
   "infra/relay/package.json",
+  "infra/task-cache/package.json",
   "oxlint-plugin-t3code/package.json",
   "packages/audio-cpp/package.json",
   "packages/client-runtime/package.json",
@@ -52,7 +45,6 @@ const workspaceFiles = [
   "packages/provider-kiro/package.json",
   "packages/provider-muse/package.json",
   "packages/provider-opencode/package.json",
-  "packages/issue-tracker-jira/package.json",
   "packages/issue-tracker-linear/package.json",
   "packages/secret-provider-core/package.json",
   "packages/secret-provider-definitions/package.json",
@@ -252,7 +244,8 @@ try {
     },
   );
 
-  NodeChildProcess.execFileSync("vp", ["install", "--lockfile-only", "--ignore-scripts"], {
+  const [command, args] = vitePlusCommand(["install", "--lockfile-only", "--ignore-scripts"]);
+  NodeChildProcess.execFileSync(command, args, {
     cwd: tempRoot,
     stdio: "inherit",
   });

@@ -466,7 +466,13 @@ export function layerWithRegistry<Error>(
             })
           : PmTurnContext.layerEmpty,
         ModelManifest.layerTest,
-        ProviderRegistry.layerEmpty,
+        Layer.unwrap(
+          Effect.map(Effect.serviceOption(ProviderRegistry.ProviderRegistry), (registry) =>
+            registry._tag === "Some"
+              ? Layer.succeed(ProviderRegistry.ProviderRegistry, registry.value)
+              : ProviderRegistry.layerEmpty,
+          ),
+        ),
         SecretStorePlatform.layerMemory(),
       ),
     ),

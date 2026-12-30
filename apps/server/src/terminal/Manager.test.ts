@@ -1756,7 +1756,11 @@ it.layer(
     platform: "linux" | "win32",
     runner: ProcessRunner.ProcessRunner["Service"],
   ) =>
-    createManager(5, { subprocessPollIntervalMs: 1_000, processKillGraceMs: 0 }).pipe(
+    createManager(5, {
+      processTable: null,
+      subprocessPollIntervalMs: 1_000,
+      processKillGraceMs: 0,
+    }).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provide(layerWithHostPlatform(platform)),
     );
@@ -1784,7 +1788,10 @@ it.layer(
           ),
         ).toBe(true);
         yield* manager.close({ threadId: "thread-1" });
-      }).pipe(Effect.provide(TestClock.layer())),
+      }).pipe(
+        Effect.provideService(WindowsProcessTable.NativeBinding, null),
+        Effect.provide(TestClock.layer()),
+      ),
   );
 
   it.effect("idles at least as long as a slow process-table query took before the next", () =>
@@ -1807,7 +1814,10 @@ it.layer(
       const [slow, next] = queries;
       expect(next?.start).toBe(slow!.end! + 20_000);
       yield* manager.close({ threadId: "thread-1" });
-    }).pipe(Effect.provide(TestClock.layer())),
+    }).pipe(
+      Effect.provideService(WindowsProcessTable.NativeBinding, null),
+      Effect.provide(TestClock.layer()),
+    ),
   );
 
   it.effect("ends a hung process-table query and paces the retry", () =>
@@ -1829,7 +1839,10 @@ it.layer(
       expect(hung!.end! - hung!.start).toBe(15_000);
       expect(next!.start - hung!.end!).toBe(60_000);
       yield* manager.close({ threadId: "thread-1" });
-    }).pipe(Effect.provide(TestClock.layer())),
+    }).pipe(
+      Effect.provideService(WindowsProcessTable.NativeBinding, null),
+      Effect.provide(TestClock.layer()),
+    ),
   );
 
   it.effect.each([
@@ -1862,7 +1875,10 @@ it.layer(
         expect(ptyAdapter.processes[0]!.resizeCalls).toEqual([{ cols: 80, rows: 30 }]);
         expect(ptyAdapter.processes[0]!.killed).toBe(false);
         yield* manager.close({ threadId: "thread-1" });
-      }).pipe(Effect.provide(TestClock.layer())),
+      }).pipe(
+        Effect.provideService(WindowsProcessTable.NativeBinding, null),
+        Effect.provide(TestClock.layer()),
+      ),
   );
 
   it.effect("keeps terminals that get input or output while closeIdle checks them", () =>

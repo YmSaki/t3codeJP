@@ -466,12 +466,21 @@ it("uses the trigger's local open and close delays for the shared popup", async 
     act(() => {
       vi.advanceTimersByTime(ms);
     });
-  await userEvent.hover(trigger);
+  const pointer = (type: string) =>
+    trigger.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerType: "mouse", relatedTarget: document.body }),
+    );
+  await act(() => {
+    pointer("pointerover");
+    pointer("pointermove");
+  });
   await advance(149);
   expect(trigger.hasAttribute("aria-describedby")).toBe(false);
   await advance(1);
   expect(trigger.hasAttribute("aria-describedby")).toBe(true);
-  await userEvent.unhover(trigger);
+  await act(() => {
+    pointer("pointerout");
+  });
   await advance(149);
   expect(trigger.hasAttribute("aria-describedby")).toBe(true);
   await advance(1);

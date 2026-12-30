@@ -323,7 +323,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                         platform === "win32"
                           ? "t3codejp-task.xml"
                           : platform === "darwin"
-                            ? "com.t3io.github.ymsaki.t3codejp.service.plist"
+                            ? "io.github.ymsaki.t3codejp.service.plist"
                             : "t3codejp.service",
                     }
                   : {}),
@@ -1068,7 +1068,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       expect(
         plan.unitPath.endsWith(
-          path.join("Library", "LaunchAgents", "com.t3io.github.ymsaki.t3codejp.service.plist"),
+          path.join("Library", "LaunchAgents", "io.github.ymsaki.t3codejp.service.plist"),
         ),
       ).toBe(true);
       expect(yield* fs.readFileString(plan.unitPath)).toContain(
@@ -1108,7 +1108,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands.some((command) => command.startsWith("systemctl "))).toBe(false);
       // launchd can take 90s to bootout; the runner's 60s default could let bootstrap race it.
       expect(
-        timeouts.get("launchctl bootout --wait gui/501/com.t3io.github.ymsaki.t3codejp.service"),
+        timeouts.get("launchctl bootout --wait gui/501/io.github.ymsaki.t3codejp.service"),
       ).toEqual(Duration.seconds(120));
     }),
   );
@@ -1559,8 +1559,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     Effect.gen(function* () {
       const { service, control } = yield* makeHarness("darwin");
       yield* service.install();
-      control.failCommand =
-        "launchctl bootout --wait gui/501/com.t3io.github.ymsaki.t3codejp.service";
+      control.failCommand = "launchctl bootout --wait gui/501/io.github.ymsaki.t3codejp.service";
 
       yield* service.install();
       expect((yield* service.status).current).toBe(true);

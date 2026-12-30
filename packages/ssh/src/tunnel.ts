@@ -697,37 +697,18 @@ T3_RUNTIME_DIR="$HOME/${DEFAULT_HOME_DIRECTORY}/runtime/versions/$T3_ARCHIVE_VER
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
-if ! t3_runtime_ready; then
-  mkdir -p "$HOME/${DEFAULT_HOME_DIRECTORY}/runtime/versions"
-  T3_LOCK="$HOME/${DEFAULT_HOME_DIRECTORY}/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
-  # uutils mkdir can report success on EEXIST, so use shell noclobber.
-  # An empty lock gets a short grace period for its owner to publish a PID.
-  T3_LOCK_WAITED=0
-  T3_LOCK_UNOWNED=0
-  while ! (set -C; printf '%s\\n' "$$" > "$T3_LOCK") 2>/dev/null; do
-    T3_LOCK_OWNER="$(cat "$T3_LOCK" 2>/dev/null || true)"
-    if [ -n "$T3_LOCK_OWNER" ]; then
-      T3_LOCK_UNOWNED=0
-      if ! kill -0 "$T3_LOCK_OWNER" 2>/dev/null; then
-        rm -rf "$T3_LOCK"
-        continue
-      fi
-    else
-      T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
-      if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then
-        rm -rf "$T3_LOCK"
-        continue
-      fi
-    fi
-    if [ "$T3_LOCK_WAITED" -ge @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ ]; then
-      printf 'Another t3 %s installation has held %s for too long.\\n' "$T3_ARCHIVE_VERSION" "$T3_LOCK" >&2
-      exit 1
-    fi
-    sleep 1
-    T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))
-  done
-  trap 'rm -rf "$T3_LOCK"' EXIT
-fi
+if t3_runtime_ready; then exec "$T3_RUNTIME_DIR/t3" "$@"; fi
+mkdir -p "$HOME/${DEFAULT_HOME_DIRECTORY}/runtime/versions"
+T3_LOCK="$HOME/${DEFAULT_HOME_DIRECTORY}/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
+T3_STAGING=
+${REMOTE_LOCK_SCRIPT}
+t3_cleanup_install() {
+  if [ -n "$T3_STAGING" ]; then rm -rf "$T3_STAGING"; fi
+  t3_release_lock "$T3_LOCK"
+}
+trap t3_cleanup_install EXIT
+trap 'exit 1' HUP INT PIPE TERM
+t3_acquire_lock "$T3_LOCK" @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ "t3 $T3_ARCHIVE_VERSION" installation
 if ! t3_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
   case "$(uname -s) $(uname -m)" in
@@ -742,7 +723,6 @@ if ! t3_runtime_ready; then
     exit 1
   fi
   T3_STAGING="$(mktemp -d "$HOME/${DEFAULT_HOME_DIRECTORY}/runtime/versions/.staging-XXXXXX")"
-  trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
   # Downloader stderr can echo the signed URL, so drop it and report only its exit status.
   t3_fetch() {
     if command -v curl >/dev/null 2>&1; then T3_FETCH_TOOL=curl; curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2" 2>/dev/null

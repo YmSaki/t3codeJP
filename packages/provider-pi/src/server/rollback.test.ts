@@ -1,3 +1,4 @@
+import * as Path from "effect/Path";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -39,12 +40,13 @@ it.effect.each([
   Effect.gen(function* () {
     const repro =
       scenario === "a checkpoint recorded before upgrading, followed by a session switch";
+    const path = yield* Path.Path;
     const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const [oldFile, currentFile, previousForkFile, forkedFile] = [
-      `${dir}/old.jsonl`,
-      `${dir}/current.jsonl`,
-      `${dir}/previous-fork.jsonl`,
-      `${dir}/forked.jsonl`,
+      path.join(dir, "old.jsonl"),
+      path.join(dir, "current.jsonl"),
+      path.join(dir, "previous-fork.jsonl"),
+      path.join(dir, "forked.jsonl"),
     ];
     const oldEntries = [
       sessionMessage("u1", null, "user", 10),
@@ -175,8 +177,12 @@ it.effect.each([
 
 it.effect("rolls back a session whose full Pi listing is too large to read over RPC", () =>
   Effect.gen(function* () {
+    const path = yield* Path.Path;
     const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-    const [currentFile, forkedFile] = [`${dir}/current.jsonl`, `${dir}/forked.jsonl`];
+    const [currentFile, forkedFile] = [
+      path.join(dir, "current.jsonl"),
+      path.join(dir, "forked.jsonl"),
+    ];
     const tree = yield* makeSessionTreeFake({
       initialFile: currentFile,
       forkFile: forkedFile,

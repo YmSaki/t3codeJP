@@ -809,7 +809,6 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql<{ readonly name: string }>`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('effect_sql_migrations','t3codejp_upstream_migrations')
   `;
-  if (tables.length === 0) return { latest: 0, preview: false, importRequired: false };
   const archived = tables.some(({ name }) => name === "t3codejp_upstream_migrations");
   if (archived && tables.length !== 2) {
     return yield* new Migrator.MigrationError({
@@ -817,9 +816,27 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       message: "Orphaned upstream migration archive.",
     });
   }
-  const recorded = yield* sql<MigrationRow>`
+  const recorded =
+    tables.length === 0
+      ? []
+      : yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
+  if (recorded.length === 0) {
+    const existing = yield* sql`
+      SELECT 1 FROM sqlite_master
+      WHERE type = 'table' AND name IN ('orchestration_events', 'orchestration_v2_events',
+        'agent_feedback', 'layout_command_approvals')
+      LIMIT 1
+    `;
+    if (archived || existing.length > 0) {
+      return yield* new Migrator.MigrationError({
+        kind: "BadState",
+        message: "Existing database tables without matching migration history.",
+      });
+    }
+    return { latest: 0, preview: false, importRequired: false };
+  }
   const result = checkMigrationHistory(recorded, throughId);
   if (result.reason !== undefined) {
     return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });

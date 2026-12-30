@@ -3950,6 +3950,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session: TerminalSessionState,
       ) {
         cleanupProcessHandles(session);
+        finishOutput(session.history);
         yield* persistHistory(session.threadId, session.terminalId, session.history);
         if (!session.process) return;
         yield* clearKillFiber(session.process);

@@ -161,7 +161,6 @@ it.effect("probes an installed Codex without the server's AppImage runtime", () 
     });
     expect((yield* h.installation.resolve()).source).toBe("local");
     expect(probeEnvs).toHaveLength(2);
-    // The spawn extends process.env, so only an explicit undefined keeps these out of the child.
     for (const env of probeEnvs) {
       expect(env).toHaveProperty("APPIMAGE", undefined);
       expect(env).toHaveProperty("APPDIR", undefined);
@@ -357,7 +356,13 @@ const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* 
     `${installation.managedDirectory}/active.json`,
     JSON.stringify({ version }),
   );
-  return yield* makeHarness({ baseDir });
+  // Startup extraction inherits the harness PATH. Expose tar without discovering a real Codex.
+  const tools = `${baseDir}/tools-on-path`;
+  yield* fs.makeDirectory(tools);
+  yield* fs.writeFileString(`${tools}/tar`, '#!/bin/sh\nPATH=/usr/bin:/bin exec tar "$`"\n', {
+    mode: 0o755,
+  });
+  return yield* makeHarness({ baseDir, environment: { PATH: tools } });
 });
 
 it.effect("requires an update before running an older activated managed installation", () =>
