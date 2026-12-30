@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createPmBoardEnvironmentAtoms } from "@t3tools/client-runtime/state/pmBoard";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentThreadDetails } from "./threads";

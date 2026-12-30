@@ -1,4 +1,4 @@
-import type { ConnectDeviceOperation, ConnectDeviceFrame } from "@t3tools/contracts";
+import type { ConnectDeviceOperation, ConnectDeviceFrame } from "@t3tools/contracts/device";
 import type { DeviceStreamClient } from "@t3tools/client-runtime/device/stream";
 
 export async function sendDeviceOperation(

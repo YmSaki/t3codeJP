@@ -1,12 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import {
-  AuthMcpClientAccess,
-  EnvironmentId,
-  OrchestratorMcpFailure,
-  PeerLinkError,
-  type PeerLinkSummary,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PeerLinkError, type PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

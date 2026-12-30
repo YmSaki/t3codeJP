@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ConnectDeviceExchange } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ConnectDeviceExchange } from "@t3tools/contracts/device";
 import { it, vi, expect } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** A folder's own provider config can add models that only its workspace snapshot lists. */
 export const withWorkspaceModels = (

@@ -1,8 +1,5 @@
-import {
-  AgentWorklogEntry,
-  type OrchestrationV2DomainEvent,
-  type WorklogFilter,
-} from "@t3tools/contracts";
+import { AgentWorklogEntry, type WorklogFilter } from "@t3tools/contracts/worklog";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -94,7 +91,7 @@ const makePeerWorklogFetcher = Effect.fn("WorklogRuntimeWiring.makePeerWorklogFe
     const fetcher: PeerWorklogFetcher = Effect.fn("WorklogRuntimeWiring.peerFetcher")(function* (
       filter?: WorklogFilter,
     ) {
-      if (!(yield* links.enabled)) return [];
+      if (links.disabled !== undefined) return [];
       const peers = (yield* links.names.pipe(Effect.orElseSucceed(() => []))).filter(
         (peer) =>
           filter?.environmentIds === undefined ||

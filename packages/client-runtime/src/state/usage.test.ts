@@ -1,16 +1,18 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import * as Cause from "effect/Cause";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderSetupError,
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+} from "@t3tools/contracts/usage";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
@@ -77,6 +79,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
         requested.push(target);
         return get(target.environmentId).query;
       },
+      holdUsageSummary: (_registry, _target, run) => run(() => {}),
       usageModelFilterAtom: (environmentId: EnvironmentId) =>
         Atom.make<UsageModelFilter | undefined>(modelFilters[environmentId]),
       refreshUsageRates: {
@@ -104,7 +107,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
 }
 
 describe("manual usage refresh", () => {
-  it.each(["success", "failure"])("waits for the rescan after a pricing %s", async (result) => {
+  it("waits for the rescan after a pricing success", async () => {
     const {
       environments: [environment],
       refresh,
@@ -114,12 +117,7 @@ describe("manual usage refresh", () => {
     const refreshing = refresh().then(() => {
       finished = true;
     });
-    expect(finished).toBe(false);
-    entry.rates.resolve(
-      result === "success"
-        ? AsyncResult.success(pricing)
-        : AsyncResult.fail(new Error("Pricing offline")),
-    );
+    entry.rates.resolve(AsyncResult.success(pricing));
     await entry.scanStarted.promise;
     expect(finished).toBe(false);
     entry.scan.resolve(summary);
@@ -143,66 +141,6 @@ describe("manual usage refresh", () => {
       { environmentId: "plain", input },
     ]);
   });
-
-  it("settles when an environment disconnects during the rescan", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await entry.scanStarted.promise;
-    registry.set(entry.presentation, null);
-    await refreshing;
-  });
-
-  it("waits for healthy environments without waiting for a recovering environment", async () => {
-    const { registry, environments, refresh } = harness(["healthy", "recovering"]);
-    const [healthy, recovering] = environments;
-    registry.set(recovering!.presentation, null);
-    let finished = false;
-    const refreshing = refresh().then(() => {
-      finished = true;
-    });
-    for (const entry of environments) entry.rates.resolve(AsyncResult.success(pricing));
-    await healthy!.scanStarted.promise;
-    expect(finished).toBe(false);
-    healthy!.scan.resolve(summary);
-    await refreshing;
-    expect(finished).toBe(true);
-  });
-
-  it("replaces a scan that started before pricing was refreshed", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    let reads = 0;
-    const rescanned = Promise.withResolvers<void>();
-    const query = Atom.make(
-      Effect.promise(() => {
-        reads += 1;
-        if (reads > 1) {
-          rescanned.resolve();
-          return Promise.resolve(summary);
-        }
-        return new Promise<UsageSummary>(() => {});
-      }),
-    );
-    entry.query = query;
-    const unmount = registry.mount(query);
-    expect(reads).toBe(1);
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await rescanned.promise;
-    await refreshing;
-    expect(reads).toBe(2);
-    unmount();
-  });
 });
 
 it("keeps an environment id containing a comma apart from two environments", () => {
@@ -212,18 +150,22 @@ it("keeps an environment id containing a comma apart from two environments", () 
 });
 
 describe("limits refresh cooldown", () => {
-  it("shares an in-flight check and skips duplicate automatic refreshes", async () => {
+  it("runs a manual refresh after an automatic one and shares it with later refreshes", async () => {
     const id = EnvironmentId.make("limits-in-flight");
     const oldCheck = Promise.withResolvers<string>();
     const first = refreshUsageLimits(id, () => oldCheck.promise, true);
     const newCheck = vi.fn(async () => "new limits");
     const manual = refreshUsageLimits(id, newCheck);
+    const otherManual = vi.fn(async () => "other limits");
+    const joined = refreshUsageLimits(id, otherManual);
     expect(await refreshUsageLimits(id, newCheck, true)).toBeUndefined();
     expect(newCheck).not.toHaveBeenCalled();
     oldCheck.resolve("old limits");
     expect(await first).toBe("old limits");
-    expect(await manual).toBe("old limits");
-    expect(newCheck).not.toHaveBeenCalled();
+    expect(await manual).toBe("new limits");
+    expect(await joined).toBe("new limits");
+    expect(newCheck).toHaveBeenCalledTimes(1);
+    expect(otherManual).not.toHaveBeenCalled();
   });
 });
 

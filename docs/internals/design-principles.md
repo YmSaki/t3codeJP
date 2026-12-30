@@ -25,7 +25,7 @@ Evaluate trade-offs against total system health rather than local convenience:
 ## Placement, abstraction, and adapter criteria
 
 - **Pure domain decisions** (`*.core.ts`): Place deterministic calculations, state transitions, and validation rules with no I/O in functional core modules inside the owning domain per [Functional core, imperative shell](./functional-core-shell.md). Being pure does not by itself justify placing single-domain logic in `packages/shared`.
-- **Stateful workflows and side effects**: Place I/O, persistence, and orchestration in Effect services per [Effect services](./effect-services.md), keeping RPC, HTTP, and MCP transports thin.
+- **Stateful workflows and side effects**: Place I/O, persistence, and orchestration in Effect services per [Effect services](02_effect-services.md), keeping RPC, HTTP, and MCP transports thin.
 - **Shared client logic**: Place multi-surface connection and client domain logic in `packages/client-runtime`, never duplicated across `apps/web`, `apps/desktop`, and `apps/mobile`.
 - **Adapters and abstraction boundaries**: Introduce an adapter only to isolate external systems, provider protocols, forges, or platform differences behind a normalized domain contract. Shared abstractions are justified only when callers share the same reason to change—not for superficial code similarity.
 - **Product and fork isolation (`H1`, `H3`)**: Resolve product and deployment differences at startup/build boundaries or adapters; pass typed capabilities inward. Never scatter `isFork` checks across core logic or clients, and never turn `packages/contracts` into a dumping ground for product-specific configuration.

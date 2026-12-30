@@ -1,4 +1,4 @@
-import { WINDOW_PALETTE_CLOSE_ID } from "@t3tools/contracts";
+import { WINDOW_PALETTE_CLOSE_ID } from "@t3tools/contracts/desktopWindowCapture";
 import { expect, it, vi } from "vite-plus/test";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../../commandPaletteStore";
 import { runWindowControl } from "./WindowInputCoordinator";

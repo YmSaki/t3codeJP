@@ -3,14 +3,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type MetaProject,
-  MetaProjectId,
-  type ProjectId,
-  type ThreadId,
-  type UnifiedAgentSessionImportResult,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type MetaProject, MetaProjectId } from "@t3tools/contracts/metaProject";
+import { type UnifiedAgentSessionImportResult } from "@t3tools/contracts/agentSessions";
 import type {
   RollupIssueEntry,
   RollupPullRequestEntry,
@@ -106,28 +101,28 @@ function threadStatusLabel(
 ): string {
   switch (status) {
     case "waiting_approval":
-      return gt("Waiting Approval");
+      return gt`Waiting Approval`;
     case "waiting_input":
-      return gt("Waiting Input");
+      return gt`Waiting Input`;
     case "error":
-      return gt("Error");
+      return gt`Error`;
     case "running":
-      return gt("Running");
+      return gt`Running`;
     case "idle":
-      return gt("Idle");
+      return gt`Idle`;
     case "settled":
-      return gt("Settled");
+      return gt`Settled`;
   }
 }
 
 function threadRoleLabel(role: RollupThreadEntry["role"], gt: ReturnType<typeof useGT>): string {
   switch (role) {
     case "pm":
-      return gt("PM");
+      return gt`PM`;
     case "cross_cutting":
-      return gt("Cross-Cutting");
+      return gt`Cross-Cutting`;
     case "standard":
-      return gt("Thread");
+      return gt`Thread`;
   }
 }
 
@@ -150,13 +145,13 @@ function prChecksLabel(
 ): string {
   switch (checksState) {
     case "passing":
-      return gt("Checks passing");
+      return gt`Checks passing`;
     case "failing":
-      return gt("Checks failing");
+      return gt`Checks failing`;
     case "pending":
-      return gt("Checks pending");
+      return gt`Checks pending`;
     default:
-      return gt("Checks unknown");
+      return gt`Checks unknown`;
   }
 }
 
@@ -299,15 +294,15 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
       const squashed = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to save instructions"),
-        description: squashed instanceof Error ? squashed.message : gt("Please try again."),
+        title: gt`Failed to save instructions`,
+        description: squashed instanceof Error ? squashed.message : gt`Please try again.`,
       });
       return;
     }
     setInstructionsDraft(null);
     toastManager.add({
       type: "success",
-      title: gt("Instructions saved"),
+      title: gt`Instructions saved`,
     });
   };
 
@@ -326,8 +321,8 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
       const squashed = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to update pin state"),
-        description: squashed instanceof Error ? squashed.message : gt("Please try again."),
+        title: gt`Failed to update pin state`,
+        description: squashed instanceof Error ? squashed.message : gt`Please try again.`,
       });
     }
   };
@@ -346,8 +341,8 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
       const squashed = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to remove repository"),
-        description: squashed instanceof Error ? squashed.message : gt("Please try again."),
+        title: gt`Failed to remove repository`,
+        description: squashed instanceof Error ? squashed.message : gt`Please try again.`,
       });
     }
   };
@@ -364,14 +359,14 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
       const squashed = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to delete Meta-Project"),
-        description: squashed instanceof Error ? squashed.message : gt("Please try again."),
+        title: gt`Failed to delete Meta-Project`,
+        description: squashed instanceof Error ? squashed.message : gt`Please try again.`,
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Meta-Project deleted"),
+      title: gt`Meta-Project deleted`,
     });
     props.onDeleted?.(metaProject.id);
   };
@@ -465,17 +460,17 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={appearance.color} size="default">
                 <MetaProjectIcon icon={appearance.icon} className="size-3.5" />
-                <span>{gt("Workspace")}</span>
+                <span>{gt`Workspace`}</span>
               </Badge>
               {metaProject.pinnedAt !== null ? (
                 <Badge variant="outline" size="sm">
                   <PinIcon className="size-3" />
-                  <span>{gt("Pinned")}</span>
+                  <span>{gt`Pinned`}</span>
                 </Badge>
               ) : null}
               {metaProject.archivedAt !== null ? (
                 <Badge variant="secondary" size="sm">
-                  {gt("Archived")}
+                  {gt`Archived`}
                 </Badge>
               ) : null}
             </div>
@@ -486,7 +481,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             ) : null}
 
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
-              <span>{gt("{count} repositories", { count: metaProject.members.length })}</span>
+              <span>{gt`${{ count: metaProject.members.length }} repositories`}</span>
               {uniqueMemberEnvIds.map((envId) => {
                 const env = envById.get(envId);
                 return (
@@ -523,7 +518,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                 if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
                   toastManager.add({
                     type: "error",
-                    title: gt("Could not change thread role"),
+                    title: gt`Could not change thread role`,
                     description: String(squashAtomCommandFailure(result)),
                   });
                 }
@@ -536,7 +531,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
               onClick={() => void handleTogglePin()}
             >
               <PinIcon className="size-4" />
-              {metaProject.pinnedAt !== null ? gt("Unpin") : gt("Pin")}
+              {metaProject.pinnedAt !== null ? gt`Unpin` : gt`Pin`}
             </Button>
             <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
               <PencilIcon className="size-4" />
@@ -545,7 +540,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label={gt("Refresh workspace")}
+              aria-label={gt`Refresh workspace`}
               onClick={() => {
                 metaProjectQuery.refresh();
                 rollupQuery.refresh();
@@ -556,7 +551,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             <Button
               size="icon-sm"
               variant="ghost-destructive"
-              aria-label={gt("Delete Meta-Project")}
+              aria-label={gt`Delete Meta-Project`}
               disabled={deleting}
               onClick={() => void handleDeleteMetaProject()}
             >
@@ -593,7 +588,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                   onClick={() => void handleSaveInstructions()}
                 >
                   <SaveIcon className="size-3.5" />
-                  {savingInstructions ? gt("Saving...") : gt("Save Handbook")}
+                  {savingInstructions ? gt`Saving...` : gt`Save Handbook`}
                 </Button>
               </div>
             </div>
@@ -602,15 +597,13 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
               rows={8}
               value={effectiveInstructions}
               onChange={(event) => setInstructionsDraft(event.target.value)}
-              placeholder={gt(
-                "Describe cross-repo conventions, contract boundaries, deployment sequence, and verification commands...",
-              )}
+              placeholder={gt`Describe cross-repo conventions, contract boundaries, deployment sequence, and verification commands...`}
             />
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>{gt("{count} characters", { count: effectiveInstructions.length })}</span>
+              <span>{gt`${{ count: effectiveInstructions.length }} characters`}</span>
               {instructionsDirty ? (
                 <Badge variant="warning" size="sm">
-                  {gt("Unsaved changes")}
+                  {gt`Unsaved changes`}
                 </Badge>
               ) : null}
             </div>
@@ -672,7 +665,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                         <Button
                           size="icon-tiny"
                           variant="ghost"
-                          aria-label={gt("Remove repository")}
+                          aria-label={gt`Remove repository`}
                           onClick={() =>
                             void handleRemoveMember(member.environmentId, member.projectId)
                           }
@@ -704,23 +697,23 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             >
               <Toggle value="threads" size="sm">
                 <MessageSquareIcon className="size-3.5" />
-                <span>{gt("Active Threads ({count})", { count: activeThreadCount })}</span>
+                <span>{gt`Active Threads (${{ count: activeThreadCount }})`}</span>
               </Toggle>
               <Toggle value="pull_requests" size="sm">
                 <PullRequestIcon className="size-3.5" />
-                <span>{gt("Pull Requests ({count})", { count: prCount })}</span>
+                <span>{gt`Pull Requests (${{ count: prCount }})`}</span>
               </Toggle>
               <Toggle value="issues" size="sm">
                 <AlertCircleIcon className="size-3.5" />
-                <span>{gt("Issues ({count})", { count: issueCount })}</span>
+                <span>{gt`Issues (${{ count: issueCount }})`}</span>
               </Toggle>
               <Toggle value="monitors" size="sm">
                 <RadarIcon className="size-3.5" />
-                <span>{gt("Repo Monitors")}</span>
+                <span>{gt`Repo Monitors`}</span>
               </Toggle>
               <Toggle value="import" size="sm">
                 <UploadIcon className="size-3.5" />
-                <span>{gt("Import Sessions")}</span>
+                <span>{gt`Import Sessions`}</span>
               </Toggle>
             </ToggleGroup>
 
@@ -809,14 +802,14 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                         </span>
                         {pr.isDraft ? (
                           <Badge variant="secondary" size="sm">
-                            {gt("Draft")}
+                            {gt`Draft`}
                           </Badge>
                         ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
                         {pr.repository} · {pr.host}
                         {pr.sources.length > 1
-                          ? ` · ${gt("{count} environments", { count: pr.sources.length })}`
+                          ? ` · ${gt`${{ count: pr.sources.length }} environments`}`
                           : ""}
                       </p>
                     </div>
@@ -824,7 +817,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                     <div className="flex flex-wrap items-center gap-2">
                       {pr.mergeability === "conflicting" ? (
                         <Badge variant="error" size="sm">
-                          {gt("Conflicts")}
+                          {gt`Conflicts`}
                         </Badge>
                       ) : null}
                       <Badge variant={prChecksVariant(pr.checksState)} size="sm">
@@ -836,7 +829,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                       >
-                        <span>{gt("Open")}</span>
+                        <span>{gt`Open`}</span>
                         <ExternalLinkIcon className="size-3" />
                       </a>
                     </div>
@@ -875,12 +868,12 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                     <div className="flex flex-wrap items-center gap-2">
                       {issue.isAssignedToViewer ? (
                         <Badge variant="info" size="sm">
-                          {gt("Assigned")}
+                          {gt`Assigned`}
                         </Badge>
                       ) : null}
                       {issue.isMentioned ? (
                         <Badge variant="secondary" size="sm">
-                          {gt("Mentioned")}
+                          {gt`Mentioned`}
                         </Badge>
                       ) : null}
                       <a
@@ -889,7 +882,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                       >
-                        <span>{gt("Open")}</span>
+                        <span>{gt`Open`}</span>
                         <ExternalLinkIcon className="size-3" />
                       </a>
                     </div>

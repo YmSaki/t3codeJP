@@ -2,7 +2,7 @@ import type {
   MetaProjectAppearance,
   MetaProjectColorToken,
   MetaProjectIconName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/metaProject";
 import { View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";

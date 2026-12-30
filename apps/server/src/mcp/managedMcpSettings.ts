@@ -1,11 +1,10 @@
+import { type ManagedMcpServer, isReplacingProviderMcp } from "@t3tools/contracts/managedMcp";
 import {
-  type ManagedMcpServer,
   type McpServers,
-  type ServerSettings,
   McpServerName,
-  isReplacingProviderMcp,
   type McpServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { namesEnvironmentVariables } from "./mcpEnvironmentReferences.ts";
 

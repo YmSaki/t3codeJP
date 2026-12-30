@@ -8,15 +8,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  isOrchestrationV2WorkActive,
-  type PmBoardDelegatedTask,
-  type PmBoardWorkerSummary,
-  type PmWorkerPolicy,
-  type PmWorkerStatus,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import type {
+  PmBoardDelegatedTask,
+  PmBoardWorkerSummary,
+  PmWorkerPolicy,
+  PmWorkerStatus,
+} from "@t3tools/contracts/pm";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -82,11 +81,11 @@ function taskStatusLabel(
 ): string {
   switch (status) {
     case "idle":
-      return gt("Paused");
+      return gt`Paused`;
     case "pending":
       return statusLabel("queued", gt);
     case "waiting":
-      return gt("Waiting");
+      return gt`Waiting`;
     default:
       return statusLabel(status, gt);
   }
@@ -109,21 +108,21 @@ const STATUS_BADGE_VARIANT: Record<
 function statusLabel(status: PmWorkerStatus, gt: ReturnType<typeof useGT>): string {
   switch (status) {
     case "queued":
-      return gt("Queued");
+      return gt`Queued`;
     case "running":
-      return gt("Running");
+      return gt`Running`;
     case "waiting_approval":
-      return gt("Needs approval");
+      return gt`Needs approval`;
     case "waiting_input":
-      return gt("Needs input");
+      return gt`Needs input`;
     case "completed":
-      return gt("Completed");
+      return gt`Completed`;
     case "failed":
-      return gt("Failed");
+      return gt`Failed`;
     case "interrupted":
-      return gt("Interrupted");
+      return gt`Interrupted`;
     case "cancelled":
-      return gt("Cancelled");
+      return gt`Cancelled`;
   }
 }
 
@@ -176,21 +175,16 @@ export function PmControlPanel(props: PmControlPanelProps) {
     );
     setBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      notifyFailure(gt("Could not stop active workers"), squashAtomCommandFailure(result));
+      notifyFailure(gt`Could not stop active workers`, squashAtomCommandFailure(result));
     } else if (result._tag === "Success") {
       const stoppedTasks = stoppedDelegatedTaskCount(result.value, delegations !== null);
       toastManager.add({
         type: "warning",
-        title: gt("PM workers stopped"),
+        title: gt`PM workers stopped`,
         description:
           stoppedTasks === null
-            ? gt("Stopped {count} active workers and activated the kill switch.", {
-                count: result.value.stoppedWorkerThreadIds.length,
-              })
-            : gt(
-                "Stopped {workers} active workers and {tasks} delegated tasks, and activated the kill switch.",
-                { workers: result.value.stoppedWorkerThreadIds.length, tasks: stoppedTasks },
-              ),
+            ? gt`Stopped ${{ count: result.value.stoppedWorkerThreadIds.length }} active workers and activated the kill switch.`
+            : gt`Stopped ${{ workers: result.value.stoppedWorkerThreadIds.length }} active workers and ${{ tasks: stoppedTasks }} delegated tasks, and activated the kill switch.`,
       });
     }
   };
@@ -212,7 +206,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
         });
     setBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      notifyFailure(gt("Could not update kill switch"), squashAtomCommandFailure(result));
+      notifyFailure(gt`Could not update kill switch`, squashAtomCommandFailure(result));
     }
   };
 
@@ -253,7 +247,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
     });
     setBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      notifyFailure(gt("Could not save PM policy"), squashAtomCommandFailure(result));
+      notifyFailure(gt`Could not save PM policy`, squashAtomCommandFailure(result));
     } else if (result._tag === "Success") {
       setPolicyOpen(false);
     }
@@ -267,13 +261,13 @@ export function PmControlPanel(props: PmControlPanelProps) {
   const bucketHeading = (bucket: PmWorkerBucket, count: number): string => {
     switch (bucket) {
       case "running":
-        return gt("Active ({count})", { count });
+        return gt`Active (${{ count: count }})`;
       case "waiting":
-        return gt("Waiting ({count})", { count });
+        return gt`Waiting (${{ count: count }})`;
       case "completed":
-        return gt("Completed ({count})", { count });
+        return gt`Completed (${{ count: count }})`;
       case "failed":
-        return gt("Stopped or failed ({count})", { count });
+        return gt`Stopped or failed (${{ count: count }})`;
     }
   };
 
@@ -335,7 +329,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Refresh PM board")}
+            aria-label={gt`Refresh PM board`}
             disabled={isPending}
             onClick={refresh}
           >
@@ -402,7 +396,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
                   <T>Delegation policy</T>
                 </span>
                 <Badge variant="secondary" size="sm">
-                  {board.policy.requireWorktreeIsolation ? gt("Worktree required") : gt("Shared")}
+                  {board.policy.requireWorktreeIsolation ? gt`Worktree required` : gt`Shared`}
                 </Badge>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -465,7 +459,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
           ) : null}
 
           {pendingInbox.length > 0 ? (
-            <section aria-label={gt("Pending Approval & Question Inbox")} className="space-y-2">
+            <section aria-label={gt`Pending Approval & Question Inbox`} className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <ShieldAlertIcon className="size-3.5 text-warning" aria-hidden />
@@ -626,9 +620,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
           {delegations !== null && delegations.tasks.length > 0 ? (
             <section className="space-y-1.5">
               <h3 className="text-xs font-semibold text-muted-foreground">
-                {gt("Delegated tasks ({count})", {
-                  count: delegations.tasks.length + delegations.omittedCount,
-                })}
+                {gt`Delegated tasks (${{ count: delegations.tasks.length + delegations.omittedCount }})`}
               </h3>
               <div className="flex flex-col gap-2">
                 {delegations.tasks.map((task) => {

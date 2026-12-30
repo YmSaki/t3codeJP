@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The CLI loopback OAuth callback is a Node HTTP boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- The CLI loopback OAuth callback is a Node HTTP boundary.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -74,6 +74,7 @@ const readLoopbackAuthorizationAction = Effect.fn(
   "cloud.cli_token.read_loopback_authorization_action",
 )(function* (input: Queue.Dequeue<Terminal.UserInput, Cause.Done>) {
   while (true) {
+    // oxlint-disable-next-line t3code/require-error-cause -- Queue's Done only says the input closed; the library QuitError takes no cause
     const event = yield* Queue.take(input).pipe(Effect.mapError(() => new Terminal.QuitError({})));
     const keyName = event.key.name.toLowerCase();
     if (!event.key.ctrl && !event.key.meta && keyName === "h") {
@@ -551,9 +552,11 @@ export const makeTokenManager = Effect.fn("cloud.cli_token.make")(function* (des
     return token;
   });
 
-  const clear = secrets
-    .remove(tokenKey)
-    .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })));
+  const clear = semaphore.withPermits(1)(
+    secrets
+      .remove(tokenKey)
+      .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause }))),
+  );
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
     const encoded = yield* secrets.get(tokenKey);
@@ -721,7 +724,9 @@ export const makeTokenManager = Effect.fn("cloud.cli_token.make")(function* (des
         : authorization;
     }).pipe(
       Effect.mapError((cause) =>
-        Terminal.isQuitError(cause) ? cause : new CloudCliAuthorizationError({ cause }),
+        Terminal.isQuitError(cause) || isCloudCliTokenManagerError(cause)
+          ? cause
+          : new CloudCliAuthorizationError({ cause }),
       ),
       Effect.provide(services),
     ),

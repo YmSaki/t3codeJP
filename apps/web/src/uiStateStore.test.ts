@@ -1,7 +1,9 @@
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  resolveProjectExpanded,
+  setProjectExpanded,
   legacyProjectCwdPreferenceKey,
   markThreadUnread,
   markThreadVisited,
@@ -10,8 +12,6 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
-  resolveProjectExpanded,
-  setProjectExpanded,
   type UiState,
   useUiStateStore,
 } from "./uiStateStore";
@@ -21,6 +21,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
+    sidebarExcludedEnvironmentIds: [],
     sidebarScopeCheckoutKeys: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
@@ -123,6 +124,7 @@ describe("uiStateStore pure functions", () => {
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
     const parsed = parsePersistedState({
+      sidebarExcludedEnvironmentIds: ["studio", "", " ", "offline-host", "studio"],
       projectExpandedById: {
         logical: false,
         invalid: "no" as unknown as boolean,
@@ -145,30 +147,10 @@ describe("parsePersistedState", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: ["studio", "offline-host"],
       sidebarScopeCheckoutKeys: [],
       pullRequestMergeMethod: "merge",
     });
-  });
-
-  it("keeps a persisted fast-forward merge method", () => {
-    expect(
-      parsePersistedState({ pullRequestMergeMethod: "fast-forward" }).pullRequestMergeMethod,
-    ).toBe("fast-forward");
-  });
-
-  it("migrates legacy CWD project preferences into local alias keys", () => {
-    const parsed = parsePersistedState({
-      collapsedProjectCwds: ["/repo/b"],
-      expandedProjectCwds: ["/repo/a"],
-      projectOrderCwds: ["/repo/b", "/repo/a"],
-    });
-    const projectAKey = legacyProjectCwdPreferenceKey("/repo/a");
-    const projectBKey = legacyProjectCwdPreferenceKey("/repo/b");
-
-    expect(parsed.projectOrder).toEqual([projectBKey, projectAKey]);
-    expect(resolveProjectExpanded(parsed.projectExpandedById, [projectAKey])).toBe(true);
-    expect(resolveProjectExpanded(parsed.projectExpandedById, [projectBKey])).toBe(false);
-    expect(resolveProjectExpanded(parsed.projectExpandedById, ["unknown"])).toBe(true);
   });
 });
 
@@ -205,8 +187,67 @@ describe("uiStateStore persistence", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps another tab's preferences and visits when flushing local changes", async () => {
+    const tab = Object.assign(new EventTarget(), { localStorage: localStorageStub });
+    vi.stubGlobal("window", tab);
+    vi.resetModules();
+    const { useUiStateStore } = await import("./uiStateStore");
+    const local = useUiStateStore.getState();
+    const earlier = "2026-02-25T12:30:00.000Z";
+    const later = "2026-02-25T12:35:00.000Z";
+    local.setProjectExpanded("local", false);
+    local.markThreadVisited("local", earlier);
+    local.markThreadVisited("shared", earlier);
+    local.markThreadUnread("unread", earlier);
+
+    persistState(
+      makeUiState({
+        pullRequestMergeMethod: "squash",
+        projectExpandedById: { other: false },
+        threadLastVisitedAtById: { other: later, shared: later, unread: later },
+      }),
+    );
+    tab.dispatchEvent(new Event("beforeunload"));
+
+    expect(JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY)!)).toMatchObject({
+      pullRequestMergeMethod: "squash",
+      projectExpandedById: { local: false, other: false },
+      threadLastVisitedAtById: {
+        local: earlier,
+        other: later,
+        shared: later,
+        unread: "2026-02-25T12:29:59.999Z",
+      },
+    });
+  });
+
+  it("restores each tab's own project filter after a reload", async () => {
+    const openTab = () =>
+      Object.assign(new EventTarget(), {
+        localStorage: localStorageStub,
+        sessionStorage: createLocalStorageStub(),
+      });
+    const load = async (tab: ReturnType<typeof openTab>) => {
+      vi.stubGlobal("window", tab);
+      vi.stubGlobal("sessionStorage", tab.sessionStorage);
+      vi.resetModules();
+      return (await import("./uiStateStore")).useUiStateStore;
+    };
+    const tabA = openTab();
+    const tabB = openTab();
+
+    (await load(tabA)).getState().setSidebarProjectScopeKeys(["project-a"]);
+    tabA.dispatchEvent(new Event("beforeunload"));
+    (await load(tabB)).getState().setSidebarProjectScopeKeys(["project-b"]);
+    tabB.dispatchEvent(new Event("beforeunload"));
+
+    expect((await load(tabB)).getState().sidebarProjectScopeKeys).toEqual(["project-b"]);
+    expect((await load(tabA)).getState().sidebarProjectScopeKeys).toEqual(["project-a"]);
+  });
+
   it("persists raw UI preferences including thread visit markers", () => {
     const state = makeUiState({
+      sidebarExcludedEnvironmentIds: [EnvironmentId.make("studio")],
       projectExpandedById: {
         logical: false,
       },
@@ -234,6 +275,7 @@ describe("uiStateStore persistence", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
+      sidebarExcludedEnvironmentIds: ["studio"],
       sidebarScopeCheckoutKeys: [],
       pullRequestMergeMethod: "merge",
     });

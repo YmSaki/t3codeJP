@@ -301,7 +301,7 @@ describe("ExtendedAgentSessionScanner", () => {
           path,
         });
 
-      expect(resolve("linux", {})).toEqual({
+      expect(yield* resolve("linux", {})).toEqual({
         claudeDir: path.join("/home/u", ".claude", "projects"),
         codexDir: path.join("/home/u", ".codex"),
         piDir: path.resolve(path.join("/home/u", ".pi", "agent"), "sessions"),
@@ -315,7 +315,7 @@ describe("ExtendedAgentSessionScanner", () => {
         opencodeStorageDir: path.join("/home/u", ".local", "share", "opencode", "storage"),
         antigravityDir: path.join("/home/u", ".gemini", "antigravity"),
       });
-      const overridden = resolve("linux", {
+      const overridden = yield* resolve("linux", {
         CLAUDE_CONFIG_DIR: "~/claude-alt",
         XDG_CONFIG_HOME: "/xdg/config",
         XDG_DATA_HOME: "relative/ignored",
@@ -327,7 +327,7 @@ describe("ExtendedAgentSessionScanner", () => {
       expect(overridden.opencodeStorageDir).toBe(
         path.join("/home/u", ".local", "share", "opencode", "storage"),
       );
-      expect(resolve("darwin", {}).cursorWorkspaceStorageDir).toBe(
+      expect((yield* resolve("darwin", {})).cursorWorkspaceStorageDir).toBe(
         path.join(
           "/home/u",
           "Library",
@@ -337,7 +337,7 @@ describe("ExtendedAgentSessionScanner", () => {
           "workspaceStorage",
         ),
       );
-      expect(resolve("win32", {}).cursorWorkspaceStorageDir).toBe(
+      expect((yield* resolve("win32", {})).cursorWorkspaceStorageDir).toBe(
         path.join("/home/u", "AppData", "Roaming", "Cursor", "User", "workspaceStorage"),
       );
     }).pipe(Effect.provide(NodeServices.layer)),

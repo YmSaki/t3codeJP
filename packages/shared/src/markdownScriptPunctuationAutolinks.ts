@@ -15,7 +15,7 @@ function scriptPunctuationIndex(link: Link): number {
 }
 
 /** GFM's text pass links bare URLs without positions; its tokenizer's links span their URL. */
-function isBareLink(link: Link, source: string): boolean {
+export function isBareLink(link: Link, source: string): boolean {
   const start = link.position?.start.offset;
   const end = link.position?.end.offset;
   const label = link.children[0];
@@ -181,7 +181,7 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
   }
 }
 
-export const remarkEndAutolinksAtScriptPunctuation = function (this: Processor): Transformer<Root> {
+export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transformer<Root> {
   return (tree, file) => {
     // Positions skip a leading BOM, so the source they index must too.
     const source = String(file).replace(/^\uFEFF/, "");
@@ -197,4 +197,4 @@ export const remarkEndAutolinksAtScriptPunctuation = function (this: Processor):
     };
     tree.children.forEach(visit);
   };
-};
+}

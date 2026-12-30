@@ -1,6 +1,7 @@
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { linkThroughRoutes } from "@t3tools/client-runtime/state/peerLinks";
-import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -8,15 +9,11 @@ import { getNowMinuteMs } from "../../hooks/useNowMinute";
 import {
   anchorFleetView,
   buildFleetGraph,
-  FLEET_FIT_LEGIBLE_SCALE,
   fitFleetLayout,
   fleetCanvasHeight,
   fleetStackPartial,
   FLEET_CLIENT_NODE_ID,
   fleetEnvironmentNodeId,
-  FLEET_FOLD_ENVIRONMENTS_OVER,
-  FLEET_LANE_PITCH,
-  FLEET_ROUTE_PITCH,
   FLEET_STACK_SHOWN_MAX,
   fleetFocusRects,
   fleetDrawnLinkId,
@@ -40,7 +37,7 @@ import {
   type FleetEnvironmentInput,
   type FleetLayout,
   type FleetRect,
-} from "./environmentsMap.logic";
+} from "@t3tools/client-runtime/environments-map";
 
 const now = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const id = (value: string) => EnvironmentId.make(value);
@@ -486,7 +483,7 @@ describe("fleetStacks", () => {
 
   it("folds unlinked environments by state once there are many, and never a linked or connected one", () => {
     const few = build(
-      Array.from({ length: FLEET_FOLD_ENVIRONMENTS_OVER }, (_, index) =>
+      Array.from({ length: 12 }, (_, index) =>
         environment(`lab-${index}`, "unknown", { phase: "offline" }),
       ),
     );
@@ -564,7 +561,12 @@ describe("fleetLinkOffer", () => {
     expect(offer("nucbox", "vm")).toMatchObject({
       path: "pairing-code",
       renews: false,
-      target: { kind: "address", address: "https://vm.example.ts.net" },
+      target: {
+        kind: "address",
+        addresses: ["https://vm.example.ts.net"],
+        expected: { environmentId: id("vm"), label: "vm" },
+        saved: false,
+      },
     });
     expect(offer("cups", "vm")).toMatchObject({ renews: true });
     expect(offer("cups", "old")).toMatchObject({ renews: false });
@@ -580,7 +582,9 @@ describe("fleetLinkOffer", () => {
       "through-link",
       {
         kind: "address",
-        address: "https://vm.example.ts.net",
+        addresses: ["https://vm.example.ts.net"],
+        expected: { environmentId: id("vm"), label: "vm" },
+        saved: false,
         through: { viaEnvironmentId: id("nucbox"), environmentId: id("vm"), label: "vm" },
       },
     ]);
@@ -1066,7 +1070,7 @@ describe("layoutFleetGraph", () => {
       // The route names keep their own pitch, centred on the card, and may reach past it.
       expect((centers[0]! + centers.at(-1)!) / 2).toBeCloseTo(card.y + card.height / 2, 5);
       for (const [at, center] of centers.entries()) {
-        if (at > 0) expect(center - centers[at - 1]!).toBe(FLEET_ROUTE_PITCH);
+        if (at > 0) expect(center - centers[at - 1]!).toBe(22);
       }
       // Their wires close up and enter the card as one bundle, each at its own height.
       const entries = pills.map(({ d }) => samplePath(d).at(-1)!.y);
@@ -1133,9 +1137,7 @@ describe("layoutFleetGraph", () => {
           if (index === 0) continue;
           // With room they are a full lane apart; a crowded edge closes them up, never onto
           // one another.
-          expect(height - sorted[index - 1]!, `at ${id}`).toBeGreaterThanOrEqual(
-            roomy ? FLEET_LANE_PITCH : 3,
-          );
+          expect(height - sorted[index - 1]!, `at ${id}`).toBeGreaterThanOrEqual(roomy ? 12 : 3);
         }
       }
     }
@@ -1255,7 +1257,7 @@ describe("layoutFleetGraph", () => {
       expectNoOverlap(layout, membersOf(stacks));
       const height = fleetCanvasHeight(layout, width, { min: 0, max: 840 });
       expect(fitFleetLayout(layout, { width, height }).scale, `at ${width}`).toBeGreaterThanOrEqual(
-        FLEET_FIT_LEGIBLE_SCALE,
+        0.85,
       );
       // Only the columns move: every height, and so every lane and entry, is the regular one.
       expect(layout.height).toBe(regular.height);

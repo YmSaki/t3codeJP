@@ -2,7 +2,7 @@ import {
   TERMINAL_SEQUENCE_GROUND,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 
 const utf8Encoder = new TextEncoder();
 const utf8ByteLength = (text: string): number => utf8Encoder.encode(text).byteLength;
@@ -249,6 +249,53 @@ export class BoundedTerminalHistory {
         fileBytes: (append ? previous.fileBytes : 0) + utf8ByteLength(output),
       },
     };
+  }
+
+  private sequenceStateAt(endChunk: number): number {
+    let startChunk = this.start;
+    let state = this.sequenceState;
+    for (let index = endChunk - 1; index >= this.start; index -= 1) {
+      const data = this.chunks[index]!.data;
+      const escape = data.lastIndexOf("\u001b");
+      if (escape >= 0) {
+        state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, data, escape);
+        startChunk = index + 1;
+        break;
+      }
+    }
+    for (
+      let index = startChunk;
+      index < endChunk && state !== TERMINAL_SEQUENCE_GROUND;
+      index += 1
+    ) {
+      state = terminalSequenceStateAfter(state, this.chunks[index]!.data);
+    }
+    return state;
+  }
+
+  /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
+  tail(maxBytes: number): { readonly history: string; readonly prefixState: number } {
+    if (this.cachedValue !== null || this.byteLength <= maxBytes) {
+      return { history: this.value(), prefixState: this.sequenceState };
+    }
+    if (maxBytes <= 0) {
+      return { history: "", prefixState: this.sequenceStateAt(this.chunks.length) };
+    }
+    let collected = 0;
+    let firstKept = this.chunks.length;
+    while (firstKept > this.start && collected < maxBytes) {
+      firstKept -= 1;
+      collected += this.chunks[firstKept]!.byteLength;
+    }
+    if (firstKept === this.start) {
+      return { history: this.value(), prefixState: this.sequenceState };
+    }
+    const prefixState = this.sequenceStateAt(firstKept);
+    const history = this.chunks
+      .slice(firstKept)
+      .map((chunk) => chunk!.data)
+      .join("");
+    return { history, prefixState };
   }
 
   value(): string {

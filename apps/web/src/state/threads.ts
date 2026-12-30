@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -9,6 +10,7 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  startIdleThreadPageSaver,
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   createOlderSettledThreadAtoms,
@@ -16,20 +18,25 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadShell,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Stream from "effect/Stream";
 
 import { environmentCatalog } from "../connection/catalog";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
+import { environmentPresentations } from "./presentation";
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
@@ -42,15 +49,53 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
+  environmentShell.commandHistoryAtom,
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+
+// The host can finish a message's run before its dispatch reply arrives. An ended run proves the
+// host took the message, so the send settles instead of holding the composer and the thread's queue.
+export const startComposerTurn: typeof threadEnvironment.startTurn = {
+  label: threadEnvironment.startTurn.label,
+  run: (registry, target) => {
+    const dispatch = threadEnvironment.startTurn.run(registry, target);
+    const { environmentId, input } = target;
+    if (input.bootstrap) return dispatch;
+    const runEnded = AtomRegistry.toStream(
+      registry,
+      environmentThreadDetails.stateAtom({ environmentId, threadId: input.threadId }),
+    ).pipe(
+      Stream.filter((state) =>
+        Option.exists(state.data, (thread) =>
+          thread.runs.some(
+            (run) => run.userMessageId === input.message.messageId && run.completedAt !== null,
+          ),
+        ),
+      ),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: ({ sequence }) => Effect.succeed({ sequence }),
+        }),
+      ),
+    );
+    return Effect.raceFirst(dispatch, runEnded);
+  },
+};
+
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  shellStateAtom: environmentShell.stateValueAtom,
+  threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 const linkedParentIndexAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -103,6 +148,22 @@ export function useEnvironmentThread(
   return state;
 }
 
+/** Whether another thread on this thread's shared checkout linked the branch pull request. */
+export function useBranchPullRequestLinkedElsewhere(
+  environmentId: EnvironmentId,
+  thread: Pick<EnvironmentThreadShell, "projectId" | "worktreePath" | "pullRequests"> | null,
+  pr: { readonly url: string; readonly number: number } | null | undefined,
+): boolean {
+  return useAtomValue(
+    threadEnvironment.snapshotAtom(environmentId),
+    (snapshot) =>
+      snapshot !== null &&
+      thread !== null &&
+      pr != null &&
+      isBranchPullRequestLinkedElsewhere(snapshot.threads, thread, pr),
+  );
+}
+
 const isRunning = (status: string) =>
   status === "preparing" || status === "queued" || status === "starting" || status === "running";
 
@@ -116,6 +177,40 @@ function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState,
     status === "live" &&
     !Option.exists(data, (thread) => thread.runs.some((run) => isRunning(run.status)))
   );
+}
+
+/**
+ * Keep-alive only targets desktop-managed local backends (primary and local WSL):
+ * local loopback streams preserve instant thread switches without burning wire
+ * bandwidth on remote, relay, or SSH-tunnel environments.
+ */
+export function localKeepAliveEnvironmentIds(
+  catalog: EnvironmentCatalogState,
+): ReadonlyArray<EnvironmentId> {
+  const environmentIds: Array<EnvironmentId> = [];
+  for (const environmentId of enabledEnvironmentIds(catalog)) {
+    const entry = catalog.entries.get(environmentId);
+    if (
+      entry !== undefined &&
+      (entry.target._tag === "PrimaryConnectionTarget" ||
+        isDesktopLocalConnectionTarget(entry.target))
+    ) {
+      environmentIds.push(environmentId);
+    }
+  }
+  return environmentIds;
+}
+
+export function createLocalKeepAliveEnvironmentIdsAtom(
+  catalogValueAtom: Atom.Atom<EnvironmentCatalogState>,
+) {
+  let previous: ReadonlyArray<EnvironmentId> = [];
+  return Atom.make((get): ReadonlyArray<EnvironmentId> => {
+    const next = localKeepAliveEnvironmentIds(get(catalogValueAtom));
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel("web-local-keep-alive-environment-ids"));
 }
 
 /** Keeps stopped threads mounted until their independent detail stream is live and also reports stopped. */
@@ -163,25 +258,22 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
 }
 
-export function createLocalKeepAliveEnvironmentIdsAtom(
-  catalogAtom: Atom.Atom<EnvironmentCatalogState>,
-) {
-  return Atom.make((get): ReadonlyArray<EnvironmentId> => {
-    const catalog = get(catalogAtom);
-    const ids = [...enabledEnvironmentIds(catalog)].filter((id) => {
-      const target = catalog.entries.get(id)?.target;
-      return (
-        target !== undefined &&
-        (target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target))
-      );
-    });
-    const previous = Option.getOrUndefined(get.self<ReadonlyArray<EnvironmentId>>());
-    return previous && arrayElementsEqual(previous, ids) ? previous : ids;
-  }).pipe(Atom.withLabel("web-local-keep-alive-environment-ids"));
-}
-
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });
+
+/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+export const installIdleThreadPages = () =>
+  startIdleThreadPageSaver({
+    registry: appAtomRegistry,
+    threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
+    save: ({ environmentId, threadId }) =>
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.saveLatestPage,
+        { environmentId, input: { threadId } },
+        { reportFailure: false },
+      ),
+  });

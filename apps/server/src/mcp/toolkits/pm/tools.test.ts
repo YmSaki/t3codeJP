@@ -1,18 +1,12 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  type PmWorkerPolicy,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type WorkerContextBrief,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PmWorkerPolicy, WorkerContextBrief } from "@t3tools/contracts/pm";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import migrate107 from "../../../persistence/Migrations/107_PmOrchestration.ts";

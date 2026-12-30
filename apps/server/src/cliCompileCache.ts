@@ -1,19 +1,21 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs before the CLI's Effect runtime loads.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs before the CLI's Effect runtime loads.
 import { PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSea from "node:sea";
+import { enableRuntimeCompileCache } from "@t3tools/shared/compileCache";
 
 export function enableCliCompileCache(): void {
   try {
-    // SEA has no separate modules to cache.
-    if (NodeSea.isSea()) return;
+    const xdgCacheHome = process.env.XDG_CACHE_HOME;
     const cacheRoot =
-      process.env.XDG_CACHE_HOME ||
-      // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before the CLI's Effect runtime loads.
-      (process.platform === "linux" ? NodePath.join(NodeOS.homedir(), ".cache") : NodeOS.tmpdir());
+      // The XDG spec ignores relative paths.
+      xdgCacheHome && NodePath.isAbsolute(xdgCacheHome)
+        ? xdgCacheHome
+        : // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before the CLI's Effect runtime loads.
+          process.platform === "linux"
+          ? NodePath.join(NodeOS.homedir(), ".cache")
+          : NodeOS.tmpdir();
     const directory = NodePath.join(cacheRoot, PRODUCT_SLUG, "compile-cache");
     if (process.env.APPIMAGE) {
       // AppImage paths change each launch. Older shims cached anyway, filling Node's engine folders.
@@ -24,6 +26,6 @@ export function enableCliCompileCache(): void {
       }
       return;
     }
-    NodeModule.enableCompileCache(directory);
+    enableRuntimeCompileCache(directory);
   } catch {}
 }

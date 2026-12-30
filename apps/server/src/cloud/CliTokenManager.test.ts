@@ -1,7 +1,10 @@
+import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -16,6 +19,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import { cloudCliOAuthConfig } from "./publicConfig.ts";
@@ -160,19 +164,25 @@ const expiredStoredToken = encodeStoredToken({ expiresAtEpochMs: 0, binding: CUR
 
 function makeMemorySecrets(initial: Uint8Array | undefined) {
   const state = { stored: initial, writes: 0 };
-  const layer = Layer.mock(ServerSecretStore.ServerSecretStore)({
-    get: () => Effect.sync(() => Option.fromNullishOr(state.stored)),
-    set: (_name, value) =>
-      Effect.sync(() => {
-        state.writes++;
-        state.stored = new Uint8Array(value);
+  const layer = Layer.effect(
+    ServerSecretStore.ServerSecretStore,
+    Effect.map(ServerSecretStore.ServerSecretStore, (real) =>
+      ServerSecretStore.ServerSecretStore.of({
+        ...real,
+        get: () => Effect.sync(() => Option.fromNullishOr(state.stored)),
+        set: (_name, value) =>
+          Effect.sync(() => {
+            state.writes++;
+            state.stored = new Uint8Array(value);
+          }),
+        remove: () =>
+          Effect.sync(() => {
+            state.writes++;
+            state.stored = undefined;
+          }),
       }),
-    remove: () =>
-      Effect.sync(() => {
-        state.writes++;
-        state.stored = undefined;
-      }),
-  });
+    ),
+  ).pipe(Layer.provide(layerSeededSecretStore));
   return { state, layer };
 }
 
@@ -192,11 +202,23 @@ const recordingHttpClient = (requests: Array<string>) =>
     }),
   );
 
+const layerSeededSecretStore = ServerSecretStore.layer.pipe(
+  Layer.provide(SecretStorePlatform.layerMemory()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.tap((context) =>
+    Context.get(context, ServerSecretStore.ServerSecretStore).set(
+      "cloud-cli-oauth-token",
+      expiredStoredToken,
+    ),
+  ),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cli-token-manager-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.orDie,
+);
+
 const provideRefreshManager = (
   httpClient: HttpClient.HttpClient,
-  secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-    get: () => Effect.succeedSome(expiredStoredToken),
-  }),
+  secrets = layerSeededSecretStore,
   env: Record<string, string> = TEST_ENV,
 ) =>
   Effect.provide(
@@ -205,7 +227,7 @@ const provideRefreshManager = (
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, httpClient),
           secrets,
-          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+          ExternalLauncher.layer.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
           NodeCrypto.layer,
         ),
@@ -275,10 +297,16 @@ it.effect(
       const releaseRequest = yield* Deferred.make<void>();
       const persistStarted = yield* Deferred.make<void>();
       const releasePersist = yield* Deferred.make<void>();
-      let stored = expiredStoredToken;
       let reads = 0;
+      let tokenExchangeRequests = 0;
       const httpClient = HttpClient.make((request) =>
         Effect.gen(function* () {
+          if (request.url.endsWith("/oauth/token")) {
+            tokenExchangeRequests++;
+            if (tokenExchangeRequests > 1) {
+              return yield* Effect.die("unexpected second /oauth/token request");
+            }
+          }
           yield* Deferred.succeed(requestStarted, undefined);
           yield* Deferred.await(releaseRequest);
           return HttpClientResponse.fromWeb(
@@ -292,19 +320,27 @@ it.effect(
           );
         }),
       );
-      const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: () =>
-          Effect.sync(() => {
-            reads++;
-            return Option.some(stored);
-          }),
-        set: (_name, value) =>
-          Effect.gen(function* () {
-            yield* Deferred.succeed(persistStarted, undefined);
-            yield* Deferred.await(releasePersist);
-            stored = new Uint8Array(value);
-          }),
-      });
+      let stored: Uint8Array = expiredStoredToken;
+      const secrets = Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.gen(function* () {
+          const real = yield* ServerSecretStore.ServerSecretStore;
+          return ServerSecretStore.ServerSecretStore.of({
+            ...real,
+            get: (name) =>
+              Effect.sync(() => {
+                reads++;
+              }).pipe(Effect.andThen(real.get(name))),
+            set: (name, value) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(persistStarted, undefined);
+                yield* Deferred.await(releasePersist);
+                yield* real.set(name, value);
+                stored = value;
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(layerSeededSecretStore));
 
       yield* Effect.gen(function* () {
         const manager = yield* CliTokenManager.CloudCliTokenManager;

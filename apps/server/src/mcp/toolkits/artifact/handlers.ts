@@ -1,9 +1,6 @@
-import {
-  type ArtifactError,
-  OrchestratorMcpFailure,
-  ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { ArtifactError } from "@t3tools/contracts/artifact";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import * as ArtifactService from "../../../artifact/ArtifactService.ts";

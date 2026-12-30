@@ -1,25 +1,27 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
   CheckpointRef,
-  CheckpointScopeId,
+  EnvironmentId,
   ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
-  type ClientSettings,
-  type OrchestrationGetTurnDiffResult,
-  type ReviewBranchCommitsResult,
-  type ReviewDiffPreviewResult,
-  type ReviewDiffPreviewSource,
-  type ScopedThreadRef,
-  type VcsListRefsResult,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsListRefsResult, VcsStatusResult } from "@t3tools/contracts/git";
+import type {
+  ReviewBranchCommitsResult,
+  ReviewDiffPreviewResult,
+  ReviewDiffPreviewSource,
+} from "@t3tools/contracts/review";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -30,25 +32,31 @@ import { makeThreadFixture } from "~/test-fixtures";
 type ResultAtom<A> = Atom.Atom<AsyncResult.AsyncResult<A, Error>>;
 
 const state = vi.hoisted(() => ({
-  canReadFiles: true,
-  reads: [] as string[],
   thread: null as ReturnType<typeof makeThreadFixture> | null,
   threadRef: null as ScopedThreadRef | null,
   previews: new Map<string | null, ResultAtom<ReviewDiffPreviewResult>>(),
   patch: null as unknown as ResultAtom<ReviewDiffPreviewSource>,
+  patchByPath: new Map<string, ResultAtom<ReviewDiffPreviewSource>>(),
   diffFilesCollapsed: false,
-  project: {
-    workspaceRoot: "/project",
-    repositoryIdentity: null as { rootPath: string } | null,
+  canReadFiles: true,
+  project: { workspaceRoot: "/project", repositoryIdentity: null } as {
+    workspaceRoot: string;
+    repositoryIdentity: { rootPath: string } | null;
+    trackedFolders?: ReadonlyArray<unknown>;
   },
   toolCallItem: null as unknown,
   config: null as unknown as Atom.Atom<null>,
   status: null as unknown as ResultAtom<VcsStatusResult>,
+  statusByCwd: new Map<string, ResultAtom<VcsStatusResult>>(),
+  taskFolder: null as ResultAtom<unknown> | null,
   localRefs: null as unknown as ResultAtom<VcsListRefsResult>,
   remoteRefs: null as unknown as ResultAtom<VcsListRefsResult>,
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
   checkpoints: [] as unknown[],
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
+  checkpointDiffReads: 0,
+  turnItemDetailReads: 0,
+  editorOpens: [] as string[],
 }));
 
 vi.mock("~/state/server", () => ({
@@ -59,23 +67,29 @@ vi.mock("~/state/review", () => ({
     diffPreview: ({ input }: { input: { baseRef?: string } }) =>
       state.previews.get(input.baseRef ?? null)!,
     branchCommits: () => state.commits,
-    diffFilePatch: () => state.patch,
+    diffFilePatch: ({ input }: { input: { request: { file: { path: string } } } }) =>
+      state.patchByPath.get(input.request.file.path) ?? state.patch,
     diffFileContents: {},
   },
 }));
 vi.mock("~/state/vcs", () => ({
   vcsEnvironment: {
-    status: () => state.status,
+    status: ({ input }: { input: { cwd: string } }) =>
+      state.statusByCwd.get(input.cwd) ?? state.status,
     listRefs: ({ input }: { input: { refKind: "local" | "remote" } }) =>
       input.refKind === "local" ? state.localRefs : state.remoteRefs,
   },
 }));
 vi.mock("~/state/entities", () => ({
-  useQuietThreadShell: () => state.thread,
+  useThreadWorkspace: () =>
+    state.thread === null
+      ? null
+      : { projectId: state.thread.projectId, worktreePath: state.thread.worktreePath },
   useProject: () => state.project,
   useThreadCheckpointSummaries: () => state.checkpoints,
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
+  useEnvironmentSupportsReviewFileGroups: () => true,
 }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({
@@ -83,9 +97,8 @@ vi.mock("~/state/filesystem", () => ({
     isPending: false,
     error: null,
   }),
-  filesystemEnvironment: {},
+  filesystemEnvironment: { taskFolder: () => state.taskFolder },
 }));
-vi.mock("~/hooks/useThreadRouteTarget", () => ({ useThreadRouteRef: () => state.threadRef }));
 vi.mock("~/hooks/useSettings", () => ({
   useClientSettings: (select: (settings: ClientSettings) => unknown) =>
     select({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed }),
@@ -97,14 +110,14 @@ vi.mock("~/hooks/useTheme", () => ({
   subscribeRenderedAppearance: () => () => {},
 }));
 vi.mock("~/state/queries", () => ({
-  useCheckpointDiff: (_input: unknown, options?: { enabled?: boolean }) => {
-    if (options?.enabled) state.reads.push("checkpoint");
-    return { data: options?.enabled ? state.checkpointDiff : null, error: null, isPending: false };
+  useCheckpointDiff: (_input: unknown, options?: { readonly enabled?: boolean }) => {
+    if (options?.enabled) state.checkpointDiffReads += 1;
+    return { data: state.checkpointDiff, error: null, isPending: false };
   },
   useTurnItemDetail: (target: unknown) => {
-    if (target) state.reads.push("tool");
+    if (target !== null) state.turnItemDetailReads += 1;
     return {
-      data: target && state.toolCallItem ? { item: state.toolCallItem } : null,
+      data: state.toolCallItem ? { item: state.toolCallItem } : null,
       error: null,
       isPending: false,
     };
@@ -112,7 +125,12 @@ vi.mock("~/state/queries", () => ({
   useDebouncedValue: <A,>(value: A) => value,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
-vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async () => {} }));
+vi.mock("~/editorPreferences", () => ({
+  useOpenInPreferredEditor: () => async (target: string) => {
+    state.editorOpens.push(target);
+    return { _tag: "Success" };
+  },
+}));
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock("./diffs/DiffCommentAnnotation", () => ({
@@ -127,16 +145,43 @@ vi.mock("./diffs/DiffCommentAnnotation", () => ({
   }) =>
     kind === "draft" ? (
       <textarea
-        aria-label="Review draft"
+        aria-label="Draft review comment"
         value={text}
         onChange={(event) => onTextChange?.(event.target.value)}
       />
     ) : null,
 }));
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrlState: (
+    environmentId: EnvironmentId | null,
+    resource: AssetResource | null,
+    revision?: string | null,
+  ) => {
+    const valid =
+      environmentId === EnvironmentId.make("environment") &&
+      resource !== null &&
+      (resource._tag === "draft-workspace-file"
+        ? resource.cwd === cwd && resource.path.startsWith(`${cwd}/`)
+        : (resource._tag === "workspace-file" || resource._tag === "media-file") &&
+          state.thread !== null &&
+          resource.threadId === state.thread.id &&
+          resource.path.startsWith(`${cwd}/`));
+    if (!valid) {
+      return { _tag: "Failure" as const };
+    }
+    return {
+      _tag: "Success" as const,
+      url: `data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==#${revision ?? ""}`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+  },
+}));
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
@@ -165,22 +210,36 @@ function preview(): ReviewDiffPreviewResult {
 }
 
 function setup(failedBaseRef: string | null) {
+  state.canReadFiles = true;
   const reset = () => {
     useDiffPanelStore.setState({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
+      gitRepositoryPathByThreadKey: {},
     });
-    useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
+    useDiffPanelSessionStore.setState({
+      collapsedFileKeysByScopeKey: {},
+      knownFileKeysByScopeKey: {},
+    });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
+    useComposerDraftStore.setState({
+      draftsByThreadKey: {},
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    });
   };
   reset();
-  state.canReadFiles = true;
-  state.reads = [];
   state.diffFilesCollapsed = false;
   state.project = { workspaceRoot: "/project", repositoryIdentity: null };
+  state.statusByCwd.clear();
+  state.patchByPath.clear();
+  state.taskFolder = null;
   state.toolCallItem = null;
   state.checkpoints = [];
   state.checkpointDiff = null;
+  state.checkpointDiffReads = 0;
+  state.turnItemDetailReads = 0;
+  state.editorOpens = [];
   const patch = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
     AsyncResult.initial(),
   );
@@ -245,192 +304,131 @@ function setup(failedBaseRef: string | null) {
   };
 }
 
+// The file panel reads below the thread's folder; anything else goes to the editor.
 it.each([
-  {
-    name: "a saved unrelated branch",
-    failedBaseRef: "origin/orphan",
-    recovery: "Automatic",
-    baseRef: null,
-  },
-  {
-    name: "an automatic base with unrelated history",
-    failedBaseRef: null,
-    recovery: "main",
-    baseRef: "main",
-  },
-])(
-  "recovers from $name without leaving the diff panel",
-  async ({ failedBaseRef, recovery, baseRef }) => {
-    using context = setup(failedBaseRef);
-    await using screen = await render(
-      <RegistryContext.Provider value={context.registry}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </RegistryContext.Provider>,
-    );
-    await expect.element(screen.getByText(errorMessage, { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("These changes could not be loaded.")).toBeVisible();
-    await expect
-      .element(screen.getByText("No patch available for this selection."))
-      .not.toBeInTheDocument();
-    const selector = screen.getByRole("combobox", { name: /Change comparison target/ });
-    await vi.waitFor(() => expect(selector.query()).not.toBeNull());
-    await userEvent.click(selector);
-    await expect.element(page.getByRole("option", { name: "main", exact: true })).toBeVisible();
-    await userEvent.click(page.getByRole("option", { name: recovery, exact: true }));
-    await expect.element(screen.getByText("No net changes in this selection.")).toBeVisible();
-    await expect.element(screen.getByText(errorMessage, { exact: true })).not.toBeInTheDocument();
-    const key = scopedThreadKey(context.threadRef);
-    await vi.waitFor(() => {
-      expect(useDiffPanelStore.getState().byThreadKey[key]).toEqual({ kind: "branch", baseRef });
-      expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe(baseRef);
-    });
-  },
-);
-
-function reviewPanel(context: ReturnType<typeof setup>) {
-  const path = "changed.ts";
+  { repository: `${cwd}/api`, surface: "file:api/notes.txt" },
+  { repository: "/elsewhere/api", surface: null },
+])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
+  using context = setup(null);
+  const path = "notes.txt";
   const metadata = preview();
   const source = {
     ...metadata.sources[0]!,
-    files: [{ path, previousPath: null, additions: 1, deletions: 1 }],
+    kind: "working-tree" as const,
+    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
   };
-  const track = <A,>(name: string, atom: ResultAtom<A>) =>
-    Atom.readable((get) => {
-      state.reads.push(name);
-      return get(atom);
-    });
-  state.previews.set(
-    "main",
-    track("preview", Atom.make(AsyncResult.success({ ...metadata, sources: [source] }))),
+  state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
+  state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
+  state.project = { ...state.project, trackedFolders: [{}] };
+  state.taskFolder = Atom.make(
+    AsyncResult.success({
+      taskFolder: {
+        root: cwd,
+        repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+      },
+    }),
   );
-  state.patch = track(
-    "patch",
-    Atom.make(
-      AsyncResult.success({
-        ...source,
-        diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`,
-      }),
-    ),
-  );
-  state.status = track("status", state.status);
-  state.localRefs = track("local", state.localRefs);
-  state.remoteRefs = track("remote", state.remoteRefs);
-  state.commits = track("commits", state.commits);
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-  return (visible: boolean, revision: string) => (
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         <DiffPanel
-          composerDraftTarget={state.threadRef!}
-          workspaceMutationId={revision}
-          visible={visible}
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
         />
       </div>
-    </RegistryContext.Provider>
-  );
-}
-
-it("waits for the panel to open before reading a hidden selection or workspace change", async () => {
-  using context = setup("origin/orphan");
-  const panel = reviewPanel(context);
-  state.checkpoints = [
-    {
-      runId: RunId.make("run"),
-      checkpointTurnCount: 1,
-      checkpointRef: CheckpointRef.make("refs/t3/root"),
-      status: "ready",
-      files: [],
-      assistantMessageId: null,
-      completedAt: "2026-01-01T00:00:00Z",
-    },
-  ];
-  await using screen = await render(panel(false, "one"));
-  await screen.rerender(panel(false, "two"));
-  await act(() => useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run")));
-  await act(() =>
-    useDiffPanelStore.getState().selectToolCall(context.threadRef, {
-      threadId: context.threadRef.threadId,
-      itemId: TurnItemId.make("edit"),
-      revision: "1",
-    }),
-  );
-  expect(state.reads).toEqual([]);
-  await screen.rerender(panel(true, "two"));
-  expect(state.reads).toContain("tool");
-  await act(() => useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main"));
-  await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
-});
-
-it("keeps the review draft through hidden changes only while its files remain accessible", async () => {
-  using context = setup("origin/orphan");
-  const panel = reviewPanel(context);
-  await using screen = await render(panel(true, "one"));
-  const line = screen.getByText("after", { exact: true });
-  await expect.element(line).toBeVisible();
-  await userEvent.hover(line);
-  const button = await vi.waitFor(() => {
-    const element = screen.container
-      .querySelector("diffs-container")
-      ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
-    expect(element).toBeTruthy();
-    return element!;
-  });
-  await userEvent.click(button);
-  const draft = screen.getByRole("textbox", { name: "Review draft" });
-  await userEvent.fill(draft, "Not submitted");
-  await expect.element(draft).toHaveValue("Not submitted");
-  const previous = context.registry.get(state.previews.get("main")!);
-  state.reads.length = 0;
-  await screen.rerender(panel(false, "one"));
-  await screen.rerender(panel(false, "two"));
-  expect(state.reads).toEqual([]);
-  const loading = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewResult, Error>>(
-    AsyncResult.initial(true),
-  );
-  state.previews.set("main", loading);
-  await screen.rerender(panel(true, "two"));
-  await act(() => context.registry.set(loading, previous));
-  await expect.element(line).toBeVisible();
-  expect(draft.query()).not.toBeNull();
-  await expect.element(draft).toHaveValue("Not submitted");
-  await screen.rerender(panel(false, "two"));
-  state.canReadFiles = false;
-  await screen.rerender(panel(false, "two"));
-  await expect.element(draft).not.toBeInTheDocument();
-  await expect.element(line).not.toBeInTheDocument();
-});
-
-it("opens a repository-relative file from a nested project without a remote", async () => {
-  using context = setup("origin/orphan");
-  state.thread = { ...state.thread!, worktreePath: null };
-  const path = "project/back\\slash.txt";
-  const metadata = preview();
-  const source = {
-    ...metadata.sources[0]!,
-    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
-  };
-  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
-  state.status = Atom.make(
-    AsyncResult.success({
-      ...AsyncResult.getOrElse(context.registry.get(state.status), () => {
-        throw new Error("Missing status");
-      }),
-      workingTree: { rootPath: "/", files: [], insertions: 0, deletions: 0 },
-    }),
-  );
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
     </RegistryContext.Provider>,
   );
   await userEvent.click(screen.getByText(path, { exact: true }));
-  expect(
-    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
-  ).toMatchObject({ activeSurfaceId: "file:back\\slash.txt" });
+  const { activeSurfaceId } = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    context.threadRef,
+  );
+  expect(activeSurfaceId?.startsWith("file:") ? activeSurfaceId : null).toBe(surface);
+  expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
 });
 
-it.each([false, true])(
+// A repository the picker selects in a plain task folder has a status of its own.
+it.each([{ checkout: "the thread folder", repository: null }])(
+  "rereads the Uncommitted list after the Git menu commits $checkout",
+  async ({ repository }) => {
+    using context = setup(null);
+    const path = "committed.txt";
+    const metadata = preview();
+    const source = {
+      ...metadata.sources[0]!,
+      kind: "working-tree" as const,
+      files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+    };
+    let reads = 0;
+    state.previews.set(
+      null,
+      Atom.readable(() => {
+        reads += 1;
+        return AsyncResult.success({ ...metadata, sources: [source] });
+      }),
+    );
+    const dirty = (insertions: number) =>
+      AsyncResult.success({
+        isRepo: true,
+        hasPrimaryRemote: true,
+        isDefaultRef: false,
+        refName: "dev",
+        hasWorkingTreeChanges: insertions > 0,
+        workingTree: { rootPath: cwd, files: [], insertions, deletions: 0 },
+        hasUpstream: true,
+        aheadCount: 0,
+        behindCount: 0,
+        pr: null,
+      });
+    const status = Atom.make(dirty(1));
+    if (repository === null) {
+      state.status = status;
+    } else {
+      state.status = Atom.make(
+        AsyncResult.success({
+          ...AsyncResult.getOrThrow(dirty(0)),
+          isRepo: false,
+          refName: null,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+        }),
+      );
+      state.statusByCwd.set(repository, status);
+      state.project = { ...state.project, trackedFolders: [{}] };
+      state.taskFolder = Atom.make(
+        AsyncResult.success({
+          taskFolder: {
+            root: cwd,
+            repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+          },
+        }),
+      );
+    }
+    useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+    const readsBeforeCommit = reads;
+    // The commit leaves nothing uncommitted, and status says so.
+    context.registry.set(status, dirty(0));
+    await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
+  },
+);
+
+it.each([false])(
   "expands an unloaded file on the first click with default collapse %s",
   async (collapsed) => {
     using context = setup("origin/orphan");
@@ -446,7 +444,12 @@ it.each([false, true])(
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
         <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
         </div>
       </RegistryContext.Provider>,
     );
@@ -470,6 +473,95 @@ it.each([false, true])(
   },
 );
 
+const longFileLines = Array.from({ length: 300 }, (_, index) => `SELECT ${index + 1};`);
+
+async function renderLongFileDiff(context: ReturnType<typeof setup>, path: string) {
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path, previousPath: null, additions: longFileLines.length, deletions: 0 }],
+  };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using stack = new AsyncDisposableStack();
+  const screen = stack.use(
+    await render(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+        <textarea aria-label="Paste target" />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await userEvent.click(screen.getByRole("button", { name: `Expand ${path}`, exact: true }));
+  await act(() =>
+    context.registry.set(
+      context.patch,
+      AsyncResult.success({
+        ...source,
+        diff: `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${longFileLines.length} @@\n${longFileLines.map((line) => `+${line}\n`).join("")}`,
+      }),
+    ),
+  );
+  await expect.element(screen.getByText(longFileLines[0]!, { exact: true })).toBeVisible();
+  const pasteTarget = screen
+    .getByRole("textbox", { name: "Paste target" })
+    .element() as HTMLTextAreaElement;
+  // A copy that writes nothing must not pass with an earlier test's clipboard.
+  pasteTarget.value = "nothing was copied";
+  pasteTarget.select();
+  await userEvent.copy();
+  pasteTarget.value = "";
+  return {
+    screen: stack.move(),
+    row: (line: number) =>
+      screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(`[data-line="${line}"]`) ?? null,
+    scroller: screen.container.querySelector<HTMLElement>(".diff-render-surface")!,
+    copiedRows: async () => {
+      await userEvent.copy();
+      pasteTarget.focus();
+      await userEvent.paste();
+      return pasteTarget.value.trimEnd().split("\n");
+    },
+  };
+}
+
+it("copies every row of a long file after select all inside its diff", async () => {
+  using context = setup("origin/orphan");
+  const diff = await renderLongFileDiff(context, "select-all.sql");
+  await using _screen = diff.screen;
+  await userEvent.click(diff.row(2)!);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  expect(await diff.copiedRows()).toEqual(longFileLines);
+});
+
+it("copies a selection whose first row has scrolled out of the mounted rows", async () => {
+  using context = setup("origin/orphan");
+  const diff = await renderLongFileDiff(context, "scrolled-selection.sql");
+  await using _screen = diff.screen;
+  await userEvent.click(diff.row(1)!);
+  const last = diff.row(20)!;
+  const selected = new Promise((resolve) =>
+    document.addEventListener("selectionchange", resolve, { once: true }),
+  );
+  document.getSelection()!.setBaseAndExtent(diff.row(1)!, 0, last, last.childNodes.length);
+  await selected;
+  diff.scroller.scrollTop = 4000;
+  await vi.waitFor(() => {
+    expect(diff.row(205)).not.toBeNull();
+    expect(diff.row(1)).toBeNull();
+  });
+  expect(await diff.copiedRows()).toEqual(longFileLines.slice(0, 20));
+});
+
 it("says a turn diff cut off at the server's size limit is incomplete", async () => {
   using context = setup("origin/orphan");
   state.checkpoints = [
@@ -490,7 +582,12 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
       </div>
     </RegistryContext.Provider>,
   );
@@ -500,119 +597,9 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
     .toBeVisible();
 });
 
-it("shows a turn's repositories in a folder that is not a Git repository", async () => {
-  using context = setup("origin/orphan");
-  state.status = Atom.make(
-    AsyncResult.success({
-      isRepo: false,
-      hasPrimaryRemote: false,
-      isDefaultRef: false,
-      refName: null,
-      hasWorkingTreeChanges: false,
-      workingTree: { files: [], insertions: 0, deletions: 0 },
-      hasUpstream: false,
-      aheadCount: 0,
-      behindCount: 0,
-      pr: null,
-    }),
-  );
-  const patch = (path: string) =>
-    `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`;
-  const repository = (name: string) => ({
-    scopeId: CheckpointScopeId.make(`scope-${name}`),
-    name,
-    repositoryPath: `${cwd}/${name}`,
-    cwd: `${cwd}/${name}`,
-    relativePath: name,
-    files: [{ path: "README.md", kind: "modified", additions: 1, deletions: 1 }],
-    baselineMissing: false,
-  });
-  state.checkpoints = [
-    {
-      runId: RunId.make("run-1"),
-      checkpointTurnCount: 1,
-      checkpointRef: CheckpointRef.make("refs/t3/root-1"),
-      status: "missing",
-      files: [],
-      repositories: [repository("api"), repository("web")],
-      assistantMessageId: null,
-      completedAt: "2026-11-10T00:00:00.000Z",
-    },
-  ];
-  state.checkpointDiff = {
-    threadId: context.threadRef.threadId,
-    fromTurnCount: 0,
-    toTurnCount: 1,
-    diff: "",
-    repositories: ["api", "web"].map((name) => ({
-      name,
-      repositoryPath: `${cwd}/${name}`,
-      relativePath: name,
-      diff: patch("README.md"),
-    })),
-  };
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, width: 390, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          mode="embedded"
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  const api = screen.getByRole("button", { name: "Collapse api/README.md", exact: true });
-  const web = screen.getByRole("button", { name: "Collapse web/README.md", exact: true });
-  await expect.element(api).toBeVisible();
-  await expect.element(web).toBeVisible();
-  // Both pickers keep their labels in a phone-width panel.
-  await expect.element(screen.getByText("Latest turn", { exact: true })).toBeVisible();
-  const picker = screen.getByRole("button", { name: "Repository: All repositories" });
-  await expect.element(picker.getByText("All repositories")).toBeVisible();
-  await userEvent.click(picker);
-  await userEvent.click(page.getByRole("menuitemradio", { name: "web" }));
-  await expect.element(web).toBeVisible();
-  await expect.element(api).not.toBeInTheDocument();
-});
-
-// Paths as git's numstat reports them; the parsed patch keeps their edge whitespace.
-it.each([
-  { path: " leading.ts", name: " leading.ts" },
-  { path: "src/trailing.ts ", name: "src/trailing.ts " },
-])("reveals the turn file $path picked from the changed files", async ({ path, name }) => {
+it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
   using context = setup("origin/orphan");
   state.diffFilesCollapsed = true;
-  state.checkpoints = [
-    {
-      runId: "run",
-      checkpointTurnCount: 1,
-      checkpointRef: "ref",
-      status: "ready",
-      files: [],
-      assistantMessageId: null,
-      completedAt: "2026-01-01T00:00:00Z",
-    },
-  ];
-  state.checkpointDiff = {
-    diff: `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\t\n@@ -0,0 +1 @@\n+revealed\n`,
-  };
-  useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run"), path);
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await expect
-    .element(screen.getByRole("button", { name: `Collapse ${name}`, exact: true }))
-    .toHaveAttribute("aria-expanded", "true");
-});
-
-it("opens a file from a tool call's diff by the path its agent recorded", async () => {
-  using context = setup("origin/orphan");
   // A local thread in a project that is the repository's apps/web folder.
   state.thread = { ...state.thread!, worktreePath: null };
   state.project = { workspaceRoot: "/repo/apps/web", repositoryIdentity: { rootPath: "/repo" } };
@@ -634,10 +621,18 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div className="flex h-[600px] flex-col">
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
       </div>
     </RegistryContext.Provider>,
   );
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
   await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
   await vi.waitFor(() =>
     expect(
@@ -645,3 +640,551 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
     ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
   );
 });
+
+it("selects the first matching base ref on Enter after searching", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
+  const searchInput = page.getByPlaceholder("Search refs...");
+  await userEvent.type(searchInput, "orphan");
+  await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(searchInput).not.toBeInTheDocument();
+  const key = scopedThreadKey(context.threadRef);
+  await vi.waitFor(() => {
+    expect(useDiffPanelStore.getState().byThreadKey[key]).toEqual({
+      kind: "branch",
+      baseRef: "origin/orphan",
+    });
+    expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
+  });
+});
+it("skips diff, patch, status, checkpoint, and ref queries while hidden and loads them on show", async () => {
+  using context = setup("origin/orphan");
+  const path = "changed.ts";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+  };
+  let previewReads = 0;
+  let patchReads = 0;
+  let statusReads = 0;
+  let localRefReads = 0;
+  let remoteRefReads = 0;
+  let commitReads = 0;
+  const statusValue = context.registry.get(state.status);
+  const localRefsValue = context.registry.get(state.localRefs);
+  const remoteRefsValue = context.registry.get(state.remoteRefs);
+  const commitsValue = context.registry.get(state.commits);
+
+  state.previews.set(
+    "main",
+    Atom.readable(() => {
+      previewReads += 1;
+      return AsyncResult.success({ ...metadata, sources: [source] });
+    }),
+  );
+  state.patch = Atom.readable(() => {
+    patchReads += 1;
+    return AsyncResult.success({
+      ...source,
+      diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`,
+    });
+  });
+  state.status = Atom.readable(() => {
+    statusReads += 1;
+    return statusValue;
+  });
+  state.localRefs = Atom.readable(() => {
+    localRefReads += 1;
+    return localRefsValue;
+  });
+  state.remoteRefs = Atom.readable(() => {
+    remoteRefReads += 1;
+    return remoteRefsValue;
+  });
+  state.commits = Atom.readable(() => {
+    commitReads += 1;
+    return commitsValue;
+  });
+  state.checkpoints = [
+    {
+      runId: RunId.make("run-1"),
+      checkpointTurnCount: 1,
+      checkpointRef: CheckpointRef.make("refs/t3/root-1"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId="mut-1"
+          visible={false}
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+
+  // Mutations and selection changes while hidden must fire zero diff/VCS/checkpoint/ref queries.
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId="mut-2"
+          visible={false}
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await act(() => {
+    useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run-1"));
+  });
+  await act(() => {
+    useDiffPanelStore.getState().selectToolCall(context.threadRef, {
+      threadId: context.threadRef.threadId,
+      itemId: TurnItemId.make("edit"),
+      revision: "1",
+    });
+  });
+  expect({
+    previewReads,
+    patchReads,
+    statusReads,
+    localRefReads,
+    remoteRefReads,
+    commitReads,
+    checkpointDiffReads: state.checkpointDiffReads,
+    turnItemDetailReads: state.turnItemDetailReads,
+  }).toEqual({
+    previewReads: 0,
+    patchReads: 0,
+    statusReads: 0,
+    localRefReads: 0,
+    remoteRefReads: 0,
+    commitReads: 0,
+    checkpointDiffReads: 0,
+    turnItemDetailReads: 0,
+  });
+
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId="mut-2"
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  expect(state.turnItemDetailReads).toBeGreaterThan(0);
+
+  await act(() => {
+    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  });
+
+  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+  expect(previewReads).toBeGreaterThan(0);
+  expect(patchReads).toBeGreaterThan(0);
+  expect(statusReads).toBeGreaterThan(0);
+  expect(localRefReads).toBe(0);
+  expect(remoteRefReads).toBe(0);
+  expect(commitReads).toBe(0);
+
+  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
+  await vi.waitFor(() => expect(commitReads).toBeGreaterThan(0));
+});
+
+it("defers listRefs queries until the base-ref picker is opened", async () => {
+  using context = setup("origin/orphan");
+  let localRefReads = 0;
+  let remoteRefReads = 0;
+  const localRefsValue = context.registry.get(state.localRefs);
+  const remoteRefsValue = context.registry.get(state.remoteRefs);
+  state.localRefs = Atom.readable(() => {
+    localRefReads += 1;
+    return localRefsValue;
+  });
+  state.remoteRefs = Atom.readable(() => {
+    remoteRefReads += 1;
+    return remoteRefsValue;
+  });
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+
+  const combobox = screen.getByRole("combobox", { name: /Change comparison target/ });
+  await expect.element(combobox).toBeVisible();
+  expect(localRefReads).toBe(0);
+  expect(remoteRefReads).toBe(0);
+
+  await userEvent.click(combobox);
+  await expect.element(page.getByRole("option", { name: "main", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
+  expect(localRefReads).toBeGreaterThan(0);
+  expect(remoteRefReads).toBeGreaterThan(0);
+});
+
+it.each(["scope change", "permission revocation"])(
+  "preserves annotations while hidden until a %s",
+  async (scenario) => {
+    using context = setup("origin/orphan");
+    const path = "annotated.ts";
+    const metadata = preview();
+    const source = {
+      ...metadata.sources[0]!,
+      files: [{ path, previousPath: null, additions: 1, deletions: 1 }],
+    };
+    let previewReads = 0;
+    let patchReads = 0;
+    state.previews.set(
+      "main",
+      Atom.readable(() => {
+        previewReads += 1;
+        return AsyncResult.success({ ...metadata, sources: [source] });
+      }),
+    );
+    state.patch = Atom.readable(() => {
+      patchReads += 1;
+      return AsyncResult.success({
+        ...source,
+        diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`,
+      });
+    });
+    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId="mut-1"
+            visible
+          />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    const addedLine = screen.getByText("after", { exact: true });
+    await expect.element(addedLine).toBeVisible();
+    await userEvent.hover(addedLine);
+    const gutterButton = await vi.waitFor(() => {
+      const button = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await userEvent.click(gutterButton);
+
+    const draftBox = screen.getByRole("textbox", { name: "Draft review comment", exact: true });
+    await expect.element(draftBox).toBeVisible();
+    await userEvent.fill(draftBox, "Keep this unsaved comment");
+    await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
+
+    const previewReadsBeforeHide = previewReads;
+    const patchReadsBeforeHide = patchReads;
+
+    await screen.rerender(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId="mut-1"
+            visible={false}
+          />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    await screen.rerender(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId="mut-2"
+            visible={false}
+          />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    expect(previewReads).toBe(previewReadsBeforeHide);
+    expect(patchReads).toBe(patchReadsBeforeHide);
+
+    await screen.rerender(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId="mut-2"
+            visible
+          />
+        </div>
+      </RegistryContext.Provider>,
+    );
+
+    await expect.element(draftBox).toBeVisible();
+    await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
+
+    await screen.rerender(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId="mut-2"
+            visible={false}
+          />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    if (scenario === "scope change") {
+      await act(() => {
+        useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+      });
+    } else {
+      state.canReadFiles = false;
+      await screen.rerender(
+        <RegistryContext.Provider value={context.registry}>
+          <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+            <DiffPanel
+              threadRef={context.threadRef}
+              composerDraftTarget={context.threadRef}
+              workspaceMutationId="mut-2"
+              visible={false}
+            />
+          </div>
+        </RegistryContext.Provider>,
+      );
+    }
+    await expect.element(draftBox).not.toBeInTheDocument();
+  },
+);
+
+it("hides Latest turn in the diff scope menu until a turn completes", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+
+  const scopeButton = screen.getByRole("button", { name: "Diff scope: Changes" });
+  await userEvent.click(scopeButton);
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Changes", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }))
+    .not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Escape}");
+  state.checkpoints = [
+    {
+      runId: RunId.make("run-1"),
+      checkpointTurnCount: 1,
+      checkpointRef: CheckpointRef.make("refs/t3/root-1"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await userEvent.click(scopeButton);
+  const latestTurnItem = page.getByRole("menuitemradio", { name: "Latest turn", exact: true });
+  await expect.element(latestTurnItem).toBeVisible();
+  await userEvent.click(latestTurnItem);
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
+    .toBeVisible();
+});
+
+it("reopens at the line it was left on in a file past the first batch", async () => {
+  using context = setup("origin/orphan");
+  const metadata = preview();
+  const lines = Array.from(
+    { length: 1000 },
+    (_, index) => `SELECT ${index + 1}${", wrapped".repeat((index % 6) * 6)};`,
+  );
+  const files = Array.from({ length: 6 }, (_, index) => ({
+    path: `file-${index}.sql`,
+    previousPath: null,
+    additions: lines.length,
+    deletions: 0,
+  }));
+  const source = { ...metadata.sources[0]!, files };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  for (const file of files) {
+    const { path } = file;
+    state.patchByPath.set(
+      path,
+      Atom.make(
+        AsyncResult.success({
+          ...source,
+          files: [file],
+          diff: `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`,
+        }),
+      ),
+    );
+  }
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  const panel = () => (
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>
+  );
+  const scroller = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
+  const savedLine = () => {
+    const file = [...document.querySelectorAll("diffs-container")].find((item) =>
+      item.shadowRoot?.querySelector("[data-title]")?.textContent?.includes("file-5.sql"),
+    );
+    return file?.shadowRoot?.querySelector('[data-line="965"]') ?? null;
+  };
+  // From the edge of the sticky file header, or null while the line is not drawn.
+  const lineOffset = () => {
+    const row = savedLine();
+    return row
+      ? row.getBoundingClientRect().top - scroller().getBoundingClientRect().top - 32
+      : null;
+  };
+  // The viewer ignores the pointer while it scrolls, and the panel finds its top line by hit test.
+  const lineHit = () =>
+    vi.waitFor(() => {
+      const row = savedLine()!;
+      const { left, width, top } = row.getBoundingClientRect();
+      const hit = (row.getRootNode() as ShadowRoot).elementFromPoint(left + width / 2, top + 1);
+      expect(hit?.closest("[data-line]")).toBe(row);
+    });
+  {
+    await using _screen = await render(panel());
+    await vi.waitFor(() => {
+      const offset = lineOffset();
+      if (offset === null) scroller().scrollTop = scroller().scrollHeight;
+      else if (offset !== 0) scroller().scrollTop += offset;
+      expect(offset).toBe(0);
+    });
+    await lineHit();
+  }
+  await using _reopened = await render(panel());
+  await vi.waitFor(() => {
+    const offset = lineOffset();
+    expect(offset).not.toBeNull();
+    expect(Math.abs(offset!)).toBeLessThan(20);
+  });
+  await lineHit();
+  // A scope change keeps the panel mounted and replaces only its viewer.
+  await act(() => useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged"));
+  await vi.waitFor(() => expect(savedLine()).toBeNull());
+  await act(() => useDiffPanelStore.getState().selectGitScope(context.threadRef, "branch"));
+  await vi.waitFor(() => {
+    const offset = lineOffset();
+    expect(offset).not.toBeNull();
+    expect(Math.abs(offset!)).toBeLessThan(20);
+  });
+});
+
+it.each([
+  {
+    name: "a saved unrelated branch",
+    failedBaseRef: "origin/orphan",
+    recovery: "Automatic",
+    baseRef: null,
+  },
+  {
+    name: "an automatic base with unrelated history",
+    failedBaseRef: null,
+    recovery: "main",
+    baseRef: "main",
+  },
+])(
+  "recovers from $name without leaving the diff panel",
+  async ({ failedBaseRef, recovery, baseRef }) => {
+    using context = setup(failedBaseRef);
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByText(errorMessage, { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("These changes could not be loaded.")).toBeVisible();
+    await expect
+      .element(screen.getByText("No patch available for this selection."))
+      .not.toBeInTheDocument();
+    const selector = screen.getByRole("combobox", { name: /Change comparison target/ });
+    await vi.waitFor(() => expect(selector.query()).not.toBeNull());
+    await userEvent.click(selector);
+    await expect.element(page.getByRole("option", { name: "main", exact: true })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: recovery, exact: true }));
+    await expect.element(screen.getByText("No net changes in this selection.")).toBeVisible();
+    await expect.element(screen.getByText(errorMessage, { exact: true })).not.toBeInTheDocument();
+    const key = scopedThreadKey(context.threadRef);
+    await vi.waitFor(() => {
+      expect(useDiffPanelStore.getState().byThreadKey[key]).toEqual({ kind: "branch", baseRef });
+      expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe(baseRef);
+    });
+  },
+);

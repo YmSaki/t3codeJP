@@ -1,17 +1,106 @@
-import type { EnvironmentId, ServerProviderPlugin } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import { Image } from "expo-image";
-import { T, useGT } from "gt-react-native";
-import { type ComponentProps, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { PaneSheet } from "../../components/ui/PaneSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import type { ComposerMediaSource } from "../../lib/composerImages";
 import { formSheetDetents } from "../../native/sheet-surface";
 import { useComposerPathSearch } from "../../state/queries";
+
+import type { MenuAction } from "@react-native-menu/menu";
+import { T, msg, useGT, useMessages } from "gt-react-native";
+import { useState, useRef, type ComponentProps, type ReactNode } from "react";
+import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
+
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { Menu } from "../../components/ui/Menu";
+import type { ComposerMediaSource } from "../../lib/composerImages";
+import { useComposerCamera } from "./ComposerCamera";
+
+const MEDIA_MENU_ACTIONS: MenuAction[] = [
+  { id: "camera", title: msg("Take Photo"), image: "camera" },
+  { id: "photos", title: msg("Photo Library"), image: "photo" },
+];
+const FILES_MENU_ACTION: MenuAction = { id: "files", title: msg("Choose Files"), image: "folder" };
+const SECRET_MENU_ACTION: MenuAction = { id: "secret", title: msg("Add Secret"), image: "lock" };
+
+export function ComposerAttachmentButton(props: {
+  readonly disabled?: boolean;
+  readonly size?: "regular" | "large";
+  readonly supportsFiles?: boolean;
+  readonly children?: ReactNode;
+  readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
+  readonly onPickFiles?: () => Promise<void>;
+  /** Present when the environment can keep a key out of chat. */
+  readonly onAddSecret?: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { scale } = useAndroidControlSizing();
+  const { camera, captureMedia } = useComposerCamera();
+  const label = props.children ? gt`Add image` : gt`Add attachment`;
+  const button = props.children ?? (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: props.disabled }}
+      className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
+      disabled={props.disabled}
+    >
+      <SymbolView
+        name="plus"
+        size={Math.round((props.size === "large" ? 26 : 20) * scale)}
+        weight="regular"
+        tintColorClassName="accent-icon"
+        type="monochrome"
+      />
+    </Pressable>
+  );
+
+  const actions = [
+    ...MEDIA_MENU_ACTIONS,
+    ...(props.supportsFiles && props.onPickFiles ? [FILES_MENU_ACTION] : []),
+    ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),
+  ];
+
+  return (
+    <>
+      {camera}
+      {props.disabled ? (
+        button
+      ) : (
+        <Menu
+          accessible
+          accessibilityLabel={label}
+          accessibilityRole="button"
+          actions={actions.map((action) => ({
+            ...action,
+            title: m(
+              action.id === "camera" && props.supportsFiles
+                ? msg("Take Photo or Video")
+                : action.title,
+            ),
+          }))}
+          onPressAction={({ nativeEvent }) => {
+            if (nativeEvent.event === "camera") {
+              void props.onPickMedia({ captureMedia });
+            } else if (nativeEvent.event === "photos") {
+              void props.onPickMedia("library");
+            } else if (nativeEvent.event === "files") {
+              void props.onPickFiles?.();
+            } else if (nativeEvent.event === "secret") {
+              props.onAddSecret?.();
+            }
+          }}
+        >
+          {button}
+        </Menu>
+      )}
+    </>
+  );
+}
 
 function AddRow(props: {
   readonly title: string;
@@ -45,7 +134,7 @@ function AddRow(props: {
   );
 }
 
-export function ComposerAttachmentButton(props: {
+export function ComposerAddMenu(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly supportsFiles: boolean;
@@ -57,9 +146,11 @@ export function ComposerAttachmentButton(props: {
     readonly onPlugin: (plugin: ServerProviderPlugin) => void;
   };
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
+  readonly onAddSecret?: () => void;
   readonly onPickFiles: () => Promise<void>;
 }) {
   const gt = useGT();
+  const { camera, captureMedia } = useComposerCamera();
   const { scale } = useAndroidControlSizing();
   const [phase, setPhase] = useState<"closed" | "open" | "closing">("closed");
   const [browsingFolders, setBrowsingFolders] = useState(false);
@@ -87,8 +178,9 @@ export function ComposerAttachmentButton(props: {
 
   return (
     <>
+      {camera}
       <Pressable
-        accessibilityLabel={props.references ? gt("Add") : gt("Add attachment")}
+        accessibilityLabel={props.references ? gt`Add` : gt`Add attachment`}
         accessibilityRole="button"
         accessibilityState={{ disabled: props.disabled }}
         className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
@@ -115,13 +207,13 @@ export function ComposerAttachmentButton(props: {
         >
           <SheetHeader
             presentation="inline"
-            title={browsingFolders ? gt("Reference a folder") : gt("Add")}
+            title={browsingFolders ? gt`Reference a folder` : gt`Add`}
             onClose={() => close()}
             actions={
               browsingFolders
                 ? [
                     {
-                      accessibilityLabel: gt("Back"),
+                      accessibilityLabel: gt`Back`,
                       icon: "chevron.left",
                       onPress: () => {
                         setQuery("");
@@ -140,8 +232,8 @@ export function ComposerAttachmentButton(props: {
             {browsingFolders ? (
               <>
                 <TextInput
-                  accessibilityLabel={gt("Search workspace folders")}
-                  placeholder={gt("Search workspace folders")}
+                  accessibilityLabel={gt`Search workspace folders`}
+                  placeholder={gt`Search workspace folders`}
                   className="mx-2 my-2 rounded-lg bg-grouped-card px-3 py-2 text-foreground"
                   value={query}
                   onChangeText={setQuery}
@@ -151,8 +243,7 @@ export function ComposerAttachmentButton(props: {
                     accessibilityLiveRegion="polite"
                     className="px-3 py-2 text-sm text-foreground-muted"
                   >
-                    {folders.error ??
-                      (folders.isPending ? gt("Searching…") : gt("No folders found"))}
+                    {folders.error ?? (folders.isPending ? gt`Searching…` : gt`No folders found`)}
                   </Text>
                 ) : (
                   folders.entries.map(({ path }) => (
@@ -171,25 +262,32 @@ export function ComposerAttachmentButton(props: {
                   <T>Files and folders</T>
                 </Text>
                 <AddRow
-                  title={gt("Take Photo")}
+                  title={props.supportsFiles ? gt`Take Photo or Video` : gt`Take Photo`}
                   symbol="camera"
-                  onPress={() => close(() => void props.onPickMedia("camera"))}
+                  onPress={() => close(() => void props.onPickMedia({ captureMedia }))}
                 />
                 <AddRow
-                  title={gt("Photo Library")}
+                  title={gt`Photo Library`}
                   symbol="photo"
                   onPress={() => close(() => void props.onPickMedia("library"))}
                 />
                 {props.supportsFiles && (
                   <AddRow
-                    title={gt("Choose Files")}
+                    title={gt`Choose Files`}
                     symbol="folder"
                     onPress={() => close(() => void props.onPickFiles())}
                   />
                 )}
+                {props.onAddSecret && (
+                  <AddRow
+                    title={gt`Add Secret`}
+                    symbol="lock"
+                    onPress={() => close(props.onAddSecret)}
+                  />
+                )}
                 {props.references?.cwd && (
                   <AddRow
-                    title={gt("Reference a folder")}
+                    title={gt`Reference a folder`}
                     symbol="folder"
                     onPress={() => setBrowsingFolders(true)}
                   />

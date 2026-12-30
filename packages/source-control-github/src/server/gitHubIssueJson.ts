@@ -1,18 +1,17 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueActor,
   IssueComment,
   IssueEvent,
-  IssueEventKind,
   IssueLabel,
   IssueLinkedPullRequest,
   IssueState,
   IssueTemplate,
   IssueViewerPermissions,
-  PullRequestState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
@@ -28,7 +27,9 @@ type Actor = {
 type Label = NonNullable<
   NonNullable<NonNullable<Issues.IssueSearchSearchNodesIssue["labels"]>["nodes"]>[number]
 >;
-type TimelineItem = NonNullable<NonNullable<DetailIssue["timelineItems"]["nodes"]>[number]>;
+type TimelineItem = NonNullable<
+  NonNullable<NonNullable<DetailIssue["timelineItems"]>["nodes"]>[number]
+>;
 type Comments = Omit<DetailIssue["comments"], "totalCount">;
 type Reference = NonNullable<
   NonNullable<NonNullable<DetailIssue["closedByPullRequestsReferences"]>["nodes"]>[number]
@@ -118,7 +119,7 @@ function toIssueState(
   return reason === "DUPLICATE" ? DUPLICATE : { category: "closed", name: "Closed" };
 }
 
-type IssueStatusRead = NonNullable<Issues.IssueStatuses.Result["repository"]>;
+type IssueStatusRead = NonNullable<Issues.IssueDetailWithStatus.Result["repository"]>;
 
 function toSummary(
   raw: Omit<Issues.IssueSearchSearchNodesIssue, "__typename"> & {
@@ -173,7 +174,7 @@ function toLinkedPullRequest(
 /** The change GitHub recorded, or null for a kind this page has no vocabulary for. */
 function toEventFields(
   raw: TimelineItem,
-): { readonly kind: IssueEventKind; readonly detail: string | null } | null {
+): Pick<IssueEvent, "kind" | "detail" | "reference"> | null {
   switch (raw.__typename) {
     case "ClosedEvent":
       return { kind: "closed", detail: null };
@@ -200,15 +201,28 @@ function toEventFields(
     case "RenamedTitleEvent":
       return { kind: "renamed", detail: trimmed(raw.currentTitle) };
     case "CrossReferencedEvent": {
-      const repository = trimmed(
-        raw.source != null && "repository" in raw.source
-          ? raw.source.repository.nameWithOwner
-          : null,
-      );
-      const number = raw.source != null && "number" in raw.source ? raw.source.number : 0;
+      const source =
+        raw.source.__typename === "PullRequest" || raw.source.__typename === "Issue"
+          ? raw.source
+          : null;
+      const repository = trimmed(source?.repository.nameWithOwner);
+      const url = trimmed(source?.url);
+      if (source === null || repository === null || source.number <= 0) {
+        return { kind: "referenced", detail: null };
+      }
       return {
         kind: "referenced",
-        detail: repository === null || number <= 0 ? null : `${repository}#${number}`,
+        detail: `${repository}#${source.number}`,
+        ...(url === null
+          ? {}
+          : {
+              reference: {
+                repository,
+                number: source.number,
+                kind: source.__typename === "PullRequest" ? "pull-request" : "issue",
+                url,
+              },
+            }),
       };
     }
     default:
@@ -216,13 +230,15 @@ function toEventFields(
   }
 }
 
+// Hidden (minimized) comments are left out, as they are for pull requests: a maintainer marked them
+// spam, off-topic, or outdated, and they should not reach readers or agents.
 function toComments(
   raw: Comments | null | undefined,
   viewer: string | null,
 ): ReadonlyArray<IssueComment> {
   return (raw?.nodes ?? []).flatMap((comment) => {
     const id = trimmed(comment?.id);
-    if (comment == null || id === null) return [];
+    if (comment == null || id === null || comment.isMinimized) return [];
     return [
       {
         id,
@@ -248,9 +264,9 @@ function toViewerPermissions(raw: {
   readonly issue: {
     readonly state: string;
     readonly locked?: boolean | undefined;
-    readonly viewerCanUpdate: boolean;
-    readonly viewerCanClose: boolean;
-    readonly viewerCanReopen: boolean;
+    readonly viewerCanUpdate?: boolean | undefined;
+    readonly viewerCanClose?: boolean | undefined;
+    readonly viewerCanReopen?: boolean | undefined;
     readonly viewerCanSetStatus?: boolean | undefined;
   } | null;
   readonly hasStatuses: boolean;
@@ -275,7 +291,7 @@ function toViewerPermissions(raw: {
         ? raw.issue.viewerCanSetStatus
         : raw.issue.state === "CLOSED"
           ? raw.issue.viewerCanReopen
-          : raw.issue.viewerCanClose),
+          : raw.issue.viewerCanClose) !== false,
     comment: commentRestriction === undefined,
     ...(commentRestriction === undefined ? {} : { commentRestriction }),
     edit: canUpdate,

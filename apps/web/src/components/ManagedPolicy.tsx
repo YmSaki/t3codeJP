@@ -1,4 +1,4 @@
-import type { ManagedPolicySummary } from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { T, useGT, Var } from "gt-react";
 import { BuildingIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -55,7 +55,7 @@ export function ManagedByOrganization({ policy }: { policy: ManagedPolicySummary
         This environment is managed by <Var>{policy.organization}</Var>.
       </T>
       {policy.origin === "shared"
-        ? ` ${gt("This policy is inherited from the location shared with upstream T3 Code.")}`
+        ? ` ${gt`This policy is inherited from the location shared with upstream T3 Code.`}`
         : null}
       {policy.supportUrl ? (
         <>

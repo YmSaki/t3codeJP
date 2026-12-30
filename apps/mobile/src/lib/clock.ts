@@ -22,9 +22,15 @@ export function useNowAfter(deadlineMs: number | null): number {
   return snapshot.nowMs;
 }
 
-/** Epoch ms floored to the minute, advancing each wall-clock minute. */
-export function useNowMinuteMs(): number {
+const holdMinute = () => () => undefined;
+
+/** Epoch ms floored to the minute, advancing each wall-clock minute while `live`. */
+export function useNowMinuteMs(live = true): number {
   return minuteTickToEpochMs(
-    useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot, minuteTick.getSnapshot),
+    useSyncExternalStore(
+      live ? minuteTick.subscribe : holdMinute,
+      minuteTick.getSnapshot,
+      minuteTick.getSnapshot,
+    ),
   );
 }

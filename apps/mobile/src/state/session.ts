@@ -6,11 +6,12 @@ import {
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type EnvironmentId,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -91,6 +92,16 @@ export function readEnvironmentScope(
 ): boolean {
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
   return sessionHasScope(result, scope);
+}
+
+export function readEnvironmentScopeDenied(
+  environmentId: EnvironmentId,
+  scope: AuthEnvironmentScope,
+): boolean {
+  return sessionDeniesScope(
+    appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
+    scope,
+  );
 }
 
 const EMPTY_PREPARED_CONNECTION_ATOM = Atom.make(Option.none()).pipe(

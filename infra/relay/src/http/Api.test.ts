@@ -7,7 +7,7 @@ import {
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as Devices from "../agentActivity/Devices.ts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import { createClerkClient, verifyToken } from "@clerk/backend";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -32,11 +32,10 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayEnvironmentAuth,
   RelayEnvironmentPrincipal,
-  RelayApi,
   RelayEnvironmentLinkRequest,
 } from "@t3tools/contracts/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
@@ -50,6 +49,7 @@ import {
   unlinkEnvironmentRecord,
   verifyRelayClientBearerToken,
   verifyEnvironmentTunnelRecoveryProof,
+  RelayApi,
   withoutCapturedParentSpan,
 } from "./Api.ts";
 import * as RelayHttpApi from "./Api.ts";
@@ -183,6 +183,19 @@ describe("managed endpoint provisioning errors", () => {
       expect(JSON.stringify(body)).not.toContain("private-provider-token");
       expect(JSON.stringify(body)).not.toContain("private-tunnel-id");
     }).pipe(Effect.scoped);
+  });
+});
+
+describe("relay API compatibility", () => {
+  it("only advertises the routes served by the fork", () => {
+    const groups = RelayApi.groups;
+    expect(groups).not.toHaveProperty("hostEnrollment");
+    expect(groups).not.toHaveProperty("accountWebhooks");
+    expect(groups.metadata.endpoints).not.toHaveProperty("cloudMintKeys");
+    expect(groups.server.endpoints).not.toHaveProperty("mintKeyReadiness");
+    for (const name of ["listHostRequests", "approveHostRequest", "rejectHostRequest"])
+      expect(groups.client.endpoints).not.toHaveProperty(name);
+    expect(groups.client.endpoints.listDevicesV2.middlewares.has(RelayClientAuth)).toBe(true);
   });
 });
 

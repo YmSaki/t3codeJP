@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- VAPID P-256 key generation
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- VAPID P-256 key generation
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -9,7 +9,7 @@ import {
   type WebPushSubscriptionInput,
   WebPushSubscriptionKeys,
   type WebPushVapidPublicKeyResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/selfHost";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

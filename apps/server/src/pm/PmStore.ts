@@ -3,15 +3,17 @@ import {
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   PmWorkerPolicy,
   PmWorkerStatus,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
   ThreadRole,
-  TrimmedNonEmptyString,
   WorkerContextBrief,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pm";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

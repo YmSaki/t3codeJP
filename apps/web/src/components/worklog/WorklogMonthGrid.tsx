@@ -1,3 +1,4 @@
+import { plural, part } from "gt-react";
 import type { WorklogDayHeaderDescriptor } from "@t3tools/client-runtime/state/worklog";
 import type { DailyWorklogDurationSummary } from "@t3tools/shared/worklogGrouping.core";
 import { useGT, useLocale } from "gt-react";
@@ -80,9 +81,7 @@ export function WorklogMonthGrid({
               {summary ? (
                 <>
                   <span id={countId} className="sr-only">
-                    {gt("{count, plural, one {{count} block} other {{count} blocks}}", {
-                      count: summary.sliceCount,
-                    })}
+                    {gt`${plural({ count: summary.sliceCount }, { one: part`${{ count: summary.sliceCount }} block`, other: part`${{ count: summary.sliceCount }} blocks` })}`}
                   </span>
                   <span
                     aria-hidden="true"

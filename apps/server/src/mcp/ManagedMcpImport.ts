@@ -3,8 +3,8 @@ import {
   ManagedMcpImportError,
   type ManagedMcpImportResult,
   type ManagedMcpServer,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedMcp";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { NativeMcpServer } from "@t3tools/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

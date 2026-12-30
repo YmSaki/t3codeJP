@@ -13,7 +13,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Argument, Command, Flag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -165,6 +167,9 @@ function normalizeSqliteValue(value: RawSqliteValue): typeof SqliteStateValue.Ty
   }
   if (value instanceof Uint8Array) {
     return Array.from(value);
+  }
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    return String(value);
   }
   return value;
 }

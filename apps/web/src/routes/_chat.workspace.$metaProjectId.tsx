@@ -1,4 +1,4 @@
-import { MetaProjectId } from "@t3tools/contracts";
+import { MetaProjectId } from "@t3tools/contracts/metaProject";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { MetaProjectDashboard } from "../components/metaProject/MetaProjectDashboard";

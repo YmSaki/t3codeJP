@@ -1,13 +1,12 @@
+import { EnvironmentId, NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   MetaProjectId,
   MetaProjectListResult,
   MetaProjectMember,
-  NonNegativeInt,
-  OrchestratorMcpFailure,
-  ProjectId,
-} from "@t3tools/contracts";
-import { Tool, Toolkit } from "effect/ai";
+} from "@t3tools/contracts/metaProject";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Schema from "effect/Schema";
 
 import * as MetaProjectService from "../../../metaProject/MetaProjectService.ts";

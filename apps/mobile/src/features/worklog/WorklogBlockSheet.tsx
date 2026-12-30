@@ -1,10 +1,7 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  EnvironmentId,
-  isProviderDriverKind,
-  PROVIDER_DISPLAY_NAMES,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { getWorklogBlockEntries } from "@t3tools/shared/worklogGrouping.core";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -38,7 +35,7 @@ export function WorklogBlockSheet({
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
-        title={block?.title ?? gt("Work block")}
+        title={block?.title ?? gt`Work block`}
         subtitle={block?.model ? `${providerName} · ${block.model}` : providerName}
         onClose={() => navigation.goBack()}
       />
@@ -60,16 +57,13 @@ export function WorklogBlockSheet({
                 {block.projectTitle ? ` · ${block.projectTitle}` : ""}
               </Text>
               <View className="gap-1 rounded-2xl bg-card p-4">
+                <Detail label={gt`Active time`} value={formatDuration(block.activeDurationMs, m)} />
+                <Detail label={gt`Span`} value={formatDuration(block.durationMs, m)} />
+                <Detail label={gt`Turns`} value={String(block.turnCount)} />
+                <Detail label={gt`Changed files`} value={String(block.stats.changedFilesCount)} />
+                <Detail label={gt`Commands`} value={String(block.stats.commandsCount)} />
                 <Detail
-                  label={gt("Active time")}
-                  value={formatDuration(block.activeDurationMs, m)}
-                />
-                <Detail label={gt("Span")} value={formatDuration(block.durationMs, m)} />
-                <Detail label={gt("Turns")} value={String(block.turnCount)} />
-                <Detail label={gt("Changed files")} value={String(block.stats.changedFilesCount)} />
-                <Detail label={gt("Commands")} value={String(block.stats.commandsCount)} />
-                <Detail
-                  label={gt("Tokens")}
+                  label={gt`Tokens`}
                   value={`${block.stats.inputTokens + block.stats.outputTokens}`}
                 />
               </View>
@@ -79,7 +73,7 @@ export function WorklogBlockSheet({
                 </Text>
               ) : null}
               {entries.length > 1 ? (
-                <ListSection title={gt("Runs")}>
+                <ListSection title={gt`Runs`}>
                   {entries.map((entry) => (
                     <View key={entry.id} className="gap-0.5 px-4 py-3">
                       <Text className="font-t3-medium text-sm text-foreground" numberOfLines={2}>
@@ -99,7 +93,7 @@ export function WorklogBlockSheet({
               ) : null}
               {block.threadId !== null && block.source === "t3_run" ? (
                 <Button
-                  label={gt("Open thread")}
+                  label={gt`Open thread`}
                   tone="secondary"
                   onPress={() =>
                     navigation.dispatch(

@@ -8,8 +8,8 @@ import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
-import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
+import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -18,35 +18,31 @@ import {
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const gt = useGT();
   const navigation = useNavigation();
-  const workspace = useWorkspaceTabs();
+  const workspace = useWorkspaceTabControls();
+  const threadsSelected = useWorkspaceTabsSelector((state) => state.selectedTab === "threads");
   const isTabActive = workspace?.isTabActive;
   const homeFocused = useNavigationState((state) => state.routes[state.index]?.name === "Home");
-  const listFocused =
-    homeFocused && (workspace === null || workspace.state.selectedTab === "threads");
+  const listFocused = homeFocused && (workspace === null || threadsSelected === true);
   const connectionState = useWorkspaceConnectionState();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
-  const searchHistory = useThreadSearchHistory(
-    (query) => {
-      onSearchQueryChange(query);
-      searchInputRef.current?.focus();
-    },
-    () => onSearchQueryChange(""),
-  );
-  const [searchOpen, setSearchOpen] = useState(false);
+  const rememberSearch = useRememberThreadSearch();
+  const [searchOpen, setSearchOpen] = useState(() => search.value.length > 0);
   const searching = searchOpen || search.value.length > 0;
   const openSearch = () => {
     sidebar?.onRequestVisibility();
     setSearchOpen(true);
+    search.onActiveChange?.(true);
     return true;
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
 
   const closeSearch = () => {
-    searchHistory.remember(search.value);
+    rememberSearch(search.value);
     onSearchQueryChange("");
     setSearchOpen(false);
+    search.onActiveChange?.(false);
     Keyboard.dismiss();
   };
 
@@ -81,33 +77,32 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
       search={{
         inputRef: searchInputRef,
         value: search.value,
-        onChangeText: onSearchQueryChange,
+        onChangeText: (value) => {
+          if (searching && !searchOpen) {
+            setSearchOpen(true);
+            search.onActiveChange?.(true);
+          }
+          onSearchQueryChange(value);
+        },
         placeholder: search.placeholder,
         accessibilityLabel: search.accessibilityLabel,
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,
-        onSubmit: () => searchHistory.remember(search.value),
-        onClear: () => searchHistory.remember(search.value),
+        onSubmit: () => rememberSearch(search.value),
+        onClear: () => {
+          rememberSearch(search.value);
+          setSearchOpen(true);
+          search.onActiveChange?.(true);
+        },
       }}
       menus={
         connectionState.hasConnections
           ? [
               {
-                title: gt("Filter threads"),
+                title: gt`Filter threads`,
                 icon: workspaceListFilterIcon(props.filter.customized),
-                items: [
-                  ...props.filter.items,
-                  ...(searchHistory.menu
-                    ? [
-                        {
-                          id: "search-history",
-                          title: searchHistory.menu.title,
-                          items: searchHistory.menu.items,
-                        },
-                      ]
-                    : []),
-                ],
+                items: props.filter.items,
               },
             ]
           : undefined

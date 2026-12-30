@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
@@ -73,7 +73,7 @@ function MetaProjectCard(props: {
         leading={<MetaProjectAppearanceIcon appearance={node.appearance} />}
         pinned={node.pinned}
         label={node.title}
-        detail={gt("{count} threads", { count: countMetaProjectThreads(node) })}
+        detail={gt`${{ count: countMetaProjectThreads(node) }} threads`}
         open={open}
         onPress={() => props.onToggle(node.metaProjectId)}
       />
@@ -86,7 +86,7 @@ function MetaProjectCard(props: {
               thread={thread}
               connected={props.connected}
               onOpen={props.onOpenThread}
-              trailingLabel={gt("Board")}
+              trailingLabel={gt`Board`}
               onTrailing={() =>
                 navigation.navigate("PmBoard", {
                   environmentId: thread.environmentId,
@@ -115,7 +115,7 @@ function MetaProjectCard(props: {
                   detail={
                     props.connected.includes(repository.environmentId)
                       ? repository.environmentBadge.label
-                      : gt("{machine} · offline", { machine: repository.environmentBadge.label })
+                      : gt`${{ machine: repository.environmentBadge.label }} · offline`
                   }
                   open={repositoryOpen}
                   disabled={repository.threads.length === 0}

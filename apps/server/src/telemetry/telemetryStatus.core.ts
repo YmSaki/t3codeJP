@@ -1,4 +1,4 @@
-import type { ServerTelemetryStatus } from "@t3tools/contracts";
+import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 
 export interface TelemetryStatusInput {
   /** A managed policy can switch analytics off over the environment, never on. */

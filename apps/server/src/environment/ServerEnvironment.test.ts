@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -452,16 +452,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
         const layerTest = ServerEnvironment.layer.pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
-            Layer.mock(ServerSecretStore.ServerSecretStore)({
-              get: (name) =>
-                name === PUBLISH_AGENT_ACTIVITY_SECRET
-                  ? Deferred.await(publishingPreference).pipe(Effect.asSome)
-                  : name === CLOUD_LINK_REVOKED
-                    ? Effect.succeedNone
-                    : Effect.succeedSome(
-                        encode(name === RELAY_URL_SECRET ? "https://relay.example" : "configured"),
-                      ),
-            }),
+            Layer.effect(
+              ServerSecretStore.ServerSecretStore,
+              Effect.map(ServerSecretStore.ServerSecretStore, (real) =>
+                ServerSecretStore.ServerSecretStore.of({
+                  ...real,
+                  get: (name) =>
+                    name === PUBLISH_AGENT_ACTIVITY_SECRET
+                      ? Deferred.await(publishingPreference).pipe(Effect.asSome)
+                      : name === CLOUD_LINK_REVOKED
+                        ? Effect.succeedNone
+                        : Effect.succeedSome(
+                            encode(
+                              name === RELAY_URL_SECRET ? "https://relay.example" : "configured",
+                            ),
+                          ),
+                }),
+              ),
+            ).pipe(Layer.provide(layerEmptySecretStore)),
           ),
           Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
           Layer.provide(
@@ -481,9 +489,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
 
           const response = yield* Fiber.join(request);
           expect(response).toMatchObject({ _tag: "Some", value: { environmentId } });
-          expect(Option.getOrThrow(response).capabilities).not.toHaveProperty(
-            "agentActivityPublishing",
-          );
+          expect(Option.getOrThrow(response).capabilities.agentActivityPublishing).toBe(false);
 
           yield* Deferred.succeed(publishingPreference, encode("true"));
           const recovered = yield* serverEnvironment.getDescriptor;

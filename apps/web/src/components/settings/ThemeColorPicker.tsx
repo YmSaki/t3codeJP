@@ -1,6 +1,7 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { shortHexColor, typedHexColor } from "@t3tools/client-runtime/hex-color";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useRef, useState } from "react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { isThemeColor, themeColorToHex, type ThemeColorRole } from "../../themePalette";
 import { cn } from "../../lib/utils";
 import { hexToHsv, hsvToHex, type HsvColor } from "../../lib/color";
@@ -25,7 +26,10 @@ const THEME_ROLE_LABELS: Partial<Record<ThemeColorRole, string>> = {
   updateSurface: msg("Update background"),
 };
 
-export function getThemeRoleLabel(role: ThemeColorRole, resolve: MessageResolver = m): string {
+export function getThemeRoleLabel(
+  role: ThemeColorRole,
+  resolve: MessageResolver = mSource,
+): string {
   const label = THEME_ROLE_LABELS[role];
   if (label) return resolve(label);
   return role.replace(/([A-Z])/g, " $1").replace(/^./, (character) => character.toUpperCase());
@@ -146,13 +150,25 @@ function ThemeColorPickerPanel({
     committer.schedule(nextColor + alphaSuffix, onChange);
   };
 
+  const applyHexColor = (nextColor: string) => {
+    setHsv(hexToHsv(nextColor));
+    setRgbDraft(themeRgbValue(nextColor));
+    onChange(nextColor + alphaSuffix);
+  };
+
   const handleHexChange = (nextValue: string) => {
     setHexDraft(nextValue);
-    if (!/^#[0-9a-f]{6}$/i.test(nextValue)) return;
-    const nextHsv = hexToHsv(nextValue);
-    setHsv(nextHsv);
-    setRgbDraft(themeRgbValue(nextValue));
-    onChange(nextValue.toLowerCase() + alphaSuffix);
+    const nextColor = typedHexColor(nextValue);
+    if (!nextColor) return;
+    applyHexColor(nextColor);
+  };
+
+  const commitShortHex = () => {
+    const nextColor = shortHexColor(hexDraft);
+    if (!nextColor) return false;
+    setHexDraft(nextColor);
+    applyHexColor(nextColor);
+    return true;
   };
 
   const handleRgbChange = (nextValue: string) => {
@@ -186,7 +202,7 @@ function ThemeColorPickerPanel({
           onInteractionEnd={committer.flush}
         />
         <ColorHueSlider
-          label={gt("{label} hue", { label })}
+          label={gt`${{ label }} hue`}
           value={hsv.h}
           onChange={(h) => commitHsv({ ...hsv, h })}
           onInteractionEnd={committer.flush}
@@ -202,16 +218,31 @@ function ThemeColorPickerPanel({
                 style={{ backgroundColor: currentColor }}
               />
               <input
-                aria-label={gt("{label} picker hex value", { label })}
+                aria-label={gt`${{ label }} picker hex value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
-                  setHexDraft(currentColor);
-                  setRgbDraft(currentRgb);
+                  if (!commitShortHex()) {
+                    setHexDraft(currentColor);
+                    setRgbDraft(currentRgb);
+                  }
                 }}
                 onChange={(event) => handleHexChange(event.currentTarget.value)}
                 onFocus={() => {
                   setIsEditingText(true);
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Enter" ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  ) {
+                    return;
+                  }
+                  if (!commitShortHex() && typedHexColor(hexDraft) !== null) {
+                    setHexDraft(currentColor);
+                    setRgbDraft(currentRgb);
+                  }
                 }}
                 spellCheck={false}
                 value={hexDraft}
@@ -224,7 +255,7 @@ function ThemeColorPickerPanel({
             </span>
             <span className="flex min-w-0 items-center rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <input
-                aria-label={gt("{label} picker RGB value", { label })}
+                aria-label={gt`${{ label }} picker RGB value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
@@ -272,6 +303,15 @@ function ThemeColorPicker({
   return (
     <Popover
       onOpenChange={(open, eventDetails) => {
+        // Base UI's dismiss skips composing keys but not a bare keyCode 229 from an IME.
+        if (
+          !open &&
+          eventDetails.reason === "escape-key" &&
+          eventDetails.event instanceof KeyboardEvent &&
+          eventDetails.event.keyCode === 229
+        ) {
+          return eventDetails.cancel();
+        }
         cancelledRef.current = !open && eventDetails.reason === "escape-key";
         if (open) {
           onEditStart?.();
@@ -286,7 +326,7 @@ function ThemeColorPicker({
           <PopoverTrigger
             render={
               <button
-                aria-label={gt("Choose {label} color", { label })}
+                aria-label={gt`Choose ${{ label }} color`}
                 className="relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-foreground/30 transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 onFocus={onInteract}
                 onPointerDown={onInteract}
@@ -300,7 +340,7 @@ function ThemeColorPicker({
             }
           />
         }
-        label={gt("Choose {label} color", { label })}
+        label={gt`Choose ${{ label }} color`}
       />
       <PopoverPopup
         align="end"
@@ -367,9 +407,7 @@ export const ThemeColorField = memo(function ThemeColorField({
       <SharedTooltipTrigger
         render={
           <button
-            aria-label={
-              selected ? gt("Hide {label} usage", { label }) : gt("Show {label} usage", { label })
-            }
+            aria-label={selected ? gt`Hide ${{ label }} usage` : gt`Show ${{ label }} usage`}
             aria-pressed={selected}
             className="flex min-w-0 flex-1 cursor-pointer items-center rounded-md text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => onToggleSelected?.(role)}
@@ -378,11 +416,7 @@ export const ThemeColorField = memo(function ThemeColorField({
             <span className="min-w-0 flex-1 truncate">{label}</span>
           </button>
         }
-        label={
-          selected
-            ? gt("Hide where {label} is used", { label })
-            : gt("Show where {label} is used", { label })
-        }
+        label={selected ? gt`Hide where ${{ label }} is used` : gt`Show where ${{ label }} is used`}
       />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <ThemeColorPicker
@@ -395,7 +429,7 @@ export const ThemeColorField = memo(function ThemeColorField({
         />
         <Input
           aria-invalid={!isThemeColor(hexText)}
-          aria-label={gt("{label} hex value", { label })}
+          aria-label={gt`${{ label }} hex value`}
           className="w-28 shrink-0"
           font="mono"
           id={`${role}-hex`}

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads the checked-in bridge sources as test fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the checked-in bridge sources as test fixtures.
 import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -413,9 +413,9 @@ describe("Android workspace rail translation bridge", () => {
     const labels = reactSource.match(
       /<NativeNavigation\b[\s\S]+?\blabels=\{\{([\s\S]+?)\}\}/u,
     )?.[1];
-    expect(labels).toMatch(/\bcloseRail\s*:\s*gt\(\s*"Close navigation rail"\s*[,)]/u);
-    expect(labels).toMatch(/\bcollapseRail\s*:\s*gt\(\s*"Collapse navigation rail"\s*[,)]/u);
-    expect(labels).toMatch(/\bexpandRail\s*:\s*gt\(\s*"Expand navigation rail"\s*[,)]/u);
+    expect(labels).toMatch(/\bcloseRail\s*:\s*gt`Close navigation rail`/u);
+    expect(labels).toMatch(/\bcollapseRail\s*:\s*gt`Collapse navigation rail`/u);
+    expect(labels).toMatch(/\bexpandRail\s*:\s*gt`Expand navigation rail`/u);
     expect(kotlinSource).toMatch(/Prop\("labels"\)[^{]*\{[^}]*view\.labels\s*=\s*value/u);
     expect(kotlinSource).toMatch(/\bvar labels by mutableStateOf\(/u);
   });

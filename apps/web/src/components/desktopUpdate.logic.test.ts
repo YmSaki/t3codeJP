@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import {
-  canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
+  canCheckForUpdate,
+  getDesktopUpdateActionError,
+  installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -29,6 +31,17 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("desktop update button state", () => {
+  it("explains a restart refused because the downloaded version changed", () => {
+    const result = {
+      accepted: false,
+      completed: false,
+      state: { ...baseState, status: "downloaded" as const, downloadedVersion: "1.2.0" },
+    };
+    expect(getDesktopUpdateActionError(result, "1.1.0")).toContain("1.2.0");
+    expect(getDesktopUpdateActionError(result, "1.2.0")).toBeNull();
+    expect(getDesktopUpdateActionError(result)).toBeNull();
+  });
+
   it("keeps retry action available after a download error", () => {
     const state: DesktopUpdateState = {
       ...baseState,
@@ -42,6 +55,54 @@ describe("desktop update button state", () => {
     expect(getDesktopUpdateButtonTooltip(state)).toContain("Click to retry");
   });
 
+  it("reports an install the desktop refuses after accepting it", async () => {
+    const downloaded: DesktopUpdateState = {
+      ...baseState,
+      status: "downloaded",
+      availableVersion: "1.1.0",
+      downloadedVersion: "1.1.0",
+    };
+    const failed: DesktopUpdateState = {
+      ...downloaded,
+      message: "OSStatus error -60006.",
+      errorContext: "install",
+      canRetry: true,
+    };
+    const listeners = new Set<(state: DesktopUpdateState) => void>();
+    const emit = (state: DesktopUpdateState) => listeners.forEach((listener) => listener(state));
+    const install = installDesktopUpdate({
+      onUpdateState: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      installUpdate: async () => {
+        // A retry's pre-install check can restore the previous failure before the restart starts.
+        emit(failed);
+        return { accepted: true, completed: false, state: downloaded };
+      },
+    });
+    let settled = false;
+    void install.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    emit(failed);
+    const result = await install;
+    expect(getDesktopUpdateActionError(result)).toBe("OSStatus error -60006.");
+    expect(listeners.size).toBe(0);
+  });
+
+  it("prefers a newly available release over a stale downloaded version", () => {
+    const state: DesktopUpdateState = {
+      ...baseState,
+      status: "available",
+      availableVersion: "1.2.0",
+      downloadedVersion: "1.1.0",
+    };
+    expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
   it("shows the download failure after returning to available", () => {
     const state: DesktopUpdateState = {
       ...baseState,
@@ -71,16 +132,6 @@ describe("desktop update button state", () => {
     expect(
       getDesktopUpdateButtonTooltip({ ...state, currentVersion: "0.1.6-nightly.20261118.1" }),
     ).toBe("Up to date");
-  });
-
-  it("prefers a newly available release over a stale downloaded version", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "available",
-      availableVersion: "1.2.0",
-      downloadedVersion: "1.1.0",
-    };
-    expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
   });
 
   it("hides the install action while checking for a newer release", () => {

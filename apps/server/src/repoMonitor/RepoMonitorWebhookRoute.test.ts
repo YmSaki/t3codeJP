@@ -1,17 +1,13 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The webhook fixture signs the request with Node crypto.
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
-import {
-  NonNegativeInt,
-  ProjectId,
-  RepoMonitorError,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { RepoMonitorError } from "@t3tools/contracts/repoMonitor";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import { RepoMonitorSnapshotSource, runRepoMonitorPollCycle } from "./RepoMonitorRuntimeWiring.ts";
 import { RepoMonitorService, make as makeService } from "./RepoMonitorService.ts";

@@ -1,4 +1,5 @@
-import { EnvironmentId, AgentWorklogEntry } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AgentWorklogEntry } from "@t3tools/contracts/worklog";
 import { mergeEnvironmentWorklogs } from "@t3tools/client-runtime/state/worklog";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";

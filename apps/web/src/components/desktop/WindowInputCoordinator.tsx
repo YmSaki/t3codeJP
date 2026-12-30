@@ -1,5 +1,8 @@
 import { useEffect } from "react";
-import { WINDOW_PALETTE_CLOSE_ID, type DesktopWindowInputRequest } from "@t3tools/contracts";
+import {
+  WINDOW_PALETTE_CLOSE_ID,
+  type DesktopWindowInputRequest,
+} from "@t3tools/contracts/desktopWindowCapture";
 import { useRouter } from "@tanstack/react-router";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { claimBackgroundWindowInput, runWindowDraftAction } from "./WindowDraftCoordinator";

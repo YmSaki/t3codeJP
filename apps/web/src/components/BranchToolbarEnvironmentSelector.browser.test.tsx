@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -143,10 +143,11 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   expect(document.querySelectorAll('[data-slot="select-separator"]')).toHaveLength(1);
 
   // Keyboard users can toggle pin on the highlighted row using the thread.pin shortcut.
+  // Base UI focuses the highlighted row a moment after opening; keys sent before that only move focus.
+  await expect.element(page.getByRole("option", { name: "This machine" })).toHaveFocus();
   await expect
     .element(page.getByRole("option", { name: "This machine" }))
     .toHaveAttribute("data-highlighted", "");
-  await expect.element(page.getByRole("option", { name: "This machine" })).toHaveFocus();
   await userEvent.keyboard("{ArrowUp}");
   await expect
     .element(page.getByRole("option", { name: "VPS" }))

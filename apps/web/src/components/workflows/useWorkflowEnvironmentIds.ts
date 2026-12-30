@@ -1,10 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { environmentPresentations, environmentSummaries } from "../../state/presentation";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import {
+  environmentPresentations,
+  environmentSummaries,
+  environmentUnreachableAtom,
+} from "../../state/presentation";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { expectsPrimaryEnvironment } from "../../state/shell";
 import { environmentStarting } from "./workflowsStartup.logic";
@@ -14,25 +19,6 @@ const workflowEnvironmentIdsAtom = Atom.make((get) => {
   const configs = get(environmentPresentations.serverConfigsAtom);
   return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
 });
-
-const environmentUnreachableAtom = Atom.family((environmentId: EnvironmentId | null) =>
-  Atom.make((get) => {
-    if (environmentId === null) return false;
-    const catalog = get(environmentCatalog.catalogValueAtom);
-    if (!catalog.isReady) return false;
-    // The catalog is ready before primary discovery lands; until then it cannot prove absence.
-    if (
-      expectsPrimaryEnvironment() &&
-      !Array.from(catalog.entries.values()).some(
-        (entry) => entry.target._tag === "PrimaryConnectionTarget",
-      )
-    ) {
-      return false;
-    }
-    const entry = catalog.entries.get(environmentId);
-    return !entry?.enabled || entry.unsupportedReason !== undefined;
-  }),
-);
 
 const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -71,4 +57,8 @@ export function useWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
  */
 export function useWorkflowsStarting(asked: EnvironmentId | null): boolean {
   return useAtomValue(workflowsStartingAtom(asked));
+}
+
+export function readWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
+  return appAtomRegistry.get(workflowEnvironmentIdsAtom);
 }

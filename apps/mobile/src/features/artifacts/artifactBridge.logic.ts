@@ -1,4 +1,4 @@
-import type { Artifact } from "@t3tools/contracts";
+import type { Artifact } from "@t3tools/contracts/artifact";
 import {
   buildArtifactBridgeUpdateNotification,
   buildArtifactOuterDocument,

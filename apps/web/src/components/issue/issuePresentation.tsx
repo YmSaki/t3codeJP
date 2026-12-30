@@ -1,11 +1,11 @@
-import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
+import type { IssueState, IssueTrackerKind } from "@t3tools/contracts/issue";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg, useMessages } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { LinearIcon, type Icon } from "~/components/Icons";
+import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -16,6 +16,7 @@ export const IssueGlyph = { issue: CircleDotIcon } as const;
 /** Name and mark per standalone tracker kind; one missing here falls back to its kind and a ticket. */
 const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
   linear: { providerName: "Linear", Icon: LinearIcon },
+  jira: { providerName: "Jira", Icon: JiraIcon },
 };
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
@@ -70,16 +71,16 @@ function issueStateLabel(
       case "Not planned":
         return messages(msg("Not planned"));
       case "Duplicate":
-        return messages(msg("Duplicate", { $context: "issue state" }));
+        return messages(msg({ context: "issue state" })`Duplicate`);
     }
   } else if (tracker !== "gitlab" && tracker !== "forgejo" && tracker !== "tanstack-source") {
     return state.name;
   }
   switch (state.name) {
     case "Open":
-      return messages(msg("Open", { $context: "issue state" }));
+      return messages(msg({ context: "issue state" })`Open`);
     case "Closed":
-      return messages(msg("Closed", { $context: "issue state" }));
+      return messages(msg({ context: "issue state" })`Closed`);
     default:
       return state.name;
   }

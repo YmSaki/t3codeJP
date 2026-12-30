@@ -4,11 +4,11 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  ProviderInstanceId,
-  RepoMonitorError,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RepoMonitorError } from "@t3tools/contracts/repoMonitor";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type {
   RepoMonitorCandidateEvent,

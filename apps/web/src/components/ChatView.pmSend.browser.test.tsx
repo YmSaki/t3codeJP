@@ -1,3 +1,4 @@
+import { rememberCheckoutIsRepo } from "./ChatView.logic";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   scopedThreadKey,
@@ -12,16 +13,15 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { createModelSelection } from "@t3tools/shared/model";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  EnvironmentId,
-  ProviderInstanceId,
   ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationDispatchCommandError,
-  T3_PROJECT_FILE_NAME,
-  ThreadId,
-  WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -111,11 +111,6 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
     },
   };
 });
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 it.each([
   "pm",
@@ -296,6 +291,10 @@ it.each([
         totalMemoryBytes: 1000,
         availableMemoryBytes: 900,
       }),
+    );
+    rememberCheckoutIsRepo(ENVIRONMENT_ID, "/workspace/render", true);
+    using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+      Effect.succeed({ commands: [] }),
     );
     const projectFile = Promise.withResolvers<void>();
     using _releaseFile = { [Symbol.dispose]: () => projectFile.resolve() };

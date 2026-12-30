@@ -1,4 +1,6 @@
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { foldSearchText } from "@t3tools/shared/path";
 import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "lucide-react";
 import { T, useGT, useLocale } from "gt-react";
 import { useState } from "react";
@@ -17,7 +19,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { languageLabel } from "./SpeechLanguageSelect";
 
 /**
  * Search, language filter, and sort for a list of downloadable models. Callers own the state, so
@@ -44,17 +45,17 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
   const locale = useLocale();
   const [languageSearch, setLanguageSearch] = useState("");
   const { search, onSearch, selectedLanguages, sort, sortLabels } = props;
-  const needle = languageSearch.trim().normalize("NFC").toLocaleLowerCase();
+  const needle = foldSearchText(languageSearch.trim());
   const visibleLanguages = props.languages.filter(
     (code) =>
       !needle ||
-      code.includes(needle) ||
-      languageLabel(code, locale).normalize("NFC").toLocaleLowerCase().includes(needle),
+      code.toLowerCase().includes(needle) ||
+      foldSearchText(speechLanguageLabel(code, locale)).includes(needle),
   );
   const languagesLabel =
     selectedLanguages.length === 0
-      ? gt("All languages")
-      : selectedLanguages.map((code) => languageLabel(code, locale)).join(", ");
+      ? gt`All languages`
+      : selectedLanguages.map((code) => speechLanguageLabel(code, locale)).join(", ");
   return (
     <div className="mt-3 flex min-w-0 gap-2">
       <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
@@ -66,7 +67,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
           type="text"
           role="searchbox"
           aria-label={props.searchLabel}
-          placeholder={gt("Search models")}
+          placeholder={gt`Search models`}
           value={search}
           onChange={(e) => onSearch(e.target.value)}
           onKeyDown={(event) => {
@@ -85,7 +86,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
         <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
           <MenuTrigger
             render={<Button variant="outline" className="max-w-56" />}
-            aria-label={gt("Filter by language: {languagesLabel}", { languagesLabel })}
+            aria-label={gt`Filter by language: ${{ languagesLabel }}`}
           >
             <LanguagesIcon />
             <span className="hidden truncate @min-[34rem]/voice-models:inline">
@@ -96,15 +97,15 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
             <MenuSearchInput
               autoFocus
               render={<MenuPrimitive.Input />}
-              aria-label={gt("Search languages", { $context: "spoken languages" })}
-              placeholder={gt("Search languages", { $context: "spoken languages" })}
+              aria-label={gt({ context: "spoken languages" })`Search languages`}
+              placeholder={gt({ context: "spoken languages" })`Search languages`}
               value={languageSearch}
               onChange={(e) => setLanguageSearch(e.target.value)}
             />
             <MenuPrimitive.List>
               <div
                 role="group"
-                aria-label={gt("Browse models by language")}
+                aria-label={gt`Browse models by language`}
                 className="max-h-72 overflow-y-auto"
               >
                 {needle ? null : (
@@ -127,7 +128,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
                       )
                     }
                   >
-                    {languageLabel(code, locale)}
+                    {speechLanguageLabel(code, locale)}
                   </MenuCheckboxItem>
                 ))}
                 {visibleLanguages.length === 0 && (
@@ -145,8 +146,8 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
           render={<Button variant="outline" />}
           aria-label={
             props.downloadedOnly
-              ? gt("Sort and filter models: {sort}, downloaded only", { sort: sortLabels[sort] })
-              : gt("Sort and filter models: {sort}", { sort: sortLabels[sort] })
+              ? gt`Sort and filter models: ${{ sort: sortLabels[sort] }}, downloaded only`
+              : gt`Sort and filter models: ${{ sort: sortLabels[sort] }}`
           }
         >
           <ArrowDownUpIcon />

@@ -1,4 +1,5 @@
-import type { CheckpointChangedFile } from "@t3tools/contracts";
+import type { CheckpointChangedFile } from "@t3tools/contracts/checkpointDiff";
+import { isBinaryFormat } from "../vcs/binaryFormatDiff.ts";
 
 export interface TurnDiffFileSummary {
   readonly path: string;
@@ -25,11 +26,12 @@ export function parseTurnDiffFilesFromNumstat(numstat: string): ReadonlyArray<Tu
     }
     if (path.length === 0) continue;
 
+    const binary = counts[1] === "-" || isBinaryFormat(path);
     files.push({
       path,
       ...(previousPath === undefined ? {} : { previousPath }),
-      additions: counts[1] === "-" ? 0 : Number(counts[1]),
-      deletions: counts[2] === "-" ? 0 : Number(counts[2]),
+      additions: binary ? 0 : Number(counts[1]),
+      deletions: binary ? 0 : Number(counts[2]),
     });
   }
 

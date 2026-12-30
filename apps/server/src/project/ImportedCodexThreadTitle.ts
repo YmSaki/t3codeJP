@@ -1,4 +1,4 @@
-import { EventId, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import { EventId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { randomUuidV4 } from "@t3tools/shared/randomUuid";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

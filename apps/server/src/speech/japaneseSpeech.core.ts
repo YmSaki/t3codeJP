@@ -1,4 +1,4 @@
-import type { SpeechSynthesisWord } from "@t3tools/contracts";
+import type { SpeechSynthesisWord } from "@t3tools/contracts/readAloud";
 export function japaneseTiming(
   text: string,
   query: unknown,

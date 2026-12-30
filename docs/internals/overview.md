@@ -11,7 +11,7 @@ Provider processes, terminals, Git, and project files belong to the server. Shar
 domain state belongs in `packages/client-runtime`; clients supply platform services and UI.
 Keeping that logic shared prevents reconnect and multi-environment behavior from diverging between
 web and mobile. See [connection runtime](./connection-runtime.md) and
-[remote environments](./remote.md).
+[remote environments](05_remote.md).
 
 The [RPC contract](../../packages/contracts/src/rpc.ts) is the boundary between independently
 versioned clients and servers. Subscriptions send the state a client needs, so a client viewing one
@@ -190,5 +190,17 @@ down, so new native capability goes in a child with a deadline, not an `import` 
 - **External services and platform isolation:** Isolate provider protocols, forges, OS specifics, and hosted services behind adapters; keep core domain logic platform-agnostic.
 - **Backward compatibility, migration, and deprecation:** Persisted events, SQLite schemas, and RPC contracts serve independently versioned clients and stored history. State explicit compatibility windows, migration or rollback paths, and removal criteria before deprecating fields or behaviors.
 
-See the [glossary](./glossary.md) for shared terms and the
+See the [glossary](00_glossary.md) for shared terms and the
+[development runbook](../operations/development.md) for setup and checks.
+
+## Desktop process isolation
+
+Native capabilities that can crash or stall (such as accessibility or window-capture helpers) run in
+isolated child processes or workers with deadlines. The Electron main process loads native modules
+itself only through dynamic imports, never top-level ones, and anything it loads during startup can
+delay or crash the launch. Keep that to short system calls startup needs, such as the Windows
+registry reads through `ffi-rs` and `koffi` before the first window. Clerk's bridge also loads
+`@clerk/electron-passkeys` there, before Electron is ready.
+
+See the [glossary](./00_glossary.md) for shared terms and the
 [development runbook](../operations/development.md) for setup and checks.

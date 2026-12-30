@@ -1,21 +1,21 @@
+import { plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SessionMonitorFinding,
   SessionMonitorRef,
   SessionMonitorStatus,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sessionMonitor";
 import { T, useGT, Var } from "gt-react";
 import { EyeIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { useMessages } from "gt-react";
 import { sessionMonitorEnvironment } from "../../state/sessionMonitors";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -39,6 +39,7 @@ export function SessionMonitorLine(props: {
   readonly pullRequests: ReadonlyArray<PullRequestLink>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const setMonitor = useAtomCommand(sessionMonitorEnvironment.set, { reportFailure: false });
   const permitted = useAtomValue(sessionMonitorEnvironment.set.permissionAtom(props.environmentId));
   const [stopping, setStopping] = useState(false);
@@ -51,7 +52,7 @@ export function SessionMonitorLine(props: {
   const classifier = props.monitor.classifier;
 
   const jump = (ref: SessionMonitorRef) => {
-    if (!props.onJump(ref)) toastManager.add({ type: "info", title: gt("Unavailable") });
+    if (!props.onJump(ref)) toastManager.add({ type: "info", title: gt`Unavailable` });
   };
 
   const stop = async () => {
@@ -64,7 +65,7 @@ export function SessionMonitorLine(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not stop the session monitor"),
+        title: gt`Could not stop the session monitor`,
         description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
       });
     }
@@ -101,31 +102,25 @@ export function SessionMonitorLine(props: {
         <EyeIcon />
         <span className="min-w-0 truncate">
           {openCount === 0
-            ? gt("Session monitor is watching this session")
-            : gt(
-                "{count, plural, one {Session monitor: {count} open finding} other {Session monitor: {count} open findings}}",
-                { count: openCount },
-              )}
+            ? gt`Session monitor is watching this session`
+            : gt`${plural({ count: openCount }, { one: part`Session monitor: ${{ count: openCount }} open finding`, other: part`Session monitor: ${{ count: openCount }} open findings` })}`}
         </span>
         <span aria-hidden="true">·</span>
         <InlineButton disabled={!permitted || stopping} onClick={() => void stop()}>
-          {stopping ? gt("Stopping...") : gt("Stop", { $context: "stop the session monitor" })}
+          {stopping ? gt`Stopping...` : gt({ context: "stop the session monitor" })`Stop`}
         </InlineButton>
       </div>
       {classifier.status === "failed" ? (
         <Tooltip>
           <TooltipTrigger render={<p className="ps-5 text-warning-foreground" />}>
-            {gt("The monitor could not read the latest activity.")}
+            {gt`The monitor could not read the latest activity.`}
           </TooltipTrigger>
           <TooltipPopup>{classifier.detail}</TooltipPopup>
         </Tooltip>
       ) : null}
       {props.monitor.missedRecords > 0 ? (
         <p className="ps-5 text-warning-foreground">
-          {gt(
-            "{count, plural, one {{count} record could not be read, so work in it is unverified.} other {{count} records could not be read, so work in them is unverified.}}",
-            { count: props.monitor.missedRecords },
-          )}
+          {gt`${plural({ count: props.monitor.missedRecords }, { one: part`${{ count: props.monitor.missedRecords }} record could not be read, so work in it is unverified.`, other: part`${{ count: props.monitor.missedRecords }} records could not be read, so work in them is unverified.` })}`}
         </p>
       ) : null}
       {findings.length > 0 ? (
@@ -148,28 +143,28 @@ export function SessionMonitorLine(props: {
                     </T>
                   </span>
                 )}
-                <InlineButton onClick={() => jump(finding.basis)}>{gt("Source")}</InlineButton>
-                <InlineButton onClick={() => jump(finding.action)}>{gt("Action")}</InlineButton>
+                <InlineButton onClick={() => jump(finding.basis)}>{gt`Source`}</InlineButton>
+                <InlineButton onClick={() => jump(finding.action)}>{gt`Action`}</InlineButton>
                 {finding.verification === "unverified" ? (
                   <Badge variant="warning" size="sm">
-                    {gt("Unverified")}
+                    {gt`Unverified`}
                   </Badge>
                 ) : null}
                 {finding.status === "resolved" ? (
                   <Badge variant="success" size="sm">
                     {finding.resolution === "head_moved"
-                      ? gt("Resolved: head moved")
+                      ? gt`Resolved: head moved`
                       : finding.resolution === "concern_cleared"
-                        ? gt("Resolved: concern cleared")
-                        : gt("Resolved: check finished")}
+                        ? gt`Resolved: concern cleared`
+                        : gt`Resolved: check finished`}
                   </Badge>
                 ) : null}
               </div>
               {finding.status === "open" ? (
                 <p>
                   {finding.kind === "review_at_concern_head"
-                    ? gt("Check that the fix is pushed before the review goes on.")
-                    : gt("Read the check's result before this work goes on.")}
+                    ? gt`Check that the fix is pushed before the review goes on.`
+                    : gt`Read the check's result before this work goes on.`}
                 </p>
               ) : null}
             </li>

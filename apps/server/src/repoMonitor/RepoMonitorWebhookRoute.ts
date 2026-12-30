@@ -1,11 +1,13 @@
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   REPO_MONITOR_WEBHOOK_PATH_PREFIX,
   REPO_MONITOR_WEBHOOK_SECRET_ENV,
 } from "@t3tools/shared/repoMonitorWebhook.core";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { handleRepoMonitorWebhook } from "./RepoMonitorRuntimeWiring.ts";
 

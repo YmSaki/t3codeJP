@@ -1,4 +1,5 @@
-import { type MetaProjectError, OrchestratorMcpFailure } from "@t3tools/contracts";
+import type { MetaProjectError } from "@t3tools/contracts/metaProject";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as MetaProjectService from "../../../metaProject/MetaProjectService.ts";

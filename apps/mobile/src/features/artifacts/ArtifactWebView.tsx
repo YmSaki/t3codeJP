@@ -2,9 +2,9 @@ import {
   CommandId,
   MessageId,
   TrimmedNonEmptyString,
-  type Artifact,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { Artifact } from "@t3tools/contracts/artifact";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   buildArtifactBridgeErrorResponse,
@@ -12,7 +12,7 @@ import {
   verifyArtifactBridgeMessage,
   type ArtifactBridgeRequest,
 } from "@t3tools/shared/artifactBridge.core";
-import { msg, T, useGT } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -21,7 +21,6 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { artifactEnvironment } from "../../state/artifacts";
@@ -36,13 +35,6 @@ import {
 
 const JSON_RPC_INTERNAL_ERROR = -32603;
 
-const failureMessage = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error && error.message.trim() !== ""
-    ? error.message
-    : m(msg("Request failed."));
-};
-
 /** An HTML artifact in a sandboxed frame that reads and writes its state through the bridge. */
 export function ArtifactWebView(props: {
   readonly environmentId: EnvironmentId;
@@ -50,6 +42,13 @@ export function ArtifactWebView(props: {
   readonly content: string;
 }) {
   const gt = useGT();
+  const failureMessage = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
+    const error = squashAtomCommandFailure(result);
+    return error instanceof Error && error.message.trim() !== ""
+      ? error.message
+      : gt`Request failed.`;
+  };
+
   const view = useRef<WebView<object>>(null);
   const [secret] = useState(uuidv4);
   const [loaded, setLoaded] = useState(false);
@@ -84,12 +83,12 @@ export function ArtifactWebView(props: {
   const confirmMessage = (text: string) =>
     new Promise<boolean>((resolve) =>
       Dialog.alert(
-        gt("Send this message from {title}?", { title: artifact.title }),
+        gt`Send this message from ${{ title: artifact.title }}?`,
         text,
         [
-          { text: gt("Cancel"), style: "cancel", onPress: () => resolve(false) },
+          { text: gt`Cancel`, style: "cancel", onPress: () => resolve(false) },
           {
-            text: gt("Send", { $context: "verb, sends the message" }),
+            text: gt({ context: "verb, sends the message" })`Send`,
             onPress: () => resolve(true),
           },
         ],
@@ -169,7 +168,7 @@ export function ArtifactWebView(props: {
           buildArtifactBridgeErrorResponse(
             request.id,
             JSON_RPC_INTERNAL_ERROR,
-            error instanceof Error ? error.message : m(msg("Request failed.")),
+            error instanceof Error ? error.message : gt`Request failed.`,
           ),
         ),
     );
@@ -186,7 +185,7 @@ export function ArtifactWebView(props: {
           )}
         </Text>
         <Button
-          label={gt("Retry")}
+          label={gt`Retry`}
           tone="secondary"
           onPress={() => {
             setLoaded(false);

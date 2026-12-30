@@ -1,27 +1,30 @@
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
-  MetaProjectError,
-  type ModelSelection,
   NodeId,
-  OrchestratorMcpFailure,
-  type OrchestratorMcpThreadReadResult,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  PmDispatchError,
-  type PmWorkerPolicy,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
-  type ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { MetaProjectError } from "@t3tools/contracts/metaProject";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadReadResult,
+} from "@t3tools/contracts/orchestratorMcp";
+import type {
+  OrchestrationV2ServerCommand,
+  OrchestrationV2Subagent,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { PmDispatchError, type PmWorkerPolicy } from "@t3tools/contracts/pm";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";

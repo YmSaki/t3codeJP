@@ -2,7 +2,7 @@ import type {
   DesktopWindowCaptureBridge,
   DesktopWindowInputRequest,
   WindowDraftAction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopWindowCapture";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import {

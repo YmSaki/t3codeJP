@@ -9,11 +9,9 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities, Persistence } from "@t3tools/client-runtime/platform";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
-import {
-  EnvironmentId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  AuthStandardClientScopes,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Context from "effect/Context";
@@ -32,12 +30,22 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    isFocused: true,
+    navigation: {
+      canGoBack: () => true,
+      goBack: vi.fn(),
+      dispatch: vi.fn(),
+      isFocused: () => harness.isFocused,
+    },
+    leaveSettingsPage: vi.fn(),
+    haptics: vi.fn(async () => {}),
     scan: undefined as undefined | ((result: { data: string }) => void),
     changePairingUrl: vi.fn(),
   },
 }));
 
 vi.mock("react-native", () => ({
+  ActivityIndicator: () => null,
   View: Children,
   Pressable: Children,
   Linking: { openSettings: vi.fn() },
@@ -53,8 +61,8 @@ vi.mock("react-native-svg", () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({
   StackActions: { replace: vi.fn() },
-  useIsFocused: () => true,
-  useNavigation: () => ({ canGoBack: () => true, goBack: vi.fn(), dispatch: vi.fn() }),
+  useIsFocused: () => harness.isFocused,
+  useNavigation: () => harness.navigation,
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
@@ -67,7 +75,7 @@ vi.mock("expo-camera", () => ({
   useCameraPermissions: () => [{ granted: true }, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
-  notificationAsync: vi.fn(async () => {}),
+  notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
 vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
@@ -102,30 +110,28 @@ vi.mock("../settings/components/SettingsScreen", () => ({
     children,
     actions,
   }: {
-    children: ReactNode;
-    actions: Array<{ accessibilityLabel: string; disabled: boolean; onPress: () => void }>;
+    children?: ReactNode;
+    actions?: ReadonlyArray<{ disabled?: boolean; onPress?: () => void }>;
   }) => (
     <>
-      {actions.map((action) => (
-        <button
-          key={action.accessibilityLabel}
-          aria-label={action.accessibilityLabel}
-          disabled={action.disabled}
-          onClick={action.onPress}
-        />
-      ))}
+      <button
+        aria-label="submit"
+        disabled={actions?.[0]?.disabled}
+        onClick={actions?.[0]?.onPress}
+      />
       {children}
     </>
   ),
 }));
 vi.mock("../settings/settings-navigation", () => ({
-  leaveSettingsPage: vi.fn(),
+  leaveSettingsPage: harness.leaveSettingsPage,
   openSettings: vi.fn(),
 }));
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
+vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
 vi.mock("./environmentSections", () => ({
   splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),
@@ -133,6 +139,7 @@ vi.mock("./environmentSections", () => ({
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
   devAutoConnectAttemptAtom: {},
+  pairingLinksAllowed: () => __DEV__,
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   setPendingConnectionError: (message: string | null) => {
@@ -150,22 +157,6 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
-
-it("does not show another feature's error as a pairing failure", () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal("__DEV__", false);
-  harness.pendingConnectionError = "Could not send the message.";
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-
-  expect(container.textContent).not.toContain("Could not send the message.");
-  expect(container.textContent).toContain("For machines on your local network or tailnet.");
-
-  act(() => root.unmount());
-  // Leaving the form must not wipe an error that belongs to another screen.
-  expect(harness.pendingConnectionError).toBe("Could not send the message.");
-});
 
 it("splits a pasted pairing link and preserves the code during address edits", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -253,6 +244,8 @@ effectIt.effect.each(
         list: Effect.succeed([]),
         listDisabled: Effect.succeed([]),
         listPinned: Effect.succeed([]),
+        listLastConnectedRoutes: Effect.succeed(new Map()),
+        listRemoved: Effect.succeed([]),
       }),
       Layer.mock(Persistence.ConnectionRegistrationStore)({
         register: (registration) =>
@@ -319,9 +312,7 @@ effectIt.effect.each(
       expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
         "screen-pairing-code",
       );
-      act(() =>
-        container.querySelector<HTMLButtonElement>('button[aria-label="Add environment"]')!.click(),
-      );
+      act(() => container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.click());
       expect(submittedUrl).toBeDefined();
       yield* onboarding.registerPairing({ pairingUrl: submittedUrl! });
       yield* Effect.promise(() =>

@@ -3,12 +3,12 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2ThreadWireItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Stream from "effect/Stream";
 import { sameHeldReplies } from "./orchestrationV2BoundedSnapshot.ts";
 
 type EventItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>;
-type Delta = Extract<OrchestrationV2ThreadWireItem, { kind: "text-delta" }>;
+type Delta = Extract<OrchestrationV2ThreadWireItem, { kind: "text-delta"; sourceSequence: number }>;
 
 export function streamingText(event: OrchestrationV2DomainEvent) {
   switch (event.type) {
@@ -133,16 +133,22 @@ export const decodeThreadTextDeltas =
             bases.clear();
             return item;
           }
-          if ("sequence" in item && cursor !== undefined && item.sequence <= cursor)
+          const sequence = "sequence" in item ? item.sequence : undefined;
+          if (sequence !== undefined && cursor !== undefined && sequence <= cursor)
             return undefined;
           // As with a schema decode defect, the owner restarts this subscription without a cursor.
-          if (item.baseSequence !== undefined && item.baseSequence !== cursor)
+          if (
+            "baseSequence" in item &&
+            item.baseSequence !== undefined &&
+            item.baseSequence !== cursor
+          )
             throw new Error("Missing thread stream update");
           if (item.kind === "synchronized") return item;
-          cursor = item.sequence;
+          cursor = sequence;
           if (item.kind === "unknown-event") return item;
           let full;
           if (item.kind === "text-delta") {
+            if ("target" in item) return item;
             const source = bases.source(item.sourceSequence);
             full = source && appendThreadText(source, item);
             if (!full) throw new Error("Missing thread text source");

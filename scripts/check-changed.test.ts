@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- standalone check runner uses Node subprocess, hashing, and filesystem APIs
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -13,7 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -30,11 +31,27 @@ import {
   type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
+import { fileBatches } from "./check-changed-command.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 const GiB = 1024 ** 3;
 
 describe("check:changed", () => {
+  it("keeps every changed path in order within the Windows command line limit", () => {
+    const files = Array.from(
+      { length: 1600 },
+      (_, i) => `apps/web/src/with space/入力欄-${i}.test.ts`,
+    );
+    const batches = fileBatches(files, "win32");
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches.flat()).toEqual(files);
+    for (const batch of batches) {
+      expect(batch.length).toBeGreaterThan(0);
+      expect(batch.map((file) => `"${file}"`).join(" ").length).toBeLessThanOrEqual(30_000);
+    }
+    expect(fileBatches(files, "linux")).toEqual([files]);
+  });
+
   it("bounds the default concurrency by the scarcer of cores and available memory", () => {
     assert.strictEqual(defaultConcurrency(32, 128 * GiB), 16);
     assert.strictEqual(defaultConcurrency(32, 20 * GiB), 3);
@@ -239,6 +256,10 @@ describe("check:changed", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+            exitStatus: Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(exitCode),
+            }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -512,6 +533,18 @@ function launcherFixture(
       console.error('fixture stderr: ' + args[0]);
     }
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
+  `,
+  );
+  write(
+    "node_modules/@effect/tsgo/package.json",
+    JSON.stringify({ type: "module", bin: { "effect-tsgo": "./cli.js" } }),
+  );
+  write(
+    "node_modules/@effect/tsgo/cli.js",
+    `
+    if (process.argv[2] !== 'vp') process.exit(1);
+    process.argv.splice(2,1);
+    await import('../../vite-plus/cli.js');
   `,
   );
   // Exercise Windows launch and sibling paths without changing the Effect runtime's host platform.

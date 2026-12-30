@@ -1,15 +1,14 @@
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
-  type ProviderOptionSelection,
-  type ProviderOptionDescriptor,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpRuntimeMode,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
+import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
 /** How much a runtime mode allows, narrowest first. */
@@ -90,13 +89,7 @@ export function resolveInteractionMode(
     : Effect.succeed(resolved);
 }
 
-/** The task as its child receives it, with the role the caller asked for. */
-export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
-  return input.role === undefined || input.role === "general"
-    ? input.task
-    : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
-}
-
+/** True for the option that sets an agent's own session mode. */
 const isAgentModePick = (
   selection: ProviderOptionSelection,
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
@@ -132,6 +125,14 @@ export function refuseAgentModePick(input: {
       );
 }
 
+/** `options` without the agent's own mode, for work that starts where only full access may pick one. */
+export const withoutAgentModePicks = (
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<ProviderOptionSelection> | undefined =>
+  options?.filter((selection) => !isAgentModePick(selection, descriptors));
+
+/** Every option a provider instance advertises, across its models. */
 export const providerOptionDescriptors = (
   provider:
     | {
@@ -145,3 +146,13 @@ export const providerOptionDescriptors = (
     | undefined,
 ): ReadonlyArray<ProviderOptionDescriptor> =>
   provider?.models.flatMap((model) => model.capabilities?.optionDescriptors ?? []) ?? [];
+
+/** The task as its child receives it, with the role the caller asked for. */
+export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
+  // Providers run a native slash command only when the prompt starts with one.
+  return input.role === undefined ||
+    input.role === "general" ||
+    SLASH_COMMAND_PATTERN.test(input.task.trimStart())
+    ? input.task
+    : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
+}

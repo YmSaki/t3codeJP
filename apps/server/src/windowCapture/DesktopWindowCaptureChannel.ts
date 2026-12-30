@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The desktop backend inherits its two private pipes.
+// oxlint-disable effecttsgo/node-builtin-import -- The desktop backend inherits its two private pipes.
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import {
   DesktopWindowCaptureResponse,
@@ -8,7 +8,7 @@ import {
   type DesktopWindowInputAction,
   type WindowObservationKind,
   type WindowShareConnection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopWindowCapture";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";

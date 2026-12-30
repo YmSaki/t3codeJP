@@ -1,12 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import {
-  type Artifact,
-  ArtifactId,
-  type ArtifactUserAction,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type Artifact, ArtifactId, type ArtifactUserAction } from "@t3tools/contracts/artifact";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";

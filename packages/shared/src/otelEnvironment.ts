@@ -6,7 +6,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import type { OtlpEndpointSource } from "@t3tools/contracts";
+import type { OtlpEndpointSource, ServerTelemetryTierStatus } from "@t3tools/contracts/server";
+import {
+  DEFAULT_TELEMETRY_TIER,
+  isTelemetryTier,
+  type TelemetryTier,
+} from "@t3tools/contracts/settings";
 
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
 import { allowsTelemetryDestination } from "./productConfig.ts";
@@ -92,6 +97,7 @@ const resourceAttributes = Config.Record(
   Schema.StringFromUriComponent,
   Schema.StringFromUriComponent,
   RESOURCE_ATTRIBUTES,
+  { trim: true },
 ).pipe(
   Config.map((value): ResourceAttributes => ({ value })),
   Config.orElse(() =>
@@ -343,6 +349,50 @@ const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
     return value !== undefined && value !== "" && value !== "false" && value !== "0";
   });
 
+/**
+ * The tier a host runs at and what locks it. Precedence: managed policy, `DO_NOT_TRACK`,
+ * `T3CODE_TELEMETRY_ENABLED=false`, `T3CODE_TELEMETRY_TIER`, `T3CODE_TELEMETRY_ENABLED=true`,
+ * CI detection, then the saved choice. An opt-out always wins over an opt-in.
+ */
+export function resolveTelemetryStatus(input: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** The saved choice. Pass `off` when it exists but cannot be read. */
+  readonly configuredTier?: TelemetryTier | undefined;
+  /** Set when a managed policy denies telemetry; the organization's name, which can be empty. */
+  readonly deniedByPolicy?: string | undefined;
+}): ServerTelemetryTierStatus {
+  const configuredTier = input.configuredTier ?? DEFAULT_TELEMETRY_TIER;
+  const read = (name: string) => input.env[name]?.trim().toLowerCase() ?? "";
+  const locked = (
+    effectiveTier: TelemetryTier,
+    lockDetail: string,
+    lockedBy: ServerTelemetryTierStatus["lockedBy"] = "environment",
+  ): ServerTelemetryTierStatus => ({
+    effectiveTier,
+    configuredTier,
+    lockedBy,
+    ...(lockDetail === "" ? {} : { lockDetail }),
+  });
+
+  if (input.deniedByPolicy !== undefined) {
+    return locked("off", input.deniedByPolicy.trim(), "managed_policy");
+  }
+  if (T3CODE_TRUE.includes(read("DO_NOT_TRACK"))) return locked("off", "DO_NOT_TRACK");
+  const enabled = read("T3CODE_TELEMETRY_ENABLED");
+  if (T3CODE_FALSE.includes(enabled)) return locked("off", "T3CODE_TELEMETRY_ENABLED");
+  const tier = read("T3CODE_TELEMETRY_TIER");
+  // A value we cannot read may be an opt-out, so it never turns telemetry on.
+  if (tier !== "") return locked(isTelemetryTier(tier) ? tier : "off", "T3CODE_TELEMETRY_TIER");
+  if (T3CODE_TRUE.includes(enabled)) {
+    return locked(
+      configuredTier === "off" ? "minimal" : configuredTier,
+      "T3CODE_TELEMETRY_ENABLED",
+    );
+  }
+  if (isCiEnvironment(input.env)) return locked("off", "CI");
+  return { effectiveTier: configuredTier, configuredTier };
+}
+
 /** The cross-tool `DO_NOT_TRACK=1` convention turns off product analytics and relay tracing. */
 const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
   T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
@@ -354,7 +404,7 @@ export const blocksTelemetry = (
 
 export const isRelayTracingEnabled = (
   env: Readonly<Record<string, string | undefined>>,
-  source: "host" | "browser" = "host",
+  source: "host" | "browser" | { readonly configuredTier?: TelemetryTier | undefined } = "host",
 ) =>
   Config.all({
     ...sdkFlags,
@@ -363,6 +413,8 @@ export const isRelayTracingEnabled = (
     Effect.map(
       ({ telemetry, t3, spec }) =>
         !blocksTelemetry(env, telemetry.value) &&
+        (!env.T3CODE_TELEMETRY_TIER?.trim() ||
+          ["minimal", "full"].includes(env.T3CODE_TELEMETRY_TIER.trim().toLowerCase())) &&
         env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
         (telemetry.value ?? (source === "browser" && telemetry.warning === undefined)) &&
         !(t3.value ?? spec.value ?? false),
@@ -415,7 +467,9 @@ export const resolveSignalEndpoint = (
       // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
       if (url === undefined) return undefined;
-      return { url, export: t3.export, source: url === settingsUrl ? "settings" : "bootstrap" };
+      if (url !== settingsUrl) return { url, export: t3.export, source: "bootstrap" };
+      // A saved endpoint is not the operator's, so it does not get their T3CODE_OTLP_HEADERS.
+      return { url, export: { ...t3.export, headers: undefined }, source: "settings" };
     },
   });
   return endpoint && allowsTelemetryDestination(endpoint.url) ? endpoint : undefined;

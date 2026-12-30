@@ -17,14 +17,16 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   type EnvironmentId,
-  type ModelSelection,
   type ProjectId,
-  type RepoMonitorActionKind,
-  type RepoMonitorEventKind,
-  type RepoMonitorRule,
-  type RepoMonitorRuleId,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  RepoMonitorActionKind,
+  RepoMonitorEventKind,
+  RepoMonitorRule,
+  RepoMonitorRuleId,
+} from "@t3tools/contracts/repoMonitor";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { listRepoMonitorPresets } from "@t3tools/shared/repoMonitorPresets.core";
 import {
   REPO_MONITOR_WEBHOOK_SECRET_ENV,
@@ -45,7 +47,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { m as resolveMessage } from "../../i18n/messages";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import {
@@ -205,13 +206,10 @@ function RepoMonitorWebhookGuide({ projectId }: { readonly projectId: ProjectId 
   return (
     <Alert variant="info">
       <WebhookIcon />
-      <AlertTitle>{gt("Comment events need a GitHub webhook")}</AlertTitle>
+      <AlertTitle>{gt`Comment events need a GitHub webhook`}</AlertTitle>
       <AlertDescription>
         <p>
-          {gt(
-            "Polling does not read comments. Add a webhook to the GitHub repository that sends both issue comment (issue_comment) and pull request review comment (pull_request_review_comment) events as application/json to this path on the environment's server, and use the value of the server's {secretEnv} environment variable as its secret.",
-            { secretEnv: REPO_MONITOR_WEBHOOK_SECRET_ENV },
-          )}
+          {gt`Polling does not read comments. Add a webhook to the GitHub repository that sends both issue comment (issue_comment) and pull request review comment (pull_request_review_comment) events as application/json to this path on the environment's server, and use the value of the server's ${{ secretEnv: REPO_MONITOR_WEBHOOK_SECRET_ENV }} environment variable as its secret.`}
         </p>
         <code className="font-mono text-xs break-all">
           POST {repoMonitorWebhookPath(projectId)}
@@ -336,58 +334,56 @@ export function RepoMonitorPanel({
   const eventKindLabel = (kind: RepoMonitorEventKind): string => {
     switch (kind) {
       case "branch_push":
-        return gt("Branch push");
+        return gt`Branch push`;
       case "pr_opened":
-        return gt("PR opened");
+        return gt`PR opened`;
       case "pr_merged":
-        return gt("PR merged");
+        return gt`PR merged`;
       case "pr_comment":
-        return gt("PR comment");
+        return gt`PR comment`;
       case "issue_opened":
-        return gt("Issue opened");
+        return gt`Issue opened`;
       case "issue_comment":
-        return gt("Issue comment");
+        return gt`Issue comment`;
     }
   };
 
   const actionKindLabel = (kind: RepoMonitorActionKind): string => {
     switch (kind) {
       case "notify_pm":
-        return gt("Notify PM");
+        return gt`Notify PM`;
       case "launch_thread":
-        return gt("Launch thread");
+        return gt`Launch thread`;
       case "send_to_thread":
-        return gt("Send to thread");
+        return gt`Send to thread`;
     }
   };
 
   const runtimeModeLabel = (mode: RuntimeMode): string => {
     switch (mode) {
       case "approval-required":
-        return gt("Approval required");
+        return gt`Approval required`;
       case "auto-accept-edits":
-        return gt("Auto-accept edits");
+        return gt`Auto-accept edits`;
       case "auto":
-        return gt("Auto");
+        return gt`Auto`;
       case "full-access":
-        return gt("Full access");
+        return gt`Full access`;
     }
   };
 
   const draftProblemMessage = (problem: RepoMonitorRuleDraftProblem): string => {
     switch (problem) {
       case "name_required":
-        return gt("Rule name is required.");
+        return gt`Rule name is required.`;
       case "event_kind_required":
-        return gt("Select at least one event kind.");
+        return gt`Select at least one event kind.`;
       case "prompt_required":
-        return gt("Prompt template is required.");
+        return gt`Prompt template is required.`;
       case "target_thread_required":
-        return gt("Choose the thread this rule sends to.");
+        return gt`Choose the thread this rule sends to.`;
       case "default_model_required":
-        return gt(
-          "This project has no default model, so the rule could not launch a thread. Set a default model in Settings first.",
-        );
+        return gt`This project has no default model, so the rule could not launch a thread. Set a default model in Settings first.`;
     }
   };
 
@@ -403,8 +399,8 @@ export function RepoMonitorPanel({
       toastManager.add({
         type: nextActive ? "warning" : "success",
         title: nextActive
-          ? gt("Global monitor kill switch enabled")
-          : gt("Repository monitoring resumed"),
+          ? gt`Global monitor kill switch enabled`
+          : gt`Repository monitoring resumed`,
       });
       return;
     }
@@ -412,8 +408,8 @@ export function RepoMonitorPanel({
       toastManager.add({
         type: "error",
         title:
-          errorDisplayMessage(squashAtomCommandFailure(result), resolveMessage) ??
-          gt("Failed to update kill switch."),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          gt`Failed to update kill switch.`,
       });
     }
   };
@@ -439,8 +435,8 @@ export function RepoMonitorPanel({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Rule created from preset"),
-        description: repoMonitorRuleCopy(result.value, resolveMessage).name,
+        title: gt`Rule created from preset`,
+        description: repoMonitorRuleCopy(result.value, m).name,
       });
       return;
     }
@@ -448,8 +444,8 @@ export function RepoMonitorPanel({
       toastManager.add({
         type: "error",
         title:
-          errorDisplayMessage(squashAtomCommandFailure(result), resolveMessage) ||
-          gt("Failed to create rule from preset."),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ||
+          gt`Failed to create rule from preset.`,
       });
     }
   };
@@ -473,7 +469,7 @@ export function RepoMonitorPanel({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: nextEnabled ? gt("Rule enabled") : gt("Rule paused"),
+        title: nextEnabled ? gt`Rule enabled` : gt`Rule paused`,
       });
       return;
     }
@@ -481,8 +477,7 @@ export function RepoMonitorPanel({
       toastManager.add({
         type: "error",
         title:
-          errorDisplayMessage(squashAtomCommandFailure(result), resolveMessage) ??
-          gt("Failed to update rule."),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Failed to update rule.`,
       });
     }
   };
@@ -499,7 +494,7 @@ export function RepoMonitorPanel({
       if (selectedRuleId === rule.id) setSelectedRuleId(null);
       toastManager.add({
         type: "success",
-        title: gt("Rule deleted"),
+        title: gt`Rule deleted`,
       });
       return;
     }
@@ -507,8 +502,7 @@ export function RepoMonitorPanel({
       toastManager.add({
         type: "error",
         title:
-          errorDisplayMessage(squashAtomCommandFailure(result), resolveMessage) ??
-          gt("Failed to delete rule."),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Failed to delete rule.`,
       });
     }
   };
@@ -615,14 +609,14 @@ export function RepoMonitorPanel({
       setEditorOpen(false);
       toastManager.add({
         type: "success",
-        title: draft.id === undefined ? gt("Monitor rule created") : gt("Monitor rule updated"),
+        title: draft.id === undefined ? gt`Monitor rule created` : gt`Monitor rule updated`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
       setFormError(
-        errorDisplayMessage(squashAtomCommandFailure(result), resolveMessage) ??
-          gt("Failed to save monitor rule."),
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          gt`Failed to save monitor rule.`,
       );
     }
   };
@@ -634,9 +628,9 @@ export function RepoMonitorPanel({
           <EmptyMedia variant="icon">
             <RadarIcon />
           </EmptyMedia>
-          <EmptyTitle>{gt("No connected environment")}</EmptyTitle>
+          <EmptyTitle>{gt`No connected environment`}</EmptyTitle>
           <EmptyDescription>
-            {gt("Connect an environment to configure repository monitoring rules.")}
+            {gt`Connect an environment to configure repository monitoring rules.`}
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -645,7 +639,7 @@ export function RepoMonitorPanel({
 
   const activeProjectName =
     envProjects.find((p) => p.id === activeProjectId)?.title ??
-    (activeProjectId ? activeProjectId : gt("All projects"));
+    (activeProjectId ? activeProjectId : gt`All projects`);
 
   return (
     <div className="space-y-5">
@@ -653,10 +647,10 @@ export function RepoMonitorPanel({
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2">
             <RadarIcon className="size-4 shrink-0 text-primary" />
-            <h2 className="text-base font-semibold text-foreground">{gt("Repository monitors")}</h2>
+            <h2 className="text-base font-semibold text-foreground">{gt`Repository monitors`}</h2>
           </div>
           <p className="text-xs text-muted-foreground">
-            {gt("Automate reactions to branch pushes, pull request reviews, and new issues.")}
+            {gt`Automate reactions to branch pushes, pull request reviews, and new issues.`}
           </p>
         </div>
 
@@ -716,12 +710,12 @@ export function RepoMonitorPanel({
             onClick={() => void handleToggleKillSwitch(!globalKillSwitch)}
           >
             <PowerOffIcon />
-            {globalKillSwitch ? gt("Resume monitors") : gt("Kill switch")}
+            {globalKillSwitch ? gt`Resume monitors` : gt`Kill switch`}
           </Button>
 
           <Button size="sm" disabled={activeProjectId === null} onClick={openCreateDialog}>
             <PlusIcon />
-            {gt("New rule")}
+            {gt`New rule`}
           </Button>
         </div>
       </div>
@@ -729,11 +723,9 @@ export function RepoMonitorPanel({
       {globalKillSwitch ? (
         <Alert variant="warning">
           <AlertTriangleIcon />
-          <AlertTitle>{gt("Global monitor kill switch is active")}</AlertTitle>
+          <AlertTitle>{gt`Global monitor kill switch is active`}</AlertTitle>
           <AlertDescription>
-            {gt(
-              "All automatic repository monitor triggers are paused until you resume monitoring.",
-            )}
+            {gt`All automatic repository monitor triggers are paused until you resume monitoring.`}
           </AlertDescription>
           <AlertAction>
             <Button
@@ -742,7 +734,7 @@ export function RepoMonitorPanel({
               disabled={killSwitchDisabled}
               onClick={() => void handleToggleKillSwitch(false)}
             >
-              {gt("Resume")}
+              {gt`Resume`}
             </Button>
           </AlertAction>
         </Alert>
@@ -758,8 +750,8 @@ export function RepoMonitorPanel({
             }
           }}
         >
-          <Toggle value="rules">{gt("Rules ({count})", { count: rules.length })}</Toggle>
-          <Toggle value="logs">{gt("Dry run & logs")}</Toggle>
+          <Toggle value="rules">{gt`Rules (${{ count: rules.length }})`}</Toggle>
+          <Toggle value="logs">{gt`Dry run & logs`}</Toggle>
         </ToggleGroup>
       </div>
 
@@ -769,7 +761,7 @@ export function RepoMonitorPanel({
             <div className="flex items-center gap-1.5">
               <ZapIcon className="size-3.5 text-primary" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {gt("One-click presets")}
+                {gt`One-click presets`}
               </h3>
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -808,7 +800,7 @@ export function RepoMonitorPanel({
                         ) : (
                           <PlusIcon />
                         )}
-                        {gt("Add preset")}
+                        {gt`Add preset`}
                       </Button>
                     </div>
                   </div>
@@ -824,7 +816,7 @@ export function RepoMonitorPanel({
 
           {rulesQuery.error ? (
             <Alert variant="error">
-              <AlertTitle>{gt("Failed to load monitor rules")}</AlertTitle>
+              <AlertTitle>{gt`Failed to load monitor rules`}</AlertTitle>
               <AlertDescription>{rulesQuery.error}</AlertDescription>
             </Alert>
           ) : null}
@@ -832,7 +824,7 @@ export function RepoMonitorPanel({
           {rulesQuery.isPending && rules.length === 0 ? (
             <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
               <Spinner className="size-4" />
-              <span>{gt("Loading monitor rules...")}</span>
+              <span>{gt`Loading monitor rules...`}</span>
             </div>
           ) : rules.length === 0 ? (
             <Empty size="compact">
@@ -840,9 +832,9 @@ export function RepoMonitorPanel({
                 <EmptyMedia variant="icon">
                   <RadarIcon />
                 </EmptyMedia>
-                <EmptyTitle>{gt("No monitor rules configured")}</EmptyTitle>
+                <EmptyTitle>{gt`No monitor rules configured`}</EmptyTitle>
                 <EmptyDescription>
-                  {gt("Add a preset above or create a custom rule to monitor repository activity.")}
+                  {gt`Add a preset above or create a custom rule to monitor repository activity.`}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -858,7 +850,7 @@ export function RepoMonitorPanel({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-foreground">{copy.name}</span>
                         <Badge variant={rule.enabled ? "success" : "secondary"} size="sm">
-                          {rule.enabled ? gt("Active") : gt("Paused")}
+                          {rule.enabled ? gt`Active` : gt`Paused`}
                         </Badge>
                         <Badge variant="outline" size="sm">
                           {actionKindLabel(rule.actionKind)}
@@ -877,24 +869,21 @@ export function RepoMonitorPanel({
                         ))}
                         {rule.eventKinds.some(isRepoMonitorWebhookOnlyEventKind) ? (
                           <Badge variant="info" size="sm">
-                            {gt("Webhook only")}
+                            {gt`Webhook only`}
                           </Badge>
                         ) : null}
                         {rule.filter.branchGlobs && rule.filter.branchGlobs.length > 0 ? (
                           <Badge variant="outline" size="sm">
-                            {gt("Branches")}: {rule.filter.branchGlobs.join(", ")}
+                            {gt`Branches`}: {rule.filter.branchGlobs.join(", ")}
                           </Badge>
                         ) : null}
                         {rule.filter.excludeBots ? (
                           <Badge variant="outline" size="sm">
-                            {gt("Bots excluded")}
+                            {gt`Bots excluded`}
                           </Badge>
                         ) : null}
                         <span className="text-xs text-muted-foreground">
-                          {gt("Cooldown {sec}s / {max} per hour", {
-                            sec: rule.cooldownSec,
-                            max: rule.maxTriggersPerHour,
-                          })}
+                          {gt`Cooldown ${{ sec: rule.cooldownSec }}s / ${{ max: rule.maxTriggersPerHour }} per hour`}
                         </span>
                       </div>
                     </div>
@@ -902,7 +891,7 @@ export function RepoMonitorPanel({
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       <Switch
                         size="sm"
-                        aria-label={gt("Toggle rule {name}", { name: copy.name })}
+                        aria-label={gt`Toggle rule ${{ name: copy.name }}`}
                         checked={rule.enabled}
                         disabled={togglingRuleId === rule.id}
                         onCheckedChange={(checked) => void handleToggleRuleEnabled(rule, checked)}
@@ -917,13 +906,13 @@ export function RepoMonitorPanel({
                         }}
                       >
                         <PlayIcon />
-                        {gt("Dry run")}
+                        {gt`Dry run`}
                       </Button>
 
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={gt("Edit rule {name}", { name: copy.name })}
+                        aria-label={gt`Edit rule ${{ name: copy.name }}`}
                         onClick={() => openEditDialog(rule)}
                       >
                         <PencilIcon />
@@ -932,7 +921,7 @@ export function RepoMonitorPanel({
                       <Button
                         size="icon-xs"
                         variant="ghost-destructive"
-                        aria-label={gt("Delete rule {name}", { name: copy.name })}
+                        aria-label={gt`Delete rule ${{ name: copy.name }}`}
                         disabled={deletingRuleId === rule.id}
                         onClick={() => void handleDeleteRule(rule)}
                       >
@@ -960,12 +949,10 @@ export function RepoMonitorPanel({
         <DialogPopup className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>
-              {draft.id === undefined ? gt("Create monitor rule") : gt("Edit monitor rule")}
+              {draft.id === undefined ? gt`Create monitor rule` : gt`Edit monitor rule`}
             </DialogTitle>
             <DialogDescription>
-              {gt(
-                "Define repository events, filter conditions, rate limits, and prompt templates.",
-              )}
+              {gt`Define repository events, filter conditions, rate limits, and prompt templates.`}
             </DialogDescription>
           </DialogHeader>
 
@@ -979,26 +966,26 @@ export function RepoMonitorPanel({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label>{gt("Rule name")}</Label>
+                  <Label>{gt`Rule name`}</Label>
                   <Input
                     value={draft.name}
-                    placeholder={gt("Auto respond to PR review comments")}
+                    placeholder={gt`Auto respond to PR review comments`}
                     onChange={(event) => setDraft({ ...draft, name: event.target.value })}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Description")}</Label>
+                  <Label>{gt`Description`}</Label>
                   <Input
                     value={draft.description}
-                    placeholder={gt("Optional summary of what this rule handles")}
+                    placeholder={gt`Optional summary of what this rule handles`}
                     onChange={(event) => setDraft({ ...draft, description: event.target.value })}
                   />
                 </div>
               </div>
 
               <div className="space-y-2">
-                <Label>{gt("Event kinds")}</Label>
+                <Label>{gt`Event kinds`}</Label>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {EVENT_KINDS.map((kind) => (
                     <Label key={kind}>
@@ -1009,7 +996,7 @@ export function RepoMonitorPanel({
                       <span className="text-xs font-normal">{eventKindLabel(kind)}</span>
                       {isRepoMonitorWebhookOnlyEventKind(kind) ? (
                         <Badge variant="info" size="sm">
-                          {gt("Webhook only")}
+                          {gt`Webhook only`}
                         </Badge>
                       ) : null}
                     </Label>
@@ -1024,7 +1011,7 @@ export function RepoMonitorPanel({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label>{gt("Action")}</Label>
+                  <Label>{gt`Action`}</Label>
                   <Select
                     value={draft.actionKind}
                     onValueChange={(value) => {
@@ -1051,7 +1038,7 @@ export function RepoMonitorPanel({
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Runtime mode")}</Label>
+                  <Label>{gt`Runtime mode`}</Label>
                   <Select
                     value={draft.runtimeMode}
                     onValueChange={(value) => {
@@ -1098,7 +1085,7 @@ export function RepoMonitorPanel({
 
               {draft.actionKind === "send_to_thread" ? (
                 <div className="space-y-1.5">
-                  <Label>{gt("Target thread")}</Label>
+                  <Label>{gt`Target thread`}</Label>
                   {targetThreads.length > 0 ? (
                     <Select
                       value={draft.targetThreadId}
@@ -1111,7 +1098,7 @@ export function RepoMonitorPanel({
                           {targetThreads.find((thread) => thread.id === draft.targetThreadId)
                             ?.title ||
                             draft.targetThreadId ||
-                            gt("Choose a thread")}
+                            gt`Choose a thread`}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
@@ -1125,7 +1112,7 @@ export function RepoMonitorPanel({
                   ) : null}
                   <Input
                     value={draft.targetThreadId}
-                    placeholder={gt("Or paste a thread ID")}
+                    placeholder={gt`Or paste a thread ID`}
                     onChange={(event) => setDraft({ ...draft, targetThreadId: event.target.value })}
                   />
                 </div>
@@ -1133,55 +1120,55 @@ export function RepoMonitorPanel({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label>{gt("Branch globs (comma-separated)")}</Label>
+                  <Label>{gt`Branch globs (comma-separated)`}</Label>
                   <Input
                     value={draft.branchGlobs}
-                    placeholder={gt("main, feature/**")}
+                    placeholder={gt`main, feature/**`}
                     onChange={(event) => setDraft({ ...draft, branchGlobs: event.target.value })}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Keywords (comma-separated)")}</Label>
+                  <Label>{gt`Keywords (comma-separated)`}</Label>
                   <Input
                     value={draft.keywords}
-                    placeholder={gt("security, urgent")}
+                    placeholder={gt`security, urgent`}
                     onChange={(event) => setDraft({ ...draft, keywords: event.target.value })}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Required labels")}</Label>
+                  <Label>{gt`Required labels`}</Label>
                   <Input
                     value={draft.requiredLabels}
-                    placeholder={gt("bug, triage")}
+                    placeholder={gt`bug, triage`}
                     onChange={(event) => setDraft({ ...draft, requiredLabels: event.target.value })}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Excluded labels")}</Label>
+                  <Label>{gt`Excluded labels`}</Label>
                   <Input
                     value={draft.excludedLabels}
-                    placeholder={gt("wontfix, duplicate")}
+                    placeholder={gt`wontfix, duplicate`}
                     onChange={(event) => setDraft({ ...draft, excludedLabels: event.target.value })}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Allowed authors")}</Label>
+                  <Label>{gt`Allowed authors`}</Label>
                   <Input
                     value={draft.allowedAuthors}
-                    placeholder={gt("alice, bob")}
+                    placeholder={gt`alice, bob`}
                     onChange={(event) => setDraft({ ...draft, allowedAuthors: event.target.value })}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Excluded authors")}</Label>
+                  <Label>{gt`Excluded authors`}</Label>
                   <Input
                     value={draft.excludedAuthors}
-                    placeholder={gt("noisy-user")}
+                    placeholder={gt`noisy-user`}
                     onChange={(event) =>
                       setDraft({ ...draft, excludedAuthors: event.target.value })
                     }
@@ -1191,7 +1178,7 @@ export function RepoMonitorPanel({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="space-y-1.5">
-                  <Label>{gt("Cooldown (seconds)")}</Label>
+                  <Label>{gt`Cooldown (seconds)`}</Label>
                   <Input
                     type="number"
                     min={0}
@@ -1201,7 +1188,7 @@ export function RepoMonitorPanel({
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>{gt("Max triggers per hour")}</Label>
+                  <Label>{gt`Max triggers per hour`}</Label>
                   <Input
                     type="number"
                     min={1}
@@ -1219,33 +1206,30 @@ export function RepoMonitorPanel({
                       checked={draft.excludeBots}
                       onCheckedChange={(checked) => setDraft({ ...draft, excludeBots: checked })}
                     />
-                    <span className="text-xs font-normal">{gt("Exclude bots")}</span>
+                    <span className="text-xs font-normal">{gt`Exclude bots`}</span>
                   </Label>
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label>{gt("Prompt template")}</Label>
+                <Label>{gt`Prompt template`}</Label>
                 <Textarea
                   rows={5}
                   value={draft.promptTemplate}
                   onChange={(event) => setDraft({ ...draft, promptTemplate: event.target.value })}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {gt("Placeholders like {placeholders} are framed as untrusted data.", {
-                    placeholders:
-                      "{{title}}, {{body}}, {{author}}, {{branch}}, {{pr.number}}, {{issue.key}}, {{url}}",
-                  })}
+                  {gt`Placeholders like ${{ placeholders: "{{title}}, {{body}}, {{author}}, {{branch}}, {{pr.number}}, {{issue.key}}, {{url}}" }} are framed as untrusted data.`}
                 </p>
               </div>
             </div>
           </DialogPanel>
 
           <DialogFooter>
-            <DialogClose render={<Button variant="outline">{gt("Cancel")}</Button>} />
+            <DialogClose render={<Button variant="outline">{gt`Cancel`}</Button>} />
             <Button disabled={isSaving} onClick={() => void handleSaveRule()}>
               {isSaving ? <Spinner className="size-3.5" /> : null}
-              {draft.id === undefined ? gt("Create rule") : gt("Save changes")}
+              {draft.id === undefined ? gt`Create rule` : gt`Save changes`}
             </Button>
           </DialogFooter>
         </DialogPopup>

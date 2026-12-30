@@ -3,8 +3,9 @@ import {
   createWorklogEnvironmentAtoms,
   type EnvironmentWorklogEntries,
 } from "@t3tools/client-runtime/state/worklog";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

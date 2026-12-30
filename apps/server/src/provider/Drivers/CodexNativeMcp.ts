@@ -1,4 +1,4 @@
-import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
 import type { NativeMcpServer } from "@t3tools/provider-core/server/driver";
 import * as Predicate from "effect/Predicate";
 

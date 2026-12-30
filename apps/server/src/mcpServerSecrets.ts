@@ -8,9 +8,8 @@ import type {
   McpServerOAuth,
   McpServerProjectOverride,
   McpServerVariable,
-  ProjectSettingsOverrides,
-  ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import type { ProjectSettingsOverrides, ServerSettings } from "@t3tools/contracts/settings";
 
 import { namesEnvironmentVariables } from "./mcp/mcpEnvironmentReferences.ts";
 
@@ -233,6 +232,7 @@ export function planMcpServerSecrets(
         ? secretName
         : siteSecretName({
             ...site,
+            server: storedAs.server,
             variable: { ...plain, name: storedAs.variable },
           });
     const previous = stored.get(from);

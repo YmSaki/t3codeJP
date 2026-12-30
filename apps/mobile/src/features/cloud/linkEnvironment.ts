@@ -2,15 +2,15 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Schema from "effect/Schema";
-import type { HttpClientResponse } from "effect/http";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
-  EnvironmentCloudEndpointUnavailableError,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentConnectHttp";
+import { EnvironmentCloudEndpointUnavailableError } from "@t3tools/contracts/environmentHttp";
 import { RelayOkResponse } from "@t3tools/contracts/relay";
 import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage, findErrorTraceId } from "@t3tools/client-runtime/errors";
@@ -22,9 +22,8 @@ import {
   readConnectedCloudLinkState,
 } from "@t3tools/client-runtime/relay";
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import * as MobileStorage from "../../persistence/mobile-storage";
 import { resolveCloudPublicConfig } from "./publicConfig";
 
@@ -109,6 +108,7 @@ const decodeRelayOkResponse = Schema.decodeUnknownEffect(RelayOkResponse);
 export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
   "linkEnvironment.updateLinkedEnvironmentLiveActivityPreference",
 )(function* (liveActivitiesEnabled: boolean) {
+  const m = yield* Effect.promise(() => getMessages());
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   if (Option.isNone(yield* SubscriptionRef.get(supervisor.prepared))) {
     return "disconnected" as const;
@@ -135,6 +135,7 @@ export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
   }).pipe(
     Effect.flatMap((response) =>
       Effect.gen(function* () {
+        const m = yield* Effect.promise(() => getMessages());
         if (response.status === 404) return "unsupported" as const;
         if (response.status === 200) {
           const json = yield* response.json;
@@ -142,7 +143,7 @@ export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
           return result.ok ? ("updated" as const) : ("unlinked" as const);
         }
         return yield* new CloudEnvironmentLinkError({
-          message: m(msg("Environment returned HTTP {status}."), { status: response.status }),
+          message: m(msg`Environment returned HTTP ${{ status: response.status }}.`),
         });
       }),
     ),
@@ -150,9 +151,7 @@ export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
       cloudEnvironmentLinkError(
         m(msg("Could not update the environment's Live Activity preference.")),
         (detail) =>
-          m(msg("Could not update the environment's Live Activity preference: {detail}"), {
-            detail,
-          }),
+          m(msg`Could not update the environment's Live Activity preference: ${{ detail }}`),
       ),
     ),
   );
@@ -168,6 +167,7 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   if (Option.isNone(yield* SubscriptionRef.get(supervisor.prepared))) return "skipped" as const;
 
+  const m = yield* Effect.promise(() => getMessages());
   const state = yield* readConnectedCloudLinkState().pipe(
     Effect.mapError(
       (cause) =>
@@ -202,7 +202,7 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
     const deviceId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
       Effect.mapError(
         cloudEnvironmentLinkError(m(msg("Could not load the mobile device id.")), (detail) =>
-          m(msg("Could not load the mobile device id: {detail}", { detail })),
+          m(msg`Could not load the mobile device id: ${{ detail }}`),
         ),
       ),
     );

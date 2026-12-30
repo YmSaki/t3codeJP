@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T } from "gt-react";
@@ -11,7 +11,7 @@ import { useDelegatedUnderParent, useProject, useQuietThreadShells } from "../..
 import { useEnvironment } from "../../state/environments";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import { environmentShell } from "../../state/shell";
-import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { Button } from "../ui/button";
 import { workspaceThreadHistory, workspaceThreadListState } from "./WorkspaceProjectPage.logic";
 
@@ -33,7 +33,10 @@ export function WorkspaceProjectPage({ projectRef }: { readonly projectRef: Scop
     Option.isNone(shell.error) &&
     project !== null &&
     project.archivedAt == null;
-  const scoped = filterSidebarV2VisibleThreads(threads, new Set([key]), delegated);
+  const scoped = filterVisibleThreadListThreads(threads, {
+    scopedProjectKeys: new Set([key]),
+    delegatedUnderParent: delegated,
+  });
   const shelf = useOlderSettledShelf({
     scopes: available
       ? [{ environmentId: projectRef.environmentId, projectIds: [projectRef.projectId] }]

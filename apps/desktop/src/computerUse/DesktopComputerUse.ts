@@ -1,17 +1,16 @@
 // Runs the bundled Cua Driver for agents on this machine's backend, and decides what may reach the foreground.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The driver path is checked synchronously when a call needs it.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The driver path is checked synchronously when a call needs it.
 import * as NodeFS from "node:fs";
 
 import {
   DesktopComputerCommand,
   DesktopComputerEvent,
-  type ClientSettings,
   type ComputerUseForegroundMode,
   type ComputerUseToolResult,
   type DesktopComputerCommand as DesktopComputerCommandType,
   type DesktopComputerEvent as DesktopComputerEventType,
-  DEFAULT_CLIENT_SETTINGS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopComputer";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DESKTOP_APP_ID } from "@t3tools/shared/productIdentity";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

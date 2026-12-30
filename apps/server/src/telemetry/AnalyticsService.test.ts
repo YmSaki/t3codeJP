@@ -1,3 +1,4 @@
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -26,11 +27,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 
-import {
-  isTelemetrySending,
-  type ManagedPolicyDocument,
-  type ServerTelemetryStatus,
-} from "@t3tools/contracts";
+import { isTelemetrySending, type ServerTelemetryStatus } from "@t3tools/contracts/server";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";

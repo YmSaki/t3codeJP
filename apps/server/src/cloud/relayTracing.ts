@@ -6,7 +6,7 @@ import {
 import * as RelayTracing from "@t3tools/shared/relayTracing";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -14,7 +14,7 @@ import { resolveRelayClientTracingConfig } from "./publicConfig.ts";
 
 export class RefreshRelayTraceConsent extends Context.Reference<() => void>(
   "t3/cloud/RefreshRelayTraceConsent",
-  { defaultValue: () => constVoid },
+  { defaultValue: () => Function.constVoid },
 ) {}
 
 /** Relay traces leave the machine for T3 Connect, so a policy with `telemetry: false` stops them. */

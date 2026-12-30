@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { CheckCircle2Icon } from "lucide-react";
 import { useState } from "react";
@@ -17,7 +17,8 @@ import {
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf";
-import { filterSidebarV2VisibleThreads, sortWorkingThreadsBySend } from "../Sidebar.logic";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import { sortWorkingThreadsBySend } from "@t3tools/client-runtime/state/thread-inbox";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 
@@ -32,11 +33,10 @@ export function ProjectConversationHistory(props: {
   const gt = useGT();
   const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
   const projectKeys = new Set(props.project.memberProjectRefs.map(scopedProjectKey));
-  const threads = filterSidebarV2VisibleThreads(
-    useQuietThreadShells(),
-    projectKeys,
-    props.delegatedUnderParent,
-  );
+  const threads = filterVisibleThreadListThreads(useQuietThreadShells(), {
+    scopedProjectKeys: projectKeys,
+    delegatedUnderParent: props.delegatedUnderParent,
+  });
   const unsettled: EnvironmentThreadShell[] = [];
   const settled: EnvironmentThreadShell[] = [];
   for (const thread of threads) {
@@ -55,7 +55,7 @@ export function ProjectConversationHistory(props: {
     shelf.failed ||
     unsettled.length + listedSettled.length > visibleCount ||
     [...shelf.environments.values()].some(({ pages }) => pages.frontier !== null);
-  const settledLabel = gt("Settled", { $context: "thread status" });
+  const settledLabel = gt({ context: "thread status" })`Settled`;
 
   return (
     <Dialog
@@ -67,7 +67,7 @@ export function ProjectConversationHistory(props: {
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
-            {gt("All conversations in {project}", { project: props.project.displayName })}
+            {gt`All conversations in ${{ project: props.project.displayName }}`}
           </DialogTitle>
         </DialogHeader>
         <DialogPanel>
@@ -96,7 +96,7 @@ export function ProjectConversationHistory(props: {
           </ul>
           {visible.length === 0 && !hasMore ? (
             <p className="text-sm text-muted-foreground">
-              {gt("No threads in {project} yet", { project: props.project.displayName })}
+              {gt`No threads in ${{ project: props.project.displayName }} yet`}
             </p>
           ) : null}
           {hasMore ? (
@@ -110,10 +110,10 @@ export function ProjectConversationHistory(props: {
               }}
             >
               {shelf.loading
-                ? gt("Loading")
+                ? gt`Loading`
                 : shelf.failed
-                  ? gt("Could not load older threads. Retry")
-                  : gt("Show more")}
+                  ? gt`Could not load older threads. Retry`
+                  : gt`Show more`}
             </Button>
           ) : null}
         </DialogPanel>

@@ -1,4 +1,5 @@
-import type { EnvironmentId, TriageReportInput, TriageReportResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TriageReportInput, TriageReportResult } from "@t3tools/contracts/server";
 import { triageDraft } from "@t3tools/client-runtime/state/server";
 import { useState } from "react";
 import { serverEnvironment } from "../state/server";
@@ -42,11 +43,11 @@ export function TriageReportDialog({
     if (result._tag === "Failure") {
       setNotice(
         input.action === "approve"
-          ? gt("Check GitHub before trying again. The report may have been posted.")
-          : gt("Could not prepare the report."),
+          ? gt`Check GitHub before trying again. The report may have been posted.`
+          : gt`Could not prepare the report.`,
       );
     } else if (result.value.status === "review") setReview(result.value);
-    else if (result.value.status === "posted") setNotice(gt("Report posted."));
+    else if (result.value.status === "posted") setNotice(gt`Report posted.`);
   };
   const close = () => {
     if (busy) return;
@@ -57,11 +58,11 @@ export function TriageReportDialog({
     if (review) void act({ action: "approve", id: review.id });
     else if (draft) void act({ action: "review", draft });
   };
-  const title = gt("Review triage report");
-  const label = comment ? gt("Issue number") : gt("Title");
-  const action = review ? gt("Approve and post") : gt("Review");
-  const other = comment ? gt("New issue") : gt("Comment");
-  const cancel = notice ? gt("Close") : gt("Cancel");
+  const title = gt`Review triage report`;
+  const label = comment ? gt`Issue number` : gt`Title`;
+  const action = review ? gt`Approve and post` : gt`Review`;
+  const other = comment ? gt`New issue` : gt`Comment`;
+  const cancel = notice ? gt`Close` : gt`Cancel`;
   return (
     <Dialog
       open
@@ -106,7 +107,7 @@ export function TriageReportDialog({
                 />
               </label>
               <label className="block space-y-1 text-sm">
-                {gt("Body")}
+                {gt`Body`}
                 <textarea
                   className="block min-h-48 w-full rounded-lg border p-2"
                   disabled={busy}

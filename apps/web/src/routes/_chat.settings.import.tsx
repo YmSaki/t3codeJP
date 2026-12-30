@@ -11,7 +11,7 @@ function SettingsImportRoute() {
     <SettingsPageContainer width="wide">
       <SettingsSection
         id="import"
-        title={gt("Import")}
+        title={gt`Import`}
         icon={<DownloadIcon className="size-4 text-muted-foreground" />}
         variant="plain"
       >

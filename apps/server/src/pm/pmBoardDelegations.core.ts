@@ -1,10 +1,6 @@
-import {
-  type EnvironmentId,
-  isOrchestrationV2WorkActive,
-  type NodeId,
-  type PmBoardDelegatedTask,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import type { PmBoardDelegatedTask } from "@t3tools/contracts/pm";
 
 import type { DirectAppOwnedTaskSummary } from "../orchestration-v2/ProjectionStore.ts";
 

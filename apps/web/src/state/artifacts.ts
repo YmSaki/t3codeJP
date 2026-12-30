@@ -1,5 +1,6 @@
 import { createArtifactEnvironmentAtoms } from "@t3tools/client-runtime/state/artifacts";
-import type { ArtifactId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ArtifactId } from "@t3tools/contracts/artifact";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";

@@ -1,3 +1,4 @@
+import { hostedPairingOrigin } from "@t3tools/shared/productConfig";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 
 export interface HostedPairingRequest {
@@ -10,7 +11,7 @@ export type HostedAppChannel = "latest" | "nightly";
 
 /** The build-resolved hosted Web origin, or null when this product has no hosted Web. */
 export function configuredHostedAppUrl(): string | null {
-  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || null;
+  return hostedPairingOrigin(import.meta.env.VITE_HOSTED_APP_URL?.trim());
 }
 
 function configuredBackendUrl(): string {

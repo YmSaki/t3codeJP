@@ -24,10 +24,8 @@ import {
   type ArtifactUserAction,
   type ArtifactUserActionResult,
   type ArtifactVersion,
-  EnvironmentId,
-  ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/artifact";
+import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ArtifactBridgeSecurityContext,
   buildArtifactSandboxCsp,

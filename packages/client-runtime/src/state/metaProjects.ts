@@ -1,30 +1,31 @@
-import {
-  type CommandId,
-  type EnvironmentId,
-  type MetaProject,
-  type MetaProjectAddMemberInput,
-  type MetaProjectAddMemberResult,
-  type MetaProjectCreateInput,
-  type MetaProjectCreateResult,
-  type MetaProjectDeleteInput,
-  type MetaProjectDeleteResult,
-  type MetaProjectId,
-  type MetaProjectLinkThreadInput,
-  type MetaProjectLinkThreadResult,
-  type MetaProjectListInput,
-  type MetaProjectListResult,
-  type MetaProjectMutation,
-  type MetaProjectRemoveMemberInput,
-  type MetaProjectRemoveMemberResult,
-  type MetaProjectUnlinkThreadInput,
-  type MetaProjectUnlinkThreadResult,
-  type MetaProjectUpdateInput,
-  type MetaProjectUpdateResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  MetaProject,
+  MetaProjectAddMemberInput,
+  MetaProjectAddMemberResult,
+  MetaProjectCreateInput,
+  MetaProjectCreateResult,
+  MetaProjectDeleteInput,
+  MetaProjectDeleteResult,
+  MetaProjectId,
+  MetaProjectLinkThreadInput,
+  MetaProjectLinkThreadResult,
+  MetaProjectListInput,
+  MetaProjectListResult,
+  MetaProjectMutation,
+  MetaProjectRemoveMemberInput,
+  MetaProjectRemoveMemberResult,
+  MetaProjectUnlinkThreadInput,
+  MetaProjectUnlinkThreadResult,
+  MetaProjectUpdateInput,
+  MetaProjectUpdateResult,
+} from "@t3tools/contracts/metaProject";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { EnvironmentRpcInput, EnvironmentRpcSuccess } from "../rpc/client.ts";

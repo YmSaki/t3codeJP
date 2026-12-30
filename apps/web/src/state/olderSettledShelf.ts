@@ -11,8 +11,9 @@ import {
   type OlderSettledShelfEnvironment,
   type ProjectThreadCount,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -206,7 +207,7 @@ export function useProjectRecentDelegatedThreads(
 export function useOlderSettledShelfGrowth(
   shelf: ReturnType<typeof useOlderSettledShelf>,
   listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>,
-) {
+): boolean {
   const wanted = wantedOlderSettledPages({
     requested: shelf.pages,
     environments: shelf.environments,
@@ -218,9 +219,13 @@ export function useOlderSettledShelfGrowth(
   useEffect(() => {
     if (wanted !== pages) grow(wanted);
   }, [wanted, pages, grow]);
+  return shelf.failed && listedSettledThreads.length < shelf.visibleCount;
 }
 
-/** Older settled threads in these projects that the client has not loaded. */
+/**
+ * Threads of these projects that this client does not hold (older settled threads), for counts
+ * shown outside the shelf, such as a removal confirm.
+ */
 export function readUnloadedThreadCount(
   members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
   threads: ReadonlyArray<EnvironmentThreadShell>,

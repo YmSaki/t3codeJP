@@ -1,59 +1,49 @@
 import {
-  normalizeProviderAccentColor,
+  createProviderInstanceBadgeResolver,
+  type ProviderInstanceBadge,
   resolveProviderInstanceDisplayName,
-  shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, type M, mSource } from "gt-react-native";
 
-import type {
-  ModelCapabilities,
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerConfig as T3ServerConfig,
-} from "@t3tools/contracts";
-import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
-import {
-  buildExplicitProviderOptionSelectionsFromDescriptors,
-  getProviderOptionDescriptors,
-} from "@t3tools/shared/model";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
-function disallowedProviderText(organization: string | undefined, label: string): string {
+function disallowedProviderText(m: M, organization: string | undefined, label: string): string {
   return organization === undefined
-    ? m(msg("Your organization policy does not allow the {label} provider.", { label }))
-    : m(
-        msg("{organization}''s policy does not allow the {label} provider.", {
-          organization,
-          label,
-        }),
-      );
+    ? m(msg`Your organization policy does not allow the ${{ label }} provider.`)
+    : m(msg`${{ organization }}'s policy does not allow the ${{ label }} provider.`);
 }
 export type ModelOption = {
   readonly key: string;
+  /** The catalog slug. `selection.model` can be a saved alias of it; hide and favorite by slug. */
+  readonly slug: string;
   readonly label: string;
   readonly shortName?: string;
   readonly subtitle: string;
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerDriver: string;
+  readonly supportsAudioInput?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
-  readonly providerBadge?: {
-    readonly displayName: string;
-    readonly accentColor?: string;
-    readonly showBadge: boolean;
-  };
+  readonly providerBadge?: ProviderInstanceBadge;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
+  readonly notice?: string;
   readonly isUnavailable?: boolean;
+  readonly isRetired?: boolean;
   readonly isHidden?: boolean;
   readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
@@ -89,16 +79,14 @@ function providerDisplayLabel(provider: {
 
 function isProviderEnabledForProject(
   config: T3ServerConfig | null | undefined,
-  provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
-    | undefined,
+  provider: T3ServerConfig["providers"][number] | undefined,
   projectId: ProjectId | null,
 ): boolean {
   if (!provider) {
     return false;
   }
   return config?.settings
-    ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+    ? resolveReportedProviderEnabled(config.settings, projectId, provider)
     : provider.enabled;
 }
 
@@ -118,9 +106,7 @@ function isProjectDisabledOverride(
 
 function isDisabledForProject(
   config: T3ServerConfig | null | undefined,
-  provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
-    | undefined,
+  provider: T3ServerConfig["providers"][number] | undefined,
   instanceId: ModelSelection["instanceId"],
   projectId: ProjectId | null,
 ): boolean {
@@ -152,31 +138,6 @@ function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: s
   );
 }
 
-function normalizeSelectionOptions(
-  selection: ModelSelection,
-  capabilities: ModelCapabilities | null,
-): ModelSelection {
-  if (!capabilities) {
-    return selection;
-  }
-  if (!selection.options?.length) {
-    return { instanceId: selection.instanceId, model: selection.model };
-  }
-  const options = buildExplicitProviderOptionSelectionsFromDescriptors(
-    getProviderOptionDescriptors({
-      caps: capabilities,
-      selections: selection.options,
-    }),
-    selection.options,
-  );
-  return options
-    ? { ...selection, options }
-    : {
-        instanceId: selection.instanceId,
-        model: selection.model,
-      };
-}
-
 const configsForCwd = new WeakMap<T3ServerConfig, Map<string | null, T3ServerConfig>>();
 
 /**
@@ -202,6 +163,17 @@ export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
   return resolved as C;
 }
 
+/** A saved selection can name a model by an alias, such as Antigravity's default. */
+export function findSelectedModel(
+  provider: T3ServerConfig["providers"][number] | undefined,
+  model: string,
+) {
+  return (
+    provider?.models.find((candidate) => candidate.slug === model) ??
+    provider?.models.find((candidate) => candidate.aliases?.includes(model))
+  );
+}
+
 /** Require explicit projectId or null so omissions cannot bypass project provider disablement. */
 export function isModelSelectionUnavailable(
   config: T3ServerConfig | null | undefined,
@@ -222,13 +194,16 @@ export function isModelSelectionUnavailable(
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
+  if ((driver ?? selection.instanceId) === "grok") {
+    return !provider || !provider.installed || provider.availability === "unavailable";
+  }
   return (
     driver === "antigravity" &&
     (!provider ||
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      !findSelectedModel(provider, selection.model))
   );
 }
 
@@ -236,6 +211,7 @@ export function describeUnavailableModelSelection(
   config: T3ServerConfig | null | undefined,
   selection: ModelSelection,
   projectId: ProjectId | null,
+  m: M = mSource,
 ): { readonly title: string; readonly detail: string } {
   const provider = config?.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
@@ -252,10 +228,14 @@ export function describeUnavailableModelSelection(
     return {
       title: m(msg("Provider not allowed")),
       detail: m(
-        msg("{message} Choose another model.", {
-          message: disallowedProviderText(config?.managedPolicy?.organization, label),
-        }),
+        msg`${{ message: disallowedProviderText(m, config?.managedPolicy?.organization, label) }} Choose another model.`,
       ),
+    };
+  }
+  if ((driver ?? selection.instanceId) === "grok") {
+    return {
+      title: m(msg`${{ provider: "Grok" }} model unavailable`),
+      detail: m(msg("Choose a model")),
     };
   }
   return isDisabledForProject(config, provider, selection.instanceId, projectId)
@@ -264,11 +244,9 @@ export function describeUnavailableModelSelection(
         detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
       }
     : {
-        title: m(msg("{provider} model unavailable", { provider: "Antigravity" })),
+        title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
         detail: m(
-          msg("Set up {provider} on web or desktop, or choose another model.", {
-            provider: "Antigravity",
-          }),
+          msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
         ),
       };
 }
@@ -286,6 +264,17 @@ export function resolveSelectableModelSelection(
   );
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  // The new-thread picker never lists a hidden model, so a remembered one is stale.
+  const model = findSelectedModel(provider, selection.model);
+  if (
+    model &&
+    !model.isCustom &&
+    config.settings?.providerModelPreferences?.[selection.instanceId]?.hiddenModels?.includes(
+      model.slug,
+    )
+  ) {
+    return null;
+  }
   if (driver === "antigravity") {
     return isProjectDisabledOverride(config, selection.instanceId, projectId) ? null : selection;
   }
@@ -293,7 +282,7 @@ export function resolveSelectableModelSelection(
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated"
-    ? selection
+    ? normalizeSelectionOptions(selection, driver, model?.capabilities)
     : null;
 }
 
@@ -327,20 +316,33 @@ export function resolveNewTaskModelSelection(input: {
   );
 }
 
+/** The thread's model, or the first usable one when its unstarted seed's agent can't run. */
+export function resolveThreadModelSelection(
+  config: T3ServerConfig | null | undefined,
+  thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {
+    readonly projectId: ProjectId;
+  },
+): ModelSelection {
+  return resolveUnstartedThreadModelSelection(thread, config?.providers ?? [], () =>
+    resolveNewTaskModelSelection({
+      draftSelection: null,
+      projectDefaultSelection: null,
+      stickySelection: null,
+      modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
+    }),
+  );
+}
+
 // Rows built after a pick on another instance carry no options for the thread's own model.
 export function withStoredThreadModelOptions(
-  selection: ModelSelection,
+  option: ModelOption,
   stored: ModelSelection,
 ): ModelSelection {
-  if (
-    (selection.options?.length ?? 0) > 0 ||
-    !stored.options?.length ||
-    selection.instanceId !== stored.instanceId ||
-    selection.model !== stored.model
-  ) {
-    return selection;
-  }
-  return { ...selection, options: stored.options };
+  return normalizeSelectionOptions(
+    withStoredModelOptions(option.selection, stored),
+    option.providerDriver,
+    option.capabilities,
+  );
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
@@ -406,47 +408,7 @@ function computeModelOptions(
     if (groupKey) return provider.continuation?.groupKey === groupKey;
     return provider.driver !== "antigravity";
   };
-  const registryAgentId = (instanceId: ModelSelection["instanceId"]) => {
-    const configValue = config?.settings?.providerInstances[instanceId]?.config;
-    if (configValue === null || typeof configValue !== "object") return undefined;
-    const agentId = "agentId" in configValue ? configValue.agentId : undefined;
-    return "source" in configValue && configValue.source === "local"
-      ? undefined
-      : typeof agentId === "string"
-        ? agentId.trim() || undefined
-        : undefined;
-  };
-  const badgeEntries = (config?.providers ?? []).map((provider) => ({
-    driverKind: provider.driver,
-    enabled: provider.enabled,
-    acpRegistryAgentId: registryAgentId(provider.instanceId),
-  }));
-  const providerBadgeFor = (instanceId: ModelSelection["instanceId"]) => {
-    const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
-    const instance = config?.settings?.providerInstances[instanceId];
-    const driver = snapshot?.driver ?? instance?.driver;
-    if (!driver) return undefined;
-    const accentColor = normalizeProviderAccentColor(
-      snapshot?.accentColor ?? instance?.accentColor,
-    );
-    return {
-      displayName: resolveProviderInstanceDisplayName({
-        instanceId,
-        driver,
-        displayName: snapshot?.displayName ?? instance?.displayName,
-      }),
-      ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge(
-        {
-          driverKind: driver,
-          accentColor,
-          acpRegistryAgentId: registryAgentId(instanceId),
-          enabled: snapshot?.enabled ?? instance?.enabled ?? false,
-        },
-        badgeEntries,
-      ),
-    };
-  };
+  const providerBadgeFor = createProviderInstanceBadgeResolver(config);
 
   for (const provider of config?.providers ?? []) {
     if (
@@ -460,7 +422,7 @@ function computeModelOptions(
       continue;
     }
 
-    const providerLabel = providerDisplayLabel(provider);
+    const providerLabel = resolveProviderInstanceDisplayName(provider);
     const providerBadge = providerBadgeFor(provider.instanceId);
     const updateRequired = provider.updateRequiredModels?.length
       ? {
@@ -482,88 +444,90 @@ function computeModelOptions(
       const shortName = resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
+        slug: model.slug,
         label: model.name,
         ...(shortName ? { shortName } : {}),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
         providerLabel,
         providerDriver: provider.driver,
+        ...(model.supportsAudioInput ? { supportsAudioInput: true } : {}),
         providerBadge,
         ...(provider.supportedRuntimeModes === undefined
           ? {}
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
-        isHidden: !model.isCustom && hiddenModels.has(model.slug),
         canHide: !model.isCustom,
+        isHidden: !model.isCustom && hiddenModels.has(model.slug),
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
+        ...(model.notice ? { notice: model.notice } : {}),
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
-        selection: normalizeSelectionOptions(
-          {
-            instanceId: provider.instanceId,
-            model: model.slug,
-          },
-          model.capabilities,
-        ),
+        selection: { instanceId: provider.instanceId, model: model.slug },
       });
     }
   }
 
   if (
     fallbackModelSelection &&
-    (providerInstanceId === undefined ||
-      fallbackModelSelection.instanceId === providerInstanceId) &&
-    (!config?.settings?.providerModelPreferences?.[
-      fallbackModelSelection.instanceId
-    ]?.hiddenModels.includes(fallbackModelSelection.model) ||
-      config?.providers
-        .find((provider) => provider.instanceId === fallbackModelSelection.instanceId)
-        ?.models.find((model) => model.slug === fallbackModelSelection.model)?.isCustom)
+    (providerInstanceId === undefined || fallbackModelSelection.instanceId === providerInstanceId)
   ) {
-    const key = `${fallbackModelSelection.instanceId}:${fallbackModelSelection.model}`;
+    const provider = config?.providers.find(
+      (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
+    );
+    const model = findSelectedModel(provider, fallbackModelSelection.model);
+    const slug = model?.slug ?? fallbackModelSelection.model;
+    const key = `${fallbackModelSelection.instanceId}:${slug}`;
     const existing = options.get(key);
     if (existing) {
       options.set(key, {
         ...existing,
-        selection:
-          existing.providerDriver === "antigravity"
-            ? fallbackModelSelection
-            : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
+        selection: normalizeSelectionOptions(
+          fallbackModelSelection,
+          existing.providerDriver,
+          existing.capabilities,
+        ),
       });
-    } else {
-      const provider = config?.providers.find(
-        (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
-      );
+    } else if (
+      // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
+      model?.isCustom ||
+      !config?.settings?.providerModelPreferences?.[
+        fallbackModelSelection.instanceId
+      ]?.hiddenModels?.includes(slug)
+    ) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
-      const model = provider?.models.find(
-        (candidate) => candidate.slug === fallbackModelSelection.model,
-      );
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
-      const providerLabel = providerDisplayLabel({
-        driver: providerDriver,
-        displayName: provider?.displayName ?? instanceConfig?.displayName,
-        instanceId: fallbackModelSelection.instanceId,
-      });
+      const providerBadge = providerBadgeFor(fallbackModelSelection.instanceId);
+      const providerLabel =
+        providerBadge?.displayName ??
+        providerDisplayLabel({
+          driver: providerDriver,
+          displayName: provider?.displayName ?? instanceConfig?.displayName,
+          instanceId: fallbackModelSelection.instanceId,
+        });
       const shortName = model
         ? resolveModelShortName(model, isProviderDriverKind(providerDriver) ? providerDriver : null)
         : undefined;
       options.set(key, {
         key,
+        slug,
         label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,
         providerDriver,
-        providerBadge: providerBadgeFor(fallbackModelSelection.instanceId),
+        providerBadge,
         isDefault: false,
         isLegacy: model?.isLegacy === true,
+        ...(model?.notice ? { notice: model.notice } : {}),
+        isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
-        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
+        provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),
         capabilities: model?.capabilities ?? null,

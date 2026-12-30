@@ -1,10 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   WebPushSubscriptionId,
   type WebPushSubscription,
   type WebPushSubscriptionInput,
   type WebPushSubscriptionSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/selfHost";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

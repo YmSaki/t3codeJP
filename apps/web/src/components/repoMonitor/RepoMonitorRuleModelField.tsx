@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ModelSelection, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { useGT } from "gt-react";
 
@@ -34,7 +35,7 @@ export function RepoMonitorRuleModelField(props: {
 
   return (
     <div className="space-y-1.5">
-      <Label>{gt("Model")}</Label>
+      <Label>{gt`Model`}</Label>
       <div className="flex items-center gap-1.5">
         <ProviderModelPicker
           environmentId={props.environmentId}
@@ -50,14 +51,14 @@ export function RepoMonitorRuleModelField(props: {
           )}
           isComposerOwned={false}
           disabled={!props.editable}
-          {...(props.value === null ? { triggerLabel: gt("Project default") } : {})}
+          {...(props.value === null ? { triggerLabel: gt`Project default` } : {})}
           onInstanceModelChange={(nextInstanceId, nextModel) =>
             props.onChange(pickModelSelection(props.value, nextInstanceId, nextModel))
           }
         />
         {props.value !== null && props.editable ? (
           <SettingResetButton
-            ariaLabel={gt("Use the project default model")}
+            ariaLabel={gt`Use the project default model`}
             onClick={() => props.onChange(null)}
           />
         ) : null}

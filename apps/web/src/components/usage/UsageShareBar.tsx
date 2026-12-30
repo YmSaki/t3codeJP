@@ -1,11 +1,10 @@
 import { formatPercent } from "@t3tools/shared/usageFormat";
-import { useLocale, useMessages } from "gt-react";
+import { useLocale, useMessages, type Msg } from "gt-react";
 import type { ReactNode } from "react";
-
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface ShareSegment {
-  readonly label: string;
+  readonly label: string | Msg;
   readonly value: number;
   readonly color: string;
 }
@@ -37,11 +36,15 @@ export function UsageShareBar({
       <div aria-hidden className="flex h-2 gap-0.5">
         {visible.map((segment) => (
           <SharedTooltipTrigger
-            key={segment.label}
+            key={m(segment.label)}
             render={
               <div
                 className="h-full min-w-1 rounded-xs first:rounded-l-full last:rounded-r-full"
-                style={{ flex: `${segment.value} 1 0`, backgroundColor: segment.color }}
+                // Grow by percent share: flex-grow values summing under 1 leave part of the track empty.
+                style={{
+                  flex: `${(segment.value / total) * 100} 1 0`,
+                  backgroundColor: segment.color,
+                }}
               />
             }
             label={
@@ -55,7 +58,7 @@ export function UsageShareBar({
       </div>
       <ul aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
         {visible.map((segment) => (
-          <li key={segment.label} className="flex items-center gap-1.5">
+          <li key={m(segment.label)} className="flex items-center gap-1.5">
             <span
               aria-hidden
               className="size-2 rounded-xs"

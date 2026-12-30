@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import type { DesktopWindowCaptureCommand } from "@t3tools/contracts";
+import type { DesktopWindowCaptureCommand } from "@t3tools/contracts/desktopWindowCapture";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -5,10 +5,8 @@ import {
   ArtifactInvalidStateError,
   ArtifactStateConflictError,
   ArtifactStateTooLargeError,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/artifact";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildArtifactBridgeSendActionRequest,
   buildArtifactRelayEnvelope,

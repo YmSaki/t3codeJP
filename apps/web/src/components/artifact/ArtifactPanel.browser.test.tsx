@@ -1,14 +1,12 @@
 import {
   ArtifactId,
   ArtifactStateConflictError,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   type Artifact,
   type ArtifactResult,
   type ArtifactReviseInput,
   type ArtifactUserActionInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/artifact";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -200,11 +198,13 @@ it("sends whole-document and optional line requests without rerendering the prev
     {
       content: "/tmp/%61.ts\n\na.ts\n\n/tmp/a.ts/other.md",
       selectedText: "a.ts",
+      occurrence: 0,
       wrongQuote: "/tmp/a.ts/other.md",
     },
     {
       content: "**/tmp/%61.ts**\n\na.ts\n\n**/tmp/a.ts/other.md**",
       selectedText: "a.ts",
+      occurrence: 0,
       wrongQuote: "/tmp/a.ts/other.md",
     },
     {

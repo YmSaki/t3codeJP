@@ -1,14 +1,16 @@
 import {
   CommandId,
   MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  questionBlocksWork,
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  questionBlocksWork,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -26,6 +28,11 @@ import { forkParked } from "../serverActivation.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import {
+  delegatedTaskRuns,
+  isQuietFollowup,
+  parentJoinedFollowup,
+} from "./RestartBackgroundNote.ts";
 
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
@@ -82,7 +89,9 @@ const make = Effect.gen(function* () {
     parentThreadId: ThreadId,
     requestIds: ReadonlyArray<RuntimeRequestId>,
   ) {
-    const parent = yield* projections.getThreadRecords(parentThreadId, ["runs"]);
+    const parent = yield* projections.getThreadRecords(parentThreadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
     let failure: Exit.Exit<unknown, Orchestrator.OrchestratorV2Error> | undefined;
     for (const requestId of requestIds) {
       const key = `${parentThreadId}:${requestId}`;
@@ -137,22 +146,40 @@ const make = Effect.gen(function* () {
       yield* cancelQueuedWakes(parentThreadId, [requestId]);
       return;
     }
-    const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
-    const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
+    const {
+      runs: [askingRun],
+    } = yield* projections.getThreadRecords(child.id, ["runs"], {
+      runIds: runId === undefined ? [] : [runId],
+    });
     const run =
-      runs.find((run) => run.id === runId) ?? runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+      askingRun ??
+      (yield* projections.getThreadRecords(child.id, ["runs"], { latestRunLimit: 1 })).runs[0];
     const taskId =
       run?.delegatedTaskId ??
       (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
-    const task = parent.subagents.find(
-      (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
-    );
+    if (taskId === undefined) return;
+    const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"], {
+      subagentIds: [taskId],
+      runStatuses: ["preparing", "starting", "running"],
+    });
+    const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
     if (
       task === undefined ||
       parent.thread.archivedAt !== null ||
       parent.thread.deletedAt !== null
     ) {
       return;
+    }
+    if (isQuietFollowup(task, child)) {
+      const controls = yield* projections.getDelegatedChildControls(child.id, {
+        taskIds: [task.id],
+        windowSize: Orchestrator.DELEGATED_CHILD_RUN_WINDOW,
+      });
+      const { messages } = yield* projections.getThreadRecords(child.id, ["messages"], {
+        messageRoles: ["user"],
+        messageRunIds: delegatedTaskRuns(controls, task.id).map(({ id }) => id),
+      });
+      if (!parentJoinedFollowup(messages, parentThreadId)) return;
     }
     // A blocking delegate_task wait delivers the question itself.
     if (
@@ -174,22 +201,28 @@ const make = Effect.gen(function* () {
     function* (event) {
       if (event.type === "run.updated") {
         if (!["completed", "failed", "waiting"].includes(event.payload.status)) return;
-        const parent = yield* projections.getThreadRecords(event.threadId, ["subagents"]);
+        const parent = yield* projections.getThreadRecords(event.threadId, ["subagents"], {
+          subagentRunIds: [event.payload.id],
+          subagentStatuses: ["idle", "pending", "running", "waiting"],
+        });
         if (parent.thread.archivedAt !== null || parent.thread.deletedAt !== null) return;
         for (const task of parent.subagents) {
           if (
             task.origin !== "app_owned" ||
-            task.runId !== event.payload.id ||
             task.completionWake !== "settled_only" ||
             task.completionDelivery?.state === "disposed" ||
-            task.childThreadId === null ||
-            ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
+            task.childThreadId === null
           ) {
             continue;
           }
-          const child = yield* projections.getThreadRecords(task.childThreadId, [
-            "runtimeRequests",
-          ]);
+          // A question can arrive after the parent read, so check each child separately.
+          const child = yield* projections.getThreadRecords(
+            task.childThreadId,
+            ["runtimeRequests"],
+            {
+              runtimeRequestStatuses: ["pending"],
+            },
+          );
           for (const request of child.runtimeRequests) {
             if (
               request.kind !== "user_input" ||
@@ -226,7 +259,12 @@ const make = Effect.gen(function* () {
         ]);
         const questions = runtimeRequests.filter((request) => request.kind === "user_input");
         if (questions.length === 0) return;
-        const child = yield* projections.getThreadRecords(task.childThreadId, ["runs", "nodes"]);
+        const { nodes } = yield* projections.getThreadRecords(task.childThreadId, ["nodes"], {
+          nodeIds: questions.map((request) => request.nodeId),
+        });
+        const child = yield* projections.getThreadRecords(task.childThreadId, ["runs"], {
+          runIds: nodes.flatMap((node) => node.runId ?? []),
+        });
         const taskRunIds = new Set(
           child.runs
             .filter(
@@ -239,7 +277,7 @@ const make = Effect.gen(function* () {
             .map((run) => run.id),
         );
         const taskNodeIds = new Set(
-          child.nodes
+          nodes
             .filter((node) => node.runId !== null && taskRunIds.has(node.runId))
             .map((node) => node.id),
         );
@@ -371,22 +409,20 @@ const make = Effect.gen(function* () {
         // the question's wake command id keeps an overlap single.
         const afterSequence = yield* eventSink.latestSequence();
         yield* deliverBlockingQuestions(parentReactions);
-        yield* Stream.runForEach(
-          eventSink.stream({ afterSequence }).pipe(Stream.map((stored) => stored.event)),
-          (event) =>
-            parentOf(event).pipe(
-              Effect.flatMap((parentThreadId) =>
-                parentThreadId === null
-                  ? Effect.void
-                  : parentReactions.run(parentThreadId, handle(event)),
-              ),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("finding the parent of a delegated task question failed", {
-                  threadId: event.threadId,
-                  cause,
-                }),
-              ),
+        yield* Stream.runForEach(engine.streamReactorEvents("lifecycle", afterSequence), (event) =>
+          parentOf(event).pipe(
+            Effect.flatMap((parentThreadId) =>
+              parentThreadId === null
+                ? Effect.void
+                : parentReactions.run(parentThreadId, handle(event)),
             ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("finding the parent of a delegated task question failed", {
+                threadId: event.threadId,
+                cause,
+              }),
+            ),
+          ),
         );
       }).pipe(
         Effect.catchCause((cause) =>

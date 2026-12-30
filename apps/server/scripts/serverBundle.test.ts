@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeURL from "node:url";
 import { Rolldown } from "vite-plus/pack";
 import { expect, it } from "vite-plus/test";
@@ -10,7 +9,7 @@ it("reserves the desktop compile cache server entry for the CLI's server import"
     new URL("../../../packages/provider-opencode/src/server.ts", import.meta.url),
   );
   const { output } = await Rolldown.build({
-    input: "cli",
+    input: ["cli", server],
     write: false,
     plugins: [
       {
@@ -23,8 +22,12 @@ it("reserves the desktop compile cache server entry for the CLI's server import"
             : "export const run = () => {};",
       },
     ],
-    output: { chunkFileNames: "[name]-[hash].mjs", ...config.pack?.outputOptions },
+    output: {
+      entryFileNames: "[name].mjs",
+      chunkFileNames: "[name]-[hash].mjs",
+      ...config.pack?.outputOptions,
+    },
   });
-  const candidates = output.filter((file) => /^server-.*\.mjs$/.test(file.fileName));
+  const candidates = output.filter((file) => file.fileName === "server.mjs");
   expect(candidates).toMatchObject([{ facadeModuleId: server }]);
 });

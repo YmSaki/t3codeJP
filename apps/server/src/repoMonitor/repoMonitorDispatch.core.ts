@@ -1,11 +1,7 @@
-import {
-  isRuntimeModeAbove,
-  type EnvironmentId,
-  type MetaProject,
-  type OrchestrationV2AppThread,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MetaProject } from "@t3tools/contracts/metaProject";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
 export interface RepoMonitorPmCandidate {

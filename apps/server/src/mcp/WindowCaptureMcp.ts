@@ -5,8 +5,8 @@ import {
   type DesktopWindowInputAction,
   type WindowObservationKind,
   type WindowShareConnection,
-} from "@t3tools/contracts";
-import { McpSchema } from "effect/ai";
+} from "@t3tools/contracts/desktopWindowCapture";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

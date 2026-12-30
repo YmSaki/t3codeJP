@@ -1,4 +1,6 @@
-import { ProviderInstanceId, ThreadId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "@effect/vitest";
 
 import { type AgentThread, agentToolProperties, handoffSettings } from "./ProviderDimensions.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the Node HTTP boundary.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -16,11 +16,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -42,6 +42,22 @@ import {
 import { authorizeCli, acquireRelayClientForLink, unlinkRelayEnvironment } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerConfig from "../config.ts";
+const layerStore = (overrides: Partial<ServerSecretStore.ServerSecretStore["Service"]>) =>
+  Layer.effect(
+    ServerSecretStore.ServerSecretStore,
+    Effect.map(ServerSecretStore.ServerSecretStore, (store) =>
+      ServerSecretStore.ServerSecretStore.of({ ...store, ...overrides }),
+    ),
+  ).pipe(
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(SecretStorePlatform.layerMemory()),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cli-connect-" })),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.orDie,
+  );
 const managedExecutable = {
   status: "available",
   executablePath: "/tmp/cloudflared",
@@ -105,7 +121,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
             CliTokenManager.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
-                  Layer.mock(ServerSecretStore.ServerSecretStore)({
+                  layerStore({
                     get: () => Effect.sync(() => Option.fromNullishOr(persisted)),
                     set: (_name, value) =>
                       Effect.sync(() => {
@@ -118,7 +134,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
                         writes++;
                       }),
                   }),
-                  Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+                  ExternalLauncher.layer,
                 ),
               ),
             ),
@@ -201,6 +217,7 @@ it.layer(
     NodeCrypto.layer,
     SecretStorePlatform.layerMemory(),
     NetService.layer,
+    FetchHttpClient.layer,
   ),
 )("t3 connect next steps", (it) => {
   it.effect.each([
@@ -211,7 +228,7 @@ it.layer(
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-hint-test-" });
 
-      yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
+      yield* Command.runWith(yield* makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
         "connect",
         subcommand,
         "--base-dir",
@@ -239,6 +256,7 @@ it.layer(
     NodeCrypto.layer,
     SecretStorePlatform.layerMemory(),
     NetService.layer,
+    FetchHttpClient.layer,
   ),
 )("t3 connect unlink and status", (it) => {
   const runConnect = (
@@ -336,7 +354,7 @@ it.layer(
         }
       }
 
-      yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
+      yield* Command.runWith(yield* makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
         "connect",
         options?.command ?? "unlink",
         "--base-dir",
@@ -513,7 +531,7 @@ it.effect("headless login persists the authority resolved before device authoriz
     let stored: Uint8Array | undefined;
     const requests: string[] = [];
     const dependencies = Layer.mergeAll(
-      Layer.mock(ServerSecretStore.ServerSecretStore)({
+      layerStore({
         get: () => Effect.sync(() => Option.fromNullishOr(stored)),
         set: (_name, value) =>
           Effect.sync(() => {
@@ -555,18 +573,17 @@ it.effect("headless login persists the authority resolved before device authoriz
           }),
         ),
       ),
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      ExternalLauncher.layer.pipe(Layer.provide(NodeServices.layer)),
       ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
       NodeServices.layer,
       NodeCrypto.layer,
       SecretStorePlatform.layerMemory(),
     );
-    const program = authorizeCli({ headless: true }).pipe(
-      Effect.provide(CliTokenManager.layer.pipe(Layer.provideMerge(dependencies))),
-    );
-    const fiber = yield* program.pipe(Effect.forkChild);
-    yield* TestClock.adjust("1 second");
-    yield* Fiber.join(fiber);
+    yield* Effect.gen(function* () {
+      const fiber = yield* authorizeCli({ headless: true }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(CliTokenManager.layer.pipe(Layer.provideMerge(dependencies))));
     assert.deepEqual(requests, [
       "https://clerk.example.test/oauth/device_authorization",
       "https://clerk.example.test/oauth/token",

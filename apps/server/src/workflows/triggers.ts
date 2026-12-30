@@ -37,7 +37,7 @@ export interface WebhookTrigger {
   readonly name: string;
   readonly key: ((request: WebhookRequest) => string | undefined) | undefined;
 }
-/** New issues or pull requests of a project, delivered by Repo Monitor. */
+/** New issues or pull requests of a project, which the engine looks for by itself. */
 export interface OpenedTrigger {
   readonly kind: "issues" | "pullRequests";
   /** Stable across restarts: where this trigger keeps how far it has looked. */
@@ -113,7 +113,11 @@ export const daily = (
     kind: "schedule",
     // From what the schedule reads, not how it was written: `"9:00"` and `"09:00"` are one time.
     id: dailyId(time, days),
-    schedule: { type: "fixed_time", timeOfDay, ...(weekdays === undefined ? {} : { weekdays }) },
+    schedule: {
+      type: "fixed_time",
+      timeOfDay,
+      ...(weekdays === undefined ? {} : { weekdays: days }),
+    },
   };
 };
 
@@ -163,8 +167,10 @@ const openedId = (
   JSON.stringify([kind, options.project, options.labels?.toSorted() ?? [], options.query ?? ""]);
 
 /**
- * Repo Monitor delivers new issues for the project. Each must carry all the requested labels
- * and match the tracker's free-text query.
+ * A run for each issue opened in the project's tracker from now on, with the issue as its
+ * payload (`Issue`). Issues that were already there when the workflow was first loaded start
+ * nothing. `labels` are ones the issue must carry, all of them; `query` is free text for the
+ * tracker. The tracker is asked about once a minute.
  */
 export const issuesOpened = (options: {
   readonly project: string;
@@ -172,7 +178,11 @@ export const issuesOpened = (options: {
   readonly query?: string;
 }): Trigger<Issue> => {
   checkOptions("issues.opened", options, ["project", "labels", "query"]);
-  return { kind: "issues", id: openedId("issues", options), ...options };
+  const trigger = {
+    ...options,
+    ...(options.labels === undefined ? {} : { labels: [...options.labels] }),
+  };
+  return { kind: "issues", id: openedId("issues", trigger), ...trigger };
 };
 
 /**

@@ -2,6 +2,10 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  type ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type RepoMonitorCursor,
   type RepoMonitorDryRunResult,
   RepoMonitorError,
@@ -11,9 +15,7 @@ import {
   type RepoMonitorRuleListResult,
   RepoMonitorRuleId,
   type RepoMonitorRuleUpsertInput,
-  type ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/repoMonitor";
 import {
   buildNextRepoMonitorCursor,
   evaluateRepoMonitorSnapshot,

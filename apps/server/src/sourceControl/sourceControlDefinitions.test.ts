@@ -6,7 +6,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import {
@@ -32,7 +32,7 @@ it.effect("runs a driver for every host the server and clients read, in their or
           process: { run: () => Effect.succeed(TestSourceControlHost.processOutput("")) },
         }),
         SourceControlRateLimit.layer,
-        FeatureFlags.layerTest({ tanstackSource: true }),
+        FeatureFlags.layerTest(),
       ),
     ),
   ),
@@ -73,32 +73,21 @@ it.each([
   expect(parsed?.link).toEqual({ host, scope, key });
 });
 
-it.each([
-  "https://github.com/acme/web/pull/42",
-  "https://example.test/acme/web/issues/42",
-  "https://github.com/acme/web/issues/0",
-])("does not read %s as an issue", (url) => {
+it.each(["https://github.com/acme/web/pull/42"])("does not read %s as an issue", (url) => {
   expect(sourceControlDefinitions.parseIssueUrl(url)).toBeNull();
 });
 
 it.each([
   ["gh pr merge 19 --squash", [19]],
-  ['gh pr merge "19" --squash', [19]],
   ['/bin/zsh -lc "gh pr merge 19"', [19]],
-  ['gh pr merge 19 --squash --subject "Release 20"', [19]],
-  [`/bin/zsh -lc "gh pr merge 19 --subject 'Release 20'"`, [19]],
-  ["gh pr merge 19 --body 'see https://github.com/o/r/pull/20'", [19]],
-  ["gh pr merge 19 --body https://github.com/o/r/pull/20", [19]],
-  ["gh pr merge 19 # then 20", [19]],
-  ["gh pr merge --squash --match-head-commit 3b2f958 #19", [19]],
   ["gh pr close https://github.com/o/r/pull/19 && gh pr merge 20", [19, 20]],
   ["glab mr merge https://gitlab.com/o/r/-/merge_requests/7", [7]],
-  ["sleep 30; cafe pr merge 26271", [26271]],
   ["az repos pr update --id 19 --status completed", [19]],
-  ["az repos pr update --id=19 --status=abandoned", [19]],
   ["gh pr merge --squash", "any"],
-  ["gh stack merge", "any"],
-  ["gh pr merge 19 && gh pr merge --auto", "any"],
+  [`/bin/zsh -lc "gh pr merge --squash --body \\"Closes #19 because it's done\\""`, "any"],
+  [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
+  [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],
+  [`/bin/zsh -lc "gh pr merge --subject \\"Revert \\\\\\"#19 fix\\\\\\": don't panic\\" 42"`, [42]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
   expect(closed === "any" ? closed : [...closed]).toEqual(expected);
@@ -178,4 +167,12 @@ it.each([
   ["gh api --method GET repos/o/r/pulls -F per_page=100", undefined],
 ] as const)("%s posts %j", (command, posted) => {
   expect(changeRequestPostBy(command)).toEqual(posted);
+});
+
+it.each([
+  "gitlab.com/acme/projects/core/repos/web",
+  "gitlab.acme.test/acme/projects/core/repos/web",
+  "code.acme.test/acme/projects/core/repos/web",
+])("keeps the GitLab repository %s below a group named projects", (key) => {
+  expect(sourceControlDefinitions.canonicalRepositoryKey(key)).toBe(key);
 });

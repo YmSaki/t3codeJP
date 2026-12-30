@@ -337,7 +337,7 @@ credentials, and agent work stay on the remote machine.
 
 The remote host must be Linux or an Apple Silicon Mac with `curl` or `wget`,
 `tar`, `sha256sum` or `shasum`, and [provider setup](./install.md#providers).
-The first launch downloads T3 Code's server to `~/.t3/runtime` on the host, so
+The first launch downloads T3 Code's server to `~/.t3codejp/runtime` on the host, so
 it takes longer than later ones.
 Provider CLIs must be on the `PATH` of a non-interactive login shell there;
 check with:
@@ -512,7 +512,7 @@ Linked environments is a beta and is on by default. Turn it off for a machine in
 On a headless server, open its address in a browser and pair to reach its
 **Settings → Labs**, or add `"linkedEnvironmentsEnabled": false` to
 `settings.json` in its `userdata` directory, such as
-`~/.t3/userdata/settings.json`; a running server picks it up. While it is
+`~/.t3codejp/userdata/settings.json`; a running server picks it up. While it is
 off on either machine, agents start nothing over a link between them. A task
 already running on the other machine still finishes, and if that machine has it
 off, its result arrives once it is back on.

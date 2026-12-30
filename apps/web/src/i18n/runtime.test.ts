@@ -1,12 +1,8 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const { getTranslationsSnapshot } = vi.hoisted(() => ({
-  getTranslationsSnapshot: vi.fn(async (locale: string) => ({ [locale]: { greeting: locale } })),
-}));
-
-vi.mock("gt-react", () => ({ getTranslationsSnapshot }));
-vi.mock("./initializeI18n", () => ({ initializeI18n: () => {} }));
+const setLocale = vi.hoisted(() => vi.fn(async (_locale: string) => {}));
+vi.mock("gt-react", () => ({ setLocale, onLocaleChange: () => {} }));
 vi.mock("../hooks/useSettings", () => ({
   getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   subscribeClientSettings: () => () => {},
@@ -18,7 +14,7 @@ async function startWith(input: {
   readonly desktopLanguages?: ReadonlyArray<string> | Error;
 }) {
   vi.resetModules();
-  getTranslationsSnapshot.mockClear();
+  setLocale.mockClear();
   vi.stubGlobal("navigator", { languages: input.navigatorLanguages });
   vi.stubGlobal("document", { documentElement: { lang: "" } });
   const desktopLanguages = input.desktopLanguages;
@@ -26,6 +22,7 @@ async function startWith(input: {
     "window",
     desktopLanguages
       ? {
+          addEventListener: () => {},
           desktopBridge: {
             getPreferredSystemLanguages: () => {
               if (desktopLanguages instanceof Error) throw desktopLanguages;
@@ -33,12 +30,11 @@ async function startWith(input: {
             },
           },
         }
-      : {},
+      : { addEventListener: () => {} },
   );
   const runtime = await import("./runtime");
   runtime.startI18n();
   await runtime.whenLocaleReady();
-  return runtime.getI18nSnapshot();
 }
 
 describe("i18n runtime with default settings", () => {
@@ -59,13 +55,7 @@ describe("i18n runtime with default settings", () => {
       locale: "ja",
     },
   ])("renders $name in $locale", async ({ locale, ...input }) => {
-    const snapshot = await startWith(input);
-    expect(snapshot.locale).toBe(locale);
-    if (locale === "en") {
-      expect(getTranslationsSnapshot).not.toHaveBeenCalled();
-    } else {
-      expect(getTranslationsSnapshot).toHaveBeenCalledWith(locale);
-      expect(snapshot.translations[locale]).toEqual({ greeting: locale });
-    }
+    await startWith(input);
+    expect(setLocale).toHaveBeenLastCalledWith(locale);
   });
 });

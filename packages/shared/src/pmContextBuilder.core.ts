@@ -1,10 +1,5 @@
-import type {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 export const PM_CONTEXT_TAG = "t3_pm_context";
 // User-written, so it travels apart from the role guidelines and cannot pose as them.

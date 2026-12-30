@@ -2,7 +2,7 @@ import {
   GithiveKanbanError,
   type KanbanListBoardInput,
   type KanbanMoveCardInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/kanban";
 import {
   parseGithiveCards,
   groupKanbanCards,

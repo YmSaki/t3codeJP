@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, MetaProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MetaProjectId } from "@t3tools/contracts/metaProject";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

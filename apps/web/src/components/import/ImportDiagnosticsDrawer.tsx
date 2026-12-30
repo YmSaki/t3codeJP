@@ -2,7 +2,7 @@ import type {
   AgentSessionImportDiagnostic,
   AgentSessionImportDiagnosticsSummary,
   ExtendedAgentSessionSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentSessions";
 import { EXTENDED_IMPORT_SOURCES } from "@t3tools/client-runtime/state/agentSessionImport";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { AlertTriangleIcon, FileWarningIcon } from "lucide-react";
@@ -51,10 +51,10 @@ const reasonMessages: Partial<Record<string, string>> = {
   unsupported_role: msg("Unsupported role"),
 };
 
-const scopeMessages: Partial<Record<string, string>> = {
-  message: msg("Message", { $context: "scope of an import diagnostic" }),
+const scopeMessages: Partial<Record<string, string | import("gt-react").Msg>> = {
+  message: msg({ context: "scope of an import diagnostic" })`Message`,
   part: msg("Message part"),
-  rules: msg("Project rules", { $context: "scope of an import diagnostic" }),
+  rules: msg({ context: "scope of an import diagnostic" })`Project rules`,
   session: msg("Session"),
   sqlite: msg("SQLite database"),
   transcript: msg("Transcript"),
@@ -66,17 +66,17 @@ function sourceBadgeLabel(
 ): string {
   switch (source) {
     case "claudeAgent":
-      return gt("Claude Code");
+      return gt`Claude Code`;
     case "codex":
-      return gt("Codex");
+      return gt`Codex`;
     case "pi":
-      return gt("Pi");
+      return gt`Pi`;
     case "cursor":
-      return gt("Cursor");
+      return gt`Cursor`;
     case "opencode":
-      return gt("OpenCode");
+      return gt`OpenCode`;
     case "antigravity":
-      return gt("Antigravity");
+      return gt`Antigravity`;
   }
 }
 
@@ -127,13 +127,11 @@ export function ImportDiagnosticsDrawer({
             <SheetTitle>
               <span className="flex items-center gap-2 text-base font-semibold">
                 <AlertTriangleIcon className="size-4 text-muted-foreground" />
-                <span>{title ?? gt("Import diagnostics")}</span>
+                <span>{title ?? gt`Import diagnostics`}</span>
               </span>
             </SheetTitle>
             <SheetDescription>
-              {gt(
-                "Inspect records skipped due to malformed JSON, unsupported roles, empty content, permission errors, or duplicates.",
-              )}
+              {gt`Inspect records skipped due to malformed JSON, unsupported roles, empty content, permission errors, or duplicates.`}
             </SheetDescription>
           </SheetHeader>
         </div>
@@ -187,7 +185,7 @@ export function ImportDiagnosticsDrawer({
                   variant={reasonFilter === "all" ? "default" : "outline"}
                   onClick={() => setReasonFilter("all")}
                 >
-                  {gt("All reasons")}
+                  {gt`All reasons`}
                 </Button>
                 {byReason.map((entry) => (
                   <Button
@@ -218,7 +216,7 @@ export function ImportDiagnosticsDrawer({
                 variant={sourceFilter === "all" ? "default" : "outline"}
                 onClick={() => setSourceFilter("all")}
               >
-                {gt("All sources")}
+                {gt`All sources`}
               </Button>
               {EXTENDED_IMPORT_SOURCES.map((source) => (
                 <Button
@@ -240,8 +238,8 @@ export function ImportDiagnosticsDrawer({
                   <FileWarningIcon className="size-6 opacity-60" />
                   <p>
                     {allDiagnostics.length === 0
-                      ? gt("No skipped records or warnings were reported.")
-                      : gt("No diagnostics match the selected filters.")}
+                      ? gt`No skipped records or warnings were reported.`
+                      : gt`No diagnostics match the selected filters.`}
                   </p>
                 </div>
               ) : (

@@ -4,7 +4,7 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentConnectHttp";
 import { makeEnvironmentHttpApiClient } from "@t3tools/shared/environmentHttpApiClient";
 import {
   RelayCloudEnvironmentHealthProofPayload,

@@ -1,3 +1,4 @@
+import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
@@ -15,10 +16,18 @@ describe("buildPairingUrl", () => {
     );
   });
 
-  it("preserves an explicit scheme for an IP address", () => {
-    expect(buildPairingUrl("https://192.168.1.100:3773", "pairing-token")).toBe(
-      "https://192.168.1.100:3773/#token=pairing-token",
+  it("pairs with the address's own origin when the address carries a query", () => {
+    const pairingUrl = buildPairingUrl(
+      "https://remote.example.com/?host=https%3A%2F%2Fother.example.com",
+      "pairing-token",
     );
+
+    expect(pairingUrl).toBe("https://remote.example.com/#token=pairing-token");
+    expect(resolveRemotePairingTarget({ pairingUrl })).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "https://remote.example.com/",
+      wsBaseUrl: "wss://remote.example.com/",
+    });
   });
 });
 
@@ -29,6 +38,7 @@ describe("extractPairingUrlFromQrPayload", () => {
     "t3codejp://other?pairingUrl=https%3A%2F%2Fremote.example.com",
     "t3codejp://pair/other?pairingUrl=https%3A%2F%2Fremote.example.com",
     "t3codejp://pair?pairingUrl=",
+    "t3nitro://pair?pairingUrl=https%3A%2F%2Fremote.example.com",
     "not a URL",
   ])("preserves payloads that are not supported pairing app links: %s", (payload) => {
     expect(extractPairingUrlFromQrPayload(`  ${payload}  `)).toBe(payload);

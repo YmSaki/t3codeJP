@@ -1,6 +1,7 @@
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -51,11 +52,15 @@ import {
   entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
+  hasRelayRoute,
   hasSavedBearerRoute,
+  isRelayLearnedRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
-  routesWithLabel,
+  routesAfterSignOut,
   signsInThroughConnect,
+  isPairedOverConnect,
+  routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -95,6 +100,13 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
   }
 }
 
+interface RegistrationOptions {
+  readonly knownAddressOnly?: boolean;
+  readonly sshTunnelClaim?: string;
+  readonly adopt?: number;
+  readonly directPairing?: { readonly generation: number; readonly routeId: string };
+}
+
 export class EnvironmentRegistry extends Context.Service<
   EnvironmentRegistry,
   {
@@ -104,14 +116,30 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing when the environment is
-     * platform-managed, since the host owns that entry. With `knownAddressOnly`, it fails like
-     * `assertKnownAddress`, checked under the environment's lease. Each route takes the label reported by the server.
+     * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
+     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
+     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
+     * route takes the registration's label, the name its server reported.
      */
     readonly register: (
       registration: ConnectionRegistration,
-      options?: { readonly knownAddressOnly?: boolean },
+      options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
+    /**
+     * Drops the T3 Connect routes of machines the account no longer lists. Their other routes and
+     * their cached data stay, and one linked again is saved again. `adopt` works as in `register`.
+     */
+    readonly dropUnlisted: (
+      listed: Pick<ReadonlySet<string>, "has">,
+      options: { readonly adopt: number },
+    ) => Effect.Effect<void>;
+    /** Dropped machines whose data is still here, which a T3 Connect sign-out clears too. */
+    readonly unlisted: Effect.Effect<
+      ReadonlyArray<EnvironmentId>,
+      Persistence.ConnectionPersistenceError
+    >;
+    /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
+    readonly relayGeneration: Effect.Effect<number>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
      * not target an environment checks this, because the server reports its own environment id.
@@ -215,6 +243,13 @@ export class EnvironmentRegistry extends Context.Service<
     readonly followStream: <A, E, R>(
       environmentId: EnvironmentId,
       stream: Stream.Stream<A, E, R>,
+      options?: {
+        readonly onRemoved?: Stream.Stream<
+          A,
+          E,
+          Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+        >;
+      },
     ) => Stream.Stream<A, E, Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>>;
   }
 >()("@t3tools/client-runtime/connection/registry/EnvironmentRegistry") {}
@@ -242,6 +277,7 @@ export const make = Effect.gen(function* () {
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
+  const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
     target: ConnectionTarget,
   ) {
@@ -250,6 +286,30 @@ export const make = Effect.gen(function* () {
         ? yield* profiles.get(target.connectionId)
         : Option.none();
     return { target, profile } satisfies ConnectionRoute;
+  });
+  const loadEntry = Effect.fn("EnvironmentRegistry.loadCatalogEntry")(function* (
+    targets: ReadonlyArray<ConnectionTarget>,
+    saved: { readonly enabled: boolean; readonly pinned: boolean },
+  ) {
+    const loaded = yield* Effect.forEach(targets, loadRoute, { concurrency: "unbounded" });
+    const seen = new Set<string>();
+    const usable = loaded.filter((route) => {
+      const id = connectionRouteId(route.target);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return !(id.startsWith("learned:") && Option.isNone(route.profile));
+    });
+    const routes = usable.length > 0 ? usable : loaded.slice(0, 1);
+    const first = routes[0]!;
+    return entryWithRoutes(
+      {
+        target: first.target,
+        profile: first.profile,
+        enabled: saved.enabled,
+        ...(saved.pinned ? { pinned: true } : {}),
+      },
+      routes,
+    );
   });
   const persistedRoutesByEnvironment = new Map<EnvironmentId, Array<ConnectionTarget>>();
   for (const target of persistedTargets) {
@@ -260,30 +320,11 @@ export const make = Effect.gen(function* () {
   const initialEntries = new Map(
     yield* Effect.forEach(
       persistedRoutesByEnvironment,
-      Effect.fn("EnvironmentRegistry.loadCatalogEntry")(function* ([environmentId, targets]) {
-        const loaded = yield* Effect.forEach(targets, loadRoute, { concurrency: "unbounded" });
-        const seen = new Set<string>();
-        const usable = loaded.filter((route) => {
-          const id = connectionRouteId(route.target);
-          if (seen.has(id)) return false;
-          seen.add(id);
-          return !(id.startsWith("learned:") && Option.isNone(route.profile));
-        });
-        const routes = usable.length > 0 ? usable : loaded.slice(0, 1);
-        const first = routes[0]!;
-        return [
-          environmentId,
-          entryWithRoutes(
-            {
-              target: first.target,
-              profile: first.profile,
-              enabled: !disabledEnvironmentIds.has(environmentId),
-              ...(initialPinnedEnvironmentIds.has(environmentId) ? { pinned: true } : {}),
-            },
-            routes,
-          ),
-        ] as const;
-      }),
+      ([environmentId, targets]) =>
+        loadEntry(targets, {
+          enabled: !disabledEnvironmentIds.has(environmentId),
+          pinned: initialPinnedEnvironmentIds.has(environmentId),
+        }).pipe(Effect.map((entry) => [environmentId, entry] as const)),
       { concurrency: "unbounded" },
     ),
   );
@@ -299,6 +340,9 @@ export const make = Effect.gen(function* () {
   );
   const pinnedEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     initialPinnedEnvironmentIds,
+  );
+  const lastConnectedRoutes = yield* Ref.make<ReadonlyMap<EnvironmentId, string>>(
+    initialLastConnectedRoutes,
   );
   interface LeaseLock {
     readonly semaphore: Semaphore.Semaphore;
@@ -353,19 +397,19 @@ export const make = Effect.gen(function* () {
             return next;
           }),
         ),
-    ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock"));
+    ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock", { attributes: routineSpan }));
 
-  const getEntry = Effect.fn("EnvironmentRegistry.getEntry")(function* (
-    environmentId: EnvironmentId,
-  ) {
-    const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
-    if (entry === undefined) {
-      return yield* new EnvironmentNotRegisteredError({
-        environmentId,
-      });
-    }
-    return entry;
-  });
+  const getEntry = Effect.fn("EnvironmentRegistry.getEntry", { attributes: routineSpan })(
+    function* (environmentId: EnvironmentId) {
+      const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+      if (entry === undefined) {
+        return yield* new EnvironmentNotRegisteredError({
+          environmentId,
+        });
+      }
+      return entry;
+    },
+  );
 
   const closeServiceScope = Effect.fn("EnvironmentRegistry.closeServiceScope")(function* (
     environmentId: EnvironmentId,
@@ -381,18 +425,61 @@ export const make = Effect.gen(function* () {
     yield* Scope.close(lease.scope, Exit.void);
   });
 
+  const rememberConnectedRoute = Effect.fn("EnvironmentRegistry.rememberConnectedRoute")(function* (
+    environmentId: EnvironmentId,
+    routeId: string,
+  ) {
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    if ((yield* Ref.get(lastConnectedRoutes)).get(environmentId) === routeId) return;
+    yield* Ref.update(lastConnectedRoutes, (current) =>
+      new Map(current).set(environmentId, routeId),
+    );
+    yield* registrations.setLastConnectedRoute(environmentId, routeId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not save the last connected route.", {
+          environmentId,
+          routeId,
+          error,
+        }),
+      ),
+    );
+  });
+
+  /** Unless it is one of the `kept` routes. */
+  const forgetLastConnectedRoute = (
+    environmentId: EnvironmentId,
+    kept: ReadonlyArray<ConnectionRoute> = [],
+  ) =>
+    Ref.update(lastConnectedRoutes, (current) => {
+      const remembered = current.get(environmentId);
+      if (
+        remembered === undefined ||
+        kept.some((route) => connectionRouteId(route.target) === remembered)
+      ) {
+        return current;
+      }
+      const next = new Map(current);
+      next.delete(environmentId);
+      return next;
+    });
+
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
     (entry: ConnectionCatalogEntry) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const environmentId = entry.target.environmentId;
           const scope = yield* Scope.fork(registryScope);
+          const initialPreferredRouteId = Option.fromUndefinedOr(
+            (yield* Ref.get(lastConnectedRoutes)).get(environmentId),
+          );
           const supervisor = yield* EnvironmentSupervisor.make(entry, {
             // Seed the intent to avoid publishing a false switched-off state
             // before an enabled, compatible environment starts connecting.
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
+            initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
+            rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -418,9 +505,9 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor")(function* (
-    environmentId: EnvironmentId,
-  ) {
+  const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor", {
+    attributes: routineSpan,
+  })(function* (environmentId: EnvironmentId) {
     return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
@@ -463,35 +550,68 @@ export const make = Effect.gen(function* () {
   const followStream: EnvironmentRegistry["Service"]["followStream"] = <A, E, R>(
     environmentId: EnvironmentId,
     stream: Stream.Stream<A, E, R>,
+    options?: {
+      readonly onRemoved?: Stream.Stream<
+        A,
+        E,
+        Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+      >;
+    },
   ) =>
-    Stream.concat(
-      Stream.fromEffect(SubscriptionRef.get(entries)),
-      SubscriptionRef.changes(entries),
-    ).pipe(
-      Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
-      Stream.changesWith(
-        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
-      ),
-      Stream.switchMap(
-        Option.match({
-          onNone: () => Stream.empty,
-          onSome: () =>
-            Stream.unwrap(
-              acquireSupervisor(environmentId).pipe(
-                Effect.match({
-                  onFailure: () => Stream.empty,
-                  onSuccess: (supervisor) =>
-                    Stream.provideService(
-                      stream,
-                      EnvironmentSupervisor.EnvironmentSupervisor,
-                      supervisor,
+    Stream.suspend(() => {
+      // Only removal resets; a replacement supervisor for the same environment keeps cached state.
+      // Stays set until `onRemoved` finishes so a rapid re-add that interrupts a pending reset
+      // still runs `onRemoved` before starting the replacement supervisor's stream.
+      let hadSupervisor = false;
+      let needsReset = false;
+      return Stream.concat(
+        Stream.fromEffect(SubscriptionRef.get(entries)),
+        SubscriptionRef.changes(entries),
+      ).pipe(
+        Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
+        Stream.changesWith(
+          (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+        ),
+        Stream.mapEffect(
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: () => Effect.option(acquireSupervisor(environmentId)),
+          }),
+        ),
+        Stream.changesWith(
+          (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+        ),
+        Stream.switchMap((current) => {
+          if (hadSupervisor && Option.isNone(current)) needsReset = true;
+          hadSupervisor = Option.isSome(current);
+          const reset =
+            needsReset && options?.onRemoved !== undefined
+              ? Stream.concat(
+                  options.onRemoved,
+                  Stream.drain(
+                    Stream.fromEffect(
+                      Effect.sync(() => {
+                        needsReset = false;
+                      }),
                     ),
-                }),
+                  ),
+                )
+              : Stream.empty;
+          return Option.match(current, {
+            onNone: () => reset,
+            onSome: (supervisor) =>
+              Stream.concat(
+                reset,
+                Stream.provideService(
+                  stream,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
               ),
-            ),
+          });
         }),
-      ),
-    );
+      );
+    });
 
   const start = Effect.gen(function* () {
     if (yield* Ref.getAndSet(started, true)) {
@@ -579,24 +699,46 @@ export const make = Effect.gen(function* () {
       return yield* new ConnectionBlockedError({
         reason: "configuration",
         ...translatableDetail(
-          msg(
-            "That address claims to be {host}, which is already saved. Add it as a route from that environment's settings instead.",
-            { host: saved.target.label },
-          ),
+          msg`That address claims to be ${{ host: saved.target.label }}, which is already saved. Add it as a route from that environment's settings instead.`,
         ),
       });
     }
   });
 
-  // Sign-out must see relay registrations that are still being persisted.
-  const relayRegistrationLock = yield* Semaphore.make(1);
+  // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
+  const relayGeneration = yield* Ref.make(0);
+  const relayAdoptionLock = yield* Semaphore.make(1);
+
+  const installStoredLocked = Effect.fn("EnvironmentRegistry.installStoredLocked")(function* (
+    environmentId: EnvironmentId,
+    targets: ReadonlyArray<ConnectionTarget>,
+  ) {
+    const pinned = (yield* storage.listPinned).includes(environmentId);
+    const entry = yield* loadEntry(targets, {
+      enabled: !(yield* storage.listDisabled).includes(environmentId),
+      pinned,
+    }).pipe(
+      Effect.mapError(
+        ({ message }) =>
+          new Persistence.ConnectionPersistenceError({ operation: "register-connection", message }),
+      ),
+    );
+    yield* Ref.update(persistedEnvironmentIds, (current) => new Set(current).add(environmentId));
+    if (pinned) {
+      yield* Ref.update(pinnedEnvironmentIds, (current) => new Set(current).add(environmentId));
+    }
+    yield* installEntryLocked(entry);
+    return true;
+  });
+
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
-    options?: { readonly knownAddressOnly?: boolean },
+    options?: RegistrationOptions,
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
+    // A registration's label is the name the server reported.
     const reported = registered.target.label;
     const save = withLeaseLock(
       environmentId,
@@ -608,11 +750,39 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (options?.adopt !== undefined) {
+          if (
+            options.adopt !== (yield* Ref.get(relayGeneration)) ||
+            previous !== undefined ||
+            (yield* storage.listRemoved).includes(environmentId)
+          ) {
+            return false;
+          }
+          const stored = (yield* storage.list).filter(
+            (target) => target.environmentId === environmentId,
+          );
+          // Another tab saved it first, maybe with a direct pairing. Use it as it is.
+          if (stored.length > 0) return yield* installStoredLocked(environmentId, stored);
+        }
+        const existing = previous === undefined ? [] : connectionRoutes(previous);
+        const sameAddress = findRouteToSameAddress(existing, incoming);
+        const pairing = options?.directPairing;
+        if (pairing !== undefined) {
+          if (pairing.generation !== (yield* Ref.get(relayGeneration))) return false;
+          if (
+            sameAddress === undefined ||
+            connectionRouteId(sameAddress.target) !== pairing.routeId ||
+            !isRelayLearnedRoute(sameAddress)
+          ) {
+            return yield* new ConnectionBlockedError({
+              reason: "configuration",
+              ...translatableDetail(msg("This route changed or was removed while pairing.")),
+            });
+          }
+        }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
-          const existing = connectionRoutes(previous);
-          const sameAddress = findRouteToSameAddress(existing, incoming);
           const routes = existing.filter(
             (existing) =>
               existing !== sameAddress ||
@@ -624,17 +794,26 @@ export const make = Effect.gen(function* () {
           }
           entry = entryWithLabel(next.entry, reported);
         }
-        yield* registrations.register(registration, persistedRoutes(entry));
+        yield* registrations.register(
+          registration,
+          persistedRoutes(entry),
+          options?.sshTunnelClaim,
+        );
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
         );
+        yield* forgetLastConnectedRoute(environmentId);
         yield* installEntryLocked(entry);
         return true;
       }),
     );
-    return yield* incoming.target._tag === "RelayConnectionTarget"
-      ? relayRegistrationLock.withPermits(1)(save)
-      : save;
+    // Sign-out must wait for explicit Connect registrations as well as discovery.
+    const connectRegistration =
+      options?.adopt !== undefined ||
+      options?.directPairing !== undefined ||
+      signsInThroughConnect(incoming) ||
+      isPairedOverConnect(incoming);
+    return yield* connectRegistration ? relayAdoptionLock.withPermits(1)(save) : save;
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
@@ -810,6 +989,22 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const clearData = (environmentId: EnvironmentId) =>
+    Effect.all(
+      [
+        cache.clear(environmentId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not clear cached environment data after removal.", {
+              environmentId,
+              error,
+            }),
+          ),
+        ),
+        ownedDataCleanup.clear(environmentId),
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
+
   const removePlatformEnvironment = Effect.fn("EnvironmentRegistry.removePlatformEnvironment")(
     function* (environmentId: EnvironmentId) {
       return yield* withLeaseLock(
@@ -850,20 +1045,7 @@ export const make = Effect.gen(function* () {
               ),
             );
           }
-          yield* Effect.all(
-            [
-              cache.clear(environmentId).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not clear cached environment data after removal.", {
-                    environmentId,
-                    error,
-                  }),
-                ),
-              ),
-              ownedDataCleanup.clear(environmentId),
-            ],
-            { concurrency: "unbounded", discard: true },
-          );
+          yield* clearData(environmentId);
           return true;
         }),
       );
@@ -901,6 +1083,30 @@ export const make = Effect.gen(function* () {
     }
   }, reconcileLock.withPermits(1));
 
+  /** Stops holding an environment that has no saved route left. Callers hold its lease lock. */
+  const uninstallLocked = Effect.fn("EnvironmentRegistry.uninstallLocked")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    yield* Ref.update(persistedEnvironmentIds, (current) => {
+      const next = new Set(current);
+      next.delete(environmentId);
+      return next;
+    });
+    yield* Ref.update(pinnedEnvironmentIds, (current) => {
+      if (!current.has(environmentId)) return current;
+      const next = new Set(current);
+      next.delete(environmentId);
+      return next;
+    });
+    yield* forgetLastConnectedRoute(environmentId);
+    yield* SubscriptionRef.update(entries, (current) => {
+      const next = new Map(current);
+      next.delete(environmentId);
+      return next;
+    });
+    yield* closeServiceScope(environmentId);
+  });
+
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
@@ -914,37 +1120,8 @@ export const make = Effect.gen(function* () {
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
-    yield* Ref.update(persistedEnvironmentIds, (current) => {
-      const next = new Set(current);
-      next.delete(environmentId);
-      return next;
-    });
-    yield* Ref.update(pinnedEnvironmentIds, (current) => {
-      if (!current.has(environmentId)) return current;
-      const next = new Set(current);
-      next.delete(environmentId);
-      return next;
-    });
-    yield* closeServiceScope(environmentId);
-    yield* SubscriptionRef.update(entries, (current) => {
-      const next = new Map(current);
-      next.delete(environmentId);
-      return next;
-    });
-    yield* Effect.all(
-      [
-        cache.clear(environmentId).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not clear cached environment data after removal.", {
-              environmentId,
-              error,
-            }),
-          ),
-        ),
-        ownedDataCleanup.clear(environmentId),
-      ],
-      { concurrency: "unbounded", discard: true },
-    );
+    yield* uninstallLocked(environmentId);
+    yield* clearData(environmentId);
 
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);
@@ -970,8 +1147,8 @@ export const make = Effect.gen(function* () {
     );
 
   // Plain HTTP routes are unusable from an HTTPS page, which blocks mixed content.
-  const allowInsecureRoutes =
-    typeof globalThis.location === "undefined" || globalThis.location.protocol !== "https:";
+  const page = globalThis as typeof globalThis & { location?: { protocol: string } };
+  const allowInsecureRoutes = page.location?.protocol !== "https:";
 
   /**
    * Learned routes reuse the active route's credential, so they do not revoke pull request routing
@@ -982,6 +1159,8 @@ export const make = Effect.gen(function* () {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
   }) {
+    // Keep lock acquisition interruptible. Once locked, publish the result of a
+    // catalog write even if the session closes while desktop IPC is pending.
     return yield* withLeaseLock(
       input.environmentId,
       Effect.gen(function* () {
@@ -990,9 +1169,18 @@ export const make = Effect.gen(function* () {
         }
         const entry = (yield* SubscriptionRef.get(entries)).get(input.environmentId);
         if (entry === undefined) return Option.none<ConnectionCatalogEntry>();
+        // A report can arrive after T3 Connect was dropped, and nothing learned over it may return.
+        const { activeRoute } = input;
+        if (
+          (activeRoute.target._tag === "RelayConnectionTarget" ||
+            isRelayLearnedRoute(activeRoute)) &&
+          !hasRelayRoute(entry)
+        ) {
+          return Option.none<ConnectionCatalogEntry>();
+        }
         const routes = mergeLearnedRoutes({
           entry,
-          activeRoute: input.activeRoute,
+          activeRoute,
           reported: input.reported,
           allowInsecure: allowInsecureRoutes,
         });
@@ -1017,6 +1205,7 @@ export const make = Effect.gen(function* () {
         yield* registrations.setRoutes(input.environmentId, persistedRoutes(next));
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(input.environmentId);
         if (lease !== undefined) {
+          yield* lease.supervisor.updateEntry?.(next) ?? Effect.void;
           yield* SubscriptionRef.update(serviceScopes, (current) =>
             new Map(current).set(input.environmentId, { ...lease, entry: next }),
           );
@@ -1025,13 +1214,13 @@ export const make = Effect.gen(function* () {
           new Map(current).set(input.environmentId, next),
         );
         return Option.some(next);
-      }),
+      }).pipe(Effect.uninterruptible),
     ).pipe(
-      Effect.catch((error) =>
+      Effect.tapError((error) =>
         Effect.logWarning("Could not save routes learned from the environment.", {
           environmentId: input.environmentId,
           error,
-        }).pipe(Effect.as(Option.none<ConnectionCatalogEntry>())),
+        }),
       ),
     );
   });
@@ -1051,6 +1240,7 @@ export const make = Effect.gen(function* () {
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
         if (remaining.length === 0) return yield* removeLocked(environmentId);
+        yield* forgetLastConnectedRoute(environmentId, remaining);
         yield* replaceRoutesLocked(entry, remaining);
         const profile = Option.getOrNull(route.profile);
         if (profile !== null && isSshConnectionProfile(profile)) {
@@ -1059,6 +1249,45 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
+
+  const dropConnectRoutes = Effect.fn("EnvironmentRegistry.dropConnectRoutes")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const entry = yield* userEntry(environmentId);
+    yield* registrations.remove(environmentId, { connectOnly: true });
+    // Read back, because another tab may have saved a route this one does not hold.
+    const kept = yield* Effect.forEach(
+      (yield* storage.list).filter((target) => target.environmentId === environmentId),
+      loadRoute,
+    );
+    const next = kept.length === 0 ? null : withRoutes(entry, kept);
+    if (next?.addressesChanged !== false) {
+      yield* forgetRoutingTrust(environmentId, "set-connection-routes");
+    }
+    if (next === null) return yield* uninstallLocked(environmentId);
+    yield* forgetLastConnectedRoute(environmentId, kept);
+    yield* installEntryLocked(next.entry);
+  });
+
+  const dropUnlisted: EnvironmentRegistry["Service"]["dropUnlisted"] = Effect.fn(
+    "EnvironmentRegistry.dropUnlisted",
+  )(
+    function* (listed, options) {
+      if (options.adopt !== (yield* Ref.get(relayGeneration))) return;
+      for (const [environmentId, entry] of yield* SubscriptionRef.get(entries)) {
+        if (listed.has(environmentId) || !hasRelayRoute(entry)) continue;
+        yield* withLeaseLock(environmentId, dropConnectRoutes(environmentId)).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not drop a machine T3 Connect no longer lists.", {
+              environmentId,
+              error,
+            }),
+          ),
+        );
+      }
+    },
+    (drop) => relayAdoptionLock.withPermits(1)(drop),
+  );
 
   const reorderRoutes = Effect.fn("EnvironmentRegistry.reorderRoutes")(function* (
     environmentId: EnvironmentId,
@@ -1078,6 +1307,8 @@ export const make = Effect.gen(function* () {
           });
         }
         if (reordered.every((route, index) => route === routes[index])) return;
+        yield* forgetLastConnectedRoute(environmentId);
+        yield* registrations.setLastConnectedRoute(environmentId, null);
         yield* replaceRoutesLocked(entry, reordered);
       }),
     );
@@ -1113,10 +1344,20 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const unlisted = Effect.gen(function* () {
+    // The machine this app runs on can be one of them, and keeps its data.
+    const current = yield* SubscriptionRef.get(entries);
+    return (yield* storage.listUnlisted).filter((environmentId) => !current.has(environmentId));
+  });
+
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
+      yield* Ref.update(relayGeneration, (current) => current + 1);
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
-        .filter((entry) => connectionRoutes(entry).some(signsInThroughConnect))
+        .filter((entry) => {
+          const routes = connectionRoutes(entry);
+          return routesAfterSignOut(routes).length !== routes.length;
+        })
         .map((entry) => entry.target.environmentId);
 
       yield* Effect.forEach(
@@ -1126,9 +1367,7 @@ export const make = Effect.gen(function* () {
             environmentId,
             Effect.gen(function* () {
               const entry = yield* userEntry(environmentId);
-              const routes = connectionRoutes(entry);
-              const remaining = routes.filter((route) => !signsInThroughConnect(route));
-              if (remaining.length === routes.length) return;
+              const remaining = routesAfterSignOut(connectionRoutes(entry));
               if (remaining.length === 0) return yield* removeLocked(environmentId);
               yield* replaceRoutesLocked(entry, remaining);
             }),
@@ -1138,8 +1377,24 @@ export const make = Effect.gen(function* () {
           discard: true,
         },
       );
+      yield* Effect.forEach(
+        yield* unlisted,
+        (environmentId) =>
+          withLeaseLock(
+            environmentId,
+            // One added again while this waited for its lock is in use.
+            Effect.flatMap(SubscriptionRef.get(entries), (current) =>
+              current.has(environmentId) ? Effect.void : clearData(environmentId),
+            ),
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+      // The next sign-in adds every account environment again, removed ones included.
+      if ((yield* storage.listRemoved).length + (yield* storage.listUnlisted).length > 0) {
+        yield* registrations.forgetRemoved;
+      }
     },
-    relayRegistrationLock.withPermits(1),
+    (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );
 
   const retryNow = (environmentId: EnvironmentId) =>
@@ -1325,12 +1580,15 @@ export const make = Effect.gen(function* () {
     networkStatus,
     start,
     register,
+    relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,
     remove,
     removeRoute,
     reorderRoutes,
     followServerLabel,
+    dropUnlisted,
+    unlisted,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

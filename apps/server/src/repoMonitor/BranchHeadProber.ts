@@ -1,4 +1,4 @@
-import { RepoMonitorError } from "@t3tools/contracts";
+import { RepoMonitorError } from "@t3tools/contracts/repoMonitor";
 import type { RepoMonitorBranchSnapshot } from "@t3tools/shared/repoMonitorEval.core";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

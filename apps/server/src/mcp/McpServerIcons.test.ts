@@ -1,10 +1,11 @@
-import * as Layer from "effect/Layer";
-import { ServerSettingsService } from "../serverSettings.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+import * as ServerSettings from "../serverSettings.ts";
+// oxlint-disable effecttsgo/node-builtin-import -- the icon host is a plain node:http server the fetcher reaches over a real socket
 import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
 import { faviconCandidates, redirectAllowed } from "./McpServerIcons.ts";
@@ -26,6 +27,17 @@ it("looks for a favicon at the server's own address, then its registrable domain
   // A local server's own port, not whatever listens on port 80.
   assert.deepStrictEqual(faviconCandidates(new URL("http://localhost:3000/mcp")), [
     "http://localhost:3000/favicon.ico",
+  ]);
+  assert.deepStrictEqual(faviconCandidates(new URL("http://app.localhost:3000/mcp")), [
+    "http://app.localhost:3000/favicon.ico",
+  ]);
+  // A hosting platform's shared domain belongs to none of its customers.
+  assert.deepStrictEqual(faviconCandidates(new URL("https://my-mcp.vercel.app/mcp")), [
+    "https://my-mcp.vercel.app/favicon.ico",
+  ]);
+  assert.deepStrictEqual(faviconCandidates(new URL("https://api.my-mcp.vercel.app/mcp")), [
+    "https://api.my-mcp.vercel.app/favicon.ico",
+    "https://my-mcp.vercel.app/favicon.ico",
   ]);
 });
 
@@ -108,7 +120,9 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
     const icons = yield* McpServerIcons.McpServerIcons;
     assert.strictEqual(yield* icons.iconFor(url), undefined);
     assert.strictEqual(requests(), 0);
-    yield* (yield* ServerSettingsService).updateSettings({ mcpServerIconsEnabled: true });
+    yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+      mcpServerIconsEnabled: true,
+    });
     assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer t3-token" }), PIXEL);
     assert.strictEqual(
       yield* icons.iconFor(url),
@@ -117,7 +131,10 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      McpServerIcons.layer.pipe(Layer.provideMerge(ServerSettingsService.layerTest())),
+      McpServerIcons.layer.pipe(
+        Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+        Layer.provide(FetchHttpClient.layer),
+      ),
     ),
   ),
 );

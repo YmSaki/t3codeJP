@@ -8,7 +8,7 @@ import {
   type WebPushSubscriptionInput,
   type WebPushSubscriptionSummary,
   type WebPushVapidPublicKeyResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/selfHost";
 import {
   evaluatePushNotificationPolicy,
   type PushNotificationCandidateEvent,

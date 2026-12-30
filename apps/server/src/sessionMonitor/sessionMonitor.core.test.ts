@@ -1,4 +1,5 @@
-import { MessageId, NodeId, TurnItemId, type SessionMonitorTarget } from "@t3tools/contracts";
+import { MessageId, NodeId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { SessionMonitorTarget } from "@t3tools/contracts/sessionMonitor";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

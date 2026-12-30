@@ -2,9 +2,13 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
-import { DEFAULT_CLIENT_SETTINGS, type DesktopUpdateChannel } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -12,6 +16,8 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
@@ -33,6 +39,8 @@ export class DesktopApplicationMenuActionError extends Schema.TaggedError<Deskto
 export class DesktopApplicationMenu extends Context.Service<
   DesktopApplicationMenu,
   {
+    /** For dialogs shown before the menu exists. */
+    readonly applySavedLanguage: Effect.Effect<void>;
     readonly configure: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopApplicationMenu") {}
@@ -40,6 +48,9 @@ export class DesktopApplicationMenu extends Context.Service<
 type DesktopApplicationMenuRuntimeServices =
   | DesktopUpdates.DesktopUpdates
   | DesktopWindow.DesktopWindow
+  | ElectronShell.ElectronShell
+  | DesktopEnvironment.DesktopEnvironment
+  | ElectronWindow.ElectronWindow
   | ElectronDialog.ElectronDialog;
 
 const { logInfo: logUpdaterInfo } = makeComponentLogger("desktop-updater");
@@ -71,24 +82,76 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
 
 const trackLabel = (channel: DesktopUpdateChannel) =>
   channel === "nightly"
-    ? m(msg("Nightly", { $context: "release track" }))
-    : m(msg("Stable", { $context: "release track" }));
+    ? m(msg({ context: "release track" })`Nightly`)
+    : m(msg({ context: "release track" })`Stable`);
 
-const checkForUpdatesFromMenu = Effect.gen(function* () {
+const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(function* (
+  checkLock: Semaphore.Semaphore,
+) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
-  const result = yield* updates.check("menu");
-  const updateState = result.state;
+  const checked = yield* updates.check("menu").pipe(
+    Effect.andThen(
+      // Another check may already be running. A background one can go on to download what it
+      // found, so read the state a moment later instead of on the first change.
+      Effect.repeat(updates.getState, {
+        while: ({ status }) => status === "checking",
+        schedule: Schedule.spaced("1 second"),
+        times: 90,
+      }),
+    ),
+    checkLock.withPermitsIfAvailable(1),
+  );
+  // While an earlier click waits, show what is known now. "checking" has no dialog of its own.
+  let updateState = Option.isSome(checked) ? checked.value : yield* updates.getState;
+  while (updateState.status === "downloaded") {
+    const version = updateState.downloadedVersion ?? updateState.availableVersion;
+    const { response } = yield* electronDialog.showMessageBox({
+      type: "info",
+      title: m(msg("Update ready")),
+      message:
+        version === null
+          ? m(msg("A new version of T3 Code is ready to install."))
+          : m(msg`T3 Code ${{ version }} is ready to install.`),
+      detail: m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
+      buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response !== 0) return;
+    if (version === null) return yield* updates.install.pipe(Effect.asVoid);
+    const result = yield* updates.installPrepared(version);
+    if (result.accepted || result.state.downloadedVersion === version) return;
+    updateState = result.state;
+  }
 
   if (updateState.status === "up-to-date") {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("You're up to date!")),
-      message: m(msg("T3 Code {version} is currently the newest version available."), {
-        version: updateState.currentVersion,
-      }),
+      message: m(
+        msg`T3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+      ),
       buttons: [m(msg("OK"))],
     });
+  } else if (updateState.status === "manual" && updateState.availableVersion) {
+    const { response } = yield* electronDialog.showMessageBox({
+      type: "info",
+      title: m(msg("Manual update required")),
+      message: m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(
+        msg(
+          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+        ),
+      ),
+      buttons: [m(msg("Open downloads")), m(msg("Later"))],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 0) {
+      const shell = yield* ElectronShell.ElectronShell;
+      yield* shell.openExternal(CLI_RELEASES_PAGE_URL);
+    }
   } else if (updateState.status === "available") {
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
@@ -96,14 +159,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is available."))
-          : m(msg("T3 Code {version} is available."), { version: updateState.availableVersion }),
-      detail: m(msg("You're running T3 Code {version}."), {
-        version: updateState.currentVersion,
-      }),
-      buttons: [
-        m(msg("Download", { $context: "button, downloads an app update" })),
-        m(msg("Later")),
-      ],
+          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
+      buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
     });
@@ -115,26 +173,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is already downloading."))
-          : m(msg("T3 Code {version} is already downloading."), {
-              version: updateState.availableVersion,
-            }),
+          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is already downloading.`),
       buttons: [m(msg("OK"))],
     });
-  } else if (updateState.status === "downloaded") {
-    const version = updateState.downloadedVersion ?? updateState.availableVersion;
-    const { response } = yield* electronDialog.showMessageBox({
-      type: "info",
-      title: m(msg("Update ready")),
-      message:
-        version === null
-          ? m(msg("A new version of T3 Code is ready to install."))
-          : m(msg("T3 Code {version} is ready to install."), { version }),
-      detail: m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
-      buttons: [m(msg("Restart", { $context: "button, restarts the app" })), m(msg("Later"))],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response === 0) yield* updates.install;
   } else if (updateState.status === "error") {
     yield* electronDialog.showMessageBox({
       type: "warning",
@@ -143,21 +184,17 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       detail:
         updateState.trackMismatch !== undefined
           ? m(
-              msg(
-                "This {build} build can't update from the {saved} track on its own. Switch the update track back to {build}, or use Review beside Update track to retry the switch to {saved}.",
-              ),
-              {
-                build: trackLabel(updateState.trackMismatch.buildChannel),
-                saved: trackLabel(updateState.channel),
-              },
+              msg`This ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }} build can't update from the ${{ saved: trackLabel(updateState.channel) }} track on its own. Switch the update track back to ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }}, or use Review beside Update track to retry the switch to ${{ saved: trackLabel(updateState.channel) }}.`,
             )
           : (updateState.message ?? m(msg("An unknown error occurred. Please try again later."))),
       buttons: [m(msg("OK"))],
     });
   }
-}).pipe(Effect.withSpan("desktop.menu.checkForUpdates"));
+});
 
-const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
+const handleCheckForUpdatesClick = Effect.fn("desktop.menu.handleCheckForUpdatesClick")(function* (
+  checkLock: Semaphore.Semaphore,
+) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const disabledReason = yield* updates.disabledReason;
@@ -178,8 +215,8 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
   // Opening a window before backend confirmation can strand it on failed auth bootstrap.
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   yield* desktopWindow.activate;
-  yield* checkForUpdatesFromMenu;
-}).pipe(Effect.withSpan("desktop.menu.handleCheckForUpdatesClick"));
+  yield* checkForUpdatesFromMenu(checkLock);
+});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -190,6 +227,8 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopApplicationMenuRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
+  const runSync = Effect.runSyncWith(context);
+  const updateCheckLock = yield* Semaphore.make(1);
 
   const runMenuEffect = <E>(
     action: string,
@@ -209,18 +248,24 @@ export const make = Effect.gen(function* () {
 
   const configure = Effect.gen(function* () {
     const checkForUpdatesClick = () => {
-      runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);
+      runMenuEffect("check-for-updates", handleCheckForUpdatesClick(updateCheckLock));
     };
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
     };
-    // Chromium and the renderer already handle this chord; injecting another paste duplicates text.
     const pasteAsTextClick = (
       _item: Electron.MenuItem,
       _window: Electron.BaseWindow | undefined,
       event: Electron.KeyboardEvent,
     ) => {
-      if (event.triggeredByAccelerator === true) return;
+      if (event.triggeredByAccelerator === true) {
+        // Chromium pastes this chord itself except on macOS. Paste synchronously there:
+        // a renderer round trip can land after the terminal's own clipboard read.
+        if (environment.platform === "darwin") {
+          runSync(electronMenu.pasteAndMatchStyle);
+        }
+        return;
+      }
       runMenuEffect("paste-as-text", dispatchMenuAction("paste-as-text"));
     };
     const zoomClick = (direction: DesktopWindow.MainWindowZoomDirection) => () => {
@@ -235,7 +280,7 @@ export const make = Effect.gen(function* () {
       template.push({
         label: environment.displayName,
         submenu: [
-          { role: "about", label: m(msg("About {appName}"), { appName: environment.displayName }) },
+          { role: "about", label: m(msg`About ${{ appName: environment.displayName }}`) },
           {
             label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,
@@ -247,23 +292,23 @@ export const make = Effect.gen(function* () {
             click: settingsClick,
           },
           { type: "separator" },
-          { role: "services", label: m(msg("Services", { $context: "macOS app menu item" })) },
+          { role: "services", label: m(msg({ context: "macOS app menu item" })`Services`) },
           { type: "separator" },
-          { role: "hide", label: m(msg("Hide {appName}"), { appName: environment.displayName }) },
+          { role: "hide", label: m(msg`Hide ${{ appName: environment.displayName }}`) },
           { role: "hideOthers", label: m(msg("Hide Others")) },
           {
             role: "unhide",
-            label: m(msg("Show All", { $context: "macOS app menu item, shows hidden apps" })),
+            label: m(msg({ context: "macOS app menu item, shows hidden apps" })`Show All`),
           },
           { type: "separator" },
-          { role: "quit", label: m(msg("Quit {appName}"), { appName: environment.displayName }) },
+          { role: "quit", label: m(msg`Quit ${{ appName: environment.displayName }}`) },
         ],
       });
     }
 
     template.push(
       {
-        label: m(msg("File", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`File`),
         submenu: [
           ...(environment.platform === "darwin"
             ? []
@@ -293,33 +338,33 @@ export const make = Effect.gen(function* () {
                 role: "quit",
                 label:
                   environment.platform === "win32"
-                    ? m(msg("Exit", { $context: "File menu item, quits the app" }))
+                    ? m(msg({ context: "File menu item, quits the app" })`Exit`)
                     : m(msg("Quit")),
               },
         ],
       },
       {
-        label: m(msg("Edit", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`Edit`),
         submenu: [
-          { role: "undo", label: m(msg("Undo", { $context: "Edit menu item" })) },
-          { role: "redo", label: m(msg("Redo", { $context: "Edit menu item" })) },
+          { role: "undo", label: m(msg({ context: "Edit menu item" })`Undo`) },
+          { role: "redo", label: m(msg({ context: "Edit menu item" })`Redo`) },
           { type: "separator" },
-          { role: "cut", label: m(msg("Cut", { $context: "Edit menu item" })) },
-          { role: "copy", label: m(msg("Copy", { $context: "Edit menu item" })) },
-          { role: "paste", label: m(msg("Paste", { $context: "Edit menu item" })) },
+          { role: "cut", label: m(msg({ context: "Edit menu item" })`Cut`) },
+          { role: "copy", label: m(msg({ context: "Edit menu item" })`Copy`) },
+          { role: "paste", label: m(msg({ context: "Edit menu item" })`Paste`) },
           {
             label: m(msg("Paste as Text")),
             accelerator: "CmdOrCtrl+Shift+V",
             click: pasteAsTextClick,
           },
-          { role: "delete", label: m(msg("Delete", { $context: "Edit menu item" })) },
+          { role: "delete", label: m(msg({ context: "Edit menu item" })`Delete`) },
           { type: "separator" },
-          { role: "selectAll", label: m(msg("Select All", { $context: "Edit menu item" })) },
+          { role: "selectAll", label: m(msg({ context: "Edit menu item" })`Select All`) },
           ...(environment.platform === "darwin"
             ? [
                 { type: "separator" as const },
                 {
-                  label: m(msg("Speech", { $context: "menu, text-to-speech" })),
+                  label: m(msg({ context: "menu, text-to-speech" })`Speech`),
                   submenu: [
                     { role: "startSpeaking" as const, label: m(msg("Start Speaking")) },
                     { role: "stopSpeaking" as const, label: m(msg("Stop Speaking")) },
@@ -330,7 +375,7 @@ export const make = Effect.gen(function* () {
         ],
       },
       {
-        label: m(msg("View", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`View`),
         submenu: [
           /* Native reload/DevTools/zoom roles target focused guests; these commands must target the app. */
           {
@@ -394,15 +439,22 @@ export const make = Effect.gen(function* () {
       {
         // Electron's default Window submenu adds a Ctrl+W close role off macOS.
         role: "windowMenu",
-        label: m(msg("Window", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`Window`),
         submenu: [
-          { role: "minimize", label: m(msg("Minimize", { $context: "Window menu item" })) },
-          {
-            role: "zoom",
-            label: m(msg("Zoom", { $context: "Window menu item, resizes the window" })),
-          },
+          // The minimize role registers Ctrl+M off macOS, taking it from user keybindings.
+          environment.platform === "darwin"
+            ? { role: "minimize", label: m(msg({ context: "Window menu item" })`Minimize`) }
+            : {
+                label: m(msg({ context: "Window menu item" })`Minimize`),
+                click: (_item, window) => window?.minimize(),
+              },
+          // Electron's zoom role does nothing off macOS.
           ...(environment.platform === "darwin"
             ? [
+                {
+                  role: "zoom" as const,
+                  label: m(msg({ context: "Window menu item, resizes the window" })`Zoom`),
+                },
                 { type: "separator" as const },
                 { role: "front" as const, label: m(msg("Bring All to Front")) },
               ]
@@ -411,7 +463,7 @@ export const make = Effect.gen(function* () {
       },
       {
         role: "help",
-        label: m(msg("Help", { $context: "menu bar title" })),
+        label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
           {
             label: m(msg("Check for Updates...")),
@@ -438,6 +490,7 @@ export const make = Effect.gen(function* () {
 
   let rebuildsOnLocaleChange = false;
   return DesktopApplicationMenu.of({
+    applySavedLanguage,
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),
       Effect.tap(() =>

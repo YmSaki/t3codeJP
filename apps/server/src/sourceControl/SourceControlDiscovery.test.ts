@@ -1,11 +1,12 @@
 import {
-  SourceControlProviderKind,
   type VcsError,
   VcsProcessExitError,
   VcsProcessSpawnError,
   VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -123,12 +124,14 @@ const layerDiscovery = (
   ).pipe(
     Layer.provideMerge(TestSourceControlHost.layer({ process: { run: runProcess } })),
     Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
-    Layer.provideMerge(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
-    Layer.provideMerge(Layer.mock(VcsProcess.VcsProcess)({ run: runProcess })),
+    Layer.provideMerge(VcsDriverRegistry.layer),
+    Layer.provideMerge(
+      Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run: runProcess })),
+    ),
     Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-control-discovery-" }),
     ),
-    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
 it.effect("reports every hosting integration in registry order with its sign-in", () =>
@@ -175,7 +178,10 @@ it.effect("reports every hosting integration in registry order with its sign-in"
         ["jj", "available"],
       ],
     );
-  }).pipe(Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery())))),
+  }).pipe(
+    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery()))),
+    Effect.provideService(SpawnExecutableResolution, (command) => `/usr/local/bin/${command}`),
+  ),
 );
 
 it.effect("explains a CLI whose version probe failed instead of advising an install", () =>
@@ -217,6 +223,9 @@ it.effect("explains a CLI whose version probe failed instead of advising an inst
           ),
         ),
       ),
+    ),
+    Effect.provideService(SpawnExecutableResolution, (command) =>
+      command === "absent-cli" ? undefined : `/usr/local/bin/${command}`,
     ),
   ),
 );

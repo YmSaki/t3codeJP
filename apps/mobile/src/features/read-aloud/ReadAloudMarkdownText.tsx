@@ -104,9 +104,7 @@ export function ReadAloudMarkdownText(
                   : place.word
                     ? readAloudController.seek(readAloud.id, place.from)
                     : readAloudController.jump(readAloud.id, place.from);
-                void moved?.then(() =>
-                  alertReadAloudError(readAloud.id, gt("Could not read aloud")),
-                );
+                void moved?.then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
               }
             : undefined
         }
@@ -116,11 +114,17 @@ export function ReadAloudMarkdownText(
                 const from = readAloudSelectionSource(readAloud.markdown, shown, selection, {
                   math,
                 });
-                void (
-                  from === null
-                    ? readAloudController.start(readAloud.id, readAloud.markdown, settings)
-                    : readAloudController.start(readAloud.id, readAloud.markdown, settings, from)
-                ).then(() => alertReadAloudError(readAloud.id, gt("Could not read aloud")));
+                void readAloudController
+                  .start(
+                    readAloud.id,
+                    readAloud.markdown,
+                    settings,
+                    from ?? undefined,
+                    from !== null,
+                    undefined,
+                    { windowsDrivePaths: markdownProps.windowsDrivePaths },
+                  )
+                  .then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
               }
             : undefined
         }

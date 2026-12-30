@@ -2,17 +2,16 @@ import type { WorkflowForgeError } from "./WorkflowForge.ts";
 import {
   type WorkflowCounts,
   type WorkflowHook,
-  WorkflowQuestion,
   type WorkflowRunReference,
   type WorkflowRunsAboutInput,
-  applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
   type WorkflowRunsUpdate,
-} from "@t3tools/contracts";
+  WorkflowQuestion,
+  applyWorkflowRunsUpdate,
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -118,8 +117,14 @@ export class Workflows extends Context.Service<
       runId: string,
       name: string,
       value: Schema.Json,
-      /** Who answered, as the server knows them; kept with the answer. */
-      answeredBy?: { readonly label: string; readonly sessionId?: string | undefined },
+      /**
+       * Who answered, as the server knows them; kept with the answer. Looked up as part of
+       * answering, so a caller that leaves during the lookup does not take the answer with it.
+       */
+      answeredBy?: Effect.Effect<{
+        readonly label: string;
+        readonly sessionId?: string | undefined;
+      }>,
     ) => Effect.Effect<void, WorkflowInputError>;
     /** Run a paused run's failed step again. */
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowError>;
@@ -207,15 +212,15 @@ export class Workflows extends Context.Service<
     readonly watch: Stream.Stream<WorkflowRunsUpdate>;
     /** How much is going on, now and again whenever a count changes. */
     readonly counts: Stream.Stream<WorkflowCounts>;
-    /**
-     * Deliver timeouts to waits past their deadline, drop expired mail, and resume paused runs
-     * whose rest is over. Runs by itself every few seconds.
-     */
     readonly repoOpened: (event: {
       readonly kind: "issue_opened" | "pr_opened";
       readonly projectId: string;
       readonly url: string;
     }) => Effect.Effect<void, WorkflowError | WorkflowForgeError>;
+    /**
+     * Deliver timeouts to waits past their deadline, drop expired mail, and resume paused runs
+     * whose rest is over. Runs by itself every few seconds.
+     */
     readonly sweep: Effect.Effect<void>;
   }
 >()("t3/workflows/Workflows") {}
@@ -263,7 +268,6 @@ export const disabled = Workflows.of({
   repoOpened: Effect.fn("Workflows.repoOpened")(() => Effect.void),
   sweep: Effect.void,
 });
-export const layerDisabled = Layer.succeed(Workflows, disabled);
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>

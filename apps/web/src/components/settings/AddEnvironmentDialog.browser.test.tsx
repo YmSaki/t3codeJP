@@ -1,4 +1,5 @@
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -6,13 +7,13 @@ import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  EnvironmentId,
-  type AdvertisedEndpoint,
   type AuthCreatePairingCredentialInput,
   type AuthEnvironmentScope,
   type AuthPairingCredentialResult,
-  type DesktopConnectState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import { type DesktopConnectState } from "@t3tools/contracts/environmentHttp";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -23,8 +24,8 @@ import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
   desktopDevice: vi.fn<() => Promise<AtomCommandResult<DesktopConnectState, Error>>>(),
-  connectSshEnvironment: vi.fn<() => Promise<AtomCommandResult<void, Error>>>(async () =>
-    AsyncResult.success(undefined),
+  connectSshEnvironment: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
+    async () => AsyncResult.success(undefined),
   ),
   createPairingCredential:
     vi.fn<
@@ -108,8 +109,15 @@ const endpoint: AdvertisedEndpoint = {
 };
 const threadScopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope] as const;
 
-function Owner({ share = false }: { readonly share?: boolean }) {
-  const [open, setOpen] = useState(false);
+import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
+function Owner({
+  share = false,
+  prefill = null,
+}: {
+  readonly share?: boolean;
+  readonly prefill?: AddEnvironmentPrefill | null;
+}) {
+  const [open, setOpen] = useState(prefill !== null);
   const [error, setError] = useState<string | null>(null);
   return (
     <AppAtomRegistryProvider>
@@ -123,6 +131,7 @@ function Owner({ share = false }: { readonly share?: boolean }) {
       ) : null}
       <AddEnvironmentDialog
         open={open}
+        prefill={prefill}
         routeTarget={null}
         error={error}
         savedEnvironments={[]}
@@ -137,7 +146,7 @@ function setup() {
   mocks.desktopDevice.mockReset();
   mocks.connectSshEnvironment.mockClear();
   mocks.createPairingCredential.mockReset();
-  mocks.connectPairing.mockReset();
+  mocks.connectPairing.mockReset().mockResolvedValue(AsyncResult.success(hostId));
   mocks.readEnvironmentScope.mockReset();
   return stubGlobal("desktopBridge", {
     getLocalEnvironmentEnabled: () => true,
@@ -165,6 +174,41 @@ async function expectDefaultModeAfterReopen() {
 }
 
 describe("AddEnvironmentDialog", () => {
+  it("pairs with a machine chosen elsewhere only if it answers as that machine", async () => {
+    using _bridge = setup();
+    const vm = EnvironmentId.make("vm");
+    await using _screen = await render(
+      <Owner prefill={{ environmentId: vm, label: "vm", host: "vm.example.ts.net" }} />,
+    );
+
+    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+
+    await vi.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledOnce());
+    expect(mocks.connectPairing.mock.calls[0]![0]).toMatchObject({ expectedEnvironmentId: vm });
+  });
+
+  it("connects over SSH to a machine chosen elsewhere only if it answers as that machine", async () => {
+    using _bridge = setup();
+    const vm = EnvironmentId.make("vm");
+    await using _screen = await render(
+      <Owner prefill={{ environmentId: vm, label: "vm", host: "vm.example.ts.net" }} />,
+    );
+
+    await userEvent.click(sshCard());
+    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+
+    await vi.waitFor(() => expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce());
+    expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({
+      expectedEnvironmentId: vm,
+    });
+  });
+
   it("retries desktop discovery and pairs the selected Connect machine by its environment ID", async () => {
     await page.viewport(1280, 900);
     using _bridge = setup();

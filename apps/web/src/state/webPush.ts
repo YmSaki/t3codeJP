@@ -1,5 +1,5 @@
 import { createWebPushEnvironmentAtoms } from "@t3tools/client-runtime/state/webPush";
-import type { WebPushSubscriptionKeys } from "@t3tools/contracts";
+import type { WebPushSubscriptionKeys } from "@t3tools/contracts/selfHost";
 import * as Schema from "effect/Schema";
 
 import { connectionAtomRuntime } from "../connection/runtime";

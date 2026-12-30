@@ -1,6 +1,5 @@
 import { readAloudText } from "@t3tools/shared/read-aloud";
-import { setActiveLocale } from "../i18n/messages";
-const setLocale = async (locale: string) => setActiveLocale(locale);
+import { setLocale } from "gt-react";
 import { Engine } from "speech-rule-engine/mjs/common/engine.js";
 import { expect, it, vi } from "vite-plus/test";
 

@@ -1,38 +1,14 @@
+import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
-import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 export function modelFavoriteKey(provider: ProviderInstanceId, model: string): string {
   return `${provider}:${model}`;
 }
 
-export function favoritesFirst(
-  models: ReadonlyArray<ModelOption>,
-  favoriteKeys: ReadonlySet<string>,
-): ReadonlyArray<ModelOption> {
-  const favorites: ModelOption[] = [];
-  const others: ModelOption[] = [];
-  for (const model of models) {
-    (favoriteKeys.has(model.key) ? favorites : others).push(model);
-  }
-  return [...favorites, ...others];
-}
-
-export function modelMatchesCatalogQuery(input: {
-  readonly model: ModelOption;
-  readonly providerLabel: string;
-  readonly query: string;
-}): boolean {
-  const query = input.query.trim().toLocaleLowerCase();
-  if (query.length === 0) {
-    return true;
-  }
-
-  return [
-    input.model.label,
-    input.model.subtitle,
-    input.model.selection.model,
-    input.providerLabel,
-  ].some((value) => value.toLocaleLowerCase().includes(query));
+export function isCatalogModelVisible(model: ModelOption): boolean {
+  return !model.isRetired || model.isUnavailable === true;
 }
 
 export function favoriteCatalogModels(
@@ -46,12 +22,25 @@ export function favoriteCatalogModels(
     group.models.filter(
       (model) =>
         favoriteKeys.has(model.key) &&
+        isCatalogModelVisible(model) &&
         !group.subProviders?.some(
           (subProvider) =>
             subProvider.name === model.subtitle && subProvider.unavailableReason !== undefined,
         ),
     ),
   );
+}
+
+function favoritesFirst(
+  models: ReadonlyArray<ModelOption>,
+  favoriteKeys: ReadonlySet<string>,
+): ReadonlyArray<ModelOption> {
+  const favorites: ModelOption[] = [];
+  const others: ModelOption[] = [];
+  for (const model of models) {
+    (favoriteKeys.has(model.key) ? favorites : others).push(model);
+  }
+  return [...favorites, ...others];
 }
 
 export function visibleCatalogModels(input: {
@@ -70,22 +59,24 @@ export function visibleCatalogModels(input: {
           (model) =>
             !model.isLegacy || input.isDisplayed(model) || input.favoriteKeys.has(model.key),
         );
-  return favoritesFirst(
-    catalogModels.filter(
-      (model) =>
-        (!input.favoritesOnly || input.favoriteKeys.has(model.key)) &&
-        modelMatchesCatalogQuery({
-          model,
-          providerLabel: input.providerLabel,
-          query: input.query,
-        }),
-    ),
-    input.favoriteKeys,
+  const models = catalogModels.filter(
+    (model) =>
+      isCatalogModelVisible(model) && (!input.favoritesOnly || input.favoriteKeys.has(model.key)),
   );
+  if (!input.query.trim()) return favoritesFirst(models, input.favoriteKeys);
+  return rankModelPickerSearch(models, input.query, (option) => ({
+    driverKind: option.providerDriver,
+    providerDisplayName: input.providerLabel,
+    name: option.label,
+    slug: option.slug,
+    shortName: option.shortName ?? "",
+    subProvider: option.subtitle,
+    isFavorite: input.favoriteKeys.has(option.key),
+  }));
 }
 
 export function pendingModelAfterPress(input: {
-  readonly current: ModelOption | null;
+  readonly current?: ModelOption | null;
   readonly pressed: ModelOption;
   readonly pressedIsApplied: boolean;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
@@ -93,9 +84,7 @@ export function pendingModelAfterPress(input: {
   if (input.pressedIsApplied) {
     return null;
   }
-  if (input.current?.key === input.pressed.key) {
-    return input.current;
-  }
+  if (input.current?.key === input.pressed.key) return input.current;
   return input.restoreSelection
     ? { ...input.pressed, selection: input.restoreSelection(input.pressed.selection) }
     : input.pressed;
@@ -113,13 +102,11 @@ export function canCommitPendingModel(
 }
 
 export function providerSectionIsCollapsed(input: {
+  readonly isNarrowed?: boolean;
   readonly defaultExpanded: boolean;
   readonly hasExpansionOverride: boolean;
-  readonly isNarrowed: boolean;
 }): boolean {
-  if (input.isNarrowed) {
-    return false;
-  }
+  if (input.isNarrowed) return false;
   return input.defaultExpanded ? input.hasExpansionOverride : !input.hasExpansionOverride;
 }
 

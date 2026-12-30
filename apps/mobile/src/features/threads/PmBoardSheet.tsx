@@ -5,14 +5,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type PmBoardDelegatedTask,
-  type PmWorkerStatus,
-  type ProviderApprovalDecision,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PmBoardDelegatedTask, PmWorkerStatus } from "@t3tools/contracts/pm";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -79,6 +75,7 @@ function WorkerApproval(props: {
     <View className="gap-1.5">
       <Text className="font-t3-medium text-xs text-foreground-muted">{entry.title}</Text>
       <PendingApprovalCard
+        environmentId={entry.thread.environmentId}
         canOperateThread={canOperate && !props.locked}
         approval={entry.approval}
         respondingApprovalId={props.responding ? entry.approval.requestId : null}
@@ -136,7 +133,7 @@ export function PmBoardSheet({
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setError(
-        failure instanceof Error ? failure.message : gt("Failed to submit approval decision."),
+        failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
       );
     }
     return result;
@@ -149,12 +146,12 @@ export function PmBoardSheet({
     const allowed = answerable.filter(canOperate);
     if (allowed.length === 0) return;
     Dialog.alert(
-      gt("Allow {count} requests?", { count: allowed.length }),
+      gt`Allow ${{ count: allowed.length }} requests?`,
       allowed.map((entry) => entry.title).join("\n"),
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Allow all"),
+          text: gt`Allow all`,
           onPress: () => {
             setError(null);
             setBatchRunning(true);
@@ -179,7 +176,7 @@ export function PmBoardSheet({
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("PM board")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`PM board`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           nestedScrollEnabled
@@ -202,31 +199,28 @@ export function PmBoardSheet({
                 <Notice
                   tone="danger"
                   icon="exclamationmark.triangle"
-                  message={gt("The kill switch is on. No new workers start.")}
+                  message={gt`The kill switch is on. No new workers start.`}
                 />
               ) : null}
               <View className="flex-row gap-3">
                 <Stat
-                  label={gt("Active workers")}
+                  label={gt`Active workers`}
                   value={`${countActivePmWorkers(workers)} / ${board.data.policy.maxConcurrentWorkers}`}
                 />
                 <Stat
-                  label={gt("Delegated turns")}
+                  label={gt`Delegated turns`}
                   value={`${board.data.delegatedTurnCount} / ${board.data.policy.maxDelegatedTurns}`}
                 />
               </View>
               {delegations !== null ? (
-                <Stat
-                  label={gt("Active delegated tasks")}
-                  value={String(delegations.activeCount)}
-                />
+                <Stat label={gt`Active delegated tasks`} value={String(delegations.activeCount)} />
               ) : null}
               {approvals.length > 0 ? (
                 <View className="gap-3">
                   <View className="flex-row items-center justify-between">
-                    <Text className="font-t3-bold text-sm text-foreground">{gt("Approvals")}</Text>
+                    <Text className="font-t3-bold text-sm text-foreground">{gt`Approvals`}</Text>
                     <Button
-                      label={gt("Allow all")}
+                      label={gt`Allow all`}
                       size="compact"
                       loading={batchRunning}
                       disabled={answerable.length === 0 || responding.size > 0}
@@ -248,7 +242,7 @@ export function PmBoardSheet({
                 </View>
               ) : null}
               {board.data.pendingQuestions.length > 0 ? (
-                <ListSection title={gt("Questions")}>
+                <ListSection title={gt`Questions`}>
                   {board.data.pendingQuestions.map((question) => {
                     const worker = workers.find(
                       (item) => item.threadId === question.workerThreadId,
@@ -266,10 +260,10 @@ export function PmBoardSheet({
                   })}
                 </ListSection>
               ) : null}
-              <ListSection title={gt("Workers")}>
+              <ListSection title={gt`Workers`}>
                 {workers.length === 0 ? (
                   <Text className="px-4 py-3 text-sm text-foreground-muted">
-                    {gt("No workers yet.")}
+                    {gt`No workers yet.`}
                   </Text>
                 ) : (
                   workers.map((worker) => (
@@ -286,9 +280,7 @@ export function PmBoardSheet({
               </ListSection>
               {delegations !== null && delegations.tasks.length > 0 ? (
                 <ListSection
-                  title={gt("Delegated tasks ({count})", {
-                    count: delegations.tasks.length + delegations.omittedCount,
-                  })}
+                  title={gt`Delegated tasks (${{ count: delegations.tasks.length + delegations.omittedCount }})`}
                 >
                   {delegations.tasks.map((task) => {
                     const threadId = task.threadId;
@@ -309,13 +301,8 @@ export function PmBoardSheet({
               {delegations !== null ? (
                 <Text className="px-1 text-xs text-foreground-muted">
                   {delegations.omittedCount > 0
-                    ? gt(
-                        "{count} older finished tasks, nested delegations, and provider subagents are not listed; see them in each thread's chat.",
-                        { count: delegations.omittedCount },
-                      )
-                    : gt(
-                        "Nested delegations and provider subagents are not listed; see them in each thread's chat.",
-                      )}
+                    ? gt`${{ count: delegations.omittedCount }} older finished tasks, nested delegations, and provider subagents are not listed; see them in each thread's chat.`
+                    : gt`Nested delegations and provider subagents are not listed; see them in each thread's chat.`}
                 </Text>
               ) : null}
             </>

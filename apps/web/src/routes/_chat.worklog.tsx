@@ -10,12 +10,8 @@ import {
   type WorklogDayHeaderDescriptor,
   type WorklogViewMode,
 } from "@t3tools/client-runtime/state/worklog";
-import type {
-  EnvironmentId,
-  WorklogFilter,
-  WorklogSource,
-  WorklogThreadRole,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorklogFilter, WorklogSource, WorklogThreadRole } from "@t3tools/contracts/worklog";
 import {
   getLocalDateTimeParts,
   type MergedWorklogCoreBlock,
@@ -281,7 +277,7 @@ function WorklogCalendarPage() {
       onFailure: (failedLabels) => {
         toastManager.add({
           type: "error",
-          title: gt("Worklog backfill failed"),
+          title: gt`Worklog backfill failed`,
           description: failedLabels.join(", "),
         });
       },
@@ -296,7 +292,7 @@ function WorklogCalendarPage() {
       onClick={() => void handleBackfill()}
     >
       <RefreshCwIcon className="size-3.5" />
-      {backfilling ? gt("Backfilling...") : gt("Backfill History")}
+      {backfilling ? gt`Backfilling...` : gt`Backfill History`}
     </Button>
   );
 
@@ -309,7 +305,7 @@ function WorklogCalendarPage() {
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1">
             <Button
-              aria-label={gt("Previous range")}
+              aria-label={gt`Previous range`}
               size="icon-sm"
               variant="outline"
               onClick={() => shiftRange(-1)}
@@ -317,7 +313,7 @@ function WorklogCalendarPage() {
               <ChevronLeftIcon className="size-4" />
             </Button>
             <Button
-              aria-label={gt("Next range")}
+              aria-label={gt`Next range`}
               size="icon-sm"
               variant="outline"
               onClick={() => shiftRange(1)}
@@ -327,7 +323,7 @@ function WorklogCalendarPage() {
           </div>
 
           <Button size="sm" variant="outline" onClick={() => setAnchorMs(nowMs)}>
-            {gt("Latest")}
+            {gt`Latest`}
           </Button>
 
           <h1 className="text-sm font-semibold sm:text-base">
@@ -335,9 +331,9 @@ function WorklogCalendarPage() {
           </h1>
 
           {worklog.isPending ? (
-            <Badge variant="outline">{gt("Loading...")}</Badge>
+            <Badge variant="outline">{gt`Loading...`}</Badge>
           ) : worklog.isPartial ? (
-            <Badge variant="secondary">{gt("Syncing PCs...")}</Badge>
+            <Badge variant="secondary">{gt`Syncing PCs...`}</Badge>
           ) : null}
         </div>
 
@@ -351,10 +347,10 @@ function WorklogCalendarPage() {
               }
             }}
           >
-            <Toggle value="month">{gt("Month")}</Toggle>
-            <Toggle value="week">{gt("Week")}</Toggle>
+            <Toggle value="month">{gt`Month`}</Toggle>
+            <Toggle value="week">{gt`Week`}</Toggle>
             <Toggle ref={dayToggleRef} value="day">
-              {gt("Day")}
+              {gt`Day`}
             </Toggle>
           </ToggleGroup>
 
@@ -363,7 +359,7 @@ function WorklogCalendarPage() {
               render={
                 <Button size="sm" variant="outline">
                   <FilterIcon className="size-3.5" />
-                  <span>{gt("Filter")}</span>
+                  <span>{gt`Filter`}</span>
                   {activeFilterCount > 0 ? (
                     <Badge size="sm" variant="secondary">
                       {activeFilterCount}
@@ -376,10 +372,10 @@ function WorklogCalendarPage() {
               <div className="space-y-3 text-sm">
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-muted-foreground">
-                    {gt("Search Title or Project")}
+                    {gt`Search Title or Project`}
                   </div>
                   <Input
-                    placeholder={gt("Search...")}
+                    placeholder={gt`Search...`}
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />
@@ -387,7 +383,7 @@ function WorklogCalendarPage() {
 
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-muted-foreground">
-                    {gt("Block Merging")}
+                    {gt`Block Merging`}
                   </div>
                   <ToggleGroup
                     value={[gapOption]}
@@ -398,17 +394,17 @@ function WorklogCalendarPage() {
                       }
                     }}
                   >
-                    <Toggle value="raw">{gt("Raw")}</Toggle>
-                    <Toggle value="0">{gt("0m")}</Toggle>
-                    <Toggle value="5">{gt("5m")}</Toggle>
-                    <Toggle value="15">{gt("15m")}</Toggle>
+                    <Toggle value="raw">{gt`Raw`}</Toggle>
+                    <Toggle value="0">{gt`0m`}</Toggle>
+                    <Toggle value="5">{gt`5m`}</Toggle>
+                    <Toggle value="15">{gt`15m`}</Toggle>
                   </ToggleGroup>
                 </div>
 
                 <Separator />
 
                 <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-muted-foreground">{gt("Agents")}</div>
+                  <div className="text-xs font-medium text-muted-foreground">{gt`Agents`}</div>
                   <div className="flex flex-wrap gap-1.5">
                     {providerOptions.map((provider) => {
                       const active = selectedProviders.includes(provider);
@@ -430,7 +426,7 @@ function WorklogCalendarPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <div className="text-xs font-medium text-muted-foreground">{gt("Source")}</div>
+                    <div className="text-xs font-medium text-muted-foreground">{gt`Source`}</div>
                     {SOURCE_OPTIONS.map((source) => (
                       <label
                         key={source}
@@ -442,13 +438,13 @@ function WorklogCalendarPage() {
                             setSelectedSources(toggleStringItem(selectedSources, source))
                           }
                         />
-                        <span>{source === "t3_run" ? gt("T3 Run") : gt("Imported CLI")}</span>
+                        <span>{source === "t3_run" ? gt`T3 Run` : gt`Imported CLI`}</span>
                       </label>
                     ))}
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="text-xs font-medium text-muted-foreground">{gt("Role")}</div>
+                    <div className="text-xs font-medium text-muted-foreground">{gt`Role`}</div>
                     {ROLE_OPTIONS.map((role) => (
                       <label key={role} className="flex cursor-pointer items-center gap-2 text-xs">
                         <Checkbox
@@ -466,7 +462,7 @@ function WorklogCalendarPage() {
                 {worklog.environmentStatuses.length > 1 ? (
                   <div className="space-y-1.5">
                     <div className="text-xs font-medium text-muted-foreground">
-                      {gt("Environments")}
+                      {gt`Environments`}
                     </div>
                     <div className="space-y-1">
                       {worklog.environmentStatuses.map((env) => (
@@ -503,7 +499,7 @@ function WorklogCalendarPage() {
                       setSelectedEnvIds([]);
                     }}
                   >
-                    {gt("Reset")}
+                    {gt`Reset`}
                   </Button>
                   {backfillButton}
                 </div>
@@ -513,12 +509,12 @@ function WorklogCalendarPage() {
 
           <Button size="sm" variant="outline" onClick={() => setStatsOpen(true)}>
             <BarChart3Icon className="size-3.5" />
-            <span>{gt("Stats")}</span>
+            <span>{gt`Stats`}</span>
           </Button>
 
           <Button size="sm" variant="outline" onClick={() => setIcalOpen(true)}>
             <CalendarIcon className="size-3.5" />
-            <span>{gt("iCal")}</span>
+            <span>{gt`iCal`}</span>
           </Button>
         </div>
       </header>
@@ -526,9 +522,7 @@ function WorklogCalendarPage() {
       {showBackfillPrompt ? (
         <Alert role="status">
           <AlertDescription>
-            {gt(
-              "No work history in this range. Backfill to import past runs from connected environments.",
-            )}
+            {gt`No work history in this range. Backfill to import past runs from connected environments.`}
           </AlertDescription>
           <AlertAction>{backfillButton}</AlertAction>
         </Alert>
@@ -564,13 +558,13 @@ function WorklogCalendarPage() {
           <aside className="flex h-[36rem] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card @min-[67rem]/worklog:h-auto @min-[67rem]/worklog:w-96 @min-[67rem]/worklog:shrink-0">
             <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border p-3">
               <h2 className="text-sm font-semibold">
-                {selectedDay ? formatRangeHeader([selectedDay], locale) : gt("Day")}
+                {selectedDay ? formatRangeHeader([selectedDay], locale) : gt`Day`}
               </h2>
               <span className="text-xs text-muted-foreground tabular-nums">{dayItems.length}</span>
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto p-2">
               {dayItems.length === 0 ? (
-                <p className="p-2 text-sm text-muted-foreground">{gt("No daily records.")}</p>
+                <p className="p-2 text-sm text-muted-foreground">{gt`No daily records.`}</p>
               ) : (
                 <ul className="space-y-1">
                   {dayItems.map((item) => (
@@ -587,7 +581,7 @@ function WorklogCalendarPage() {
                         <span className="text-xs font-medium break-words text-muted-foreground">
                           {item.slice.projectTitle ??
                             item.slice.projectId ??
-                            gt("Unassigned project")}
+                            gt`Unassigned project`}
                         </span>
                         <span className="break-words">{item.slice.title}</span>
                         <span className="text-xs text-muted-foreground tabular-nums">

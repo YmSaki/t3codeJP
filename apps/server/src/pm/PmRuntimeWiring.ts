@@ -1,15 +1,12 @@
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import {
-  CommandId,
-  type EnvironmentId,
-  type ModelSelection,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  PmDispatchError,
-  type PmWorkerStatus,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { PmDispatchError, type PmWorkerStatus } from "@t3tools/contracts/pm";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import {
   pendingRequestKindForUser,
@@ -642,6 +639,7 @@ export const runPmWorkerStatusSync = Effect.fn("PmRuntimeWiring.runWorkerStatusS
         Effect.tapError((error) =>
           Effect.logWarning("PM worker status sync stream failed; resubscribing", { error }),
         ),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the event subscriber must reconnect after stream failures until its service scope closes
         Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
       ),
     ],

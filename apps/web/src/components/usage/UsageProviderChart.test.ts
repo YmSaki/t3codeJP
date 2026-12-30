@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildChart, buildPeriodColumns } from "./UsageProviderChart";
+import { buildChart } from "./UsageProviderChart";
 
 describe("buildPeriodColumns", () => {
   const days = ["2026-08-01", "2026-08-02", "2026-08-03"];
@@ -31,7 +31,7 @@ describe("buildPeriodColumns", () => {
   ]);
 
   it("keeps band values absolute rather than cumulative", () => {
-    const [first] = buildPeriodColumns(days, byDay, "cost");
+    const [first] = buildChart(days, byDay, "cost", ["codex", "claude"], new Set()).columns;
 
     expect(first?.bands).toEqual([
       { provider: "codex", value: 10 },
@@ -41,6 +41,7 @@ describe("buildPeriodColumns", () => {
       { provider: "opencode", value: 0 },
       { provider: "antigravity", value: 0 },
       { provider: "pi", value: 5 },
+      { provider: "githubCopilot", value: 0 },
       { provider: "muse", value: 7 },
     ]);
   });

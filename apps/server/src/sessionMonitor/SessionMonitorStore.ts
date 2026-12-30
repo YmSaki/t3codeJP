@@ -1,14 +1,16 @@
 import {
   IsoDateTime,
   NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   SessionMonitorClassifierState,
   SessionMonitorFinding,
   SessionMonitorObservationKind,
   SessionMonitorRef,
   SessionMonitorTarget,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sessionMonitor";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

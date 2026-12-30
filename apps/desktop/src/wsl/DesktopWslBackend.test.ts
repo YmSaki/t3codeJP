@@ -60,6 +60,7 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
     tailscaleServeEnabled: false,
     tailscaleServePort: 443,
   }),
+  disableRetiredTailscaleServe: Effect.void,
   configureFromSettings: () => Effect.die("unexpected configureFromSettings"),
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
@@ -77,6 +78,7 @@ const layerBackendConfiguration = Layer.succeed(
 );
 
 const layerNet = Layer.succeed(NetService.NetService, {
+  probeListenOnHost: () => Effect.succeed(true),
   canListenOnHost: () => Effect.succeed(true),
   isPortAvailableOnLoopback: () => Effect.succeed(true),
   hasListenerOnHost: () => Effect.succeed(false),
@@ -89,6 +91,7 @@ describe("DesktopWslBackend", () => {
     let registeredSpec: DesktopBackendPool.BackendInstanceSpec | undefined;
     let registeredWsl: DesktopBackendPool.DesktopBackendInstance | undefined;
     let startCount = 0;
+    let wslInstalled = true;
     const primary = makeStubInstance({
       id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
       label: "Windows",
@@ -148,7 +151,7 @@ describe("DesktopWslBackend", () => {
       assert.isFalse(yield* recordFailure({ reason: "Node.js not found", fatal: true }));
       assert.deepEqual(yield* backend.lastPreflightError, Option.some("Node.js not found"));
 
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const refusal = yield* backend.lastPreflightError;
       assert.include(Option.getOrThrow(refusal), "Another T3 Code server");
       yield* backend.reconcile;
@@ -157,7 +160,7 @@ describe("DesktopWslBackend", () => {
 
       yield* clearFailure(new URL("http://127.0.0.1:41773"), 123);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
-      yield* recordOwnershipFailure();
+      yield* recordOwnershipFailure({});
       const settings = yield* DesktopAppSettings.DesktopAppSettings;
       yield* settings.setWslDistro("Debian");
       yield* backend.reconcile;
@@ -165,14 +168,21 @@ describe("DesktopWslBackend", () => {
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
       const nextSpec = registeredSpec;
       if (nextSpec?.onStateDirOwned === undefined) throw new Error("Expected ownership callback");
-      yield* nextSpec.onStateDirOwned();
+      yield* nextSpec.onStateDirOwned({});
       yield* settings.setWslBackendEnabled(false);
       yield* backend.reconcile;
       yield* settings.setWslBackendEnabled(true);
       yield* backend.reconcile;
       assert.equal(startCount, 3);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
-    }).pipe(Effect.provide(layerWslBackend(layerPool)));
+      wslInstalled = false;
+      yield* backend.reconcile;
+      assert.isUndefined(registeredWsl);
+      assert.equal(startCount, 3);
+      wslInstalled = true;
+      yield* backend.reconcile;
+      assert.equal(startCount, 4);
+    }).pipe(Effect.provide(layerWslBackend(layerPool, () => wslInstalled)));
   });
 
   it.effect("lets a settings change stop a WSL backend whose first start is still running", () => {
@@ -237,7 +247,10 @@ describe("DesktopWslBackend", () => {
   });
 });
 
-function layerWslBackend(layerPool: Layer.Layer<DesktopBackendPool.DesktopBackendPool>) {
+function layerWslBackend(
+  layerPool: Layer.Layer<DesktopBackendPool.DesktopBackendPool>,
+  recheckAvailability = () => true,
+) {
   return DesktopWslBackend.layer.pipe(
     Layer.provideMerge(layerPool),
     Layer.provideMerge(layerBackendConfiguration),
@@ -251,6 +264,8 @@ function layerWslBackend(layerPool: Layer.Layer<DesktopBackendPool.DesktopBacken
         wslOnly: false,
       }),
     ),
-    Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+    Layer.provideMerge(
+      DesktopWslEnvironment.layerTest({ isAvailable: false, recheckAvailability }),
+    ),
   );
 }

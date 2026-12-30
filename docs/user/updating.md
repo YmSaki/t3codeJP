@@ -116,6 +116,18 @@ Updates from the previous orchestration system preserve conversation transcripts
 every kind of runtime history forward. Read [Threads from older T3 Code versions](./thread-migration.md)
 before continuing an important older thread.
 
+## Database compatibility
+
+This update preserves T3CodeJP migrations through 134 and upgrades the database
+to migration 205. For an upstream T3 Code database with a separate migration
+history, direct import supports the complete history ending at migration 117.
+Do not rename migration entries to make another version match.
+
+If the server rejects the migration history, stop and check that you selected
+the correct T3 home. To go back to the previous version, stop all instances,
+set the upgraded home aside and restore the entire backup you made before
+updating. Changes made after the backup will stay in the upgraded copy.
+
 ## When versions don't match
 
 A client and server must speak the same orchestration protocol. Desktop and

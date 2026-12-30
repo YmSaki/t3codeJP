@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads the desktop's Computer Use replies from a bootstrap fd.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the desktop's Computer Use replies from a bootstrap fd.
 /** Computer Use runs in the desktop app, which owns the bundled Cua Driver; this relays tool calls over bootstrap fds. */
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import {
@@ -6,7 +6,7 @@ import {
   DesktopComputerEvent,
   type ComputerUseToolResult,
   type DesktopComputerCommand as DesktopComputerCommandType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopComputer";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

@@ -1,4 +1,4 @@
-import type { SpeechSynthesisRequest } from "@t3tools/contracts";
+import type { SpeechSynthesisRequest } from "@t3tools/contracts/readAloud";
 import type { SpeechSynthesisPart } from "./CloudSpeech.ts";
 import { engineWav, japaneseTiming } from "./japaneseSpeech.core.ts";
 import { speechSentenceSpans, streamingMp3Encoder, isEncodableFormat } from "./synthesisAudio.ts";
@@ -8,10 +8,13 @@ export const engines = [
 ] as const;
 type Engine = (typeof engines)[number];
 
-import { SpeechSynthesisError } from "@t3tools/contracts";
+import { SpeechSynthesisError } from "@t3tools/contracts/readAloud";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 const unavailable = () =>
   new SpeechSynthesisError({ provider: "local", reason: "engine-unavailable" });
 const SpeakerList = Schema.Array(

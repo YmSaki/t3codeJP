@@ -1,12 +1,12 @@
 # Domain model
 
-> For maintainers. Domain modeling rules and core conceptual relationships for T3CodeJP. Shared term definitions live in [Glossary](./glossary.md); lifecycle and persistence constraints live in [Overview](./overview.md).
+> For maintainers. Domain modeling rules and core conceptual relationships for T3CodeJP. Shared term definitions live in [Glossary](00_glossary.md); lifecycle and persistence constraints live in [Overview](./overview.md).
 
 ## Modeling rules
 
 Before implementing a change that introduces or alters domain concepts (`H1`, `H5`), establish five facts explicitly:
 
-1. **Concepts** — Distinct entities and value objects, using existing [Glossary](./glossary.md) terms without local redefinition.
+1. **Concepts** — Distinct entities and value objects, using existing [Glossary](00_glossary.md) terms without local redefinition.
 2. **Relationships and multiplicity** — Ownership and cardinality (such as `1 -> 0..*`).
 3. **Lifecycle states and transitions** — Valid states, allowed transitions, and terminal states.
 4. **Authoritative owner** — Which domain service or package owns creation, mutation, and persistence.

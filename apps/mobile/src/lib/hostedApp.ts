@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { hostedAppGenerateOrigin, hostedAppLinkOrigins } from "@t3tools/shared/hostedApp";
 import { buildNewThreadLink, promptLinkDeepLink } from "@t3tools/shared/promptLinks";
 import { createThreadLinkMatcher, hostedThreadLink } from "@t3tools/shared/threadLinks";

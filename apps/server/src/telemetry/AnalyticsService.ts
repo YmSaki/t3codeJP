@@ -1,12 +1,12 @@
 import { blocksTelemetry } from "@t3tools/shared/otelEnvironment";
 import { allowsTelemetryDestination } from "@t3tools/shared/productConfig";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ClientOs } from "@t3tools/contracts/baseSchemas";
 import {
-  type ClientOs,
   isTelemetrySending,
   type ServerTelemetryStatus,
   TelemetryRecipientDetails,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -15,7 +15,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { constant } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
@@ -157,10 +157,10 @@ export const make = Effect.gen(function* () {
       "Telemetry disabled: T3CODE_POSTHOG_KEY or T3CODE_POSTHOG_HOST is missing or invalid",
     );
     return AnalyticsService.of({
-      record: constant(Effect.void),
+      record: Function.constant(Effect.void),
       flush: Effect.void,
       status: Effect.succeed({ source: "unconfigured", ...recipient }),
-      recordOwners: constant(Effect.void),
+      recordOwners: Function.constant(Effect.void),
     });
   }
   const posthogKey = telemetryConfig.posthogKey.value;

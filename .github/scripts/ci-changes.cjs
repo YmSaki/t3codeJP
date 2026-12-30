@@ -1,5 +1,5 @@
 // @ts-check
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Runs on the runner's Node before install.
+/// <reference types="node" />
 // Unknown paths run every job; recognized packages pull in their dependents.
 // scripts/check-changed.ts shares these decisions so local checks match CI.
 const fs = require("node:fs");
@@ -80,6 +80,49 @@ const DESKTOP_LAUNCH = [
   /^packages\/contracts\/src\/settings\.ts$/,
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
+
+// Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
+const VITE_TASK_TEST_PACKAGES = new Set([
+  "@t3tools/client-runtime",
+  "@t3tools/contracts",
+  "@t3tools/desktop",
+  "@t3tools/evals",
+  "@t3tools/issue-tracker-jira",
+  "@t3tools/issue-tracker-linear",
+  "@t3tools/marketing",
+  "@t3tools/mobile",
+  "@t3tools/oxlint-plugin-t3code",
+  "@t3tools/provider-acp",
+  "@t3tools/provider-acp-registry",
+  "@t3tools/provider-copilot",
+  "@t3tools/provider-core",
+  "@t3tools/provider-cursor",
+  "@t3tools/provider-fx",
+  "@t3tools/provider-kiro",
+  "@t3tools/provider-muse",
+  "@t3tools/provider-opencode",
+  "@t3tools/provider-pi",
+  "@t3tools/provider-testing",
+  "@t3tools/secret-provider-core",
+  "@t3tools/secret-provider-onepassword",
+  "@t3tools/shared",
+  "@t3tools/source-control-azure-devops",
+  "@t3tools/source-control-bitbucket",
+  "@t3tools/source-control-bitbucket-data-center",
+  "@t3tools/source-control-core",
+  "@t3tools/source-control-cursor-origin",
+  "@t3tools/source-control-forgejo",
+  "@t3tools/source-control-gitcafe",
+  "@t3tools/source-control-github",
+  "@t3tools/source-control-gitlab",
+  "@t3tools/source-control-tanstack-source",
+  "@t3tools/ssh",
+  "@t3tools/tailscale",
+  "@t3tools/task-cache",
+  "effect-acp",
+  "effect-codex-app-server",
+  "t3code-relay",
+]);
 
 const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/mobile", "@t3tools/monorepo"]);
 
@@ -164,7 +207,7 @@ function readWorkspace() {
     packages.push({
       name: manifest.name,
       dir,
-      hasTest: Boolean(manifest.scripts?.test),
+      hasTest: Boolean(manifest.scripts?.test) || VITE_TASK_TEST_PACKAGES.has(manifest.name),
       deps: Object.keys(deps).filter(
         (dep) =>
           String(deps[dep]).startsWith("workspace:") &&

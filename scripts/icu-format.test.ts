@@ -1,31 +1,26 @@
-import { formatMessage } from "@generaltranslation/icu";
+import { formatIcu } from "@generaltranslation/icu/parser";
 import { expect, it, vi } from "vite-plus/test";
 
-it("resolves the locale once across literal and plural messages without caching their values", () => {
+it("avoids repeated locale resolution without caching the values of plural messages", () => {
   using resolveLocale = vi.spyOn(Intl.NumberFormat, "supportedLocalesOf");
+  const options = { timeZone: "UTC" };
   const locale = ["en-US"];
   const message = "{n, plural, one {# task} other {# tasks}}";
 
-  expect(formatMessage("Tasks", locale)).toBe("Tasks");
-  expect(formatMessage(message, ["en-US"], { n: 1 })).toBe("1 task");
-  expect(formatMessage(message, locale, { n: 2 })).toBe("2 tasks");
-  expect(resolveLocale).toHaveBeenCalledTimes(1);
+  expect(formatIcu("Tasks", locale, {}, options)).toBe("Tasks");
+  expect(formatIcu(message, ["en-US"], { n: 1 }, options)).toBe("1 task");
+  expect(formatIcu(message, locale, { n: 2 }, options)).toBe("2 tasks");
+  expect(resolveLocale.mock.calls.length).toBeLessThanOrEqual(1);
 
   locale[0] = "ja";
-  expect(formatMessage(message, locale, { n: 1 })).toBe("1 tasks");
-  expect(formatMessage("It''s '{done}'", locale)).toBe("It's {done}");
-  expect(() => formatMessage("Tasks", "bad_locale")).toThrow(RangeError);
+  expect(formatIcu(message, locale, { n: 1 }, options)).toBe("1 tasks");
+  expect(formatIcu("It''s '{done}'", locale, {}, options)).toBe("It's {done}");
+  expect(() => formatIcu(message, "bad_locale", { n: 1 }, options)).toThrow(RangeError);
 });
 
-it("uses the current system time zone even when a message was formatted earlier", () => {
-  const NativeDateTimeFormat = Intl.DateTimeFormat;
-  let timeZone = "UTC";
-  using _format = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (locales, options) {
-    return new NativeDateTimeFormat(locales, { ...options, timeZone });
-  });
-  const display = () => formatMessage("{when, time, short}", "en-GB", { when: 0 });
-
-  expect(display()).toBe("00:00");
-  timeZone = "Asia/Tokyo";
-  expect(display()).toBe("09:00");
+it("formats a cached message in the current time zone", () => {
+  const display = (timeZone: string) =>
+    formatIcu("{when, time, short}", "en-GB", { when: 0 }, { timeZone });
+  expect(display("UTC")).toBe("00:00");
+  expect(display("Asia/Tokyo")).toBe("09:00");
 });

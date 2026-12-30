@@ -2,7 +2,8 @@
 // a failed one, is held so rebuilds never re-prompt an unlock: until `invalidate` (the Settings
 // refresh), a `fresh` read, settings no longer using the reference, or an optional TTL counted
 // from the provider's answer.
-import type { SecretReference, ServerSettings } from "@t3tools/contracts";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -118,36 +119,37 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     readOptions,
   ) {
     const fresh = readOptions?.fresh === true;
-    const providers = yield* options.secretProviders;
-    const plans = references.map((reference) => planFor(providers, reference));
-    const isMissing = (reference: SecretReference, index: number, now: number) => {
-      const plan = plans[index];
-      return plan !== undefined && (fresh || !isCached(reference, plan, now));
-    };
+    const isMissingFor =
+      (plans: ReadonlyArray<ReadablePlan | undefined>, now: number) =>
+      (reference: SecretReference, index: number) => {
+        const plan = plans[index];
+        return plan !== undefined && (fresh || !isCached(reference, plan, now));
+      };
+    const initialProviders = yield* options.secretProviders;
+    const initialPlans = references.map((reference) => planFor(initialProviders, reference));
     const requestedAt = yield* Clock.currentTimeMillis;
-    if (!references.some((reference, index) => isMissing(reference, index, requestedAt))) {
-      return answer(references, plans, requestedAt);
-    }
+    if (!references.some(isMissingFor(initialPlans, requestedAt)))
+      return answer(references, initialPlans, requestedAt);
 
     return yield* semaphore.withPermits(1)(
       Effect.gen(function* () {
-        // Another read may have filled or expired an entry while this one waited for the lock.
+        const providers = yield* options.secretProviders;
+        const plans = references.map((reference) => planFor(providers, reference));
+
         const now = yield* Clock.currentTimeMillis;
+        const isMissing = isMissingFor(plans, now);
         const wanted = new Map<
           string,
           {
             readonly plan: ReadablePlan;
-            readonly byReference: Map<string, Array<SecretReference>>;
+            readonly byReference: Map<string, SecretReference>;
           }
         >();
         references.forEach((reference, index) => {
           const plan = plans[index];
-          if (plan === undefined || !isMissing(reference, index, now)) return;
+          if (plan === undefined || !isMissing(reference, index)) return;
           const group = wanted.get(reference.provider) ?? { plan, byReference: new Map() };
-          group.byReference.set(reference.reference, [
-            ...(group.byReference.get(reference.reference) ?? []),
-            reference,
-          ]);
+          group.byReference.set(reference.reference, reference);
           wanted.set(reference.provider, group);
         });
         const answered = new Map<string, string | undefined>();
@@ -155,14 +157,12 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
           const values = yield* plan.driver.read(plan.config, [...byReference.keys()]);
           // A TTL runs from the answer, so a slow unlock does not hand back an already-stale read.
           const answeredAt = yield* Clock.currentTimeMillis;
-          [...byReference.values()].forEach((sameReference, index) => {
+          [...byReference.values()].forEach((reference, index) => {
             const value = values[index];
             const readable = value !== undefined && value.trim() !== "";
-            for (const reference of sameReference) {
-              answered.set(cacheKey(reference), value);
-              if (!fresh || readable || !isCached(reference, plan, now)) {
-                cache.set(cacheKey(reference), { config: plan.configKey, value, answeredAt });
-              }
+            answered.set(cacheKey(reference), value);
+            if (!fresh || readable || !isCached(reference, plan, now)) {
+              cache.set(cacheKey(reference), { config: plan.configKey, value, answeredAt });
             }
           });
         }

@@ -1,33 +1,33 @@
-import type { ModelSelection, ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
+  serviceTierSpeed,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+import type { Marked } from "./errors/translatable.ts";
 
-const REASONING_DESCRIPTOR_IDS: ReadonlySet<string> = new Set([
-  ...REASONING_EFFORT_OPTION_IDS,
-  "thinking",
-]);
+export { selectableProviderOptionChoices, serviceTierSpeed } from "@t3tools/shared/model";
 
-const EFFORT_LABELS: Readonly<Record<string, string>> = {
-  minimal: msg("Minimal", { $context: "reasoning effort level" }),
-  low: msg("Low", { $context: "reasoning effort level" }),
-  medium: msg("Medium", { $context: "reasoning effort level" }),
-  high: msg("High", { $context: "reasoning effort level" }),
-  xhigh: msg("Extra high", { $context: "reasoning effort level" }),
-  max: msg("Max", { $context: "reasoning effort level" }),
-  ultra: msg("Ultra", { $context: "reasoning effort level" }),
+const EFFORT_LABELS: Readonly<Record<string, Marked>> = {
+  minimal: msg({ context: "reasoning effort level" })`Minimal`,
+  low: msg({ context: "reasoning effort level" })`Low`,
+  medium: msg({ context: "reasoning effort level" })`Medium`,
+  high: msg({ context: "reasoning effort level" })`High`,
+  xhigh: msg({ context: "reasoning effort level" })`Extra high`,
+  max: msg({ context: "reasoning effort level" })`Max`,
+  ultra: msg({ context: "reasoning effort level" })`Ultra`,
 };
 
 export function resolveReasoningChoiceLabel(
   id: string | null,
   label: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ) {
   const message = id && Object.hasOwn(EFFORT_LABELS, id) ? EFFORT_LABELS[id] : undefined;
   return message ? resolve(message) : label;
@@ -37,7 +37,7 @@ export function resolveReasoningChoiceLabel(
 export function isReasoningControl(descriptor: ProviderOptionDescriptor): boolean {
   return (
     (descriptor.type === "select" && descriptor.role === "reasoning") ||
-    REASONING_DESCRIPTOR_IDS.has(descriptor.id)
+    REASONING_EFFORT_OPTION_IDS.includes(descriptor.id)
   );
 }
 
@@ -77,15 +77,6 @@ export function getDescriptorStringValue(
   }
   const value = getProviderOptionCurrentValue(descriptor, selection, reportedSelection);
   return typeof value === "string" ? value : null;
-}
-
-// Prompt-injected levels such as Ultrathink still work when typed, but pickers do not offer them.
-export function selectableProviderOptionChoices(
-  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
-) {
-  return descriptor.options.filter(
-    (option) => !descriptor.promptInjectedValues?.includes(option.id),
-  );
 }
 
 export function getPromptControlledTraits(
@@ -134,23 +125,21 @@ export function buildTraitsTriggerDisplay(
     modelSelection?: ModelSelection | null;
     reportedModelSelection?: ModelSelection | null | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): {
   label: string;
-  /** "Fast" or "Ultrafast" when a speed option is on. */
-  speedLabel: string | null;
+  speedIcon: "fast" | "ultrafast" | null;
   ultracode: boolean;
 } {
-  let fastModeFallbackLabel: string | null = null;
+  let speedIcon: "fast" | "ultrafast" | null = null;
   let speedLabel: string | null = null;
   let reasoningLabelIndex = -1;
   let ultracodeLabelIndex = -1;
   const labels: Array<string> = [];
   for (const descriptor of input.descriptors) {
     if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
-      speedLabel = descriptor.currentValue === true ? "Fast" : null;
-      fastModeFallbackLabel =
-        speedLabel ?? resolve(msg("Normal", { $context: "model speed tier" }));
+      speedIcon = descriptor.currentValue === true ? "fast" : null;
+      speedLabel = speedIcon ? "Fast" : resolve(msg({ context: "model speed tier" })`Normal`);
       continue;
     }
     if (descriptor.id === "ultracode" && descriptor.type === "boolean") {
@@ -162,22 +151,11 @@ export function buildTraitsTriggerDisplay(
     }
     if (descriptor.id === "serviceTier" && descriptor.type === "select") {
       const currentValue = getProviderOptionCurrentValue(descriptor);
-      const fastTier = descriptor.options.find(({ label }) => label === "Fast");
-      const ultrafastTier = descriptor.options.find(({ label }) => label === "Ultrafast");
-      if (
-        ((fastTier || ultrafastTier) && currentValue === "default") ||
-        (fastTier && currentValue === fastTier.id) ||
-        (ultrafastTier && currentValue === ultrafastTier.id)
-      ) {
-        speedLabel =
-          ultrafastTier && currentValue === ultrafastTier.id
-            ? "Ultrafast"
-            : fastTier && currentValue === fastTier.id
-              ? "Fast"
-              : null;
-        fastModeFallbackLabel =
-          descriptor.options.find(({ id }) => id === currentValue)?.label ??
-          resolve(msg("Normal", { $context: "model speed tier" }));
+      const choice = descriptor.options.find(({ id }) => id === currentValue);
+      const speed = serviceTierSpeed(choice);
+      if (speed || (currentValue === "default" && descriptor.options.some(serviceTierSpeed))) {
+        speedIcon = speed;
+        speedLabel = choice?.label ?? resolve(msg({ context: "model speed tier" })`Normal`);
         continue;
       }
     }
@@ -187,8 +165,8 @@ export function buildTraitsTriggerDisplay(
       ? "Ultrathink"
       : descriptor.type === "boolean"
         ? descriptor.currentValue === true
-          ? resolve(msg("{label} On", { label: descriptor.label }))
-          : resolve(msg("{label} Off", { label: descriptor.label }))
+          ? resolve(msg`${{ label: descriptor.label }} On`)
+          : resolve(msg`${{ label: descriptor.label }} Off`)
         : (getProviderOptionCurrentLabel(
             descriptor,
             input.modelSelection,
@@ -215,15 +193,15 @@ export function buildTraitsTriggerDisplay(
   }
 
   const ultracode = ultracodeLabelIndex >= 0;
-  if (labels.length === 0 && fastModeFallbackLabel !== null) {
-    return { label: fastModeFallbackLabel, speedLabel, ultracode };
+  if (labels.length === 0 && speedLabel !== null) {
+    return { label: speedLabel, speedIcon, ultracode };
   }
-  if (speedLabel) {
+  if (speedIcon && speedLabel) {
     if (reasoningLabelIndex >= 0) {
       labels[reasoningLabelIndex] = `${labels[reasoningLabelIndex]} ${speedLabel}`;
     } else {
       labels.push(speedLabel);
     }
   }
-  return { label: labels.join(" · "), speedLabel, ultracode };
+  return { label: labels.join(" · "), speedIcon, ultracode };
 }

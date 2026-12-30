@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Capture is executed in the packaged native helper.
+// oxlint-disable effecttsgo/node-builtin-import -- Capture is executed in the packaged native helper.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import {
@@ -15,7 +15,7 @@ import {
   type WindowPixelBounds,
   type DesktopWindowShare,
   type WindowObservationKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopWindowCapture";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

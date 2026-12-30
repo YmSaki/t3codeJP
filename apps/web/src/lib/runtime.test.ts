@@ -3,7 +3,7 @@ import {
   withEnvironmentRelayClientTracing,
   withRelayClientTracing,
 } from "@t3tools/shared/relayTracing";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveBrowserRelayTraceConsent } from "../observability/relayTraceConsent";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

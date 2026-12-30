@@ -1,12 +1,13 @@
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { memo } from "react";
 import { cn } from "~/lib/utils";
 import type { SidebarThreadSummary } from "../../types";
-import { resolveSidebarRowAccessibility, resolveSidebarThreadStatus } from "../Sidebar.logic";
+import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
-import { TopStatusIcon, useSidebarTopStatus } from "./SidebarThreadRow";
+import { TopStatusIcon, resolveThreadStatusPresentation } from "./SidebarThreadRow";
 
 const ONGOING_SHELF_ROW = "shelf:ongoing";
 
@@ -21,17 +22,21 @@ const SidebarOngoingRow = memo(function SidebarOngoingRow(props: {
   const { thread } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // A guest waiting doesn't hide that the agent is still working.
-  const status = resolveSidebarThreadStatus({ ...thread, pendingGuestMessageCount: 0 });
-  const topStatus = useSidebarTopStatus({
+  const status = resolveThreadListStatus({ ...thread, pendingGuestMessageCount: 0 });
+  const topStatus = resolveThreadStatusPresentation(useGT(), {
     // A thread held through the Working exit grace has no live status of its own.
     status:
-      status === "approval" || status === "input" || status === "preparing" || status === "waiting"
+      status === "approval" ||
+      status === "input" ||
+      status === "action" ||
+      status === "preparing" ||
+      status === "waiting"
         ? status
         : "working",
-    goalActive: thread.goal?.status === "active",
+    goal: thread.goal?.status === "active",
     usageLimitResumeScheduled: false,
-    isWoke: false,
-    isUnread: false,
+    woke: false,
+    unread: false,
   });
   const owner = [props.projectDisplayName, props.environmentLabel]
     .filter((part) => part !== null)
@@ -106,7 +111,7 @@ export const SidebarOngoingBlock = memo(function SidebarOngoingBlock(props: {
           expanded={props.expanded}
           accessory={<span className="font-normal tabular-nums">{count}</span>}
         >
-          {gt("Needs you and working", { $context: "sidebar section" })}
+          {gt({ context: "sidebar section" })`Needs you and working`}
         </CollapsibleSectionHeader>
       </li>
       {rows.map((thread) => {

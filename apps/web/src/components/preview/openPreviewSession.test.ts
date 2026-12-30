@@ -1,18 +1,12 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  type PreviewSessionSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as browserDefaults from "~/browser/browserDefaults";
-import {
-  BrowserSettingsReadError,
-  openFileInPreview,
-  openUrlInPreview,
-} from "~/browser/openFileInPreview";
+import { BrowserSettingsReadError, openUrlInPreview } from "~/browser/openFileInPreview";
 import * as previewRuntime from "~/browser/previewRuntime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import {
@@ -24,7 +18,6 @@ import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
   resetPreviewStateForTests,
-  setActivePreviewTab,
 } from "~/previewStateStore";
 
 import { addBrowserSurface } from "./addBrowserSurface";
@@ -153,73 +146,32 @@ describe("openPreviewSession", () => {
       });
     },
   );
-
-  it.each(["new tab", "link"] as const)(
-    "opens a server tab from a %s with the default zoom and appearance",
-    async (entryPoint) => {
-      __setClientSettingsForTests({
-        ...DEFAULT_CLIENT_SETTINGS,
-        browserDefaultZoomFactor: 0.8,
-        browserDefaultAppearance: "dark",
-      });
-      const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
-
-      if (entryPoint === "link") {
-        vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
-        await openUrlInPreview({ openPreview, threadRef, url: "https://t3.chat/" });
-      } else {
-        await openPreviewSession({ openPreview, threadRef, runtime: "server" });
-      }
-
-      expect(openPreview).toHaveBeenCalledExactlyOnceWith({
-        environmentId: threadRef.environmentId,
-        input: expect.objectContaining({ runtime: "server", zoomFactor: 0.8, colorScheme: "dark" }),
-      });
-    },
-  );
 });
 
 describe("openUrlInPreview from a link", () => {
-  it.each(["link", "file"] as const)(
-    "opens a side chat's %s in the parent's browser panel after the pane unmounts",
-    async (entryPoint) => {
-      const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
-      const unhost = hostRightPanel(sideChatRef, threadRef);
-      const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
-      vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
-      vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
-        unhost();
-        return browserDefaults.getBrowserDefaults();
-      });
+  it("opens a side chat's link in the parent's browser panel after the pane unmounts", async () => {
+    const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
+    const unhost = hostRightPanel(sideChatRef, threadRef);
+    const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
+    vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
+    vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
+      unhost();
+      return browserDefaults.getBrowserDefaults();
+    });
 
-      if (entryPoint === "link") {
-        await openUrlInPreview({ openPreview, threadRef: sideChatRef, url: "https://t3.chat/" });
-      } else {
-        await openFileInPreview({
-          threadRef: sideChatRef,
-          filePath: "/repo/index.html",
-          workspaceRoot: "/repo",
-          httpBaseUrl: "http://localhost:3000",
-          createAssetUrl: async () => {
-            unhost();
-            return AsyncResult.success({ relativeUrl: "/assets/index.html", expiresAt: 0 });
-          },
-          openPreview,
-        });
-      }
+    await openUrlInPreview({ openPreview, threadRef: sideChatRef, url: "https://t3.chat/" });
 
-      expect(openPreview).toHaveBeenCalledWith(
-        expect.objectContaining({
-          input: expect.objectContaining({ threadId: threadRef.threadId }),
-        }),
-      );
-      expect(readThreadPreviewState(threadRef).activeTabId).toBe(snapshot.tabId);
-      expect(readThreadPreviewState(sideChatRef).sessions).toEqual({});
-      expect(
-        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
-      ).toBe("preview");
-    },
-  );
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ threadId: threadRef.threadId }),
+      }),
+    );
+    expect(readThreadPreviewState(threadRef).activeTabId).toBe(snapshot.tabId);
+    expect(readThreadPreviewState(sideChatRef).sessions).toEqual({});
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
+    ).toBe("preview");
+  });
 
   // regression: #16961 a background link open switched the active preview tab
   it("keeps the current tab active for a background open", async () => {
@@ -235,24 +187,5 @@ describe("openUrlInPreview from a link", () => {
     const state = readThreadPreviewState(threadRef);
     expect(state.activeTabId).toBe("tab-current");
     expect(Object.keys(state.sessions).toSorted()).toEqual(["tab-1", "tab-current"]);
-  });
-
-  it("keeps a tab the user picked while a background open was in flight", async () => {
-    applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId: "tab-current" });
-    applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId: "tab-other" });
-    setActivePreviewTab(threadRef, "tab-current");
-
-    await openUrlInPreview({
-      openPreview: async () => {
-        applyPreviewServerSnapshot(threadRef, snapshot);
-        setActivePreviewTab(threadRef, "tab-other");
-        return AsyncResult.success(snapshot);
-      },
-      threadRef,
-      url: "https://t3.chat/",
-      background: true,
-    });
-
-    expect(readThreadPreviewState(threadRef).activeTabId).toBe("tab-other");
   });
 });

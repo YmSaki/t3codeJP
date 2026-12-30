@@ -1,11 +1,6 @@
-import {
-  NonNegativeInt,
-  OrchestratorMcpFailure,
-  PositiveInt,
-  type RepoMonitorError,
-  type RepoMonitorFilter,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { RepoMonitorError, RepoMonitorFilter } from "@t3tools/contracts/repoMonitor";
 import type { RepoMonitorFilterCriteria } from "@t3tools/shared/repoMonitorEval.core";
 import * as Effect from "effect/Effect";
 

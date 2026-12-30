@@ -1,5 +1,7 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { DevicePlatform, ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import type { DeviceTabTarget } from "./rightPanelStore";
 
@@ -14,7 +16,12 @@ export interface PreviewMiniPlayerSize {
 }
 
 export type PreviewMiniPlayerSource =
-  | { readonly kind: "browser"; readonly tabId: string }
+  | {
+      readonly kind: "browser";
+      readonly tabId: string;
+      /** A side chat's tab floating over the chat whose panel hosts that side chat. */
+      readonly threadId?: ThreadId;
+    }
   | {
       readonly kind: "device";
       readonly remote?: DeviceTabTarget["remote"];
@@ -28,7 +35,6 @@ export interface PreviewMiniPlayerState {
   readonly source: PreviewMiniPlayerSource;
   readonly position: PreviewMiniPlayerPosition | null;
   readonly width: number | null;
-  readonly lastInteraction: "drag" | "resize";
 }
 
 interface PreviewMiniPlayerStoreState {
@@ -56,10 +62,24 @@ export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): str
     : `device:${source.remote ? encodeURIComponent(source.remote.environmentId) + ":" + source.remote.sessionId + ":" : ""}${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
 }
 
-export const browserMiniPlayerSource = (tabId: string): PreviewMiniPlayerSource => ({
+export const browserMiniPlayerSource = (
+  tabId: string,
+  threadId?: ThreadId,
+): PreviewMiniPlayerSource => ({
   kind: "browser",
   tabId,
+  ...(threadId === undefined ? {} : { threadId }),
 });
+
+/** The thread whose preview state backs a floating source shown over `ref`'s chat. */
+export function previewMiniPlayerSourceThreadRef(
+  ref: ScopedThreadRef,
+  source: PreviewMiniPlayerSource,
+): ScopedThreadRef {
+  return source.kind === "browser" && source.threadId !== undefined
+    ? scopeThreadRef(ref.environmentId, source.threadId)
+    : ref;
+}
 
 export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((set) => ({
   byThreadKey: {},
@@ -80,7 +100,6 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
             source,
             position: current?.position ?? null,
             width: current?.width ?? null,
-            lastInteraction: current?.lastInteraction ?? "drag",
           },
         },
       };
@@ -97,16 +116,11 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
       if (!current || previewMiniPlayerSourceKey(current.source) !== sourceKey) return state;
-      if (
-        current.position?.x === position.x &&
-        current.position.y === position.y &&
-        current.lastInteraction === "drag"
-      )
-        return state;
+      if (current.position?.x === position.x && current.position.y === position.y) return state;
       return {
         byThreadKey: {
           ...state.byThreadKey,
-          [threadKey]: { ...current, position, lastInteraction: "drag" },
+          [threadKey]: { ...current, position },
         },
       };
     }),
@@ -118,7 +132,6 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
         !current ||
         previewMiniPlayerSourceKey(current.source) !== sourceKey ||
         (current.width === width &&
-          current.lastInteraction === "resize" &&
           (!position || (current.position?.x === position.x && current.position.y === position.y)))
       ) {
         return state;
@@ -130,7 +143,6 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
             ...current,
             width,
             position: position ?? current.position,
-            lastInteraction: "resize",
           },
         },
       };
@@ -150,12 +162,4 @@ export function selectThreadPreviewMiniPlayer(
 ): PreviewMiniPlayerState | null {
   if (!ref) return null;
   return byThreadKey[scopedThreadKey(ref)] ?? null;
-}
-
-export function selectThreadPreviewMiniPlayerTabId(
-  byThreadKey: Record<string, PreviewMiniPlayerState>,
-  ref: ScopedThreadRef | null | undefined,
-): string | null {
-  const source = selectThreadPreviewMiniPlayer(byThreadKey, ref)?.source;
-  return source?.kind === "browser" ? source.tabId : null;
 }

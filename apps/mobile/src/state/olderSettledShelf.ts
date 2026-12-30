@@ -7,19 +7,16 @@ import {
   sortOlderSettledScopes,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
-  type OlderSettled,
   type OlderSettledScope,
   type ProjectThreadCount,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useMemo, useState } from "react";
 
 import { appAtomRegistry } from "./atom-registry";
 import { olderSettledThreads, threadFamilies } from "./threads";
 
 const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
-const NO_OLDER_SETTLED: Atom.Atom<OlderSettled | null> = Atom.make(null);
 
 /**
  * The Settled shelf for one scope when shells leave older settled threads out: which rows it may
@@ -85,11 +82,27 @@ export function useOlderSettledShelf(input: {
   };
 }
 
-/** Reads the next pages while the shelf lists fewer rows than it shows. */
+/**
+ * `failed` is `useOlderSettledShelfGrowth`'s result: a failed page that leaves the shelf short was
+ * already counted when it was first asked for, so retrying it shows no more.
+ */
+export function showMoreOlderSettled(
+  shelf: { readonly retry: () => void },
+  failed: boolean,
+  showMore: () => void,
+) {
+  shelf.retry();
+  if (!failed) showMore();
+}
+
+/**
+ * Reads the next pages while the shelf lists fewer rows than it shows. Returns whether a failed page
+ * leaves it short, so only Retry can show more; other environments' loaded rows still reveal.
+ */
 export function useOlderSettledShelfGrowth(
   shelf: ReturnType<typeof useOlderSettledShelf>,
   listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>,
-) {
+): boolean {
   const wanted = wantedOlderSettledPages({
     requested: shelf.pages,
     environments: shelf.environments,
@@ -101,6 +114,7 @@ export function useOlderSettledShelfGrowth(
   useEffect(() => {
     if (wanted !== pages) grow(wanted);
   }, [wanted, pages, grow]);
+  return shelf.failed && listedSettledThreads.length < shelf.visibleCount;
 }
 
 export function readProjectThreadCount(
@@ -116,16 +130,4 @@ export function readProjectThreadCount(
     })),
     threads,
   });
-}
-
-/** How many older settled threads one project has, loaded or not, kept current for render. */
-export function useOlderSettledCount(
-  project: { readonly environmentId: EnvironmentId; readonly id: ProjectId } | null,
-): number {
-  const older = useAtomValue(
-    project === null
-      ? NO_OLDER_SETTLED
-      : olderSettledThreads.olderSettledAtom(project.environmentId),
-  );
-  return project === null ? 0 : (older?.counts.get(project.id) ?? 0);
 }

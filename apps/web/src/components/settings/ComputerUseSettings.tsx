@@ -1,4 +1,4 @@
-import type { ComputerUseForegroundMode } from "@t3tools/contracts";
+import type { ComputerUseForegroundMode } from "@t3tools/contracts/desktopComputer";
 import { msg, useGT, useMessages } from "gt-react";
 
 import { isElectron } from "../../env";
@@ -31,29 +31,25 @@ export function ComputerUseSettings() {
   const supported = isElectron && (isWindowsPlatform(platform) || isMacPlatform(platform));
   const unavailableMessage = supported
     ? undefined
-    : gt("Computer Use runs in the Windows and macOS desktop apps.");
+    : gt`Computer Use runs in the Windows and macOS desktop apps.`;
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="computer-use" title={gt("Computer Use")}>
+      <SettingsSection id="computer-use" title={gt`Computer Use`}>
         <SettingsUnavailableGroup message={unavailableMessage}>
           <SettingsRow
             {...setting("computer-use-enabled")}
-            description={gt(
-              "Let agents running in this app read and operate other apps on this computer. Actions run in the background, so the app you are using keeps focus.",
-            )}
+            description={gt`Let agents running in this app read and operate other apps on this computer. Actions run in the background, so the app you are using keeps focus.`}
             status={
               supported && settings.enabled && isMacPlatform(platform)
-                ? gt(
-                    "macOS asks you to allow Accessibility and Screen Recording for T3CodeJP the first time an agent needs them.",
-                  )
+                ? gt`macOS asks you to allow Accessibility and Screen Recording for T3CodeJP the first time an agent needs them.`
                 : undefined
             }
             control={
               <Switch
                 checked={supported && settings.enabled}
                 disabled={!supported}
-                aria-label={gt("Enable Computer Use")}
+                aria-label={gt`Enable Computer Use`}
                 onCheckedChange={(checked) =>
                   void updateClientSettings({ computerUseEnabled: checked })
                 }
@@ -63,9 +59,7 @@ export function ComputerUseSettings() {
           {supported && settings.enabled ? (
             <SettingsRow
               {...setting("computer-use-foreground")}
-              description={gt(
-                "Some apps only take input in front. With Front when needed, T3CodeJP outlines the window and waits until you stop typing for 5 seconds before bringing it forward for one action. You can stop it at any time.",
-              )}
+              description={gt`Some apps only take input in front. With Front when needed, T3CodeJP outlines the window and waits until you stop typing for 5 seconds before bringing it forward for one action. You can stop it at any time.`}
               control={
                 <Select
                   value={settings.foreground}
@@ -78,7 +72,7 @@ export function ComputerUseSettings() {
                   <SelectTrigger
                     size="sm"
                     className="w-full sm:w-44"
-                    aria-label={gt("When an action needs the front")}
+                    aria-label={gt`When an action needs the front`}
                   >
                     <SelectValue>{m(FOREGROUND_LABELS[settings.foreground])}</SelectValue>
                   </SelectTrigger>

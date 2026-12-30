@@ -1,10 +1,6 @@
 import { createRepoMonitorEnvironmentAtoms } from "@t3tools/client-runtime/state/repoMonitors";
-import {
-  PositiveInt,
-  type EnvironmentId,
-  type ProjectId,
-  type RepoMonitorRuleId,
-} from "@t3tools/contracts";
+import { PositiveInt, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepoMonitorRuleId } from "@t3tools/contracts/repoMonitor";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";

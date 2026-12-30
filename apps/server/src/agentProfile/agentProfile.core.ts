@@ -3,11 +3,11 @@ import {
   AgentProfileName,
   type AgentProfileReference,
   type AgentProfileScope,
-  type ModelSelection,
-  OrchestratorMcpTarget,
-  type ServerProvider,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentProfile";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestratorMcpTarget } from "@t3tools/contracts/orchestratorMcp";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

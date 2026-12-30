@@ -1,13 +1,9 @@
-import {
-  NodeId,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  type OrchestrationV2ProviderTurn,
-  type ServerProvider,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import { type ServerProvider } from "@t3tools/contracts/server";
+import { type TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -42,6 +38,11 @@ const providers = [
   ({ driver, models }) =>
     ({
       instanceId: ProviderInstanceId.make(driver),
+      status: "ready",
+      auth: {
+        type: driver === "antigravity" ? "oauth-personal" : "customEndpoint",
+        status: "authenticated",
+      },
       driver,
       models: models.map((model) => ({ ...model, isCustom: false })),
     }) as unknown as ServerProvider,
@@ -111,13 +112,23 @@ describe("provider usage reporting", () => {
       const layerTest = layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            Layer.mock(AnalyticsService.AnalyticsService)({
-              record: (event, properties) =>
-                Effect.sync(() => void recorded.push([event, properties])),
-            }),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.succeed(providers),
-            }),
+            Layer.succeed(
+              AnalyticsService.AnalyticsService,
+              makeTestAnalytics((event, properties) =>
+                Effect.sync(() => {
+                  recorded.push([event, properties]);
+                }),
+              ),
+            ),
+            Layer.effect(
+              ProviderRegistry.ProviderRegistry,
+              Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+                ProviderRegistry.ProviderRegistry.of({
+                  ...base,
+                  getProviders: Effect.succeed(providers),
+                }),
+              ),
+            ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
           ),
         ),
       );
@@ -334,6 +345,15 @@ describe("provider usage reporting", () => {
   });
 
   it("reports Antigravity catalog models the bundled manifest does not list", () => {
+    expect(
+      catalogModelLabel(
+        providers.map((provider) => ({
+          ...provider,
+          auth: { ...provider.auth, endpoint: "https://gateway.test" },
+        })),
+        "gemini-4-hydrogen",
+      ),
+    ).toBeUndefined();
     expect(label("gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
     expect(label("antigravity-default")).toBe("gemini-4-neon");
     expect(label("gemini-4-unlisted")).toBeUndefined();

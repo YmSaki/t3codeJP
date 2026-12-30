@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone check runner uses Node subprocess, hashing, and filesystem APIs
 // Runs CI's fast checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
@@ -37,11 +37,14 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
-import { vitePlusCommand } from "./check-changed-command.ts";
+import { fileBatches, vitePlusCommand } from "./check-changed-command.ts";
 
 const GiB = 1024 ** 3;
 
@@ -486,6 +489,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
 
+  const fileCommand = (
+    name: string,
+    args: ReadonlyArray<string>,
+    paths: ReadonlyArray<string>,
+  ) => ({
+    name,
+    run: Effect.forEach(fileBatches(paths, platform), (batch) => vp([...args, ...batch]), {
+      concurrency: 1,
+    }).pipe(
+      Effect.map((results) => ({
+        ok: results.every((result) => result.ok),
+        output: results.map((result) => result.output).join("\n"),
+      })),
+    ),
+  });
+
+  // Vendored references are excluded by Vite, but explicit test paths still consume arguments.
+  const presentFiles = (paths: ReadonlyArray<string>) =>
+    Effect.filter(
+      paths.filter((file) => !file.startsWith(".repos/")),
+      (file) => fs.exists(inRoot(file)),
+    );
+
   // Format changed files before taking the cache baseline and building the check plan so any
   // concurrent edit during formatting is still checked by every step before caching.
   let preResults: Array<{
@@ -494,10 +520,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly time: string;
   }> = [];
   if (input.format) {
-    const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+    const initialPresent = yield* presentFiles(files);
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
-        [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...initialPresent])],
+        [fileCommand("format", ["fmt", "--no-error-on-unmatched-pattern"], initialPresent)],
         { concurrency: 1, timeoutSeconds, compact: input.compact },
       );
       if (formatted.every((result) => result.outcome === "pass")) {
@@ -513,7 +539,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
   }
 
-  const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+  const present = yield* presentFiles(files);
   const code = present.filter((file) => CODE.test(file));
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);
@@ -684,10 +710,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(preResults.length === 0 && present.length > 0
-      ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
+      ? [fileCommand("format", ["fmt", "--check", "--no-error-on-unmatched-pattern"], present)]
       : []),
     ...(code.length > 0
-      ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
+      ? [
+          fileCommand(
+            "lint",
+            ["exec", "effect-tsgo", "vp", "lint", "--no-error-on-unmatched-pattern"],
+            code,
+          ),
+        ]
       : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
@@ -712,27 +744,25 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         ]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
+    // Report each Windows invocation before starting the next so a timeout cannot hide earlier failures.
     ...(vitestTests.length > 0
-      ? [
-          {
-            ...command(`test (${vitestTests.length} files)`, [
-              "test",
-              "run",
-              "--passWithNoTests",
-              ...vitestTests,
-            ]),
-            serial: true,
-          },
-        ]
+      ? fileBatches(vitestTests, platform).map((batch, index, batches) => ({
+          ...command(
+            batches.length === 1
+              ? `test (${batch.length} files)`
+              : `test ${index + 1}/${batches.length} (${batch.length} files)`,
+            ["test", "run", "--passWithNoTests", ...batch],
+          ),
+          serial: true,
+        }))
       : []),
     ...(nodeTests.length > 0
       ? [
-          command(`node --test (${nodeTests.length} files)`, [
-            "exec",
-            "node",
-            "--test",
-            ...nodeTests,
-          ]),
+          fileCommand(
+            `node --test (${nodeTests.length} files)`,
+            ["exec", "node", "--test"],
+            nodeTests,
+          ),
         ]
       : []),
     ...[false, true].flatMap((unfiltered) => {

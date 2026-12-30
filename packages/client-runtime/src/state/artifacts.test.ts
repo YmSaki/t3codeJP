@@ -1,4 +1,3 @@
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
 import {
   type Artifact,
   ArtifactId,
@@ -7,16 +6,11 @@ import {
   type ArtifactResult,
   type ArtifactVersion,
   type ArtifactVersionSummary,
-  AuthOrchestrationOperateScope,
-  type AuthSessionState,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
+} from "@t3tools/contracts/artifact";
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,17 +18,14 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
 import { EnvironmentRegistry } from "../connection/registry.ts";
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
 import { createArtifactEnvironmentAtoms } from "./artifacts.ts";
-// @effect-diagnostics anyUnknownInErrorContext:off -- test mock for EnvironmentRegistry
 import { runAtomCommand } from "./runtime.ts";
 
 const sessions = Atom.family((_id: EnvironmentId) =>
@@ -214,13 +205,11 @@ describe("createArtifactEnvironmentAtoms", () => {
         EnvironmentRegistry,
         EnvironmentRegistry.of({
           getSupervisor: () => supervisor,
-          run: (
+          run: <A, E>(_id: EnvironmentId, effect: Effect.Effect<A, E, EnvironmentSupervisor>) =>
+            Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+          withSupervisor: <A, E>(
             _id: EnvironmentId,
-            effect: Effect.Effect<unknown, unknown, EnvironmentSupervisor>,
-          ) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
-          withSupervisor: (
-            _id: EnvironmentId,
-            run: Effect.Effect<unknown, unknown, EnvironmentSupervisor>,
+            run: Effect.Effect<A, E, EnvironmentSupervisor>,
           ) => Effect.provideService(run, EnvironmentSupervisor, supervisor),
           followStream: (
             _id: EnvironmentId,

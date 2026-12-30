@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { RuntimeRequestId } from "@t3tools/contracts";
+import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 
 import { listedThreadRollupStatus } from "./threadListStatus.core.ts";

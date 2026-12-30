@@ -1,4 +1,4 @@
-import type { RepoMonitorRule } from "@t3tools/contracts";
+import type { RepoMonitorRule } from "@t3tools/contracts/repoMonitor";
 import { getRepoMonitorPreset } from "@t3tools/shared/repoMonitorPresets.core";
 import {
   repoMonitorPresetName,

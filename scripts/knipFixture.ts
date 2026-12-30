@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The Knip fixtures use real Node module resolution.
+// oxlint-disable effecttsgo/node-builtin-import -- The Knip fixtures use real Node module resolution.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

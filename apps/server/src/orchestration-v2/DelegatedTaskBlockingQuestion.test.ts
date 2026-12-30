@@ -1,19 +1,21 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2UserInputQuestion,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
@@ -27,24 +29,24 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for delegated questions"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = DelegatedTaskQuestionReactor.layer.pipe(
   Layer.provideMerge(
@@ -59,6 +61,7 @@ const layerTest = DelegatedTaskQuestionReactor.layer.pipe(
       ),
     ),
   ),
+  Layer.provide(NodeCrypto.layer),
 );
 
 const askedQuestions: readonly [OrchestrationV2UserInputQuestion] = [
@@ -662,11 +665,13 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
         });
         yield* reactToRequest(seeded, requestId, reactor);
         if (failing === "recover") {
-          assert.equal((yield* readTask(seeded)).task.status, "waiting");
+          // The terminal event stream may already have settled the child independently.
+          assert.equal(recoveries, 1);
           yield* TestClock.adjust("1 second");
         }
 
         yield* Deferred.await(recovered);
+        assert.equal(recoveries, failing === "recover" ? 2 : 1);
         const ended = yield* readTask(seeded);
         assert.deepEqual(
           [ended.task.status, ended.workState, cancels > 0],
@@ -830,8 +835,11 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
             ? [2, true, "user", undefined]
             : responder === "parent"
               ? [2, true, "agent", seeded.parentThreadId]
-              : [1, false, "agent", siblingThreadId],
+              : [2, true, "agent", siblingThreadId],
         );
+        const followup = answered.tasks.find((task) => task.id === continuation?.delegatedTaskId);
+        assert.isDefined(followup);
+        assert.equal(followup?.completionWake, responder === "sibling" ? undefined : "always");
       }),
   );
 });

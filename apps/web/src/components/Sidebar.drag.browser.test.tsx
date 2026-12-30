@@ -29,11 +29,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 it("shows the titled preview inside and outside search results from a collapsed folder", async () => {
   await page.viewport(1400, 900);
   const [first, second] = [threadWithHistory("visible", 1), threadWithHistory("search-target", 1)];
@@ -100,7 +95,9 @@ it("shows the titled preview inside and outside search results from a collapsed 
     ).toBe(second.title);
   });
   await act(() =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })),
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }),
+    ),
   );
   await vi.waitFor(() => {
     expect(document.querySelector('body > div[aria-hidden="true"].pointer-events-none')).toBeNull();
@@ -114,6 +111,8 @@ it("keeps focus in the search box when a click picks a search result", async () 
       <input aria-label="Search threads" />
       <ul role="listbox">
         <SidebarSearchResultRow
+          resultIndex={0}
+          scrollIntoView={false}
           isSettled={false}
           thread={makeThreadFixture({ title: "Invoice export" })}
           project={null}

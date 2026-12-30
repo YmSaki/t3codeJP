@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 
 export class WebhookAddressRejected extends Schema.TaggedError<WebhookAddressRejected>()(
   "WebhookAddressRejected",
-  { message: Schema.String },
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
 // The IANA special-purpose ranges that are not globally reachable. An IPv6 address must also be
@@ -65,8 +65,7 @@ const resolveAll = (host: string) =>
 /**
  * The webhook address check and the client deliveries go through. The client resolves again
  * as it connects, to the address it checks, so DNS rebinding cannot reach a private address;
- * TLS still sees the host name. The client never follows redirects. It uses Node's http
- * module, not undici: the CLI single-executable cannot load undici through an ESM import.
+ * TLS still sees the host name. Undici's dispatcher never follows redirects.
  */
 export const make = (hosts: ReadonlyArray<string>) => {
   const allowed = new Set(hosts.map((host) => host.trim().toLowerCase()));
@@ -81,7 +80,8 @@ export const make = (hosts: ReadonlyArray<string>) => {
             // does not cover it, so a slow resolver counts as no answer.
             Effect.timeout("5 seconds"),
             Effect.mapError(
-              () => new WebhookAddressRejected({ message: `${host} could not be resolved` }),
+              (cause) =>
+                new WebhookAddressRejected({ message: `${host} could not be resolved`, cause }),
             ),
           )).map((resolved) => resolved.address);
     if (addresses.length === 0 || !addresses.every(isGloballyRoutable)) {
@@ -111,6 +111,7 @@ export const make = (hosts: ReadonlyArray<string>) => {
   return {
     check,
     allowsPlaintext: (url: URL) => allowed.has(hostOf(url)),
-    layerClient: NodeHttpClient.layerNodeHttpOptions({ lookup, autoSelectFamily: true }),
+    // The Undici client statically imports undici, which a single-executable cannot load.
+    layerClient: NodeHttpClient.layerNodeHttpOptions({ lookup }),
   };
 };

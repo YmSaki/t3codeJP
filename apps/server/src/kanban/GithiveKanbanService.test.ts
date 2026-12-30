@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { Project, ProjectId } from "@t3tools/contracts";
+import { Project } from "@t3tools/contracts/project";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";

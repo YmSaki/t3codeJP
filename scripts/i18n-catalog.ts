@@ -1,4 +1,4 @@
-import { parse, TYPE, type MessageFormatElement } from "@generaltranslation/icu";
+import { parse, TYPE, type MessageFormatElement } from "@generaltranslation/icu/parser";
 import * as NodeUtil from "node:util";
 
 type Catalog = Readonly<Record<string, unknown>>;

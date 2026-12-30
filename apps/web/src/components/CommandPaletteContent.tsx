@@ -1,24 +1,22 @@
-import { WINDOW_PALETTE_CLOSE_ID } from "@t3tools/contracts";
+import { WINDOW_PALETTE_CLOSE_ID } from "@t3tools/contracts/desktopWindowCapture";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useRef } from "react";
 
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
 
 /**
- * A view replacing another inside an open dialog mounts with focus on the body,
- * left there by the removed input. Claim it so typing cannot reach the composer
- * behind the modal. On first open the dialog's own initial focus handles it.
+ * Keeps typing out of the composer behind the modal: a view that replaces another
+ * mounts with focus on the body, and enabling or disabling the input moves focus
+ * between it and the dialog. Focus the user put on another control stays there.
  */
-function claimFocusInOpenDialog(input: HTMLInputElement) {
+function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMount: boolean) {
   const active = input.ownerDocument.activeElement;
-  if (
-    active === null ||
-    active === input.ownerDocument.body ||
-    input.closest('[role="dialog"]')?.contains(active)
-  ) {
-    input.focus();
+  const dialog = input.closest<HTMLElement>('[role="dialog"]');
+  const onShell = !active || active === input.ownerDocument.body || active === dialog;
+  if (onShell || active === input || (isMount && dialog?.contains(active))) {
+    (disabled ? dialog : input)?.focus();
   }
 }
 
@@ -68,6 +66,8 @@ export function CommandPaletteContent({
   testId,
   ...commandProps
 }: CommandPaletteContentProps) {
+  const inputDisabled = Boolean(inputProps.disabled);
+  const mountedInputRef = useRef<HTMLInputElement | null>(null);
   const gt = useGT();
   return (
     <div className="contents" data-testid={testId}>
@@ -78,8 +78,10 @@ export function CommandPaletteContent({
             {...inputProps}
             ref={(input) => {
               if (!input) return;
+              const isMount = mountedInputRef.current !== input;
+              mountedInputRef.current = input;
               restorePendingSelection(input, pendingSelectionRef);
-              claimFocusInOpenDialog(input);
+              claimFocusInOpenDialog(input, inputDisabled || input.disabled, isMount);
             }}
           />
           {inputAccessory}
@@ -126,7 +128,7 @@ export function CommandPaletteContent({
               <button
                 type="button"
                 id={WINDOW_PALETTE_CLOSE_ID}
-                aria-label={gt("Close command palette")}
+                aria-label={gt`Close command palette`}
                 className="flex cursor-pointer items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-2"
                 onClick={onClose}
               >

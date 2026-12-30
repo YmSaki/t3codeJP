@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { recordServerClock, toServerClock } from "@t3tools/client-runtime/clock";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { createLocalDispatchSnapshot } from "../ChatView.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 

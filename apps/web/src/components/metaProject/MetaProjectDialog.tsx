@@ -3,15 +3,14 @@ import {
   META_PROJECT_COLOR_TOKENS,
   META_PROJECT_ICON_NAMES,
   META_PROJECT_STANDARD_ROLES,
-  type EnvironmentId,
   type MetaProject,
   type MetaProjectColorToken,
   type MetaProjectIconName,
   type MetaProjectMember,
   type MetaProjectRole,
   type MetaProjectStandardRole,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/metaProject";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { type FormEvent, useState } from "react";
 
@@ -94,34 +93,34 @@ function buildInitialMemberDrafts(
 function colorLabel(color: MetaProjectColorToken, gt: ReturnType<typeof useGT>): string {
   switch (color) {
     case "default":
-      return gt("Primary");
+      return gt`Primary`;
     case "info":
-      return gt("Info");
+      return gt`Info`;
     case "success":
-      return gt("Success");
+      return gt`Success`;
     case "warning":
-      return gt("Warning");
+      return gt`Warning`;
     case "error":
-      return gt("Alert");
+      return gt`Alert`;
     case "secondary":
-      return gt("Neutral");
+      return gt`Neutral`;
   }
 }
 
 function iconLabel(icon: MetaProjectIconName, gt: ReturnType<typeof useGT>): string {
   switch (icon) {
     case "layers":
-      return gt("Layers");
+      return gt`Layers`;
     case "cpu":
-      return gt("Compute");
+      return gt`Compute`;
     case "globe":
-      return gt("Web");
+      return gt`Web`;
     case "box":
-      return gt("Package");
+      return gt`Package`;
     case "code":
-      return gt("Code");
+      return gt`Code`;
     case "smartphone":
-      return gt("Mobile");
+      return gt`Mobile`;
   }
 }
 
@@ -213,13 +212,13 @@ function MetaProjectDialogForm(props: {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (props.environmentId === null) {
-      showFormFailure(gt("No connected hub environment is available."), null);
+      showFormFailure(gt`No connected hub environment is available.`, null);
       return;
     }
 
     const trimmedTitle = title.trim();
     if (trimmedTitle.length === 0) {
-      showFormFailure(gt("Meta-project name is required."), null);
+      showFormFailure(gt`Meta-project name is required.`, null);
       return;
     }
 
@@ -254,10 +253,7 @@ function MetaProjectDialogForm(props: {
 
       setSubmitting(false);
       if (createResult._tag === "Failure") {
-        showFormFailure(
-          gt("Failed to create meta-project."),
-          squashAtomCommandFailure(createResult),
-        );
+        showFormFailure(gt`Failed to create meta-project.`, squashAtomCommandFailure(createResult));
         return;
       }
 
@@ -265,7 +261,7 @@ function MetaProjectDialogForm(props: {
       props.onSaved?.(saved);
       toastManager.add({
         type: "success",
-        title: gt("Meta-project created"),
+        title: gt`Meta-project created`,
         description: saved.title,
       });
       props.onOpenChange(false);
@@ -286,7 +282,7 @@ function MetaProjectDialogForm(props: {
 
     if (updateResult._tag === "Failure") {
       setSubmitting(false);
-      showFormFailure(gt("Failed to update meta-project."), squashAtomCommandFailure(updateResult));
+      showFormFailure(gt`Failed to update meta-project.`, squashAtomCommandFailure(updateResult));
       return;
     }
 
@@ -317,7 +313,7 @@ function MetaProjectDialogForm(props: {
         if (removeRes._tag === "Failure") {
           setSubmitting(false);
           showFormFailure(
-            gt("Failed to update repository memberships."),
+            gt`Failed to update repository memberships.`,
             squashAtomCommandFailure(removeRes),
           );
           return;
@@ -347,7 +343,7 @@ function MetaProjectDialogForm(props: {
         if (addRes._tag === "Failure") {
           setSubmitting(false);
           showFormFailure(
-            gt("Failed to add repository membership."),
+            gt`Failed to add repository membership.`,
             squashAtomCommandFailure(addRes),
           );
           return;
@@ -360,7 +356,7 @@ function MetaProjectDialogForm(props: {
     props.onSaved?.(latestMetaProject);
     toastManager.add({
       type: "success",
-      title: gt("Meta-project updated"),
+      title: gt`Meta-project updated`,
       description: latestMetaProject.title,
     });
     props.onOpenChange(false);
@@ -374,7 +370,7 @@ function MetaProjectDialogForm(props: {
             <Badge variant={color} size="sm">
               <MetaProjectIcon icon={icon} className="size-3.5" />
             </Badge>
-            <span>{isEditing ? gt("Edit Meta-Project") : gt("Create Meta-Project")}</span>
+            <span>{isEditing ? gt`Edit Meta-Project` : gt`Create Meta-Project`}</span>
           </span>
         </DialogTitle>
         <DialogDescription>
@@ -396,30 +392,30 @@ function MetaProjectDialogForm(props: {
         ) : null}
 
         <div className="space-y-1.5">
-          <Label htmlFor="meta-project-title">{gt("Name")}</Label>
+          <Label htmlFor="meta-project-title">{gt`Name`}</Label>
           <Input
             id="meta-project-title"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder={gt("e.g. Acme Core Platform")}
+            placeholder={gt`e.g. Acme Core Platform`}
             disabled={submitting}
           />
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="meta-project-description">{gt("Description")}</Label>
+          <Label htmlFor="meta-project-description">{gt`Description`}</Label>
           <Input
             id="meta-project-description"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder={gt("Short summary of how these repositories work together")}
+            placeholder={gt`Short summary of how these repositories work together`}
             disabled={submitting}
           />
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label>{gt("Icon")}</Label>
+            <Label>{gt`Icon`}</Label>
             <Select
               disabled={submitting || !supportsAppearance}
               value={icon}
@@ -449,7 +445,7 @@ function MetaProjectDialogForm(props: {
           </div>
 
           <div className="space-y-1.5">
-            <Label>{gt("Badge tone")}</Label>
+            <Label>{gt`Badge tone`}</Label>
             <Select
               disabled={submitting || !supportsAppearance}
               value={color}
@@ -472,26 +468,23 @@ function MetaProjectDialogForm(props: {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="meta-project-instructions">{gt("Shared Instructions (Markdown)")}</Label>
+          <Label htmlFor="meta-project-instructions">{gt`Shared Instructions (Markdown)`}</Label>
           <Textarea
             id="meta-project-instructions"
             rows={5}
             value={instructionsMd}
             onChange={(event) => setInstructionsMd(event.target.value)}
-            placeholder={gt(
-              "# Architecture Rules\n- Keep contracts in packages/contracts synchronized before editing clients.",
-            )}
+            placeholder={gt`# Architecture Rules
+- Keep contracts in packages/contracts synchronized before editing clients.`}
             disabled={submitting}
           />
         </div>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <Label>{gt("Member Repositories")}</Label>
+            <Label>{gt`Member Repositories`}</Label>
             <span className="text-xs text-muted-foreground">
-              {gt("{count} selected", {
-                count: memberDrafts.filter((draft) => draft.selected).length,
-              })}
+              {gt`${{ count: memberDrafts.filter((draft) => draft.selected).length }} selected`}
             </span>
           </div>
 
@@ -566,11 +559,7 @@ function MetaProjectDialogForm(props: {
           <T>Cancel</T>
         </DialogClose>
         <Button type="submit" disabled={submitting || props.environmentId === null}>
-          {submitting
-            ? gt("Saving...")
-            : isEditing
-              ? gt("Save Changes")
-              : gt("Create Meta-Project")}
+          {submitting ? gt`Saving...` : isEditing ? gt`Save Changes` : gt`Create Meta-Project`}
         </Button>
       </DialogFooter>
     </form>

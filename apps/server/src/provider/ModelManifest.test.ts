@@ -1,14 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ManagedPolicyDocument, ProviderDriverKind } from "@t3tools/contracts";
+import { type ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -88,13 +90,12 @@ describe("resolveProviderCatalog", () => {
       Effect.provide(
         ModelManifest.layerModelCatalog.pipe(
           Layer.provide(
-            Layer.succeed(ModelManifest.ModelManifest, {
-              current: Effect.succeed(manifest),
-              refresh: Effect.die("Catalog reads must not refresh the manifest"),
-              forceRefresh: Effect.die("Catalog reads must not refresh the manifest"),
-              refreshOnDemand: Effect.die("Catalog reads must not refresh the manifest"),
-              refreshInBackground: Effect.die("Catalog reads must not refresh the manifest"),
-            }),
+            Layer.effect(
+              ModelManifest.ModelManifest,
+              Effect.map(ModelManifest.ModelManifest, (real) =>
+                ModelManifest.ModelManifest.of({ ...real, current: Effect.succeed(manifest) }),
+              ),
+            ).pipe(Layer.provide(Layer.fresh(ModelManifest.layerTest))),
           ),
         ),
       ),

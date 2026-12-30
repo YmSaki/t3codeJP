@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { type AgentProfileReference, AgentProfileScope } from "@t3tools/contracts";
+import { type AgentProfileReference, AgentProfileScope } from "@t3tools/contracts/agentProfile";
 import { DEFAULT_HOME_DIRECTORY } from "@t3tools/shared/productIdentity";
 
 import * as ServerConfig from "../config.ts";

@@ -1,12 +1,8 @@
-import {
-  EnvironmentId,
-  type IcalFeedId,
-  type ScopedThreadRef,
-  ThreadId,
-  type ThreadIssueLink,
-  type ThreadPullRequestLink,
-  threadIssueKeyOf,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { IcalFeedId } from "@t3tools/contracts/worklog";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ThreadIssueLink, threadIssueKeyOf } from "@t3tools/contracts/issue";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   threadPullRequestKeyOf,
   threadPullRequestsOf,
@@ -71,7 +67,10 @@ import {
   useWorklogIcalFeeds,
 } from "~/state/worklog";
 
-import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "../Sidebar.logic";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import { worklogRoleMessages, worklogStatusMessages } from "./worklogCopy";
 import { resolveWorklogLiveRunStartedAtMs } from "./worklogDetail.core";
 import { generateWorklogDownload } from "./worklogDownload.core";
@@ -122,10 +121,14 @@ const RUN_STATUS_BADGE_VARIANT = {
 } as const satisfies Record<WorklogCoreEntryStatus, BadgeVariant>;
 
 // The sidebar's status, plus settled for a finished conversation and unknown when no shell is loaded.
-type WorklogThreadState = SidebarThreadStatus | "settled" | "unknown";
+type WorklogThreadState = ThreadListStatus | "settled" | "unknown";
 
 const THREAD_STATE_BADGE_VARIANT = {
   approval: "warning",
+  action: "warning",
+  connecting: "secondary",
+  reconnecting: "warning",
+  offline: "secondary",
   input: "warning",
   request: "warning",
   preparing: "info",
@@ -174,19 +177,23 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
   if (!target) return null;
 
   const threadStateLabels: Record<WorklogThreadState, string> = {
-    approval: gt("Approval", { $context: "thread status: needs approval" }),
-    input: gt("Input", { $context: "thread status: needs user input" }),
-    request: gt("Request", { $context: "thread status: guest request" }),
-    preparing: gt("Setting up"),
-    working: gt("Working", { $context: "thread status" }),
-    waiting: gt("Waiting", { $context: "thread status" }),
-    failed: gt("Failed", { $context: "thread status" }),
-    limited: gt("Limited", { $context: "thread status: usage limited" }),
-    ready: gt("Active", { $context: "worklog thread state" }),
-    settled: gt("Settled", { $context: "worklog thread state" }),
-    unknown: gt("Unknown", { $context: "worklog thread state" }),
+    action: gt`Needs you`,
+    connecting: gt`Connecting`,
+    reconnecting: gt`Reconnecting`,
+    offline: gt`Offline`,
+    approval: gt({ context: "thread status: needs approval" })`Approval`,
+    input: gt({ context: "thread status: needs user input" })`Input`,
+    request: gt({ context: "thread status: guest request" })`Request`,
+    preparing: gt`Setting up`,
+    working: gt({ context: "thread status" })`Working`,
+    waiting: gt({ context: "thread status" })`Waiting`,
+    failed: gt({ context: "thread status" })`Failed`,
+    limited: gt({ context: "thread status: usage limited" })`Limited`,
+    ready: gt({ context: "worklog thread state" })`Active`,
+    settled: gt({ context: "worklog thread state" })`Settled`,
+    unknown: gt({ context: "worklog thread state" })`Unknown`,
   };
-  const sidebarStatus = threadShell === null ? null : resolveSidebarThreadStatus(threadShell);
+  const sidebarStatus = threadShell === null ? null : resolveThreadListStatus(threadShell);
   const threadState: WorklogThreadState =
     sidebarStatus === null
       ? "unknown"
@@ -207,26 +214,26 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
             <Badge variant="outline">{`[${shortCode}] ${target.provider}`}</Badge>
             <Badge variant="secondary">{m(worklogRoleMessages[target.threadRole])}</Badge>
           </div>
-          <Button aria-label={gt("Close")} size="icon-xs" variant="ghost" onClick={props.onClose}>
+          <Button aria-label={gt`Close`} size="icon-xs" variant="ghost" onClick={props.onClose}>
             <XIcon className="size-4" />
           </Button>
         </div>
         <h2 className="text-sm font-semibold break-words">{target.title}</h2>
         <p className="text-xs break-words text-muted-foreground">
-          {target.projectTitle ?? target.projectId ?? gt("Unassigned project")}
+          {target.projectTitle ?? target.projectId ?? gt`Unassigned project`}
         </p>
       </header>
       <div className="space-y-4 px-4 pb-4">
         <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
           <div>
-            <div className="text-xs text-muted-foreground">{gt("Run status")}</div>
+            <div className="text-xs text-muted-foreground">{gt`Run status`}</div>
             <Badge variant={RUN_STATUS_BADGE_VARIANT[target.status]}>
               {m(worklogStatusMessages[target.status])}
             </Badge>
           </div>
           {threadRef !== null ? (
             <div>
-              <div className="text-xs text-muted-foreground">{gt("Thread status")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Thread status`}</div>
               <Badge variant={THREAD_STATE_BADGE_VARIANT[threadState]}>
                 {threadStateLabels[threadState]}
               </Badge>
@@ -234,7 +241,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
           ) : null}
           <div>
             <div className="text-xs text-muted-foreground">
-              {liveRunStartedAtMs !== null ? gt("Elapsed") : gt("Duration")}
+              {liveRunStartedAtMs !== null ? gt`Elapsed` : gt`Duration`}
             </div>
             {liveRunStartedAtMs !== null ? (
               <div
@@ -254,11 +261,11 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
             )}
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{gt("Turns")}</div>
+            <div className="text-xs text-muted-foreground">{gt`Turns`}</div>
             <div className="font-semibold tabular-nums">{target.turnCount}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{gt("Started")}</div>
+            <div className="text-xs text-muted-foreground">{gt`Started`}</div>
             <div className="font-medium tabular-nums">
               {formatLocalTimestamp(
                 props.block ? props.block.startedAtMs : props.slice!.sliceStartMs,
@@ -269,7 +276,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
           </div>
           {target.status === "running" ? null : (
             <div>
-              <div className="text-xs text-muted-foreground">{gt("Ended")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Ended`}</div>
               <div className="font-medium tabular-nums">
                 {formatLocalTimestamp(
                   props.block ? props.block.endedAtMs : props.slice!.sliceEndMs,
@@ -280,20 +287,20 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
             </div>
           )}
           <div>
-            <div className="text-xs text-muted-foreground">{gt("Environment")}</div>
+            <div className="text-xs text-muted-foreground">{gt`Environment`}</div>
             <div className="truncate font-medium">{environmentLabel}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{gt("Source")}</div>
+            <div className="text-xs text-muted-foreground">{gt`Source`}</div>
             <div className="font-medium">
-              {target.source === "t3_run" ? gt("T3 Code Run") : gt("Imported CLI")}
+              {target.source === "t3_run" ? gt`T3 Code Run` : gt`Imported CLI`}
             </div>
           </div>
         </div>
 
         {target.model ? (
           <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">{gt("Model")}</span>
+            <span className="text-muted-foreground">{gt`Model`}</span>
             <span className="font-mono text-xs">{target.model}</span>
           </div>
         ) : null}
@@ -301,24 +308,24 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
         <Separator />
 
         <div className="space-y-2">
-          <div className="text-xs font-medium text-muted-foreground">{gt("Execution Metrics")}</div>
+          <div className="text-xs font-medium text-muted-foreground">{gt`Execution Metrics`}</div>
           <div className="grid grid-cols-2 gap-2 text-sm">
             <div className="rounded-md border border-border px-3 py-2">
-              <div className="text-xs text-muted-foreground">{gt("Changed Files")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Changed Files`}</div>
               <div className="font-semibold tabular-nums">{target.stats.changedFilesCount}</div>
             </div>
             <div className="rounded-md border border-border px-3 py-2">
-              <div className="text-xs text-muted-foreground">{gt("Commands")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Commands`}</div>
               <div className="font-semibold tabular-nums">{target.stats.commandsCount}</div>
             </div>
             <div className="rounded-md border border-border px-3 py-2">
-              <div className="text-xs text-muted-foreground">{gt("Tokens (In / Out)")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Tokens (In / Out)`}</div>
               <div className="font-semibold tabular-nums">
                 {`${target.stats.inputTokens.toLocaleString(locale)} / ${target.stats.outputTokens.toLocaleString(locale)}`}
               </div>
             </div>
             <div className="rounded-md border border-border px-3 py-2">
-              <div className="text-xs text-muted-foreground">{gt("Estimated Cost")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Estimated Cost`}</div>
               <div className="font-semibold tabular-nums">
                 {formatUsd(target.stats.estimatedCostUsd)}
               </div>
@@ -328,7 +335,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
 
         {target.summary ? (
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-muted-foreground">{gt("Summary")}</div>
+            <div className="text-xs font-medium text-muted-foreground">{gt`Summary`}</div>
             <p className="rounded-md border border-border bg-muted/20 p-3 text-sm whitespace-pre-wrap">
               {target.summary}
             </p>
@@ -355,7 +362,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
                 }}
               >
                 <ExternalLinkIcon className="size-4" />
-                {gt("Open Thread")}
+                {gt`Open Thread`}
               </Button>
             </div>
           </>
@@ -409,12 +416,12 @@ function WorklogThreadLinks(props: {
   return (
     <>
       {links.runPullRequests.length > 0 ? (
-        <WorklogLinkGroup title={gt("From this run")}>
+        <WorklogLinkGroup title={gt`From this run`}>
           {links.runPullRequests.map(pullRequestRow)}
         </WorklogLinkGroup>
       ) : null}
       {links.issues.length + links.threadPullRequests.length > 0 ? (
-        <WorklogLinkGroup title={gt("Linked to this thread")}>
+        <WorklogLinkGroup title={gt`Linked to this thread`}>
           {links.issues.map((link) => (
             <WorklogIssueLinkRow
               key={threadIssueKeyOf(link)}
@@ -499,34 +506,32 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{gt("Worklog Statistics")}</DialogTitle>
+          <DialogTitle>{gt`Worklog Statistics`}</DialogTitle>
           <DialogDescription>
-            {gt(
-              "Parallel agent runtime, concurrency, cost, and project distribution for this range.",
-            )}
+            {gt`Parallel agent runtime, concurrency, cost, and project distribution for this range.`}
           </DialogDescription>
         </DialogHeader>
 
         <DialogPanel>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-muted/30 p-3">
-              <div className="text-xs text-muted-foreground">{gt("Parallel Total")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Parallel Total`}</div>
               <div className="text-lg font-semibold tabular-nums">
                 {formatHoursFromMs(stats.totalDurationMs)}
               </div>
             </div>
             <div className="rounded-lg border border-border bg-muted/30 p-3">
-              <div className="text-xs text-muted-foreground">{gt("Active Clock")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Active Clock`}</div>
               <div className="text-lg font-semibold tabular-nums">
                 {formatHoursFromMs(stats.totalUnionDurationMs)}
               </div>
             </div>
             <div className="rounded-lg border border-border bg-muted/30 p-3">
-              <div className="text-xs text-muted-foreground">{gt("Max Concurrency")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Max Concurrency`}</div>
               <div className="text-lg font-semibold tabular-nums">{stats.maxConcurrency}</div>
             </div>
             <div className="rounded-lg border border-border bg-muted/30 p-3">
-              <div className="text-xs text-muted-foreground">{gt("Estimated Cost")}</div>
+              <div className="text-xs text-muted-foreground">{gt`Estimated Cost`}</div>
               <div className="text-lg font-semibold tabular-nums">
                 {formatUsd(stats.totals.estimatedCostUsd)}
               </div>
@@ -534,10 +539,10 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-sm font-medium">{gt("By Agent")}</h3>
+            <h3 className="text-sm font-medium">{gt`By Agent`}</h3>
             {stats.byProvider.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                {gt("No worklog activity in this range.")}
+                {gt`No worklog activity in this range.`}
               </p>
             ) : (
               <div className="space-y-2">
@@ -570,9 +575,9 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <h3 className="text-sm font-medium">{gt("Daily Totals")}</h3>
+              <h3 className="text-sm font-medium">{gt`Daily Totals`}</h3>
               {stats.daily.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{gt("No daily records.")}</p>
+                <p className="text-xs text-muted-foreground">{gt`No daily records.`}</p>
               ) : (
                 <div className="space-y-1.5">
                   {stats.daily.map((day) => (
@@ -591,9 +596,9 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
             </div>
 
             <div className="space-y-2">
-              <h3 className="text-sm font-medium">{gt("Top Projects")}</h3>
+              <h3 className="text-sm font-medium">{gt`Top Projects`}</h3>
               {stats.topProjects.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{gt("No projects.")}</p>
+                <p className="text-xs text-muted-foreground">{gt`No projects.`}</p>
               ) : (
                 <div className="space-y-1.5">
                   {stats.topProjects.slice(0, 6).map((project) => (
@@ -615,7 +620,7 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
 
         <DialogFooter>
           <Button variant="outline" onClick={() => props.onOpenChange(false)}>
-            {gt("Close")}
+            {gt`Close`}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -662,7 +667,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
 
   const handleCreateFeed = async () => {
     if (!effectiveEnvId) return;
-    const resolvedName = feedName.trim() || gt("T3 Code Agent Worklog");
+    const resolvedName = feedName.trim() || gt`T3 Code Agent Worklog`;
     const res = await createFeed(effectiveEnvId, {
       name: resolvedName,
       timeZone: props.timeZone,
@@ -701,22 +706,18 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{gt("iCalendar Export & Subscription")}</DialogTitle>
+          <DialogTitle>{gt`iCalendar Export & Subscription`}</DialogTitle>
           <DialogDescription>
-            {gt(
-              "Download an .ics file for the current view or subscribe from Google Calendar / Apple Calendar.",
-            )}
+            {gt`Download an .ics file for the current view or subscribe from Google Calendar / Apple Calendar.`}
           </DialogDescription>
         </DialogHeader>
 
         <DialogPanel>
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3">
             <div className="min-w-0">
-              <div className="text-sm font-medium">{gt("One-click .ics Export")}</div>
+              <div className="text-sm font-medium">{gt`One-click .ics Export`}</div>
               <div className="text-xs text-muted-foreground">
-                {gt("Includes {count} worklog blocks in RFC 5545 format.", {
-                  count: props.blocks.length,
-                })}
+                {gt`Includes ${{ count: props.blocks.length }} worklog blocks in RFC 5545 format.`}
               </div>
             </div>
             <Button
@@ -726,7 +727,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
               disabled={primaryEnvironmentId === null}
             >
               <DownloadIcon className="size-4" />
-              {gt("Download .ics")}
+              {gt`Download .ics`}
             </Button>
           </div>
 
@@ -736,7 +737,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-sm font-medium">
                 <CalendarIcon className="size-4" />
-                <span>{gt("Server Subscription Feeds")}</span>
+                <span>{gt`Server Subscription Feeds`}</span>
               </div>
               {connectedEnvironments.length > 1 ? (
                 <Select
@@ -761,14 +762,14 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
 
             {effectiveEnvId === null ? (
               <p className="text-xs text-muted-foreground">
-                {gt("Connect an environment to create a live iCal subscription URL.")}
+                {gt`Connect an environment to create a live iCal subscription URL.`}
               </p>
             ) : (
               <>
                 <div className="flex gap-2">
                   <Input
                     className="flex-1"
-                    placeholder={gt("Feed name (e.g. Worklog)")}
+                    placeholder={gt`Feed name (e.g. Worklog)`}
                     value={feedName}
                     onChange={(event) => setFeedName(event.target.value)}
                   />
@@ -778,14 +779,14 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
                     variant="outline"
                     onClick={() => void handleCreateFeed()}
                   >
-                    {gt("Create URL")}
+                    {gt`Create URL`}
                   </Button>
                 </div>
 
                 {latestIssuedUrl ? (
                   <div className="space-y-1.5 rounded-lg border border-border bg-accent/40 p-3">
                     <div className="text-xs font-medium">
-                      {gt("Subscription URL (copy now; token is hashed on server)")}
+                      {gt`Subscription URL (copy now; token is hashed on server)`}
                     </div>
                     <div className="flex items-center gap-2">
                       <Input readOnly className="flex-1" value={latestIssuedUrl} />
@@ -795,17 +796,17 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
                         ) : (
                           <CopyIcon className="size-3.5" />
                         )}
-                        {copiedUrl ? gt("Copied") : gt("Copy")}
+                        {copiedUrl ? gt`Copied` : gt`Copy`}
                       </Button>
                     </div>
                   </div>
                 ) : null}
 
                 {isPending ? (
-                  <p className="text-xs text-muted-foreground">{gt("Loading feeds...")}</p>
+                  <p className="text-xs text-muted-foreground">{gt`Loading feeds...`}</p>
                 ) : feeds.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {gt("No active iCal subscription feeds on this environment.")}
+                    {gt`No active iCal subscription feeds on this environment.`}
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -817,15 +818,12 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
                         <div className="min-w-0">
                           <div className="truncate font-medium">{feed.name}</div>
                           <div className="text-xs text-muted-foreground">
-                            {gt("{timeZone} · {minutes}m gap", {
-                              timeZone: feed.timeZone,
-                              minutes: feed.gapToleranceMinutes,
-                            })}
+                            {gt`${{ timeZone: feed.timeZone }} · ${{ minutes: feed.gapToleranceMinutes }}m gap`}
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
                           <Button
-                            aria-label={gt("Rotate token")}
+                            aria-label={gt`Rotate token`}
                             disabled={!canManage}
                             size="icon-xs"
                             variant="ghost"
@@ -834,7 +832,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
                             <RefreshCwIcon className="size-3.5" />
                           </Button>
                           <Button
-                            aria-label={gt("Delete feed")}
+                            aria-label={gt`Delete feed`}
                             disabled={!canManage}
                             size="icon-xs"
                             variant="ghost-destructive"
@@ -854,7 +852,7 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
 
         <DialogFooter>
           <Button variant="outline" onClick={() => props.onOpenChange(false)}>
-            {gt("Close")}
+            {gt`Close`}
           </Button>
         </DialogFooter>
       </DialogPopup>

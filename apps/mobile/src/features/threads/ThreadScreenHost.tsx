@@ -23,6 +23,7 @@ function createThreadScreenStore() {
   // controller recreates does not re-render the thread screen. Each thread gets its own set, so a
   // send that awaits before calling its handler still reaches the thread it started on.
   let handlers = {
+    thread: null as string | null,
     latest: {} as Record<string, unknown>,
     stable: new Map<string, Handler>(),
   };
@@ -48,14 +49,10 @@ function createThreadScreenStore() {
       let next = content;
       if ("props" in content) {
         const latest = content.props as unknown as Record<string, unknown>;
+        const thread = threadKey(content.props);
+        if (thread !== handlers.thread) handlers = { thread, latest, stable: new Map() };
+        else handlers.latest = latest;
         const shown = current !== null && "props" in current ? current : null;
-        const previous = shown?.props.selectedThread;
-        const { environmentId, id } = content.props.selectedThread;
-        if (previous?.environmentId === environmentId && previous.id === id) {
-          handlers.latest = latest;
-        } else {
-          handlers = { latest, stable: new Map() };
-        }
         const shownProps = (shown?.props ?? {}) as Record<string, unknown>;
         // Controllers rebuild arrays and records with the same contents on most renders; the
         // screen keeps the ones it has, so its memoized feed and composer skip the update.
@@ -78,6 +75,11 @@ function createThreadScreenStore() {
       for (const listener of listeners) listener();
     },
   };
+}
+
+function threadKey(props: ThreadDetailScreenProps): string | null {
+  const thread = props.selectedThread as ThreadDetailScreenProps["selectedThread"] | undefined;
+  return thread === undefined ? null : JSON.stringify([thread.environmentId, thread.id]);
 }
 
 function sameContents(previous: unknown, next: unknown): boolean {

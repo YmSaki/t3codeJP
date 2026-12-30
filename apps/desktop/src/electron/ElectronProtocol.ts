@@ -16,7 +16,7 @@ import * as Electron from "electron";
 export const DESKTOP_HOST = "app";
 export const getDesktopScheme = desktopScheme;
 
-function getDesktopOrigin(isDevelopment: boolean): string {
+export function getDesktopOrigin(isDevelopment: boolean): string {
   return `${getDesktopScheme(isDevelopment)}://${DESKTOP_HOST}`;
 }
 
@@ -201,6 +201,13 @@ const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   return withContentSecurityPolicy(response, contentSecurityPolicy);
 });
 
+function isDocumentRequest(request: Request) {
+  const destination = request.headers.get("sec-fetch-dest");
+  return destination === null
+    ? request.headers.get("accept")?.includes("text/html") === true
+    : destination === "document";
+}
+
 const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
   assetDirectory: string,
@@ -220,8 +227,7 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
     return new Response(null, { status: 404 });
   }
   // Only app routes fall back to index.html; bundled chunks can skip stat and rely on readFile.
-  const mayFallbackToIndex =
-    path.extname(assetPath) === "" || request.headers.get("accept")?.includes("text/html") === true;
+  const mayFallbackToIndex = path.extname(assetPath) === "" || isDocumentRequest(request);
   let filePath = assetPath;
   if (mayFallbackToIndex) {
     const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));

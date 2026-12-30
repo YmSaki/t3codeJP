@@ -1,4 +1,4 @@
-import type { MetaProjectAppearance, MetaProjectIconName } from "@t3tools/contracts";
+import type { MetaProjectAppearance, MetaProjectIconName } from "@t3tools/contracts/metaProject";
 import { BoxIcon, Code2Icon, CpuIcon, GlobeIcon, LayersIcon, SmartphoneIcon } from "lucide-react";
 
 export const DEFAULT_META_PROJECT_APPEARANCE: MetaProjectAppearance = {

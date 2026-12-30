@@ -8,9 +8,8 @@ import {
   type Artifact,
   type ArtifactId,
   type ArtifactVersionSummary,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/artifact";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildArtifactBridgeErrorResponse,
   buildArtifactBridgeSuccessResponse,
@@ -241,7 +240,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
               buildArtifactBridgeErrorResponse(
                 req.id,
                 -32000,
-                formatErrorDescription(failure, gt("Could not update artifact state.")),
+                formatErrorDescription(failure, gt`Could not update artifact state.`),
               ),
               "*",
             );
@@ -284,7 +283,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
               buildArtifactBridgeErrorResponse(
                 req.id,
                 -32000,
-                formatErrorDescription(failure, gt("Could not submit artifact action.")),
+                formatErrorDescription(failure, gt`Could not submit artifact action.`),
               ),
               "*",
             );
@@ -316,9 +315,9 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
   if (artifact === null || version === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
-        <p>{artifactQuery.error ?? gt("Artifact could not be loaded.")}</p>
+        <p>{artifactQuery.error ?? gt`Artifact could not be loaded.`}</p>
         <Button size="sm" variant="outline" onClick={artifactQuery.refresh}>
-          {gt("Retry")}
+          {gt`Retry`}
         </Button>
       </div>
     );
@@ -370,10 +369,10 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not switch artifact version"),
+        title: gt`Could not switch artifact version`,
         description: formatErrorDescription(
           squashAtomCommandFailure(result),
-          gt("Failed to switch version."),
+          gt`Failed to switch version.`,
         ),
       });
     }
@@ -414,8 +413,8 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
       }
       toastManager.add({
         type: "error",
-        title: gt("Could not update checkbox"),
-        description: formatErrorDescription(error, gt("Failed to revise markdown artifact.")),
+        title: gt`Could not update checkbox`,
+        description: formatErrorDescription(error, gt`Failed to revise markdown artifact.`),
       });
     }
   };
@@ -431,7 +430,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     if (parseFailed || typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       toastManager.add({
         type: "warning",
-        title: gt("Shared state must be a JSON object"),
+        title: gt`Shared state must be a JSON object`,
       });
       return;
     }
@@ -458,17 +457,17 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
       postBridgeUpdate(result.value.artifact);
       toastManager.add({
         type: "success",
-        title: gt("Artifact state saved"),
+        title: gt`Artifact state saved`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not save artifact state"),
+        title: gt`Could not save artifact state`,
         description: formatErrorDescription(
           squashAtomCommandFailure(result),
-          gt("State update failed."),
+          gt`State update failed.`,
         ),
       });
     }
@@ -530,9 +529,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <Badge variant="secondary">
-            {artifact.kind === "html" ? gt("HTML") : gt("Markdown")}
-          </Badge>
+          <Badge variant="secondary">{artifact.kind === "html" ? gt`HTML` : gt`Markdown`}</Badge>
           <h2 className="truncate text-sm font-medium text-foreground">{artifact.title}</h2>
           <Badge variant="outline">
             <T>
@@ -547,7 +544,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
               void handleVersionChange(value);
             }}
           >
-            <SelectTrigger size="xs" className="w-28" aria-label={gt("Artifact version")}>
+            <SelectTrigger size="xs" className="w-28" aria-label={gt`Artifact version`}>
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
@@ -561,14 +558,14 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={fullscreen ? gt("Exit fullscreen") : gt("Enter fullscreen")}
+            aria-label={fullscreen ? gt`Exit fullscreen` : gt`Enter fullscreen`}
             onClick={() => setFullscreen((current) => !current)}
           >
             {fullscreen ? <Minimize2Icon /> : <Maximize2Icon />}
           </Button>
           {props.onClose ? (
             <Button size="xs" variant="ghost" onClick={props.onClose}>
-              {gt("Close")}
+              {gt`Close`}
             </Button>
           ) : null}
         </div>
@@ -584,19 +581,19 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
         >
           <ToggleGroupItem value="preview">
             <EyeIcon className="size-3.5" />
-            <span>{gt("Preview")}</span>
+            <span>{gt`Preview`}</span>
           </ToggleGroupItem>
           <ToggleGroupItem value="source">
             <Code2Icon className="size-3.5" />
-            <span>{gt("Source")}</span>
+            <span>{gt`Source`}</span>
           </ToggleGroupItem>
           <ToggleGroupItem value="state">
             <DatabaseIcon className="size-3.5" />
-            <span>{gt("State")}</span>
+            <span>{gt`State`}</span>
           </ToggleGroupItem>
           <ToggleGroupItem value="diff">
             <GitCompareIcon className="size-3.5" />
-            <span>{gt("Diff")}</span>
+            <span>{gt`Diff`}</span>
           </ToggleGroupItem>
         </ToggleGroup>
         <span className="text-xs text-muted-foreground">
@@ -669,7 +666,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
           <div className="flex h-full flex-col gap-3 p-4">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-muted-foreground">
-                {gt("Edit shared JSON state (16 KiB UTF-8 max)")}
+                {gt`Edit shared JSON state (16 KiB UTF-8 max)`}
               </span>
               <Button
                 size="sm"
@@ -679,7 +676,7 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
                 }}
               >
                 <CheckIcon />
-                <span>{gt("Save state")}</span>
+                <span>{gt`Save state`}</span>
               </Button>
             </div>
             <div className="flex min-h-0 flex-1 flex-col font-mono text-xs">
@@ -696,16 +693,13 @@ export function ArtifactPanel(props: ArtifactPanelProps) {
             <div className="p-4">
               {version.version <= 1 ? (
                 <p className="text-sm text-muted-foreground">
-                  {gt("Version 1 has no previous version to compare against.")}
+                  {gt`Version 1 has no previous version to compare against.`}
                 </p>
               ) : compareQuery.isPending && compareQuery.data === null ? (
                 <Spinner size="sm" />
               ) : diffText === "" ? (
                 <p className="text-sm text-muted-foreground">
-                  {gt("No line differences between v{from} and v{to}.", {
-                    from: compareFromVersion ?? 1,
-                    to: version.version,
-                  })}
+                  {gt`No line differences between v${{ from: compareFromVersion ?? 1 }} and v${{ to: version.version }}.`}
                 </p>
               ) : (
                 <pre className="rounded-lg border border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
@@ -764,9 +758,7 @@ function MarkdownRevisionForm(props: {
   const [rangeStart, setRangeStart] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
   const [commentText, setCommentText] = useState("");
-  const staleGuidance = gt(
-    "This document has a newer version. Open the latest version and select the passage again.",
-  );
+  const staleGuidance = gt`This document has a newer version. Open the latest version and select the passage again.`;
   const handleSendRevisionComment = async () => {
     const built = buildMarkdownRevisionAction({
       artifactId: props.artifact.id,
@@ -781,20 +773,16 @@ function MarkdownRevisionForm(props: {
     if (!built.ok) {
       toastManager.add(
         built.reason === "invalid"
-          ? { type: "warning", title: gt("Invalid line range or empty instruction") }
+          ? { type: "warning", title: gt`Invalid line range or empty instruction` }
           : {
               type: "warning",
-              title: gt("Could not send revision request"),
+              title: gt`Could not send revision request`,
               description:
                 built.reason === "stale"
                   ? staleGuidance
                   : built.reason === "unresolved"
-                    ? gt(
-                        "This passage could not be found in the document source. Select a longer passage or use a line range.",
-                      )
-                    : gt("Use {max} characters or fewer.", {
-                        max: ARTIFACT_PROMPT_TEXT_MAX_LENGTH,
-                      }),
+                    ? gt`This passage could not be found in the document source. Select a longer passage or use a line range.`
+                    : gt`Use ${{ max: ARTIFACT_PROMPT_TEXT_MAX_LENGTH }} characters or fewer.`,
             },
       );
       return;
@@ -814,13 +802,13 @@ function MarkdownRevisionForm(props: {
         }
         toastManager.add({
           type: "success",
-          title: gt("Revision request sent"),
+          title: gt`Revision request sent`,
         });
       } else {
         toastManager.add({
           type: "warning",
-          title: gt("Revision request was not sent"),
-          description: gt("No active turn could be started for this thread."),
+          title: gt`Revision request was not sent`,
+          description: gt`No active turn could be started for this thread.`,
         });
       }
       return;
@@ -831,8 +819,8 @@ function MarkdownRevisionForm(props: {
       if (stale) props.onStaleVersion();
       toastManager.add({
         type: stale ? "warning" : "error",
-        title: gt("Could not send revision request"),
-        description: stale ? staleGuidance : formatErrorDescription(failure, gt("Request failed.")),
+        title: gt`Could not send revision request`,
+        description: stale ? staleGuidance : formatErrorDescription(failure, gt`Request failed.`),
       });
     }
   };
@@ -853,14 +841,14 @@ function MarkdownRevisionForm(props: {
               props.onClearSelection();
             }}
           >
-            {gt("Clear selection")}
+            {gt`Clear selection`}
           </Button>
         </div>
       ) : null}
       <Textarea
         size="sm"
-        aria-label={gt("Request AI revision")}
-        placeholder={gt("Describe how the agent should revise this document...")}
+        aria-label={gt`Request AI revision`}
+        placeholder={gt`Describe how the agent should revise this document...`}
         value={commentText}
         onChange={(event) => setCommentText(event.target.value)}
       />
@@ -876,7 +864,7 @@ function MarkdownRevisionForm(props: {
             <ChevronDownIcon
               className={cn("size-3.5 transition-transform", rangeOpen && "rotate-180")}
             />
-            <span>{gt("Specific line range")}</span>
+            <span>{gt`Specific line range`}</span>
           </CollapsibleTrigger>
           <Button
             size="sm"
@@ -886,7 +874,7 @@ function MarkdownRevisionForm(props: {
             }}
           >
             <SendIcon />
-            <span>{gt("Send revision request")}</span>
+            <span>{gt`Send revision request`}</span>
           </Button>
         </div>
         <CollapsiblePanel>
@@ -895,19 +883,19 @@ function MarkdownRevisionForm(props: {
               type="number"
               size="compact"
               className="w-24"
-              aria-label={gt("Start line")}
+              aria-label={gt`Start line`}
               value={rangeStart}
               onChange={(event) => {
                 props.onClearSelection();
                 setRangeStart(event.target.value);
               }}
             />
-            <span className="text-xs text-muted-foreground">{gt("to")}</span>
+            <span className="text-xs text-muted-foreground">{gt`to`}</span>
             <Input
               type="number"
               size="compact"
               className="w-24"
-              aria-label={gt("End line")}
+              aria-label={gt`End line`}
               value={rangeEnd}
               onChange={(event) => {
                 props.onClearSelection();
@@ -915,7 +903,7 @@ function MarkdownRevisionForm(props: {
               }}
             />
             <span className="text-xs text-muted-foreground">
-              {gt("Line numbers are in the {tab} tab.", { tab: gt("Source") })}
+              {gt`Line numbers are in the ${{ tab: gt`Source` }} tab.`}
             </span>
           </div>
         </CollapsiblePanel>

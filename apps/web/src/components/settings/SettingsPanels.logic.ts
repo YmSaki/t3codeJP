@@ -1,32 +1,29 @@
-import type {
-  BackgroundActivityProfile,
-  BackgroundActivitySettings,
-  ProviderInstanceConfig,
-  PreviewViewportSetting,
-  ProviderInstanceId,
-  ServerConfig,
-  ServerSettings,
-  SidebarProjectGroupingMode,
-  UnifiedSettings,
-} from "@t3tools/contracts";
-import { isTelemetrySending, telemetryRecipientHost } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { isTelemetrySending } from "@t3tools/contracts/server";
+import { telemetryRecipientHost } from "@t3tools/contracts/server";
+
+import { managedTelemetryOffMessage } from "../../state/managedPolicy";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
+  type BackgroundActivityProfile,
+  type BackgroundActivitySettings,
+  type ServerSettings,
+  type SidebarProjectGroupingMode,
+  type UnifiedSettings,
   DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
 } from "@t3tools/contracts/settings";
 import {
-  getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
   normalizeServerBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
-import { managedTelemetryOffMessage } from "../../state/managedPolicy";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";
@@ -73,11 +70,12 @@ type TypographySettings = Pick<
   | "fontSizePrompt"
   | "fontSizeCode"
   | "fontSizeTerminal"
+  | "fontSmoothing"
 >;
 
 export function getChangedTypographySettingLabels(
   settings: TypographySettings,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string[] {
   return [
     ...(settings.fontFamilySans !== DEFAULT_UNIFIED_SETTINGS.fontFamilySans ||
@@ -96,6 +94,9 @@ export function getChangedTypographySettingLabels(
     settings.fontSizeTerminal !== DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal
       ? [resolve(msg("Terminal font"))]
       : []),
+    ...(settings.fontSmoothing !== DEFAULT_UNIFIED_SETTINGS.fontSmoothing
+      ? [resolve(msg("Font smoothing"))]
+      : []),
   ];
 }
 
@@ -109,7 +110,7 @@ export interface TelemetryTarget {
 /** What decides a server's sending instead of the saved preference, if anything does. */
 export function telemetryStatusReason(
   config: TelemetryTarget["config"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   const status = config?.telemetry;
   if (status === undefined) return undefined;
@@ -146,7 +147,7 @@ export function telemetryStatusReason(
 /** Why sending differs from the saved preference, for each target where it does. */
 export function telemetryOverrideNotes(
   targets: ReadonlyArray<TelemetryTarget>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): Array<{ readonly environmentId: string; readonly text: string }> {
   return targets.flatMap(({ environmentId, label, savedEnabled, config }) => {
     const status = config?.telemetry;
@@ -158,10 +159,7 @@ export function telemetryOverrideNotes(
     return [
       {
         environmentId,
-        text:
-          targets.length > 1
-            ? resolve(msg("{environment}: {reason}", { environment: label, reason }))
-            : reason,
+        text: targets.length > 1 ? resolve(msg`${{ environment: label }}: ${{ reason }}`) : reason,
       },
     ];
   });
@@ -173,7 +171,7 @@ export function telemetryOverrideNotes(
  */
 export function telemetryRecipientNotes(
   targets: ReadonlyArray<TelemetryTarget>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): Array<{ readonly environmentId: string; readonly text: string; readonly blocked: boolean }> {
   return targets.map(({ environmentId, label, config }) => {
     const host = telemetryRecipientHost(config?.telemetry);
@@ -188,30 +186,17 @@ export function telemetryRecipientNotes(
             );
     } else if (!details) {
       text = resolve(
-        msg(
-          "Usage data destination: {host}. To enable sharing here, ask the administrator to specify the operator, retention policy and third-party transfers.",
-          { host },
-        ),
+        msg`Usage data destination: ${{ host }}. To enable sharing here, ask the administrator to specify the operator, retention policy and third-party transfers.`,
       );
     } else {
       text = resolve(
-        msg(
-          "Usage data destination: {host}. Operator: {operator}. Retention: {retention}. Third-party transfers: {transfers}.",
-          {
-            host,
-            operator: details.operator,
-            retention: details.retention,
-            transfers: details.transfers,
-          },
-        ),
+        msg`Usage data destination: ${{ host }}. Operator: ${{ operator: details.operator }}. Retention: ${{ retention: details.retention }}. Third-party transfers: ${{ transfers: details.transfers }}.`,
       );
     }
     return {
       environmentId,
       text:
-        targets.length > 1
-          ? resolve(msg("{environment}: {reason}", { environment: label, reason: text }))
-          : text,
+        targets.length > 1 ? resolve(msg`${{ environment: label }}: ${{ reason: text }}`) : text,
       blocked: !host || !details,
     };
   });
@@ -246,7 +231,7 @@ function isSamePreviewViewport(
 
 export function getChangedBrowserSettingLabels(
   settings: BrowserDefaultSettings,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string[] {
   return [
     ...(isSamePreviewViewport(
@@ -318,32 +303,7 @@ export function backgroundActivitySharedPolicySettings(
   };
 }
 
-export function buildProviderInstanceUpdatePatch(input: {
-  readonly settings: Pick<ServerSettings, "providerInstances">;
-  readonly instanceId: ProviderInstanceId;
-  readonly instance: ProviderInstanceConfig;
-  readonly textGenerationModelSelection?:
-    | ServerSettings["textGenerationModelSelection"]
-    | undefined;
-}): Partial<UnifiedSettings> {
-  return {
-    providerInstances: {
-      ...input.settings.providerInstances,
-      [input.instanceId]: input.instance,
-    },
-    ...(input.textGenerationModelSelection !== undefined
-      ? { textGenerationModelSelection: input.textGenerationModelSelection }
-      : {}),
-  };
-}
-
 export const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
-
-type BackgroundActivityOverridePatch = Partial<{
-  [K in keyof BackgroundActivitySettings["overrides"]]:
-    | BackgroundActivitySettings["overrides"][K]
-    | undefined;
-}>;
 
 export function durationToSeconds(duration: Duration.Duration): number {
   return Math.round(Duration.toMillis(duration) / 1_000);
@@ -354,37 +314,6 @@ export function normalizeIntervalSeconds(value: number | null, minimum = 0): num
     return minimum;
   }
   return Math.max(minimum, Math.round(value));
-}
-
-export function backgroundActivityOverrideSettings(
-  current: BackgroundActivitySettings,
-  resolved: ReturnType<typeof resolveServerBackgroundActivitySettings>,
-  overrides: BackgroundActivityOverridePatch,
-) {
-  const nextOverrides: BackgroundActivityOverridePatch = {
-    automaticGitFetchInterval: resolved.automaticGitFetchInterval,
-    providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
-    hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
-    hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
-    pauseWhenHostLocked: resolved.pauseWhenHostLocked,
-    pauseWhenHostLowPower: resolved.pauseWhenHostLowPower,
-    pauseWhenClientLowPower: resolved.pauseWhenClientLowPower,
-    pauseWhenOnBattery: resolved.pauseWhenOnBattery,
-    ...overrides,
-  };
-  for (const [key, value] of Object.entries(nextOverrides)) {
-    if (value === undefined) {
-      delete nextOverrides[key as keyof typeof nextOverrides];
-    }
-  }
-  return {
-    backgroundActivity: {
-      schemaVersion: 1 as const,
-      profile: "custom" as const,
-      baseProfile: getBackgroundActivityBaseProfile(current),
-      overrides: nextOverrides as BackgroundActivitySettings["overrides"],
-    },
-  };
 }
 
 /**

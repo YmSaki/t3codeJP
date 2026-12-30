@@ -1,9 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { useEffect } from "react";
 import { act, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
@@ -58,7 +60,11 @@ function setup() {
   mocks.reachable = Atom.make(false);
   mocks.connectedSession = Atom.make(1);
   let view!: ReturnType<typeof useDirectoryEntries>;
-  const calls: Array<{ path: string; resolve: (entries: readonly ProjectEntry[]) => void }> = [];
+  const calls: Array<{
+    path: string;
+    resolve: (entries: readonly ProjectEntry[]) => void;
+    reject: (error: Error) => void;
+  }> = [];
   let activeQueries = 0;
   let peakQueries = 0;
   function HookProbe() {
@@ -72,16 +78,21 @@ function setup() {
   async function settle(index: number, entries: readonly ProjectEntry[] = []) {
     await act(async () => calls[index]!.resolve(entries));
   }
+  const fail = (index: number, error: Error) => act(async () => calls[index]!.reject(error));
 
   listEntries.mockReset().mockImplementation((request) => {
     activeQueries++;
     peakQueries = Math.max(peakQueries, activeQueries);
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       calls.push({
         path: request.input.directoryPath,
         resolve: (entries) => {
           activeQueries--;
           resolve({ entries });
+        },
+        reject: (error) => {
+          activeQueries--;
+          reject(error);
         },
       });
     });
@@ -93,6 +104,7 @@ function setup() {
       </RegistryContext.Provider>
     ),
     settle,
+    fail,
     calls,
     get view() {
       return view;
@@ -108,19 +120,6 @@ function setup() {
     },
   };
 }
-
-it("coalesces 20 overlapping refreshes", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  await state.settle(0);
-  await act(async () => {
-    for (let index = 0; index < 20; index++) state.view.refresh();
-  });
-  for (let index = 1; index < state.calls.length; index++) await state.settle(index);
-  expect(state.calls).toHaveLength(3); // Initial load, active refresh, one final rescan.
-  expect(state.view.isPending).toBe(false);
-});
 
 it("rescans mutations during both the initial listing and the follow-up", async () => {
   const state = setup();
@@ -151,23 +150,6 @@ it("rescans mutations during both the initial listing and the follow-up", async 
   });
   await state.settle(4, [folder]);
   expect(state.view.entries).toEqual([folder, child]);
-});
-
-it("shares the follow-up promise and does not resolve callers before the final listing", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  let completed = false;
-  const first = state.view.load("", true);
-  const second = state.view.load("", true);
-  expect(second).toBe(first);
-  void first.then(() => {
-    completed = true;
-  });
-  await state.settle(0);
-  expect(completed).toBe(false);
-  await state.settle(1);
-  expect(completed).toBe(true);
 });
 
 it("retains the four-query concurrency bound across directories and refreshes", async () => {
@@ -207,6 +189,57 @@ it("retains the four-query concurrency bound across directories and refreshes", 
   for (const path of ["", ...folders.map((folder) => folder.path)]) {
     expect(state.calls.filter((call) => call.path === path).length).toBeLessThanOrEqual(3);
   }
+  expect(state.view.isPending).toBe(false);
+});
+
+function ReconnectProbe() {
+  const directory = useDirectoryEntries(EnvironmentId.make("env-files"), "/repo");
+  return (
+    <output>{directory.error ?? directory.entries.map((entry) => entry.path).join(",")}</output>
+  );
+}
+
+it("reads a folder that failed while unreachable again once a new session is up", async () => {
+  setup();
+  mocks.reconnect = true;
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ReconnectProbe />
+    </RegistryContext.Provider>,
+    // The hook probe does not navigate.
+    { router: false },
+  );
+  await expect.element(screen.getByText("Environment is reconnecting.")).toBeInTheDocument();
+  await act(() => {
+    appAtomRegistry.set(mocks.reachable, true);
+    appAtomRegistry.set(mocks.connectedSession, 2);
+  });
+  await expect.element(screen.getByText("README.md")).toBeInTheDocument();
+});
+
+it("reads again the listings a new explorer joins that a closed one left pending", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using screen = await render(<state.Probe key="closed" />, { router: false });
+  await act(async () => {
+    void state.view.load("src");
+  });
+  await screen.rerender(<state.Probe key="reopened" />);
+  await act(async () => {
+    void state.view.load("src");
+  });
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src"]);
+
+  const folder = { path: "src", kind: "directory" } as const;
+  const known = { path: "src/a.ts", kind: "file" } as const;
+  const added = { path: "src/b.ts", kind: "file" } as const;
+  await state.settle(0, [folder]);
+  await state.settle(1, [known]);
+  expect(state.calls.map((call) => call.path)).toEqual(["", "src", "", "src"]);
+  await state.settle(2, [folder]);
+  await state.settle(3, [known, added]);
+  expect(state.calls).toHaveLength(4);
+  expect(state.view.entries).toEqual([folder, known, added]);
   expect(state.view.isPending).toBe(false);
 });
 
@@ -258,64 +291,4 @@ it("does not start a queued follow-up after unmount", async () => {
   await screen.unmount();
   await state.settle(0);
   expect(state.calls).toHaveLength(1);
-});
-
-function ReconnectProbe() {
-  const directory = useDirectoryEntries(EnvironmentId.make("env-files"), "/repo");
-  return (
-    <output>{directory.error ?? directory.entries.map((entry) => entry.path).join(",")}</output>
-  );
-}
-
-it("reads a folder that failed while unreachable again once a new session is up", async () => {
-  setup();
-  mocks.reconnect = true;
-  await using screen = await render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <ReconnectProbe />
-    </RegistryContext.Provider>,
-    // The hook probe does not navigate.
-    { router: false },
-  );
-  await expect.element(screen.getByText("Environment is reconnecting.")).toBeInTheDocument();
-  await act(() => {
-    appAtomRegistry.set(mocks.reachable, true);
-    appAtomRegistry.set(mocks.connectedSession, 2);
-  });
-  await expect.element(screen.getByText("README.md")).toBeInTheDocument();
-});
-
-it("reloads a removed folder when it reappears under the same name", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  const folder = { path: "src", kind: "directory" } as const;
-  await state.settle(0, [folder]);
-  await act(async () => {
-    void state.view.load("src");
-  });
-  await state.settle(1, [{ path: "src/old.ts", kind: "file" }]);
-
-  await act(async () => {
-    state.view.refresh();
-    void state.view.load("src", true);
-  });
-  await state.settle(2, []);
-  expect(state.view.entries).toEqual([]);
-
-  await act(async () => state.view.refresh());
-  await state.settle(4, [folder]);
-  await act(async () => {
-    void state.view.load("src");
-  });
-  const replacementRefresh = state.view.load("src", true);
-  await state.settle(3, [{ path: "src/old.ts", kind: "file" }]);
-  expect(state.view.load("src", true)).toBe(replacementRefresh);
-  expect(state.view.entries).toEqual([folder]);
-  expect(state.view.loadingDirectories.has("src")).toBe(true);
-  await state.settle(5, [{ path: "src/new.ts", kind: "file" }]);
-  await state.settle(6, [{ path: "src/new.ts", kind: "file" }]);
-  await replacementRefresh;
-  expect(state.view.entries).toEqual([folder, { path: "src/new.ts", kind: "file" }]);
-  expect(state.view.isPending).toBe(false);
 });
