@@ -7,10 +7,10 @@ import {
   type ExtendedAgentSessionSource,
   type ImportedSessionThreadReference,
   type ImportedSessionThreadSummary,
-  type ThreadId,
   type UnifiedAgentSessionImportResult,
   type UnifiedAgentSessionScanResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentSessions";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildImportDiagnosticSummary,
   importPathComparisonKey,

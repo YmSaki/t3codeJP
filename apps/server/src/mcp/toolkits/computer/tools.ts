@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 

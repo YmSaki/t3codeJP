@@ -359,7 +359,7 @@ const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* 
   // Startup extraction inherits the harness PATH. Expose tar without discovering a real Codex.
   const tools = `${baseDir}/tools-on-path`;
   yield* fs.makeDirectory(tools);
-  yield* fs.writeFileString(`${tools}/tar`, '#!/bin/sh\nPATH=/usr/bin:/bin exec tar "$`"\n', {
+  yield* fs.writeFileString(`${tools}/tar`, '#!/bin/sh\nPATH=/usr/bin:/bin exec tar "$@"\n', {
     mode: 0o755,
   });
   return yield* makeHarness({ baseDir, environment: { PATH: tools } });

@@ -1,14 +1,13 @@
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import { engines, speakers, synthesizeJapanese } from "./japaneseSpeech.ts";
 import type { speechMirrors } from "./speechMirrors.core.ts";
-// @effect-diagnostics nodeBuiltinImport:off - worker parallelism comes from the host's CPU count.
 import * as NodeOS from "node:os";
 import {
   SpeechSynthesisError,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisModelInstall,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import {
   AUDIO_CPP_ESPEAK_DATA,
   AUDIO_CPP_VERSION,
@@ -528,10 +527,8 @@ const make = Effect.fn("LocalSpeechSynthesis.make")(function* (
       }
     }).pipe(
       Effect.scoped,
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit)
-          ? Effect.void
-          : fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore),
+      Effect.onError(() =>
+        fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore),
       ),
     );
   });
@@ -646,10 +643,10 @@ const make = Effect.fn("LocalSpeechSynthesis.make")(function* (
     } satisfies SpeechSynthesisCatalog;
   });
 
-  const findModel = (modelId: string) =>
-    Effect.fromNullishOr(LOCAL_SYNTHESIS_MODELS.find((model) => model.id === modelId)).pipe(
-      Effect.mapError(() => new LocalSynthesisUnknownModel()),
-    );
+  const findModel = (modelId: string) => {
+    const model = LOCAL_SYNTHESIS_MODELS.find((candidate) => candidate.id === modelId);
+    return model ? Effect.succeed(model) : Effect.fail(new LocalSynthesisUnknownModel());
+  };
   const findFiles = (modelId: string) => findModel(modelId).pipe(Effect.map(modelFiles));
 
   // Publishes the transfer before forking: a cached file can finish before forkIn returns.
@@ -738,7 +735,7 @@ const make = Effect.fn("LocalSpeechSynthesis.make")(function* (
   // One native request at a time; the worker process holds a single loaded model.
   const permit = yield* Semaphore.make(1);
   let worker: { readonly modelId: string; readonly model: LocalSynthesisModel } | undefined;
-  // @effect-diagnostics-next-line abortControllerInEffect:off - The cached worker must also stop on service shutdown.
+  // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The cached worker must also stop on service shutdown.
   const lifetime = new AbortController();
   const unloadWorker = Effect.promise(async () => {
     const current = worker;

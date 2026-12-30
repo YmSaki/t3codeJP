@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - owns Metro and writes result files.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- owns Metro and writes result files.
 /**
  * Drives the T3 Code iOS dev client on one simulator against an isolated server with scripted
  * replies, and grades app behavior from the dev-only probe and server state. See README.md.
@@ -15,8 +15,10 @@ import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Command, Flag } from "effect/cli";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { mobileDevClient } from "../../apps/mobile/app-identity.core.mts";
 import { CASES, type MobileBehaviorCase } from "./cases.ts";

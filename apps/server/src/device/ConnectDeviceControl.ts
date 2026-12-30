@@ -4,8 +4,8 @@ import {
   type ConnectDeviceOperation,
   type ConnectDeviceRequest,
   DeviceToolUnavailableError,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

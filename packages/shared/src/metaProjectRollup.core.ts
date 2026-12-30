@@ -1,10 +1,10 @@
-import {
-  type EnvironmentId,
-  type IsoDateTime,
-  isUnfinishedRunStatus,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { isUnfinishedRunStatus } from "@t3tools/contracts/orchestrationV2";
 
 export type RollupPullRequestState = "open" | "closed" | "merged";
 export type RollupPullRequestChecksState = "passing" | "failing" | "pending";

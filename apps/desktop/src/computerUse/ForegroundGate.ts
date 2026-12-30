@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off -- The notice runs in Electron callbacks outside any Effect fiber.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- The notice runs in Electron callbacks outside any Effect fiber.
 // Shows the user which window an agent is about to bring to the front, and lets them stop it.
 import * as Electron from "electron";
 import { msg } from "gt-i18n";

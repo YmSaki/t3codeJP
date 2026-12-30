@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds the environment for plain Node smoke scripts.
+// oxlint-disable effecttsgo/node-builtin-import -- builds the environment for plain Node smoke scripts.
 import * as NodePath from "node:path";
 
 // Let the Windows ACL command report its own 60s timeout before stopping the server.

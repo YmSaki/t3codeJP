@@ -12,12 +12,14 @@ import {
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 class CliReleaseIndexError extends Schema.TaggedError<
   CliReleaseIndexError,
   { readonly brand: unique symbol }
->()("CliReleaseIndexError", { reason: Schema.String }) {}
+>()("CliReleaseIndexError", { reason: Schema.String, cause: Schema.optional(Schema.Defect()) }) {}
 
 const ReleaseIndex = Schema.Array(
   Schema.Struct({
@@ -52,7 +54,9 @@ const searchCliReleases = Effect.fn("cloud.cli_release_index.search")(function* 
     const body = yield* httpClient.execute(authenticatedRequest).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap((response) => response.text),
-      Effect.mapError(() => new CliReleaseIndexError({ reason: "Could not list t3 releases." })),
+      Effect.mapError(
+        (cause) => new CliReleaseIndexError({ cause, reason: "Could not list t3 releases." }),
+      ),
       Effect.timeoutOrElse({
         duration: RELEASE_INDEX_TIMEOUT,
         orElse: () =>
@@ -61,7 +65,11 @@ const searchCliReleases = Effect.fn("cloud.cli_release_index.search")(function* 
     );
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
-        () => new CliReleaseIndexError({ reason: "The t3 release index had an unexpected shape." }),
+        (cause) =>
+          new CliReleaseIndexError({
+            cause,
+            reason: "The t3 release index had an unexpected shape.",
+          }),
       ),
     );
     const match = select(releases);

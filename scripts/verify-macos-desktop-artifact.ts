@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- The artifact check runs native macOS tools and reports the results.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";

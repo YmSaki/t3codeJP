@@ -1,4 +1,5 @@
-import type { DesktopConnectMachine, EnvironmentId } from "@t3tools/contracts";
+import type { DesktopConnectMachine } from "@t3tools/contracts/environmentHttp";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { desktopDevice } from "~/cloud/linkEnvironmentAtoms";

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Eval-only I/O: read real repository instructions and replay shell calls without executing them.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The eval runner reads local fixtures and launches the provider CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -8,7 +8,9 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { proxyConfig } from "../shared/proxy.ts";
 import { cases } from "./cases.ts";
 import { grade } from "./grade.ts";

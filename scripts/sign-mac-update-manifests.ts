@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Streams release archives through node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Streams release archives through node:crypto.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

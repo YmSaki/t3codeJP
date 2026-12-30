@@ -1,4 +1,4 @@
-import type { DesktopConnectAction, DesktopConnectState } from "@t3tools/contracts";
+import type { DesktopConnectAction, DesktopConnectState } from "@t3tools/contracts/environmentHttp";
 import { OFFICIAL_CONNECT } from "@t3tools/shared/productConfig";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

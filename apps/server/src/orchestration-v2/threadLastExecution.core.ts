@@ -1,9 +1,5 @@
-import {
-  OrchestrationV2ThreadLastExecution,
-  PositiveInt,
-  ProviderTurnId,
-  type RunId,
-} from "@t3tools/contracts";
+import { OrchestrationV2ThreadLastExecution } from "@t3tools/contracts/orchestrationV2";
+import { PositiveInt, ProviderTurnId, type RunId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 /** The projection column: the wire summary plus the order key that keeps late reports out. */

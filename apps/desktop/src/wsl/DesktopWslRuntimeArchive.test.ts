@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures compute the digest the release pins.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures compute the digest the release pins.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

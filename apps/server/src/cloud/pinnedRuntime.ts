@@ -5,6 +5,7 @@ import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import { compareExactServiceVersions } from "./serviceProtocol.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as CliError from "effect/cli/CliError";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -110,6 +111,10 @@ export class PinnedRuntimePreflightBlockedError extends Schema.TaggedError<Pinne
 ) {
   override get message(): string {
     return this.reason;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

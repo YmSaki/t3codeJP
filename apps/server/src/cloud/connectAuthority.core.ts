@@ -1,4 +1,4 @@
-import type { EnvironmentCloudLinkSuspension } from "@t3tools/contracts";
+import type { EnvironmentCloudLinkSuspension } from "@t3tools/contracts/environmentHttp";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 

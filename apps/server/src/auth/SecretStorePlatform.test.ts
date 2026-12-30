@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test reads ACLs back through the same OS tools.
+// oxlint-disable effecttsgo/node-builtin-import -- The test reads ACLs back through the same OS tools.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

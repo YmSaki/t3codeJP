@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date -- The macOS updater probe timestamps its native process log.
 // Issue #143 A1: records the code-signing facts of two explicitly unsigned builds. It launches no
 // app, serves no feed and installs nothing. A2 (the in-app update itself) is never run here.
 import * as HostProcess from "@t3tools/shared/HostProcess";

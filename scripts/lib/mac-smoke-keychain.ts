@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - uses macOS security and codesign in native smoke tests.
+// oxlint-disable effecttsgo/node-builtin-import -- uses macOS security and codesign in native smoke tests.
 import * as NodeAssert from "node:assert/strict";
 import { PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import * as NodeChildProcess from "node:child_process";

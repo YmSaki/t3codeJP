@@ -1,5 +1,5 @@
 // @ts-check
-// @effect-diagnostics globalConsole:off - Runs on the runner's Node in the Check job.
+/// <reference types="node" />
 // Decides whether CI passes from every job's result. A job may skip only when `changes` said
 // every gate it represents was not needed; anything else, including an unknown gate, fails.
 

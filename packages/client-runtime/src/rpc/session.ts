@@ -480,9 +480,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
-      ...(options.modelCapabilityProfiles === true
-        ? { modelCapabilityProfiles: true, providerCheckStamps: true }
-        : {}),
+      ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     };
   };
   // Config state merges fetched snapshots, discovery deltas, and check-stamp deltas back in,
@@ -491,6 +489,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     input: ServerConfigSubscriptionInput,
   ): ServerConfigSubscriptionInput => ({
     ...input,
+    ...(input.modelCapabilityProfiles === true && input.providerCheckStamps === undefined
+      ? { providerCheckStamps: true }
+      : {}),
     discoveryDeltas: input.discoveryDeltas ?? true,
     checkStampDeltas: input.checkStampDeltas ?? true,
   });

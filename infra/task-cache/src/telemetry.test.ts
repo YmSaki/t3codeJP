@@ -1,14 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - launcher integration with filesystem and fetch.
+// oxlint-disable effecttsgo/node-builtin-import -- launcher integration with filesystem and fetch.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 import { flushTelemetry, observeSummaries, summarize } from "./telemetry.ts";
-
-vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>();
-  return { ...fs, rmdirSync: vi.fn(fs.rmdirSync) };
-});
 
 const task = (result: unknown) => ({
   package_name: "@team/server",
@@ -166,7 +161,7 @@ it("drops revoked credentials and continues delivering other queued endpoints", 
   }
 });
 
-it("delivers an event queued while the previous flusher releases its lock", async () => {
+it("delivers an event queued after the last scan but before the flusher returns", async () => {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cache-handoff-"));
   const endpoint = "https://cache.example/projects/t3code";
   try {
@@ -181,21 +176,17 @@ it("delivers an event queued while the previous flusher releases its lock", asyn
     using request = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
-    const rmdirSync = vi.mocked(NodeFS.rmdirSync);
-    const release = rmdirSync.getMockImplementation()!;
-    let competing: Promise<void> | undefined;
-    // The next command queues its event after this flusher's last scan, and its own flusher
-    // gives up because the lock is still held.
-    rmdirSync.mockImplementationOnce((path, options) => {
-      NodeFS.writeFileSync(
-        NodePath.join(queue, "late.json"),
-        JSON.stringify({ endpoint, event: { id: "late" } }),
-      );
-      competing = flushTelemetry(home, {});
-      release(path, options);
-    });
-    await flushTelemetry(home, {});
-    await competing;
+    // An empty drain releases its lock synchronously, then the outer flusher resumes on a microtask.
+    const first = flushTelemetry(home, {});
+    const lock = NodePath.join(queue, "flush.lock");
+    NodeFS.mkdirSync(lock);
+    NodeFS.writeFileSync(
+      NodePath.join(queue, "late.json"),
+      JSON.stringify({ endpoint, event: { id: "late" } }),
+    );
+    const competing = flushTelemetry(home, {});
+    NodeFS.rmdirSync(lock);
+    await Promise.all([first, competing]);
     expect(request).toHaveBeenCalledOnce();
     expect(NodeFS.readdirSync(queue)).toEqual([]);
   } finally {

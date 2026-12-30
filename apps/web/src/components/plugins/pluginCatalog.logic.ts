@@ -4,14 +4,9 @@ import {
   resolveProviderPluginsReadForCwd,
   type ProviderPluginsRead,
 } from "@t3tools/client-runtime/providerSkills";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderPlugin,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 
 export interface PluginCatalogEntry {
   readonly key: string;
