@@ -269,7 +269,7 @@ export function CustomModelSheet(props: {
                 label={gt`Add choice`}
                 disabled={locked}
                 onPress={() => {
-                  const added = emptyEditorChoice();
+                  const added = emptyEditorChoice(draft);
                   change((current) =>
                     withOption(current, option.key, { choices: [...option.choices, added] }),
                   );

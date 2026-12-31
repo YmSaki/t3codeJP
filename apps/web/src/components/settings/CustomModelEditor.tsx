@@ -260,7 +260,7 @@ export function CustomModelEditor({
             className="self-start"
             onClick={() =>
               updateDescriptor(descriptor.key, {
-                choices: [...descriptor.choices, emptyEditorChoice()],
+                choices: [...descriptor.choices, emptyEditorChoice(draft)],
               })
             }
           >
