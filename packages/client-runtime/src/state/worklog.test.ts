@@ -400,15 +400,13 @@ describe("client-runtime worklog state", () => {
     const mac = EnvironmentId.make("env-mac");
     const linux = EnvironmentId.make("env-linux");
     const entry = makeWorklogEntry({ id: WorklogEntryId.make("cached"), environmentId: mac });
-    const sources = resolveWorklogSources([
+    const [older, newer] = [
       {
         environmentId: linux,
         entries: [
           {
             ...entry,
-            status: "running",
-            endedAt: entry.startedAt,
-            durationMs: NonNegativeInt.make(0),
+            status: "cancelled",
           },
         ],
         peerSync: [
@@ -433,19 +431,40 @@ describe("client-runtime worklog state", () => {
           },
         ],
       },
-    ]);
-    const peerSync = sources.flatMap((source) => source.peerSync ?? []);
-    expect(peerSync.map((peer) => [peer.environmentId, peer.state])).toEqual([[mac, "synced"]]);
-    const merged = mergeEnvironmentWorklogs({ entriesByEnvironment: sources, timeZone: "UTC" });
-    expect(merged.entries.map((row) => [row.queriedEnvironmentId, row.status])).toEqual([
-      [mac, "completed"],
-    ]);
-    const running = mergeEnvironmentWorklogs({
-      entriesByEnvironment: sources,
-      filter: { statuses: ["running"] },
-      timeZone: "UTC",
-    });
-    expect(running.entries).toEqual([]);
+    ] as const;
+    const running = {
+      ...older,
+      entries: [
+        {
+          ...entry,
+          status: "running" as const,
+          endedAt: entry.startedAt,
+          durationMs: NonNegativeInt.make(0),
+        },
+      ],
+    };
+    for (const responses of [
+      [older, newer],
+      [newer, older],
+      [running, newer],
+    ]) {
+      const sources = resolveWorklogSources(responses);
+      const peerSync = sources.flatMap((source) => source.peerSync ?? []);
+      expect(peerSync.map((peer) => [peer.environmentId, peer.state])).toEqual([[mac, "synced"]]);
+      const merged = mergeEnvironmentWorklogs({ entriesByEnvironment: sources, timeZone: "UTC" });
+      expect(merged.entries.map((row) => [row.queriedEnvironmentId, row.status])).toEqual([
+        [mac, "completed"],
+      ]);
+      expect(
+        mergeEnvironmentWorklogs({
+          entriesByEnvironment: sources,
+          filter: { statuses: ["running"] },
+          timeZone: "UTC",
+        }).entries,
+      ).toEqual([]);
+    }
+    const empty = resolveWorklogSources([older, { ...newer, entries: [] }]);
+    expect(empty.find((source) => source.environmentId === mac)?.entries).toEqual([]);
   });
 
   it("builds deterministic week/day windows and shifts anchor timestamps", () => {

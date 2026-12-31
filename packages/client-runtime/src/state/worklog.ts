@@ -423,26 +423,28 @@ export function resolveWorklogSources(
   >();
   const local = responses.map(({ environmentId, entries, peerSync }) => {
     if (!peerSync?.length) return { environmentId, entries };
-    const linked = new Set<EnvironmentId>();
+    // A null destination drops this host's copy when a direct or fresher source wins.
+    const linked = new Map<EnvironmentId, AgentWorklogEntry[] | null>();
     for (const status of peerSync) {
-      if (status.environmentId === environmentId) continue;
-      linked.add(status.environmentId);
-      if (direct.has(status.environmentId)) continue;
-      const peer = peers.get(status.environmentId);
-      if (!peer) {
-        peers.set(status.environmentId, {
-          environmentId: status.environmentId,
-          peerSync: status,
-          entries: [],
-        });
-      } else if ((status.lastSyncedAt ?? "") > (peer.peerSync.lastSyncedAt ?? "")) {
-        peer.peerSync = status;
+      const id = status.environmentId;
+      if (id === environmentId) continue;
+      const peer = peers.get(id);
+      if (
+        direct.has(id) ||
+        (peer && (peer.peerSync.lastSyncedAt ?? "") >= (status.lastSyncedAt ?? ""))
+      ) {
+        linked.set(id, null);
+        continue;
       }
+      const copy: AgentWorklogEntry[] = [];
+      linked.set(id, copy);
+      peers.set(id, { environmentId: id, peerSync: status, entries: copy });
     }
     const own: AgentWorklogEntry[] = [];
     for (const entry of entries) {
-      if (linked.has(entry.environmentId)) peers.get(entry.environmentId)?.entries.push(entry);
-      else own.push(entry);
+      const copy = linked.get(entry.environmentId);
+      if (copy === undefined) own.push(entry);
+      else copy?.push(entry);
     }
     return { environmentId, entries: own };
   });
