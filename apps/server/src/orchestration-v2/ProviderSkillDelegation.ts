@@ -171,6 +171,8 @@ export const prepareSharedSkillPrompt = Effect.fn(
   );
   if (!provider) return unchanged;
   const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
-  const expanded = yield* inlineSharedSkills(text, workspace?.skills ?? provider.skills);
-  return child ? { ...expanded, text: expanded.text + message.text.slice(text.length) } : expanded;
+  return yield* inlineSharedSkills(text, workspace?.skills ?? provider.skills, {
+    delegatedTail: message.text.slice(text.length),
+    records: message.context?.records ?? [],
+  });
 });
