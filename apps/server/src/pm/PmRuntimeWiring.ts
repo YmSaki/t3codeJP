@@ -7,7 +7,7 @@ import type {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { PmDispatchError, type PmWorkerStatus } from "@t3tools/contracts/pm";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { randomUuidV4 } from "@t3tools/shared/randomUuid";
 import {
   pendingRequestKindForUser,
   turnItemCanChangeUserWait,

@@ -20,7 +20,7 @@ import type * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
-import { randomUuidV4 } from "./randomUuid.ts";
+import { randomUuidV4 } from "@t3tools/shared/randomUuid";
 
 // Other providers may never consume these references.
 const MAX_KEPT_HTML_RENDERS = 64;
