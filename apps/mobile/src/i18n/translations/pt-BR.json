@@ -8028,5 +8028,11 @@
   "57cdf8a072906efa": ["Misto · não foi possível verificar ", ["environment"]],
   "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
-  "e093287cf174e3bb": "Sem permissão para alterar"
+  "e093287cf174e3bb": "Sem permissão para alterar",
+  "5a8ec626bccfe69d": ["Sincronizado ", ["time"]],
+  "bc8a80b073b7c898": "Sincronizado",
+  "f88f293c0a978e27": "Aguardando a primeira sincronização",
+  "d60a0c245dceb7e2": ["Falha na sincronização. Última sincronização ", ["time"]],
+  "cfab4492c4e1d9a2": "Falha na sincronização",
+  "aaa1f56ae536be7f": "Atualize este ambiente para sincronizar o registro de trabalho"
 }

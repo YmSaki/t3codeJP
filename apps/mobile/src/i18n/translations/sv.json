@@ -7824,5 +7824,11 @@
   "57cdf8a072906efa": ["Blandat · kunde inte kontrollera ", ["environment"]],
   "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
-  "e093287cf174e3bb": "Ingen behörighet att ändra"
+  "e093287cf174e3bb": "Ingen behörighet att ändra",
+  "5a8ec626bccfe69d": ["Synkroniserad ", ["time"]],
+  "bc8a80b073b7c898": "Synkroniserad",
+  "f88f293c0a978e27": "Väntar på första synkroniseringen",
+  "d60a0c245dceb7e2": ["Synkroniseringen misslyckades. Senast synkroniserad ", ["time"]],
+  "cfab4492c4e1d9a2": "Synkroniseringen misslyckades",
+  "aaa1f56ae536be7f": "Uppdatera den här miljön för att synkronisera dess arbetslogg"
 }

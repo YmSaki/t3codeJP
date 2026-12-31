@@ -46,6 +46,7 @@ import {
   WorklogStatsDialog,
 } from "~/components/worklog/WorklogDetailAndStats";
 import { WorklogMonthGrid } from "~/components/worklog/WorklogMonthGrid";
+import { WorklogPeerSyncList } from "~/components/worklog/WorklogPeerSyncList";
 import { worklogRoleMessages } from "~/components/worklog/worklogCopy";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
@@ -193,6 +194,7 @@ function WorklogCalendarPage() {
     blocksById.set(block.id, block);
   }
 
+  const peerSync = worklog.environmentStatuses.flatMap((env) => env.peerSync ?? []);
   const environmentLabels = new Map<string, string>();
   for (const env of worklog.environmentStatuses) {
     environmentLabels.set(env.environmentId, env.label);
@@ -484,6 +486,8 @@ function WorklogCalendarPage() {
                     </div>
                   </div>
                 ) : null}
+
+                <WorklogPeerSyncList peers={peerSync} nowMs={nowMs} />
 
                 <Separator />
 

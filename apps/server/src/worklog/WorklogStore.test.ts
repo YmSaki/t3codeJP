@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
+import WorklogPeerSync from "../persistence/Migrations/206_WorklogPeerSync.ts";
 import { hashIcalFeedToken, WorklogStore, layer as worklogStoreLayer } from "./WorklogStore.ts";
 
 const testLayer = worklogStoreLayer.pipe(
@@ -132,7 +133,7 @@ describe("WorklogStore", () => {
         assert.strictEqual(morningRange[0]?.id, "wl-run-1");
 
         // A run still running reaches every later range, although its stored end is old.
-        yield* store.upsertEntry({
+        const running = yield* store.upsertEntry({
           ...updated,
           id: "wl-run-2",
           sourceKey: "t3_run:env-local:run-2",
@@ -150,6 +151,52 @@ describe("WorklogStore", () => {
           afternoonRange.map((entry) => entry.id),
           ["wl-run-2", "wl-cli-1"],
         );
+
+        yield* WorklogPeerSync;
+        const peer = EnvironmentId.make("env-peer");
+        const page = {
+          environmentId: peer,
+          label: "Peer",
+          syncedAt: running.endedAt,
+          cursor: { updatedAt: running.endedAt, id: running.id },
+          entries: [updated, running].map((entry) => ({ ...entry, environmentId: peer })),
+        };
+        yield* store.applyPeerChanges(page);
+        const peerRange = yield* store.queryPeerEntries({
+          since: "2026-11-22T03:00:00.000Z",
+          until: "2026-11-22T05:00:00.000Z",
+          environmentIds: [peer],
+        });
+        assert.deepStrictEqual(
+          peerRange.map((entry) => entry.id),
+          [running.id],
+        );
+
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TRIGGER reject_cursor BEFORE UPDATE ON peer_worklog_sync_state
+          BEGIN SELECT RAISE(ABORT, 'cursor write failed'); END`;
+        const completed = {
+          ...running,
+          environmentId: peer,
+          status: "completed" as const,
+          endedAt: "2026-11-22T04:00:00.000Z",
+        };
+        const next = {
+          ...page,
+          syncedAt: completed.endedAt,
+          cursor: { updatedAt: completed.endedAt, id: completed.id },
+          entries: [completed],
+        };
+        const failure = yield* Effect.flip(store.applyPeerChanges(next));
+        assert.strictEqual(failure.reason, "queryFailed");
+        assert.deepStrictEqual(yield* store.queryPeerEntries(), page.entries);
+        assert.deepStrictEqual((yield* store.listPeerSyncStates)[0]?.cursor, page.cursor);
+        yield* sql`DROP TRIGGER reject_cursor`;
+        yield* store.applyPeerChanges(next);
+        yield* store.applyPeerChanges(next);
+        assert.deepStrictEqual(yield* store.queryPeerEntries(), [page.entries[0]!, completed]);
+        assert.deepStrictEqual((yield* store.listPeerSyncStates)[0]?.cursor, next.cursor);
+        assert.deepStrictEqual(yield* store.findBySourceKey("t3_run:env-local:run-2"), running);
       }).pipe(Effect.provide(testLayer)),
   );
 

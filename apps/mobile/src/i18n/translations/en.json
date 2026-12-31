@@ -7572,5 +7572,11 @@
   "57cdf8a072906efa": ["Mixed · couldn't check ", ["environment"]],
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
-  "e093287cf174e3bb": "No permission to change it"
+  "e093287cf174e3bb": "No permission to change it",
+  "5a8ec626bccfe69d": ["Synced ", ["time"]],
+  "bc8a80b073b7c898": "Synced",
+  "f88f293c0a978e27": "Waiting for the first sync",
+  "d60a0c245dceb7e2": ["Sync failed. Last synced ", ["time"]],
+  "cfab4492c4e1d9a2": "Sync failed",
+  "aaa1f56ae536be7f": "Update this environment to sync its worklog"
 }

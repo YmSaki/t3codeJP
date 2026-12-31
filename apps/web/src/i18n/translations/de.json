@@ -14183,5 +14183,11 @@
   "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "5a8ec626bccfe69d": ["Synchronisiert ", ["time"]],
+  "bc8a80b073b7c898": "Synchronisiert",
+  "f88f293c0a978e27": "Warte auf die erste Synchronisierung",
+  "d60a0c245dceb7e2": ["Synchronisierung fehlgeschlagen. Zuletzt synchronisiert ", ["time"]],
+  "cfab4492c4e1d9a2": "Synchronisierung fehlgeschlagen",
+  "aaa1f56ae536be7f": "Aktualisiere diese Umgebung, um ihr Arbeitsprotokoll zu synchronisieren"
 }

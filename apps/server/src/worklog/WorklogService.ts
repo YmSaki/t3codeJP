@@ -14,6 +14,8 @@ import {
   type WorklogRangeStats,
   type WorklogStatsSummary,
   type WorklogThreadRole,
+  type WorklogChangeCursor,
+  type WorklogPeerSyncStatus,
 } from "@t3tools/contracts/worklog";
 import {
   EnvironmentId,
@@ -46,17 +48,13 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
-  matchesWorklogFilter,
   WorklogStore,
   type CreatedIcalFeedResult,
   type CreateIcalFeedInput,
   type StoredIcalFeed,
   type StoredWorklogEntryInput,
+  type WorklogChangePage,
 } from "./WorklogStore.ts";
-
-export type PeerWorklogFetcher = (
-  filter?: WorklogFilter,
-) => Effect.Effect<ReadonlyArray<AgentWorklogEntry>, WorklogError>;
 
 export interface BackfillOrchestrationV2Options {
   readonly environmentId?: EnvironmentId | string | undefined;
@@ -103,9 +101,8 @@ export interface QueryWorklogInput {
   readonly mode?: "raw" | "merged" | undefined;
   readonly gapToleranceMinutes?: number | null | undefined;
   readonly timeZone?: string | undefined;
+  /** Also return linked environments' cached entries. Defaults to true. */
   readonly includePeers?: boolean | undefined;
-  readonly peerFetcher?: PeerWorklogFetcher | undefined;
-  readonly peerEntries?: ReadonlyArray<AgentWorklogEntry> | undefined;
   readonly overlapToleranceMs?: number | undefined;
 }
 
@@ -114,6 +111,7 @@ export interface QueryWorklogResult {
   readonly blocks: ReadonlyArray<MergedWorklogBlock>;
   readonly dailySummaries: ReadonlyArray<DailyWorklogDurationSummary>;
   readonly dayLayouts: Readonly<Record<string, ReadonlyArray<WorklogLayoutItem<WorklogDaySlice>>>>;
+  readonly peerSync?: ReadonlyArray<WorklogPeerSyncStatus>;
 }
 
 export interface GetWorklogStatsInput {
@@ -121,8 +119,6 @@ export interface GetWorklogStatsInput {
   readonly timeZone?: string | undefined;
   readonly topProjectsLimit?: number | undefined;
   readonly includePeers?: boolean | undefined;
-  readonly peerFetcher?: PeerWorklogFetcher | undefined;
-  readonly peerEntries?: ReadonlyArray<AgentWorklogEntry> | undefined;
   readonly overlapToleranceMs?: number | undefined;
 }
 
@@ -154,6 +150,11 @@ export class WorklogService extends Context.Service<
       sessions: ReadonlyArray<ExternalCliSessionWorklogInput>,
       options?: IngestExternalSessionsOptions,
     ) => Effect.Effect<IngestExternalSessionsResult, WorklogError>;
+    /** This environment's own entries changed after `after`, for linked environments to cache. */
+    readonly listLocalChanges: (
+      after: WorklogChangeCursor | null,
+      limit: number,
+    ) => Effect.Effect<WorklogChangePage, WorklogError>;
     readonly queryWorklog: (
       input?: QueryWorklogInput,
     ) => Effect.Effect<QueryWorklogResult, WorklogError>;
@@ -178,8 +179,8 @@ export class WorklogService extends Context.Service<
 >()("t3/worklog/WorklogService") {}
 
 export interface WorklogServiceConfig {
+  /** This environment's id. Every locally stored entry is reported under it. */
   readonly defaultEnvironmentId?: EnvironmentId | string | undefined;
-  readonly peerFetcher?: PeerWorklogFetcher | undefined;
 }
 
 function normalizeRunStatus(rawStatus: string, completedAt: string | null): WorklogEntryStatus {
@@ -769,33 +770,46 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
     };
   });
 
+  const ownEntries = (
+    entries: ReadonlyArray<AgentWorklogEntry>,
+    selected?: ReadonlyArray<EnvironmentId>,
+  ) => {
+    // Only the old local placeholder is an alias. A backfill label may name a real peer.
+    if (selected?.length && !selected.includes(defaultEnvId)) {
+      if (!selected.includes(DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID)) return [];
+      entries = entries.filter(
+        (entry) => entry.environmentId === DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
+      );
+    }
+    return entries.map((entry) =>
+      entry.environmentId === defaultEnvId ? entry : { ...entry, environmentId: defaultEnvId },
+    );
+  };
+
   const collectCombinedEntries = Effect.fn("WorklogService.collectCombinedEntries")(
     function* (params: {
       readonly filter?: WorklogFilter | undefined;
       readonly includePeers?: boolean | undefined;
-      readonly peerFetcher?: PeerWorklogFetcher | undefined;
-      readonly peerEntries?: ReadonlyArray<AgentWorklogEntry> | undefined;
       readonly overlapToleranceMs?: number | undefined;
+      readonly forCalendar?: boolean;
     }) {
-      const localEntries = yield* store.queryEntries(params.filter);
-      const includePeers = params.includePeers ?? true;
-      const activeFetcher = params.peerFetcher ?? config?.peerFetcher;
-
-      let fetchedPeerEntries: ReadonlyArray<AgentWorklogEntry> = [];
-      if (includePeers && activeFetcher !== undefined) {
-        fetchedPeerEntries = yield* activeFetcher(params.filter);
-      }
-
-      const extraPeerEntries = includePeers ? (params.peerEntries ?? []) : [];
+      // Saved iCal filters and UID ownership refer to the original stored environment labels.
+      const localEntries = params.forCalendar
+        ? yield* store.queryEntries(params.filter)
+        : ownEntries(
+            yield* store.queryEntries({ ...params.filter, environmentIds: undefined }),
+            params.filter?.environmentIds,
+          );
+      const peerEntries =
+        (params.includePeers ?? true) ? yield* store.queryPeerEntries(params.filter) : [];
       // Store provenance is independent of the environment label accepted by backfill.
       const groups = [
         { origin: "local" as const, entries: localEntries },
-        { origin: "peer" as const, entries: [...fetchedPeerEntries, ...extraPeerEntries] },
+        { origin: "peer" as const, entries: peerEntries },
       ].map(({ origin, entries }) => {
         const byCompositeId = new Map<string, AgentWorklogEntry>();
         for (const entry of entries) {
-          if (!matchesWorklogFilter(entry, params.filter)) continue;
-          const key = `${entry.environmentId}:${entry.source}:${entry.runId ?? entry.id}`;
+          const key = JSON.stringify([entry.environmentId, entry.source, entry.runId ?? entry.id]);
           const existing = byCompositeId.get(key);
           if (!existing || entry.endedAt >= existing.endedAt) byCompositeId.set(key, entry);
         }
@@ -813,6 +827,27 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
     },
   );
 
+  const listLocalChanges: WorklogService["Service"]["listLocalChanges"] = Effect.fn(
+    "WorklogService.listLocalChanges",
+  )(function* (after, limit) {
+    const page = yield* store.listChangesAfter(after, limit);
+    return { entries: ownEntries(page.entries), nextCursor: page.nextCursor };
+  });
+
+  const listPeerSync = store.listPeerSyncStates.pipe(
+    Effect.map((states) =>
+      states.map((state): WorklogPeerSyncStatus => ({
+        environmentId: state.environmentId,
+        ...(state.label !== null && state.label.trim().length > 0
+          ? { label: TrimmedNonEmptyString.make(state.label.trim()) }
+          : {}),
+        state: state.state,
+        lastSyncedAt: state.lastSyncedAt,
+        ...(state.error !== null ? { error: state.error } : {}),
+      })),
+    ),
+  );
+
   const queryWorklog: WorklogService["Service"]["queryWorklog"] = Effect.fn(
     "WorklogService.queryWorklog",
   )(function* (input) {
@@ -820,11 +855,10 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       input?.timeZone !== undefined && input.timeZone.trim().length > 0
         ? input.timeZone.trim()
         : "UTC";
+    const includePeers = input?.includePeers ?? true;
     const { entries, groups } = yield* collectCombinedEntries({
       filter: input?.filter,
-      includePeers: input?.includePeers,
-      peerFetcher: input?.peerFetcher,
-      peerEntries: input?.peerEntries,
+      includePeers,
       overlapToleranceMs: input?.overlapToleranceMs,
     });
 
@@ -849,6 +883,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       blocks,
       dailySummaries,
       dayLayouts,
+      ...(includePeers ? { peerSync: yield* listPeerSync } : {}),
     };
   });
 
@@ -861,8 +896,6 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       const { entries } = yield* collectCombinedEntries({
         filter: input?.filter,
         includePeers: input?.includePeers,
-        peerFetcher: input?.peerFetcher,
-        peerEntries: input?.peerEntries,
         overlapToleranceMs: input?.overlapToleranceMs,
       });
 
@@ -952,6 +985,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
 
     const { groups } = yield* collectCombinedEntries({
       filter: feed.filter,
+      forCalendar: true,
     });
 
     const coreBlocks = groups.flatMap(({ origin, entries }) =>
@@ -1019,6 +1053,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
     recordRuns,
     reconcileRunningEntries,
     ingestExternalSessions,
+    listLocalChanges,
     queryWorklog,
     getStats,
     createIcalFeed: store.createFeed,

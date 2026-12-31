@@ -1148,10 +1148,7 @@ const layerUnifiedImport = UnifiedImportService.layer.pipe(
     ),
   ),
 );
-const layerWorklog = WorklogRuntimeWiring.layerWithPeers().pipe(
-  Layer.provide(WorklogStore.layer),
-  Layer.provide(layerPeerCore),
-);
+const layerWorklog = WorklogRuntimeWiring.layer().pipe(Layer.provide(WorklogStore.layer));
 
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
@@ -1224,6 +1221,10 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(RepoMonitorStore.layer),
     Layer.provide(layerRepoMonitor),
     Layer.provide(layerRepoMonitorSnapshotSource),
+  ),
+  WorklogRuntimeWiring.layerPeerSync.pipe(
+    Layer.provide(WorklogStore.layer),
+    Layer.provide(layerPeerCore),
   ),
   WorklogRuntimeWiring.layerEventSubscription().pipe(
     Layer.provide(layerWorklog),
