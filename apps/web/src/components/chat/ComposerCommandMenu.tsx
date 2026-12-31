@@ -19,6 +19,7 @@ import {
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
+  UsersRoundIcon,
   type LucideIcon,
 } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
@@ -541,6 +542,7 @@ const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {
   project: FolderIcon,
   personal: UserRoundIcon,
   system: SettingsIcon,
+  shared: UsersRoundIcon,
   other: PackageIcon,
 };
 
@@ -567,6 +569,10 @@ const SKILL_SOURCE_LABEL_BY_KIND: Record<
   system: {
     label: msg({ context: "skill source badge" })`System`,
     skillLabel: msg("System Skill"),
+  },
+  shared: {
+    label: msg({ context: "skill source badge" })`Shared`,
+    skillLabel: msg("Shared Skill"),
   },
   other: {
     label: msg({ context: "skill source badge" })`Provider`,

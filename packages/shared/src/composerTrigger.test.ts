@@ -32,6 +32,8 @@ describe("delegated skill mentions", () => {
       source,
       "```",
       "",
+      "> " + source,
+      "",
       "<!-- " + source + " -->",
       "",
       "Use " + source,

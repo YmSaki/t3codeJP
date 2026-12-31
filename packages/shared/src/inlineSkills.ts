@@ -5,6 +5,8 @@ import {
 } from "@t3tools/contracts/server";
 import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 
+export const SHARED_SKILL_SCOPE = "t3";
+
 export type InlineSkill = Pick<ServerProviderSkill, "name" | "displayName">;
 
 export function formatProviderSkillDisplayName(

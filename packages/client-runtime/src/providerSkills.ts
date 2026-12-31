@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/searchRanking";
 
 import { deadlineStore } from "./clock.ts";
+import { SHARED_SKILL_SCOPE } from "@t3tools/shared/inlineSkills";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
@@ -35,7 +36,14 @@ export function providerSkillHasFile(skill: Pick<ServerProviderSkill, "path">): 
   return !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path);
 }
 
-export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
+export type ProviderSkillSourceKind =
+  | "app"
+  | "repo"
+  | "project"
+  | "personal"
+  | "system"
+  | "shared"
+  | "other";
 
 function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
@@ -144,6 +152,8 @@ export function resolveProviderSkillSourceKind(
     case "user":
     case "personal":
       return "personal";
+    case SHARED_SKILL_SCOPE:
+      return "shared";
     case "system":
       return "system";
     case undefined:

@@ -109,7 +109,25 @@ const DELEGATED_SKILL_MENTION_PATTERN =
   /^\[@((?:\\[\\[\]*_~&`<]|[^\r\n\\\]])+)\]\(t3skill:\/\/([^/\s)]+)\/([a-zA-Z0-9][a-zA-Z0-9:_-]*)\)$/u;
 const delegatedSkillMarkdown = unified().use(remarkParse).freeze();
 
+/** Only literal user prose can select a shared skill, never quoted text, links, or code. */
+export function composerSkillTextRanges(text: string) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  function visit(node: Nodes) {
+    if (node.type === "blockquote" || node.type === "link" || node.type === "linkReference") return;
+    if (node.type === "text" && node.position) {
+      const { start, end } = node.position;
+      if (start.offset !== undefined && end.offset !== undefined) {
+        ranges.push({ start: start.offset, end: end.offset });
+      }
+    }
+    if ("children" in node) node.children.forEach(visit);
+  }
+  visit(delegatedSkillMarkdown.parse(text));
+  return ranges;
+}
+
 function* delegatedSkillLinks(node: Nodes): Iterable<Link> {
+  if (node.type === "blockquote") return;
   if (node.type === "link" && node.url.startsWith("t3skill://")) yield node;
   if ("children" in node) {
     for (const child of node.children) yield* delegatedSkillLinks(child);
@@ -154,20 +172,22 @@ export function* matchComposerDelegatedSkillMentions(text: string) {
   }
 }
 
-export function selectedSkillMentions(
-  message: Pick<
-    OrchestrationV2ConversationMessage,
-    "text" | "createdBy" | "creationSource" | "context" | "scheduledTaskId" | "senderThreadId"
-  >,
-) {
-  if (
-    message.createdBy !== "user" ||
-    (message.creationSource !== "web" && message.creationSource !== "mobile") ||
-    message.context?.guest !== undefined ||
-    message.scheduledTaskId !== undefined ||
-    message.senderThreadId !== undefined
-  )
-    return [];
+type SkillMessage = Pick<
+  OrchestrationV2ConversationMessage,
+  "text" | "createdBy" | "creationSource" | "context" | "scheduledTaskId" | "senderThreadId"
+>;
+
+export function isUserSkillMessage(message: SkillMessage): boolean {
+  return (
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile") &&
+    message.context?.guest === undefined &&
+    message.scheduledTaskId === undefined
+  );
+}
+
+export function selectedSkillMentions(message: SkillMessage) {
+  if (!isUserSkillMessage(message) || message.senderThreadId !== undefined) return [];
   return Array.from(matchComposerDelegatedSkillMentions(message.text));
 }
 

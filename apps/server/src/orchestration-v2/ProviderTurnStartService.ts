@@ -114,7 +114,7 @@ import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { delegateSelectedSkills } from "./ProviderSkillDelegation.ts";
+import { delegateSelectedSkills, prepareSharedSkillPrompt } from "./ProviderSkillDelegation.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -578,6 +578,7 @@ export const layer: Layer.Layer<
       | ProjectService.ProjectService
       | IdAllocator.IdAllocatorV2
       | FileSystem.FileSystem
+      | Path.Path
       | ServerConfig.ServerConfig
     >();
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2210,14 +2211,24 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const delegated = yield* delegateSelectedSkills({
-        thread: projection.thread,
-        run,
-        message: promptMessage,
-        text: projectComposerContextForProvider({
-          text: promptMessage.text,
-          records: promptMessage.context?.records ?? [],
-        }),
+      const delegated = yield* Effect.gen(function* () {
+        const { text, instructions } = yield* prepareSharedSkillPrompt({
+          message: promptMessage,
+          opensThread,
+          instanceId: run.providerInstanceId,
+          cwd: resolvedRuntimePolicy.cwd,
+          skip: goalCommand || isProviderCommand(providerMessage),
+        });
+        const projected = yield* delegateSelectedSkills({
+          thread: projection.thread,
+          run,
+          message: promptMessage,
+          text: projectComposerContextForProvider({
+            text,
+            records: promptMessage.context?.records ?? [],
+          }),
+        });
+        return projected + instructions;
       }).pipe(Effect.provideContext(skillDelegationContext), Effect.result);
       if (delegated._tag === "Failure") {
         yield* settleStartFailure({
