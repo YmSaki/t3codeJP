@@ -4,8 +4,12 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthTokenExchangeGrantType,
+  AuthOrchestrationReadScope,
+  AuthPreviewOperateScope,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
+  AuthAccessTokenResult,
+  AuthWebSocketTicketResult,
 } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
@@ -29,6 +33,12 @@ import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
 import { createServer, loadConfigFromFile } from "vite-plus";
 
+import * as HttpServer from "effect/http/HttpServer";
+import {
+  CHROME_EXTENSION_ROUTE,
+  CHROME_EXTENSION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/chromeExtensionProtocol";
+import * as ChromeExtensionChannel from "../preview/ChromeExtensionChannel.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -77,6 +87,8 @@ const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+const decodeAccess = Schema.decodeUnknownEffect(AuthAccessTokenResult);
+const decodeTicket = Schema.decodeUnknownEffect(Schema.toCodecJson(AuthWebSocketTicketResult));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const withDevProxy = async (
@@ -503,5 +515,92 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
       reason: "invalid_credential",
     });
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("requires preview access for Chrome and ends the connection on revocation", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(Layer.merge(layerRoutes, ChromeExtensionChannel.routeLayer), {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(
+        Layer.provideMerge(ChromeExtensionChannel.layer),
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provide(SqlitePersistence.layerMemory),
+            Layer.provide(SecretStorePlatform.layerMemory()),
+            Layer.provide(layerConfig),
+          ),
+        ),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const origin = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
+    for (const scope of [AuthOrchestrationReadScope, AuthPreviewOperateScope] as const) {
+      const link = yield* auth.createPairingLink({ scopes: [scope] });
+      const client = Context.get(services, HttpClient.HttpClient);
+      const exchange = yield* client.execute(
+        HttpClientRequest.post("/oauth/token").pipe(
+          HttpClientRequest.bodyUrlParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: link.credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+          }),
+        ),
+      );
+      expect(exchange.status).toBe(200);
+      const token = yield* decodeAccess(yield* exchange.json);
+      const response = yield* client.execute(
+        HttpClientRequest.post("/api/auth/websocket-ticket/media").pipe(
+          HttpClientRequest.setHeader("authorization", `Bearer ${token.access_token}`),
+        ),
+      );
+      expect(response.status).toBe(200);
+      const ticket = yield* decodeTicket(yield* response.json);
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              origin.replace(/^http/, "ws") +
+                CHROME_EXTENSION_ROUTE +
+                "?wsTicket=" +
+                encodeURIComponent(Redacted.value(ticket.ticket)),
+            ),
+        ),
+        (socket) => Effect.sync(() => socket.close()),
+      );
+      const closed = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<string>();
+      socket.addEventListener("close", () => closed.resolve());
+      socket.addEventListener("error", () => reply.resolve("denied"));
+      socket.addEventListener("message", (event) =>
+        reply.resolve(JSON.parse(String(event.data)).type),
+      );
+      socket.addEventListener("open", () =>
+        socket.send(
+          JSON.stringify({
+            type: "hello",
+            protocolVersion: CHROME_EXTENSION_PROTOCOL_VERSION,
+            extensionVersion: "0.1.0",
+            browser: { name: "Chromium", version: "125" },
+          }),
+        ),
+      );
+      expect(yield* Effect.promise(() => reply.promise)).toBe(
+        scope === AuthPreviewOperateScope ? "welcome" : "denied",
+      );
+      const sessions = (yield* auth.listSessions()).filter(
+        (session) => session.method === "bearer-access-token" && session.scopes.includes(scope),
+      );
+      expect(sessions).toHaveLength(1);
+      expect(yield* auth.revokeSession(sessions[0]!.sessionId)).toBe(true);
+      if (scope === AuthPreviewOperateScope) {
+        yield* Effect.promise(() => closed.promise);
+      }
+    }
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

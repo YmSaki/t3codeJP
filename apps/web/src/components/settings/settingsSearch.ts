@@ -1464,6 +1464,12 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "chrome-extension",
+    title: msg("Google Chrome"),
+    to: "/settings/browser",
+    searchTerms: [msg("chrome extension browser connection code")],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",
