@@ -51,6 +51,7 @@ import {
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2ThreadHandoff,
   isProviderNativeSubagentThread,
+  GeneratedImagePaths,
 } from "./orchestrationV2.ts";
 import {
   ProviderOptionSelection,
@@ -680,6 +681,7 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   /** Redacted command fragments covered by this text page, without the prompt or separator. */
   commandInput: Schema.optional(Schema.String),
   commandOutput: Schema.optional(Schema.String),
+  generatedImagePaths: Schema.optional(GeneratedImagePaths),
   textTruncated: Schema.Boolean,
   nextTextOffset: Schema.optional(Schema.NullOr(NonNegativeInt)),
   updatedAt: IsoDateTime,

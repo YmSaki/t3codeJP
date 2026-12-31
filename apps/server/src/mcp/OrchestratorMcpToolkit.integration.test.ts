@@ -557,6 +557,27 @@ describe("orchestrator MCP toolkit", () => {
             ),
           );
         const finishedParent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const generated = ["/tmp/delegated-original.png"];
+        const finishedChild = yield* orchestrator.getThreadProjection(
+          localChild(delegated.childThreadId),
+        );
+        expect(finishedChild.turnItems).toContainEqual(
+          expect.objectContaining({
+            type: "assistant_message",
+            generatedImagePaths: generated,
+          }),
+        );
+        expect(
+          finishedParent.subagents.find((task) => task.id === delegated.taskId)
+            ?.generatedImagePaths,
+        ).toEqual(generated);
+        expect(
+          finishedParent.turnItems.find(
+            (item) => item.type === "subagent" && item.subagentId === delegated.taskId,
+          ),
+        ).toMatchObject({
+          generatedImagePaths: generated,
+        });
         expect(
           finishedParent.subagents.find((task) => task.id === followupTasks[0]!.id)?.status,
         ).toBe("interrupted");

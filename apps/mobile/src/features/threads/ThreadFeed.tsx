@@ -3231,6 +3231,7 @@ function renderFeedEntry(
     return (
       <ThreadSubagentGroup
         entry={entry}
+        onPressPreview={props.onPressPreview}
         environmentId={props.environmentId}
         onToggle={props.onToggleWorkGroup}
       />

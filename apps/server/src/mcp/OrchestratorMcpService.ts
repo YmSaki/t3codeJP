@@ -1802,6 +1802,11 @@ function timelineItem(
     visibility: input.row.visibility,
     sourceThreadId: input.row.sourceThreadId,
     itemId: input.row.sourceItemId,
+    ...(offset === 0 &&
+    input.row.item.type === "assistant_message" &&
+    input.row.item.generatedImagePaths
+      ? { generatedImagePaths: input.row.item.generatedImagePaths }
+      : {}),
     ...(input.row.item.type === "subagent" ? { subagentId: input.row.item.subagentId } : {}),
     runId: input.row.item.runId,
     messageId,
