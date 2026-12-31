@@ -9,6 +9,7 @@ import {
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
+import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
@@ -226,6 +227,38 @@ export function subagentThreadTarget(
   return open === "direct"
     ? target
     : { ...target, linked: { viaEnvironmentId: environmentId, label: remote.label } };
+}
+
+export function subagentGeneratedImages(
+  parentEnvironmentId: EnvironmentId,
+  task: {
+    readonly status: string;
+    readonly childThreadId: ThreadId | null;
+    readonly remoteChild?: Subagent["remoteChild"];
+    readonly generatedImagePaths?: ReadonlyArray<string> | undefined;
+  },
+  remoteConnected: boolean,
+) {
+  const remote = task.remoteChild;
+  if (task.status !== "completed" || !task.generatedImagePaths?.length) return [];
+  if (
+    remote &&
+    (!remoteConnected ||
+      task.childThreadId !== null ||
+      remote.environmentId === parentEnvironmentId)
+  )
+    return [];
+  const threadId = remote?.threadId ?? task.childThreadId;
+  if (threadId === null) return [];
+  return Array.from(new Set(task.generatedImagePaths)).flatMap((path) => {
+    if (!isAbsolutePath(path) || isNetworkPath(path) || path.includes("\0")) return [];
+    return [
+      {
+        environmentId: remote?.environmentId ?? parentEnvironmentId,
+        resource: { _tag: "media-file" as const, threadId, path, hostOnly: true as const },
+      },
+    ];
+  });
 }
 
 /** How an agent row's Stop reaches the agent, or null when it offers none. */

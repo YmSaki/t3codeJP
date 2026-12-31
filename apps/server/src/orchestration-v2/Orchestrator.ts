@@ -13686,6 +13686,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       remoteChild,
       status: command.status,
       result: command.result,
+      ...(command.status === "completed" && command.generatedImagePaths
+        ? { generatedImagePaths: command.generatedImagePaths }
+        : {}),
       ...(command.remoteResultRunId === undefined
         ? {}
         : { remoteResultRunId: command.remoteResultRunId }),
@@ -13735,6 +13738,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...item,
           status: command.status,
           result: command.result,
+          ...(updatedTask.generatedImagePaths
+            ? { generatedImagePaths: updatedTask.generatedImagePaths }
+            : {}),
           completedAt: now,
           updatedAt: now,
         } as OrchestrationV2TurnItem,
@@ -19813,6 +19819,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
+        ...(terminalStatus === "completed" && result.generatedImagePaths
+          ? { generatedImagePaths: result.generatedImagePaths }
+          : {}),
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -19904,6 +19913,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ...parentTurnItem,
                   status: terminalStatus,
                   result: result.text,
+                  ...(updatedTask.generatedImagePaths
+                    ? { generatedImagePaths: updatedTask.generatedImagePaths }
+                    : {}),
                   completedAt: now,
                   updatedAt: now,
                 },
@@ -22428,6 +22440,118 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (effect, stored) => threadReactions.run(stored.event.threadId, effect),
         ),
       ),
+      withoutParentSpan,
+      Effect.forkScoped,
+    );
+
+  // A saved image can arrive after the child reported its result. Enrich that same task
+  // without sending a second completion or waking the parent again.
+  const syncDelegatedImages = Effect.fn("Orchestrator.syncDelegatedImages")(function* (
+    childThreadId: ThreadId,
+    runId: RunId,
+    itemId: TurnItemId,
+    paths: ReadonlyArray<string>,
+  ) {
+    const parentThreadId = yield* appOwnedSubagentParentThreadId(childThreadId);
+    if (parentThreadId === undefined) return;
+    yield* threadDispatch.withLock(
+      parentThreadId,
+      Effect.gen(function* () {
+        const child = yield* projectionStore.getThreadRecords(
+          childThreadId,
+          ["runs", "contextTransfers"],
+          { runIds: [runId] },
+        );
+        const run = child.runs.find((row) => row.id === runId);
+        const fork = child.thread.forkedFrom;
+        if (run?.status !== "completed" || fork?.type !== "node") return;
+        const reported = child.contextTransfers.some(
+          (transfer) =>
+            transfer.type === "subagent_result" &&
+            transfer.sourceThreadId === childThreadId &&
+            transfer.targetThreadId === parentThreadId &&
+            transfer.sourcePoint.runId === runId &&
+            (transfer.sourcePoint.turnItemId == null || transfer.sourcePoint.turnItemId === itemId),
+        );
+        if (!reported) return;
+        const taskId = run.delegatedTaskId ?? fork.nodeId;
+        const parent = yield* projectionStore.getThreadRecords(
+          parentThreadId,
+          ["subagents", "turnItems"],
+          {
+            subagentIds: [taskId],
+            turnItemNodeIds: [taskId],
+            turnItemTypes: ["subagent"],
+          },
+        );
+        const task = parent.subagents.find((row) => row.id === taskId);
+        const item = parent.turnItems.find(
+          (row) => row.type === "subagent" && row.subagentId === taskId,
+        );
+        if (
+          task?.origin !== "app_owned" ||
+          task.childThreadId !== childThreadId ||
+          task.status !== "completed" ||
+          item?.type !== "subagent" ||
+          item.status !== "completed"
+        )
+          return;
+        const generatedImagePaths = Array.from(
+          new Set([...(task.generatedImagePaths ?? []), ...paths]),
+        );
+        if (generatedImagePaths.length === task.generatedImagePaths?.length) return;
+        const now = yield* DateTime.now;
+        const scope = {
+          threadId: parentThreadId,
+          ...(task.runId === null ? {} : { runId: task.runId }),
+          nodeId: task.id,
+          providerInstanceId: task.providerInstanceId,
+          occurredAt: now,
+        };
+        yield* writeSystemEvents([
+          {
+            ...scope,
+            type: "subagent.updated",
+            payload: { ...task, generatedImagePaths, updatedAt: now },
+          },
+          {
+            ...scope,
+            type: "turn-item.updated",
+            payload: { ...item, generatedImagePaths, updatedAt: now },
+          },
+        ]);
+      }),
+    );
+  });
+
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "turn-item.updated" })
+    .pipe(
+      Stream.runForEach(({ event }) => {
+        if (
+          event.type !== "turn-item.updated" ||
+          event.payload.type !== "assistant_message" ||
+          event.payload.runId === null ||
+          !event.payload.generatedImagePaths?.length
+        )
+          return Effect.void;
+        return threadReactions.run(
+          event.threadId,
+          parentUpdates.run(
+            event.threadId,
+            syncDelegatedImages(
+              event.threadId,
+              event.payload.runId,
+              event.payload.id,
+              event.payload.generatedImagePaths,
+            ).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to project delegated images", { cause }),
+              ),
+            ),
+          ),
+        );
+      }),
       withoutParentSpan,
       Effect.forkScoped,
     );

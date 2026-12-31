@@ -8,6 +8,9 @@ import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { subagentGeneratedImages } from "@t3tools/client-runtime/state/thread-subagents";
+import { useEnvironmentConnected } from "../../state/environments";
+import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { BACKGROUND_WORK_TOOLTIP } from "./threadDetailsPanelStyles";
@@ -491,6 +494,7 @@ export function SubagentTurnItemLink({
       driver={item.driver}
       title={formatSubagentDisplayTitle(item.title || background?.fallbackTitle || gt`Subagent`)}
       result={item.result}
+      generatedImagePaths={item.generatedImagePaths}
       progress={item.progress}
       startedAt={item.startedAt}
       completedAt={item.completedAt}
@@ -519,6 +523,7 @@ function SubagentTimelineLink(props: {
   readonly driver: ProviderDriverKind;
   readonly title: string;
   readonly result: string | null;
+  readonly generatedImagePaths?: ReadonlyArray<string> | undefined;
   readonly progress: string | undefined;
   readonly status: OrchestrationV2TurnItem["status"];
   readonly startedAt: DateTime.Utc | null;
@@ -558,7 +563,12 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
+  const timeline = use(TimelineRowCtx);
+  const requests = timeline?.subagentRequests;
+  const paths = agent?.generatedImagePaths ?? props.generatedImagePaths;
+  const remoteConnected = useEnvironmentConnected(
+    paths?.length ? (remote?.environmentId ?? null) : null,
+  );
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
@@ -729,24 +739,48 @@ function SubagentTimelineLink(props: {
       </span>
     ),
   };
+  const images = props.event
+    ? []
+    : subagentGeneratedImages(
+        props.parentRef.environmentId,
+        {
+          status: liveStatus,
+          childThreadId: threadId,
+          remoteChild: remote,
+          generatedImagePaths: paths,
+        },
+        remoteConnected,
+      );
   return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={200}
-        render={
-          open === null ? (
-            <WorkLogRow {...row} tabIndex={0} />
-          ) : (
-            <WorkLogButton
-              {...row}
-              aria-label={gt`Open ${{ title: props.title }}`}
-              {...trigger(open, { panel })}
-            />
-          )
-        }
-      />
-      <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
-    </Tooltip>
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          delay={200}
+          render={
+            open === null ? (
+              <WorkLogRow {...row} tabIndex={0} />
+            ) : (
+              <WorkLogButton
+                {...row}
+                aria-label={gt`Open ${{ title: props.title }}`}
+                {...trigger(open, { panel })}
+              />
+            )
+          }
+        />
+        <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
+      </Tooltip>
+      {images.map(({ environmentId, resource }) => (
+        <ChatMarkdownAssetImage
+          key={resource.path}
+          environmentId={environmentId}
+          resource={resource}
+          alt={props.title}
+          standalone
+          onImageExpand={timeline?.onImageExpand}
+        />
+      ))}
+    </>
   );
 }
 

@@ -2208,6 +2208,46 @@ describe("MessagesTimeline attachments", () => {
     await vi.waitFor(() => expect(one!.isConnected).toBe(false));
   });
 
+  it("opens a delegated image in the parent without opening the child", async () => {
+    setup();
+    using _threadOutlineAtom = vi
+      .spyOn(environmentThreadDetails, "threadOutlineAtom")
+      .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const onImageExpand = vi.fn<TimelineProps["onImageExpand"]>();
+    await using screen = await renderTimeline(
+      [
+        {
+          id: "delegated-image",
+          kind: "event",
+          createdAt: CREATED_AT,
+          projectedItem: v2Item("subagent", {
+            id: "delegated-image",
+            status: "completed",
+            subagentId: "child",
+            origin: "app_owned",
+            driver: "codex",
+            providerInstanceId: "codex",
+            childThreadId: "child-thread",
+            title: "Illustration",
+            prompt: "Draw a tree",
+            result: "Done.",
+            generatedImagePaths: ["/repo/tree.png"],
+          }),
+        } as Entry,
+      ],
+      { onImageExpand },
+    );
+    await screen.getByRole("button", { name: "Preview Illustration" }).click();
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ images: [expect.objectContaining({ src: stubbedAsset.url })] }),
+    );
+  });
+
   it("opens a viewed image as a gallery of the images beside it", async () => {
     stubbedAsset.url =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";

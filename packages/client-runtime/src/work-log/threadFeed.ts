@@ -2072,6 +2072,12 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
 }
 
 /** Rows a fold leaves in view; the live fold skips them too, so settling keeps its place. */
+function hasGeneratedImages(item: OrchestrationV2TurnItem) {
+  return (
+    item.type === "subagent" && item.status === "completed" && !!item.generatedImagePaths?.length
+  );
+}
+
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
@@ -2085,6 +2091,7 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
           activity.workEntry.questionAnswer !== undefined ||
           (activity.projectedItem.item.type === "notification" && entry.activities.length === 1) ||
           activity.projectedItem.item.type === "handoff" ||
+          hasGeneratedImages(activity.projectedItem.item) ||
           // A child still working outlives its settled launching run;
           // its group stays visible while any member is live.
           isLiveSubagentTurnItem(activity.projectedItem.item),
@@ -2444,6 +2451,7 @@ function mobileAgentRows(
     if (
       item.status === "failed" ||
       item.status === "waiting" ||
+      hasGeneratedImages(item) ||
       display.childThreadInputs?.some(
         (child) =>
           child.id === (item.remoteChild?.threadId ?? item.childThreadId) &&
