@@ -1,7 +1,14 @@
 diff --git a/index.js b/index.js
+index 05bdc3a..7e4d727 100644
 --- a/index.js
 +++ b/index.js
-@@ -29,10 +29,6 @@ function normalizeColor(color) {
+@@ -26,13 +26,11 @@ function normalizeColor(color) {
+     return null;
+   }
+ 
++  // Hits return without re-inserting: deleting and re-adding on every hit made Hermes rebuild the
++  // map in bursts of hundreds of milliseconds when a screen of SVG icons rendered. Eviction is
++  // first-in first-out instead of least-recently-used.
    if (cachedColors.has(color)) {
 -    // Map iteration order follows insertion order, so re-inserting on every
 -    // hit keeps the least-recently-used entry first.
@@ -9,7 +16,6 @@ diff --git a/index.js b/index.js
 -    cachedColors.delete(color);
 -    cachedColors.set(color, cachedColor);
 -    return cachedColor;
-+    // FIFO avoids rebuilding the map on Hermes during repeated icon renders.
 +    return cachedColors.get(color);
    }
    const normalizedColor = parseColorString(color);

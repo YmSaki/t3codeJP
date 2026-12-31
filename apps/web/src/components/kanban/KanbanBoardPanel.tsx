@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { KanbanCard, KanbanColumn } from "@t3tools/contracts";
+import type { KanbanCard, KanbanColumn } from "@t3tools/contracts/kanban";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
@@ -26,15 +26,15 @@ const KANBAN_COLUMNS: ReadonlyArray<KanbanColumn> = [
 function columnLabel(gt: ReturnType<typeof useGT>, column: KanbanColumn): string {
   switch (column) {
     case "backlog":
-      return gt("Backlog");
+      return gt`Backlog`;
     case "todo":
-      return gt("To Do");
+      return gt`To Do`;
     case "in_progress":
-      return gt("In Progress");
+      return gt`In Progress`;
     case "review":
-      return gt("Review");
+      return gt`Review`;
     case "done":
-      return gt("Done");
+      return gt`Done`;
   }
 }
 
@@ -63,9 +63,9 @@ function KanbanBoardView({
     <div className="flex h-full flex-col overflow-hidden bg-background">
       <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold text-foreground">{gt("Kanban Board")}</h1>
+          <h1 className="text-sm font-semibold text-foreground">{gt`Kanban Board`}</h1>
           <select
-            aria-label={gt("Select project")}
+            aria-label={gt`Select project`}
             className="rounded-md border border-border bg-background px-2.5 py-1 text-xs text-foreground"
             value={projectSelectionKey(project)}
             onChange={(event) => onSelectProject(event.target.value)}
@@ -86,18 +86,18 @@ function KanbanBoardView({
           onClick={() => refreshBoard()}
         >
           <RefreshCwIcon className="size-3.5" />
-          {gt("Refresh")}
+          {gt`Refresh`}
         </button>
       </header>
 
       <div className="flex-1 overflow-x-auto p-4">
         {AsyncResult.isInitial(boardResult) ? (
           <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            {gt("Loading Kanban board...")}
+            {gt`Loading Kanban board...`}
           </div>
         ) : AsyncResult.isFailure(boardResult) ? (
           <div className="flex h-full items-center justify-center text-sm text-destructive">
-            {gt("Failed to load Kanban board:")} {String(boardResult.cause)}
+            {gt`Failed to load Kanban board:`} {String(boardResult.cause)}
           </div>
         ) : (
           <div className="grid h-full min-w-[900px] grid-cols-5 gap-3">
@@ -123,7 +123,7 @@ function KanbanBoardView({
                     <div className="flex flex-1 flex-col gap-2 overflow-y-auto">
                       {cards.length === 0 ? (
                         <div className="rounded-md border border-dashed border-border/60 p-3 text-center text-xs text-muted-foreground">
-                          {gt("No cards")}
+                          {gt`No cards`}
                         </div>
                       ) : (
                         cards.map((card) => (
@@ -138,10 +138,10 @@ function KanbanBoardView({
                             </div>
                             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                               <span className="truncate">
-                                {card.kind === "issue" ? gt("Issue") : gt("Task")} · {card.sourceId}
+                                {card.kind === "issue" ? gt`Issue` : gt`Task`} · {card.sourceId}
                               </span>
                               <select
-                                aria-label={gt("Move card")}
+                                aria-label={gt`Move card`}
                                 className="rounded border border-border bg-background px-1.5 py-0.5 text-2xs text-foreground"
                                 value={card.column}
                                 disabled={movingCardId === card.cardId}
@@ -199,7 +199,7 @@ export function KanbanBoardPanel() {
   if (!activeProject) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-        {gt("No projects available for Kanban board.")}
+        {gt`No projects available for Kanban board.`}
       </div>
     );
   }

@@ -1,4 +1,4 @@
-import type { ComputerUseToolResult } from "@t3tools/contracts";
+import type { ComputerUseToolResult } from "@t3tools/contracts/desktopComputer";
 
 import {
   isRecord,

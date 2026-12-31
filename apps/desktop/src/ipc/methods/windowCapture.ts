@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { DesktopWindowInputReply } from "@t3tools/contracts";
+import { DesktopWindowInputReply } from "@t3tools/contracts/desktopWindowCapture";
 
 import * as DesktopWindowCapture from "../../windowCapture/DesktopWindowCapture.ts";
 import type { DesktopIpcInvokeEvent, DesktopIpcSyncEvent } from "../DesktopIpc.ts";

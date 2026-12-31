@@ -8,19 +8,20 @@ import {
   PositiveInt,
   type EnvironmentId,
   type ProjectId,
-  type RepoMonitorDryRunResult,
-  type RepoMonitorEventOutcome,
-  type RepoMonitorEventRecord,
-  type RepoMonitorRule,
-  type RepoMonitorRuleId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  RepoMonitorDryRunResult,
+  RepoMonitorEventOutcome,
+  RepoMonitorEventRecord,
+  RepoMonitorRule,
+  RepoMonitorRuleId,
+} from "@t3tools/contracts/repoMonitor";
 import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { ExternalLinkIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m as resolveMessage } from "../../i18n/messages";
 import { repoMonitorEnvironment, useRepoMonitorEvents } from "../../state/repoMonitors";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -101,21 +102,21 @@ export function RepoMonitorDryRunAndLogs({
   const outcomeLabel = (outcome: RepoMonitorEventOutcome): string => {
     switch (outcome) {
       case "triggered":
-        return gt("Triggered");
+        return gt`Triggered`;
       case "dry_run":
-        return gt("Dry run");
+        return gt`Dry run`;
       case "skipped_disabled":
-        return gt("Skipped (disabled)");
+        return gt`Skipped (disabled)`;
       case "skipped_kill_switch":
-        return gt("Skipped (kill switch)");
+        return gt`Skipped (kill switch)`;
       case "skipped_loop_guard":
-        return gt("Skipped (loop guard)");
+        return gt`Skipped (loop guard)`;
       case "skipped_dedupe":
-        return gt("Skipped (duplicate)");
+        return gt`Skipped (duplicate)`;
       case "skipped_cooldown":
-        return gt("Skipped (cooldown)");
+        return gt`Skipped (cooldown)`;
       case "skipped_rate_limit":
-        return gt("Skipped (rate limit)");
+        return gt`Skipped (rate limit)`;
     }
   };
 
@@ -142,14 +143,14 @@ export function RepoMonitorDryRunAndLogs({
       setDryRunResults(result.value.results);
       toastManager.add({
         type: "success",
-        title: gt("Dry run completed"),
+        title: gt`Dry run completed`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
       const message =
-        errorDisplayMessage(squashAtomCommandFailure(result), resolveMessage) ||
-        gt("Failed to run repository monitor dry run.");
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ||
+        gt`Failed to run repository monitor dry run.`;
       setDryRunError(message);
     }
   };
@@ -179,12 +180,12 @@ export function RepoMonitorDryRunAndLogs({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {event.authorLogin ? (
                 <span>
-                  {gt("Author")}: {event.authorLogin}
+                  {gt`Author`}: {event.authorLogin}
                 </span>
               ) : null}
               {event.branch ? (
                 <span>
-                  {gt("Branch")}: {event.branch}
+                  {gt`Branch`}: {event.branch}
                 </span>
               ) : null}
               <span>{event.occurredAt}</span>
@@ -205,7 +206,7 @@ export function RepoMonitorDryRunAndLogs({
                   }
                 >
                   <ExternalLinkIcon />
-                  {gt("Open thread")}
+                  {gt`Open thread`}
                 </Button>
               ) : (
                 <Button
@@ -221,14 +222,14 @@ export function RepoMonitorDryRunAndLogs({
                   }
                 >
                   <ExternalLinkIcon />
-                  {gt("Open thread")}
+                  {gt`Open thread`}
                 </Button>
               )
             ) : null}
 
             {event.renderedPrompt ? (
               <Button size="xs" variant="ghost" onClick={() => togglePromptExpanded(promptKey)}>
-                {isExpanded ? gt("Hide prompt") : gt("Preview prompt")}
+                {isExpanded ? gt`Hide prompt` : gt`Preview prompt`}
               </Button>
             ) : null}
           </div>
@@ -238,7 +239,7 @@ export function RepoMonitorDryRunAndLogs({
           <div className="space-y-1 rounded-md border border-border/60 bg-muted/40 p-2.5">
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <ShieldCheckIcon className="size-3.5 text-primary" />
-              <span>{gt("Sanitized prompt output")}</span>
+              <span>{gt`Sanitized prompt output`}</span>
             </div>
             <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground">
               {event.renderedPrompt}
@@ -257,11 +258,9 @@ export function RepoMonitorDryRunAndLogs({
       <div className="space-y-3 rounded-xl border border-border/60 bg-card/40 p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-0.5">
-            <h3 className="text-sm font-semibold text-foreground">{gt("Dry-run evaluation")}</h3>
+            <h3 className="text-sm font-semibold text-foreground">{gt`Dry-run evaluation`}</h3>
             <p className="text-xs text-muted-foreground">
-              {gt(
-                "Simulate matching rules and inspect sanitized prompt framing without dispatching.",
-              )}
+              {gt`Simulate matching rules and inspect sanitized prompt framing without dispatching.`}
             </p>
           </div>
 
@@ -272,9 +271,7 @@ export function RepoMonitorDryRunAndLogs({
                 checked={emitOnInitialCursor}
                 onCheckedChange={(checked) => setEmitOnInitialCursor(checked)}
               />
-              <span className="text-xs text-muted-foreground">
-                {gt("Include baseline snapshot")}
-              </span>
+              <span className="text-xs text-muted-foreground">{gt`Include baseline snapshot`}</span>
             </Label>
 
             <Button
@@ -283,20 +280,20 @@ export function RepoMonitorDryRunAndLogs({
               onClick={() => void handleDryRun()}
             >
               {isDryRunning ? <Spinner className="size-3.5" /> : <PlayIcon />}
-              {gt("Run dry run")}
+              {gt`Run dry run`}
             </Button>
           </div>
         </div>
 
         {projectId === null ? (
           <p className="text-xs text-muted-foreground">
-            {gt("Select a project to execute a dry run.")}
+            {gt`Select a project to execute a dry run.`}
           </p>
         ) : null}
 
         {dryRunError ? (
           <Alert variant="error">
-            <AlertTitle>{gt("Dry run failed")}</AlertTitle>
+            <AlertTitle>{gt`Dry run failed`}</AlertTitle>
             <AlertDescription>{dryRunError}</AlertDescription>
           </Alert>
         ) : null}
@@ -305,7 +302,7 @@ export function RepoMonitorDryRunAndLogs({
           <div className="space-y-3 pt-1">
             {dryRunResults.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                {gt("No monitor rules matched the selected scope.")}
+                {gt`No monitor rules matched the selected scope.`}
               </p>
             ) : (
               dryRunResults.map((result) => (
@@ -319,10 +316,10 @@ export function RepoMonitorDryRunAndLogs({
                         {ruleNameById.get(result.ruleId) ?? result.ruleId}
                       </span>
                       <Badge variant="info" size="sm">
-                        {gt("{count} matched", { count: result.matchedEvents.length })}
+                        {gt`${{ count: result.matchedEvents.length }} matched`}
                       </Badge>
                       <Badge variant="secondary" size="sm">
-                        {gt("{count} skipped", { count: result.skippedCount })}
+                        {gt`${{ count: result.skippedCount }} skipped`}
                       </Badge>
                     </div>
                     <span className="text-xs text-muted-foreground">{result.evaluatedAt}</span>
@@ -330,7 +327,7 @@ export function RepoMonitorDryRunAndLogs({
 
                   {result.matchedEvents.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
-                      {gt("No candidate events matched this rule during dry run.")}
+                      {gt`No candidate events matched this rule during dry run.`}
                     </p>
                   ) : (
                     <div className="space-y-2">
@@ -347,9 +344,9 @@ export function RepoMonitorDryRunAndLogs({
       <div className="space-y-3 rounded-xl border border-border/60 bg-card/40 p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-0.5">
-            <h3 className="text-sm font-semibold text-foreground">{gt("Trigger history")}</h3>
+            <h3 className="text-sm font-semibold text-foreground">{gt`Trigger history`}</h3>
             <p className="text-xs text-muted-foreground">
-              {gt("Recent repository monitor evaluations, skip reasons, and launched threads.")}
+              {gt`Recent repository monitor evaluations, skip reasons, and launched threads.`}
             </p>
           </div>
 
@@ -369,11 +366,11 @@ export function RepoMonitorDryRunAndLogs({
                   <SelectValue>
                     {selectedRuleId
                       ? (ruleNameById.get(selectedRuleId) ?? selectedRuleId)
-                      : gt("All rules")}
+                      : gt`All rules`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value={ALL_RULES_VALUE}>{gt("All rules")}</SelectItem>
+                  <SelectItem value={ALL_RULES_VALUE}>{gt`All rules`}</SelectItem>
                   {rules.map((rule) => (
                     <SelectItem key={rule.id} value={rule.id}>
                       {ruleNameById.get(rule.id)}
@@ -390,14 +387,14 @@ export function RepoMonitorDryRunAndLogs({
               onClick={() => eventsQuery.refresh()}
             >
               <RefreshCwIcon />
-              {gt("Refresh")}
+              {gt`Refresh`}
             </Button>
           </div>
         </div>
 
         {eventsQuery.error ? (
           <Alert variant="error">
-            <AlertTitle>{gt("Could not load event history")}</AlertTitle>
+            <AlertTitle>{gt`Could not load event history`}</AlertTitle>
             <AlertDescription>{eventsQuery.error}</AlertDescription>
           </Alert>
         ) : null}
@@ -405,7 +402,7 @@ export function RepoMonitorDryRunAndLogs({
         {eventsQuery.isPending && events.length === 0 ? (
           <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
             <Spinner className="size-4" />
-            <span>{gt("Loading trigger history...")}</span>
+            <span>{gt`Loading trigger history...`}</span>
           </div>
         ) : events.length === 0 ? (
           <Empty size="compact">
@@ -413,11 +410,9 @@ export function RepoMonitorDryRunAndLogs({
               <EmptyMedia variant="icon">
                 <ShieldCheckIcon />
               </EmptyMedia>
-              <EmptyTitle>{gt("No monitor events recorded")}</EmptyTitle>
+              <EmptyTitle>{gt`No monitor events recorded`}</EmptyTitle>
               <EmptyDescription>
-                {gt(
-                  "Triggered events and guard skip records will appear here after polling or webhooks.",
-                )}
+                {gt`Triggered events and guard skip records will appear here after polling or webhooks.`}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>

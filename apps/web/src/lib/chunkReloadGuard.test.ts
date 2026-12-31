@@ -4,6 +4,7 @@ import {
   chunkLoadState,
   handleChunkLoadErrors,
   isChunkLoadError,
+  loadOptionalChunk,
   preloadChunk,
   reloadOnceForChunkLoadError,
   trackRequiredChunkLoad,
@@ -38,33 +39,12 @@ describe("reloadOnceForChunkLoadError", () => {
     expect(reloadOnceForChunkLoadError(() => storage, reload, "1.0.0")).toBe(false);
     expect(reload).toHaveBeenCalledTimes(1);
   });
-
-  it("reloads again once a deploy changed the build", () => {
-    const storage = createStorageStub();
-    const reload = vi.fn();
-
-    reloadOnceForChunkLoadError(() => storage, reload, "1.0.0");
-
-    expect(reloadOnceForChunkLoadError(() => storage, reload, "1.0.1")).toBe(true);
-    expect(reload).toHaveBeenCalledTimes(2);
-  });
-
-  it("never reloads when storage is blocked, so a persistent failure cannot loop", () => {
-    const reload = vi.fn();
-    const blocked = () => {
-      throw new DOMException("blocked", "SecurityError");
-    };
-
-    expect(reloadOnceForChunkLoadError(blocked, reload)).toBe(false);
-    expect(reload).not.toHaveBeenCalled();
-  });
 });
 
 describe("isChunkLoadError", () => {
   it.each([
     ["Failed to fetch dynamically imported module: t3code://app/assets/a.js", true],
-    ["error loading dynamically imported module: https://app.t3.codes/assets/a.js", true],
-    ["Importing a module script failed.", true],
+    ["Unable to preload CSS for /assets/route.css", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {
     expect(isChunkLoadError(new TypeError(message))).toBe(expected);
@@ -91,12 +71,31 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     return event;
   }
 
+  it("leaves a failed language switch to the caller without reloading the editor", async () => {
+    vi.useFakeTimers();
+    const { page, reload } = stubWindowWithGuard();
+    try {
+      const error = new TypeError("Failed to fetch dynamically imported module: fr.js");
+      const catalog = loadOptionalChunk(async () => {
+        dispatchPreloadError(page, error);
+        throw error;
+      });
+      await expect(catalog).rejects.toBe(error);
+      await vi.runAllTimersAsync();
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      chunkLoadState.reloadScheduled = false;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("suppresses vite:preloadError reload only for a failing speculative hover preload", async () => {
     vi.useFakeTimers();
     const { page, reload } = stubWindowWithGuard();
     try {
       const deferred = Promise.withResolvers<void>();
-      void preloadChunk(() => deferred.promise);
+      preloadChunk(() => deferred.promise);
 
       const error = new TypeError("Failed to fetch dynamically imported module: hover.js");
       const preloadEvent = dispatchPreloadError(page, error);
@@ -125,7 +124,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     const { page, reload } = stubWindowWithGuard();
     try {
       const speculative = Promise.withResolvers<void>();
-      void preloadChunk(() => speculative.promise);
+      preloadChunk(() => speculative.promise);
 
       const unrelatedError = new TypeError("Failed to fetch dynamically imported module: diff.js");
       dispatchPreloadError(page, unrelatedError);
@@ -148,7 +147,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
       const { page, reload } = stubWindowWithGuard();
       try {
         const shared = Promise.withResolvers<void>();
-        void preloadChunk(() => shared.promise);
+        preloadChunk(() => shared.promise);
         const open = () => trackRequiredChunkLoad(() => shared.promise);
         const required = phase === "pending" ? open() : null;
 

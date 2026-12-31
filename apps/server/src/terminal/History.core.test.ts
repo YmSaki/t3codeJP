@@ -1,4 +1,4 @@
-import { terminalSequenceEnd, terminalSequenceStateAfter } from "@t3tools/contracts";
+import { terminalSequenceEnd, terminalSequenceStateAfter } from "@t3tools/contracts/terminal";
 import { expect, it } from "vite-plus/test";
 import { BoundedTerminalHistory, historyFilesToEvict } from "./History.core.ts";
 

@@ -1,20 +1,11 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 feed token hashing
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 feed token hashing
 import * as NodeCrypto from "node:crypto";
 
 import {
   type AgentWorklogEntry,
-  EnvironmentId,
   type IcalFeedConfig,
   IcalFeedId,
-  NonNegativeInt,
   NonNegativeNumber,
-  PositiveInt,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TrimmedNonEmptyString,
   WorklogEntryId,
   WorklogEntryStatus,
   WorklogError,
@@ -22,7 +13,17 @@ import {
   WorklogSource,
   type WorklogStatsSummary,
   WorklogThreadRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worklog";
+import {
+  EnvironmentId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { getAgentShortCode } from "@t3tools/shared/worklogLayout.core";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -581,11 +582,7 @@ const make = Effect.gen(function* () {
   const upsertEntries: WorklogStore["Service"]["upsertEntries"] = Effect.fn(
     "WorklogStore.upsertEntries",
   )(function* (inputs) {
-    const results: Array<AgentWorklogEntry> = [];
-    for (const input of inputs) {
-      results.push(yield* upsertEntry(input));
-    }
-    return results;
+    return yield* Effect.forEach(inputs, upsertEntry, { concurrency: 1 });
   });
 
   const findBySourceKey: WorklogStore["Service"]["findBySourceKey"] = Effect.fn(

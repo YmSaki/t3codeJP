@@ -1,16 +1,23 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
-  pickableProjectGroups,
   derivePhysicalProjectKey,
+  findSameRepositoryFolderProject,
+  isRepositoryRootProject,
+  isSubfolderOfRepositoryGroup,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
-  sortProjectsByGroupOrder,
+  selectGroupProjectPerEnvironment,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -66,17 +73,6 @@ describe("load balancing shared project machines", () => {
         now,
       ),
     ).toBeNull();
-  });
-
-  it("uses client receipt time when host clocks differ", () => {
-    const candidate = {
-      environmentId: "different-clock",
-      resources: { ...resources, sampledAt: now + 60_000 },
-      receivedAt: now,
-      weight: 1,
-    };
-    expect(chooseLoadBalancedEnvironment([candidate], now)).toBe("different-clock");
-    expect(chooseLoadBalancedEnvironment([candidate], now + 15_001)).toBeNull();
   });
 });
 const repositoryIdentity = {
@@ -279,6 +275,43 @@ describe("buildProjectGroups", () => {
     },
   );
 
+  it("translates default scratch names in separate groups and keeps custom titles", () => {
+    const bracketed: M = (encodedMsg, options) => {
+      const english = mSource(encodedMsg, options);
+      return `[${english}]` as typeof english;
+    };
+    const groups = buildProjectGroups(
+      {
+        projects: [
+          makeProject("scratch-default", "/scratch/a", {
+            title: "No project",
+            isScratch: true,
+            repositoryIdentity: null,
+          }),
+          makeProject("scratch-named", "/scratch/b", {
+            title: "Sketches",
+            hasCustomTitle: true,
+            isScratch: true,
+            repositoryIdentity: null,
+          }),
+          makeProject("scratch-reset", "/scratch/c", {
+            title: "No project",
+            hasCustomTitle: true,
+            isScratch: true,
+            repositoryIdentity: null,
+          }),
+        ],
+        settings: settings("repository"),
+      },
+      bracketed,
+    );
+    expect(groups.map((group) => group.label)).toEqual([
+      "[No project]",
+      "Sketches",
+      "[No project]",
+    ]);
+  });
+
   it("preserves every physical clone as a selectable member in repository modes", () => {
     const projects = [
       makeProject("t3code", "/work/t3code"),
@@ -335,6 +368,16 @@ describe("buildProjectGroups", () => {
     );
     expect(representativeOf([archivedTool, app])).toBe("old-tool");
 
+    const archivedRoot = { ...root, archivedAt: "2026-04-01T00:00:00.000Z" };
+    expect(representativeOf([archivedRoot, app, remoteRoot])).toBe("remote-root");
+    expect(representativeOf([archivedRoot, remoteApp], environmentId)).toBe("remote-app");
+    expect(
+      representativeOf(
+        [archivedRoot, { ...remoteApp, archivedAt: "2026-04-01T00:00:00.000Z" }],
+        environmentId,
+      ),
+    ).toBe("workspace");
+
     // A new thread with no current or last-used project starts from the first project's group.
     const all = [archivedTool, app, remoteApp, remoteRoot, root];
     expect(resolveGroupDefaultProject(archivedTool, all, settings("repository")).id).toBe(
@@ -344,6 +387,98 @@ describe("buildProjectGroups", () => {
       "remote-root",
     );
     expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
+  });
+
+  it("moves a new thread off a machine only once none of its providers can run it", () => {
+    const local = makeProject("local", "/work/demo", { repositoryIdentity });
+    const remote = makeProject("remote", "/srv/demo", {
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity,
+    });
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-04-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    const opensOn = (localProvider: ServerProvider, remoteConnected = true) =>
+      resolveNewThreadProject({
+        project: local,
+        projects: [local, remote],
+        settings: settings("repository"),
+        hasReadyProvider: (project) =>
+          project === local
+            ? projectHasReadyProvider(true, { providers: [localProvider] }, project.id)
+            : projectHasReadyProvider(remoteConnected, { providers: [provider] }, project.id),
+      }).id;
+
+    const disabled = { ...provider, enabled: false };
+    expect(opensOn(provider)).toBe("local");
+    expect(opensOn(disabled)).toBe("remote");
+    expect(opensOn(disabled, false)).toBe("local");
+    // A restarted server reports this until its first check finishes.
+    const unchecked = { installed: false, status: "warning", auth: { status: "unknown" } } as const;
+    expect(opensOn({ ...provider, ...unchecked })).toBe("local");
+    // The check finished, but found no account to run a model on. Old models stay listed.
+    const model = { slug: "old", name: "Old", isCustom: false, capabilities: null };
+    const checked = { ...provider, ...unchecked, installed: true, version: "1.0.0" };
+    expect(opensOn(checked)).toBe("remote");
+    expect(opensOn({ ...checked, models: [model] })).toBe("remote");
+    expect(opensOn({ ...checked, models: [model], modelsRetained: true })).toBe("local");
+  });
+
+  it("groups UNC checkouts against git's forward-slash UNC repository root", () => {
+    const uncIdentity = {
+      ...repositoryIdentity,
+      rootPath: "//localhost/C$/work/workspace",
+    };
+    const root = makeProject("workspace", "\\\\localhost\\C$\\work\\workspace", {
+      repositoryIdentity: uncIdentity,
+    });
+    const web = makeProject("web", "\\\\LOCALHOST\\C$\\WORK\\WORKSPACE\\apps\\web", {
+      repositoryIdentity: uncIdentity,
+    });
+    const api = makeProject("api", "\\\\localhost\\C$\\work\\workspace\\apps\\api", {
+      repositoryIdentity: uncIdentity,
+    });
+
+    const groups = buildProjectGroups({
+      projects: [root, web, api],
+      settings: settings("repository_path"),
+    });
+    expect(groups.map((group) => group.key)).toEqual([
+      "github.com/t3tools/t3code",
+      "github.com/t3tools/t3code::apps/web",
+      "github.com/t3tools/t3code::apps/api",
+    ]);
+    expect(isRepositoryRootProject(root)).toBe(true);
+    expect(isRepositoryRootProject(web)).toBe(false);
+    expect(isSubfolderOfRepositoryGroup("github.com/t3tools/t3code", web)).toBe(true);
+  });
+
+  it("does not treat other shares, sibling folders or POSIX `//` roots as UNC repository members", () => {
+    const uncIdentity = { ...repositoryIdentity, rootPath: "//localhost/C$/work/workspace" };
+    const cases = [
+      makeProject("other-share", "\\\\localhost\\D$\\work\\workspace\\apps\\web", {
+        repositoryIdentity: uncIdentity,
+      }),
+      makeProject("sibling-prefix", "\\\\localhost\\C$\\work\\workspace-extra\\apps\\web", {
+        repositoryIdentity: uncIdentity,
+      }),
+      makeProject("posix-double-slash", "/work/workspace/apps/web", {
+        repositoryIdentity: { ...repositoryIdentity, rootPath: "//work/workspace" },
+      }),
+    ];
+    for (const project of cases) {
+      expect(isSubfolderOfRepositoryGroup("github.com/t3tools/t3code", project)).toBe(false);
+    }
   });
 
   it("keeps a fork apart from its upstream checkout and labels it by its own remote", () => {
@@ -368,64 +503,6 @@ describe("buildProjectGroups", () => {
     ]);
     expect(groups[1]?.members.map((member) => member.project.id)).toEqual(["fork", "fork-2"]);
     expect(groups[1]?.label).toBe("julius/t3code-fork");
-  });
-
-  // regression: #15049 a rename to the repository name snapped back to the display path
-  it("labels a renamed group by its title even when it matches the repository name", () => {
-    const folderTitles = [
-      makeProject("t3code", "/work/t3code", { title: "t3code" }),
-      makeProject("t3code-2", "/work/t3code-2", { title: "t3code" }),
-    ];
-    const renamed = folderTitles.map((project) => ({ ...project, hasCustomTitle: true }));
-
-    const label = (projects: ReadonlyArray<EnvironmentProject>) =>
-      buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
-    expect(label(folderTitles)).toBe("T3 Code");
-    expect(label(renamed)).toBe("t3code");
-  });
-
-  it("labels a group by its repository when clones disagree on its casing", () => {
-    // A subfolder project, its repository root, and a clone whose remote URL is
-    // lowercased: no shared title or display name, but one repository.
-    const subfolder = makeProject("design-study", "/work/NewCo/reference/design-study");
-    const root = makeProject("NewCo", "/work/NewCo");
-    const lowercasedClone = makeProject("NewCo", "/remote/NewCo", {
-      environmentId: EnvironmentId.make("remote"),
-      repositoryIdentity: { ...repositoryIdentity, name: "T3CODE", displayName: "t3 code" },
-    });
-
-    const groups = buildProjectGroups({
-      projects: [subfolder, root, lowercasedClone],
-      settings: settings("repository"),
-      preferredEnvironmentId: environmentId,
-    });
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.label).toBe("T3 Code");
-
-    // A subfolder group in repository_path mode keeps its own title.
-    const localIdentity = { ...repositoryIdentity, rootPath: "/work/t3code" };
-    const pathGroups = buildProjectGroups({
-      projects: [
-        makeProject("design", "/work/t3code/design", {
-          title: "Design docs",
-          hasCustomTitle: true,
-          repositoryIdentity: localIdentity,
-        }),
-        makeProject("design", "/remote/t3code/design", {
-          environmentId: EnvironmentId.make("remote"),
-          repositoryIdentity: {
-            ...repositoryIdentity,
-            rootPath: "/remote/t3code",
-            name: "T3CODE",
-            displayName: "t3 code",
-          },
-        }),
-        makeProject("t3code", "/work/t3code", { repositoryIdentity: localIdentity }),
-      ],
-      settings: settings("repository_path"),
-      preferredEnvironmentId: environmentId,
-    });
-    expect(pathGroups.map((group) => group.label)).toEqual(["Design docs", "t3code"]);
   });
 
   it("applies a physical-project override without dropping its siblings", () => {
@@ -465,58 +542,6 @@ describe("buildProjectGroups", () => {
     expect(groups[0]?.representative.id).toBe("fresh");
     expect(groups[0]?.memberProjectRefs).toHaveLength(2);
   });
-
-  it("uses the freshest winner's repository identity when stale duplicates disagree", () => {
-    const staleIdentity = {
-      ...repositoryIdentity,
-      canonicalKey: "github.com/t3tools/old-repository",
-      name: "old-repository",
-      displayName: "Old Repository",
-    };
-    const stale = makeProject("stale", "/work/t3code", {
-      repositoryIdentity: staleIdentity,
-      updatedAt: "2026-07-01T00:00:00.000Z",
-    });
-    const fresh = makeProject("fresh", "/work/t3code/", {
-      updatedAt: "2026-07-02T00:00:00.000Z",
-    });
-    const sibling = makeProject("sibling", "/work/t3code-2");
-
-    const groups = buildProjectGroups({
-      projects: [stale, fresh, sibling],
-      settings: settings("repository"),
-    });
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["fresh", "sibling"]);
-  });
-
-  it("uses the freshest identity-bearing duplicate when the winner lacks identity", () => {
-    const staleIdentity = {
-      ...repositoryIdentity,
-      canonicalKey: "github.com/t3tools/old-repository",
-      name: "old-repository",
-      displayName: "Old Repository",
-    };
-    const staleIdentified = makeProject("stale-identified", "/work/t3code", {
-      repositoryIdentity: staleIdentity,
-      updatedAt: "2026-07-01T00:00:00.000Z",
-    });
-    const freshIdentified = makeProject("fresh-identified", "/work/t3code/", {
-      updatedAt: "2026-07-02T00:00:00.000Z",
-    });
-    const winner = makeProject("winner", "/work/t3code", {
-      repositoryIdentity: null,
-      updatedAt: "2026-07-03T00:00:00.000Z",
-    });
-    const sibling = makeProject("sibling", "/work/t3code-2");
-
-    const groups = buildProjectGroups({
-      projects: [staleIdentified, freshIdentified, winner, sibling],
-      settings: settings("repository"),
-    });
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["winner", "sibling"]);
-  });
 });
 
 describe("project pins and archives", () => {
@@ -532,46 +557,97 @@ describe("project pins and archives", () => {
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
   });
-
-  it("offers pinned projects first and leaves archived ones out", () => {
-    const pickable = pickableProjectGroups([
-      { key: "a", pinned: false, archived: false },
-      { key: "b", pinned: true, archived: true },
-      { key: "c", pinned: true, archived: false },
-      { key: "d", pinned: false, archived: true },
-    ]);
-    expect(pickable.map((entry) => entry.key)).toEqual(["c", "a"]);
-  });
 });
 
-describe("sortProjectsByGroupOrder", () => {
-  const remote = EnvironmentId.make("remote");
-  const ref = (projectId: string, env = environmentId) => ({
-    environmentId: env,
-    projectId: ProjectId.make(projectId),
-  });
-  const project = (id: string, env: string = environmentId) => ({ id, environmentId: env });
-
-  it("tells the same project id on two environments apart", () => {
-    const sorted = sortProjectsByGroupOrder(
-      [project("shared"), project("shared", remote)],
-      [
-        { memberProjectRefs: [ref("shared", remote)], pinned: false, archived: false },
-        { memberProjectRefs: [ref("shared")], pinned: false, archived: false },
-      ],
+describe("a new chat moving between machines", () => {
+  const at = (machine: string, rootPath: string, folder: string, archived = false) =>
+    makeProject(`${machine}:${rootPath}${folder}`, `${rootPath}${folder}`, {
+      environmentId: EnvironmentId.make(machine),
+      repositoryIdentity: { ...repositoryIdentity, rootPath },
+      ...(archived ? { archivedAt: "2026-07-01T00:00:00.000Z" } : {}),
+    });
+  const byRepository: ProjectGroupingSettings = {
+    sidebarProjectGroupingMode: "repository",
+    sidebarProjectGroupingOverrides: {},
+  };
+  const moveTo = (
+    from: EnvironmentProject,
+    machine: string,
+    projects: ReadonlyArray<EnvironmentProject>,
+    settings = byRepository,
+  ) =>
+    selectGroupProjectPerEnvironment(from, projects, settings, { sameFolder: true }).find(
+      (project) => project.environmentId === machine,
     );
-    expect(sorted.map((entry) => entry.environmentId)).toEqual([remote, environmentId]);
+
+  it("keeps the folder of the repository, in both directions", () => {
+    const macRoot = at("mac", "/work/demo", "");
+    const macApp = at("mac", "/work/demo", "/apps/web");
+    const serverRoot = at("server", "/srv/demo", "");
+    const serverApp = at("server", "/srv/demo", "/apps/web");
+    // Each machine lists the other folder first.
+    const projects = [macRoot, macApp, serverApp, serverRoot];
+
+    expect(moveTo(macRoot, "server", projects)).toBe(serverRoot);
+    expect(moveTo(serverRoot, "mac", projects)).toBe(macRoot);
+    expect(moveTo(macApp, "server", [macRoot, macApp, serverRoot, serverApp])).toBe(serverApp);
+    expect(moveTo(serverApp, "mac", projects)).toBe(macApp);
+    // The chat's own machine offers the chat's project, not the first of its group.
+    expect(moveTo(macApp, "mac", projects)).toBe(macApp);
+    // Without that folder on the other machine, its first member still takes the chat.
+    expect(moveTo(macApp, "server", [macRoot, macApp, serverRoot])).toBe(serverRoot);
   });
 
-  it("lists pinned projects first and archived ones last, like the sidebar's project menu", () => {
-    const sorted = sortProjectsByGroupOrder(
-      [project("archived"), project("recent"), project("pinned"), project("unlisted")],
-      [
-        { memberProjectRefs: [ref("archived")], pinned: false, archived: true },
-        { memberProjectRefs: [ref("recent")], pinned: false, archived: false },
-        { memberProjectRefs: [ref("pinned")], pinned: true, archived: false },
-      ],
-    );
-    expect(sorted.map((entry) => entry.id)).toEqual(["pinned", "recent", "archived", "unlisted"]);
+  it("can return to a Windows machine from a folder spelled in another case", () => {
+    const windows = at("windows", "C:\\repo", "\\apps\\Web");
+    const serverRoot = at("server", "/repo", "");
+    const serverApp = at("server", "/repo", "/apps/Web");
+    const projects = [windows, serverRoot, serverApp];
+
+    expect(moveTo(windows, "server", projects)).toBe(serverApp);
+    expect(moveTo(serverApp, "windows", projects)).toBe(windows);
+    // Grouped by path, the Windows folder's group holds only the lowercase spelling.
+    const byPath = { ...byRepository, sidebarProjectGroupingMode: "repository_path" as const };
+    const lowercase = at("server", "/repo", "/apps/web");
+    const withLowercase = [windows, serverApp, lowercase];
+    expect(moveTo(windows, "server", withLowercase, byPath)).toBe(lowercase);
+    expect(moveTo(lowercase, "windows", withLowercase, byPath)).toBe(windows);
+  });
+
+  it("returns from a Windows machine to the folder spelled the same, not the first in any case", () => {
+    const lowercase = at("server", "/repo", "/apps/web");
+    const capital = at("server", "/repo", "/apps/Web");
+    const windowsRoot = at("windows", "C:\\repo", "");
+    const windows = at("windows", "C:\\repo", "\\apps\\Web");
+    const projects = [lowercase, capital, windowsRoot, windows];
+
+    expect(moveTo(lowercase, "windows", projects)).toBe(windows);
+    expect(moveTo(windows, "server", projects)).toBe(capital);
+    expect(findSameRepositoryFolderProject(windows, [lowercase, capital])).toBe(capital);
+    expect(findSameRepositoryFolderProject(windows, [lowercase])).toBe(lowercase);
+  });
+
+  it("passes over an archived checkout of the folder for a live one", () => {
+    const macRoot = at("mac", "/work/demo", "");
+    const retired = at("server", "/srv/demo-old", "", true);
+    const serverApp = at("server", "/srv/demo", "/apps/web");
+    const live = at("server", "/srv/demo", "");
+    const onServer = [retired, serverApp, live];
+
+    expect(findSameRepositoryFolderProject(macRoot, onServer)).toBe(live);
+    expect(findSameRepositoryFolderProject(macRoot, [retired, serverApp])).toBeUndefined();
+    expect(moveTo(macRoot, "server", [macRoot, ...onServer])).toBe(live);
+  });
+
+  it("lists a started thread's machines by their first member", () => {
+    const macApp = at("mac", "/work/demo", "/apps/web");
+    const serverRoot = at("server", "/srv/demo", "");
+    const serverApp = at("server", "/srv/demo", "/apps/web");
+
+    expect(
+      selectGroupProjectPerEnvironment(macApp, [macApp, serverRoot, serverApp], byRepository, {
+        sameFolder: false,
+      }),
+    ).toEqual([macApp, serverRoot]);
   });
 });

@@ -1,4 +1,4 @@
-import type { WorklogEntryStatus, WorklogThreadRole } from "@t3tools/contracts";
+import type { WorklogEntryStatus, WorklogThreadRole } from "@t3tools/contracts/worklog";
 import { msg } from "gt-react";
 
 export const worklogRoleMessages = {

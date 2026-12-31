@@ -6,16 +6,13 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
-  WorklogEntryId,
-  WorklogError,
-  type AgentWorklogEntry,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WorklogEntryId, WorklogError, type AgentWorklogEntry } from "@t3tools/contracts/worklog";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -643,7 +640,7 @@ describe("WorklogRuntimeWiring", () => {
             Layer.provide(
               Layer.mergeAll(
                 Layer.mock(PeerLinks.PeerLinks)({
-                  enabled: Effect.succeed(true),
+                  disabled: undefined,
                   names: Effect.succeed([
                     { environmentId: EnvironmentId.make("env-mac"), label: "Mac" },
                     { environmentId: EnvironmentId.make("env-linux"), label: "Linux" },

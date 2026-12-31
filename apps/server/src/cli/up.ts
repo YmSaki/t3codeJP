@@ -2,10 +2,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as Prompt from "effect/cli/Prompt";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -30,6 +34,19 @@ import {
 } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import { createUpdateProgress } from "./updateProgress.ts";
+
+export const UpConnectHooks = Context.Reference<{
+  readonly hasCloudPublicConfig: boolean;
+  readonly linkEnvironmentForConnect: typeof linkEnvironmentForConnect;
+  readonly disconnectCloud: typeof disconnectCloud;
+}>("@t3tools/server/cli/up/UpConnectHooks", {
+  defaultValue: () => ({
+    hasCloudPublicConfig,
+    linkEnvironmentForConnect,
+    disconnectCloud,
+  }),
+});
 
 type Route = "connect" | "lan";
 type Routes = Readonly<Record<Route, boolean>>;
@@ -69,9 +86,9 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const connectRevoked =
-    hasCloudPublicConfig && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
-  const connect = hasCloudPublicConfig
+  const { hasCloudPublicConfig: cloudEnabled } = yield* UpConnectHooks;
+  const connectRevoked = cloudEnabled && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
+  const connect = cloudEnabled
     ? connectEnabled({
         cliDesired: yield* CliState.readCliDesiredCloudLink,
         cliMode: yield* CliState.readCliDesiredLinkMode,
@@ -121,8 +138,11 @@ const needsRestart = (before: Routes, after: Routes) =>
   after.lan !== before.lan || (after.connect && !before.connect);
 
 const CHOICES = {
-  connect: { title: "T3 Connect", description: "Creates a tunnel to control your PC." },
-  lan: { title: "Local network", description: "LAN and tailnet. Pairing code required." },
+  connect: {
+    title: "T3 Connect",
+    description: "Your signed-in devices, from anywhere. Direct on the same network.",
+  },
+  lan: { title: "Local network", description: "Any device on your LAN or tailnet, with a code." },
 } satisfies Record<Route, { readonly title: string; readonly description: string }>;
 
 /** The commands hints name, run with the caller's --base-dir and launcher. */
@@ -182,7 +202,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ? "on · kept from an older install"
           : setup.lan
             ? "on · pairing code only"
-            : "off",
+            : setup.connect
+              ? "T3 Connect devices only"
+              : "off",
     ],
   ];
   const notes = [
@@ -225,6 +247,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
+  const connectHooks = yield* UpConnectHooks;
   const baseDirArgs = Option.match(flags.baseDir, {
     onNone: () => [],
     onSome: (dir) => ["--base-dir", dir],
@@ -251,7 +274,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const current = { connect: before.connect === true, lan: before.lan };
   // A publish-only link is not "on", but a rollback must put it back.
   const priorPublishOnly =
-    hasCloudPublicConfig &&
+    connectHooks.hasCloudPublicConfig &&
     (yield* CliState.readCliDesiredCloudLink) &&
     (yield* CliState.readCliDesiredLinkMode) === "publish_only";
   const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
@@ -290,10 +313,14 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       return yield* ManagedLimits.refuseRemoteClients(policy);
     }
   }
+  const disconnect = connectHooks.disconnectCloud({
+    baseDir: flags.baseDir,
+    clearAuthorization: false,
+  });
   // Nothing to run in the background, but a route left on still gets turned off.
   if (!before.service.installed && !routes.connect && !routes.lan) {
     if (current.connect || before.connectRevoked) {
-      yield* disconnectCloud({ clearAuthorization: false });
+      yield* disconnect;
     }
     if (current.lan) yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
     return yield* Console.log(formatNextSteps(routes, false, hints));
@@ -326,7 +353,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
 
   if (routes.connect && !current.connect) {
-    const linked = yield* linkEnvironmentForConnect({
+    const linked = yield* connectHooks.linkEnvironmentForConnect({
       headless: flags.headless,
       installRelayClient: true,
     });
@@ -338,7 +365,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
   const unlinkFailed =
     !routes.connect && (current.connect || before.connectRevoked)
-      ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
+      ? (yield* disconnect).status === "failed"
       : false;
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
   // Also with no service manager: the file records the choice that `t3 status` shows.
@@ -354,7 +381,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
             ? Effect.void
             : priorPublishOnly
               ? CliState.setCliDesiredCloudLink(true, "publish_only")
-              : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
+              : disconnect.pipe(Effect.asVoid),
         ),
       )
     : Effect.void;
@@ -394,9 +421,11 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (update && !interactive) {
       yield* Console.log("Updating T3 Code. Running agent turns will stop.");
     }
+    const progress = createUpdateProgress();
     const result = newer
       ? ({ changed: false } as const)
-      : yield* CliService.reconcileService().pipe(
+      : yield* CliService.reconcileService({ onProgress: progress.report }).pipe(
+          Effect.ensuring(Effect.sync(progress.finish)),
           Effect.catchTags({
             BootServicePrerequisiteError: (error) => Effect.succeed({ failed: error.message }),
             BootServiceUnsupportedError: (error) => Effect.succeed({ failed: error.message }),
@@ -500,10 +529,18 @@ export const connectCommand = Command.make("connect", {
   headless: headlessFlag,
 }).pipe(
   Command.withDescription("Set up T3 Connect for this machine. Same as `t3 up --connect`."),
+  Command.withExamples([
+    { command: "t3 connect", description: "Sign in here and turn on T3 Connect." },
+  ]),
   Command.withHandler((flags) =>
     runCloudCommand(
       flags,
-      setUp({ ...flags, connect: Option.some(true), lan: Option.none(), yes: false }),
+      setUp({
+        ...flags,
+        connect: Option.some(true),
+        lan: Option.none(),
+        yes: false,
+      }),
       { quietLogs: true },
     ),
   ),

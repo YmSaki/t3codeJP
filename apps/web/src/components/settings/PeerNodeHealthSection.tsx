@@ -4,14 +4,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, EnvironmentRole, PeerNodeHealthSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentRole, PeerNodeHealthSnapshot } from "@t3tools/contracts/selfHost";
 import { evaluateNodeHealth } from "@t3tools/shared/nodeHealth.core";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ActivityIcon, RefreshCwIcon, ServerIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
+
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -25,11 +26,11 @@ import { SettingsSection } from "./settingsLayout";
 function roleBadgeLabel(role: EnvironmentRole, gt: ReturnType<typeof useGT>): string {
   switch (role) {
     case "hub":
-      return gt("Hub");
+      return gt`Hub`;
     case "worker":
-      return gt("Worker");
+      return gt`Worker`;
     case "standalone":
-      return gt("Standalone");
+      return gt`Standalone`;
   }
 }
 
@@ -52,11 +53,11 @@ function healthGradeLabel(
 ): string {
   switch (grade) {
     case "healthy":
-      return gt("Healthy");
+      return gt`Healthy`;
     case "degraded":
-      return gt("Degraded");
+      return gt`Degraded`;
     case "offline":
-      return gt("Offline");
+      return gt`Offline`;
   }
 }
 
@@ -93,11 +94,11 @@ export function PeerNodeHealthSection({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Failed to probe linked nodes"),
+          title: gt`Failed to probe linked nodes`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
-              : m(msg("An error occurred.")),
+              ? (thrownErrorMessage(error, resolve) ?? error.message)
+              : resolve(msg("An error occurred.")),
         }),
       );
       return;
@@ -111,7 +112,7 @@ export function PeerNodeHealthSection({
   return (
     <SettingsSection
       id="peer-node-health"
-      title={gt("Node health")}
+      title={gt`Node health`}
       icon={<ActivityIcon />}
       titleAction={
         <Badge variant={environmentRole === "hub" ? "info" : "secondary"} size="sm">
@@ -129,13 +130,13 @@ export function PeerNodeHealthSection({
           }}
         >
           <RefreshCwIcon />
-          {probingTarget === "all" ? gt("Probing...") : gt("Probe all")}
+          {probingTarget === "all" ? gt`Probing...` : gt`Probe all`}
         </Button>
       }
     >
       {healthQuery.error !== null ? (
         <Alert variant="error">
-          <AlertTitle>{gt("Could not load node health")}</AlertTitle>
+          <AlertTitle>{gt`Could not load node health`}</AlertTitle>
           <AlertDescription>{healthQuery.error}</AlertDescription>
         </Alert>
       ) : null}
@@ -144,7 +145,7 @@ export function PeerNodeHealthSection({
         <div className={ITEM_ROW_CLASSNAME}>
           <div className={ITEM_ROW_INNER_CLASSNAME}>
             <p className="text-xs text-muted-foreground">
-              {gt("No linked worker nodes are registered on this environment yet.")}
+              {gt`No linked worker nodes are registered on this environment yet.`}
             </p>
           </div>
         </div>
@@ -174,7 +175,7 @@ export function PeerNodeHealthSection({
                   </Badge>
                   {isRecommended ? (
                     <Badge variant="info" size="sm">
-                      {gt("Recommended")}
+                      {gt`Recommended`}
                     </Badge>
                   ) : null}
                 </div>
@@ -187,7 +188,7 @@ export function PeerNodeHealthSection({
                   }}
                 >
                   <RefreshCwIcon />
-                  {isProbingNode ? gt("Probing...") : gt("Probe")}
+                  {isProbingNode ? gt`Probing...` : gt`Probe`}
                 </Button>
               </div>
 
@@ -198,7 +199,7 @@ export function PeerNodeHealthSection({
                       Latency: <Var>{node.latencyMs}</Var> ms
                     </T>
                   ) : (
-                    gt("Latency: unavailable")
+                    gt`Latency: unavailable`
                   )}
                 </span>
                 <span>

@@ -1,8 +1,11 @@
 import { GENERIC_MIME_TYPES } from "./mimeType.ts";
 
+export { GENERIC_MIME_TYPES };
+
 // Match PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES so unsupported images remain sendable as files.
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   ["gif", "image/gif"],
+  ["jfif", "image/jpeg"],
   ["jpeg", "image/jpeg"],
   ["jpg", "image/jpeg"],
   ["png", "image/png"],
@@ -22,11 +25,25 @@ export function isSvgAttachment(attachment: {
   );
 }
 
+/** Finder, some browsers and some file providers omit or generalize the MIME type of HEIC photos. */
+export function isHeicImage(attachment: {
+  readonly name: string;
+  readonly mimeType: string;
+}): boolean {
+  const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return (
+    mimeType === "image/heic" ||
+    mimeType === "image/heif" ||
+    ((mimeType === "" || GENERIC_MIME_TYPES.has(mimeType)) && /\.hei[cf]$/i.test(attachment.name))
+  );
+}
+
 export function imageMimeType(attachment: {
   readonly name: string;
   readonly mimeType: string;
 }): string | null {
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType === "image/jpg") return "image/jpeg";
   if (SUPPORTED_IMAGE_MIME_TYPES.has(mimeType)) return mimeType;
   if (mimeType.startsWith("image/")) return null;
   // Infer from filenames only for missing or generic MIME types; extensions must not override a definite type.
@@ -42,6 +59,7 @@ export function imageMimeType(attachment: {
       ) ?? null);
 }
 
+// Providers reject an image whose declared type disagrees with its bytes, and the image stays in thread history.
 export function imageMimeTypeFromBytes(bytes: Uint8Array): string | null {
   const startsWith = (signature: readonly number[], offset = 0) =>
     signature.every((byte, index) => bytes[offset + index] === byte);

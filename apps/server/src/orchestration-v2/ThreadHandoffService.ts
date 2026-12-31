@@ -1,13 +1,15 @@
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2TurnItem,
   THREAD_HANDOFF_DEFAULT_MAX_BYTES,
   ThreadHandoffError,
   type ThreadHandoffInput,
   type ThreadHandoffResult,
   ThreadHandoffSourceNotFoundError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadHandoff";
 import {
   buildThreadHandoffContext,
   type ThreadHandoffEntry,

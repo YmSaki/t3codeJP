@@ -1,5 +1,5 @@
 // @ts-check
-// @effect-diagnostics globalConsole:off - Runs on the runner's Node in the Check job.
+/// <reference types="node" />
 // Decides whether CI passes from every job's result. A job may skip only when `changes` said
 // every gate it represents was not needed; anything else, including an unknown gate, fails.
 
@@ -20,7 +20,7 @@ const REQUIRED_JOBS = [
   "release_smoke",
 ];
 
-// Gates are keyed by job name, except merged Build, split Web suites, and the macOS lint.
+// Gates are keyed by job name, except merged Build, split Web suites, and the native lint.
 /** @type {Record<string, ReadonlyArray<string>>} */
 const GATES = {
   build: ["build", "typecheck", "desktop_launch"],

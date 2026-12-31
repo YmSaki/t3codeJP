@@ -1,19 +1,21 @@
-import {
-  NodeId,
-  IsoDateTime,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { NodeId, IsoDateTime, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { serializeComposerDelegatedSkillMention } from "@t3tools/shared/composerTrigger";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  createAttachmentId,
+  resolveAttachmentPath,
+  parseThreadSegmentFromAttachmentId,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import * as Layer from "effect/Layer";
 import { expect, vi } from "vite-plus/test";
 
@@ -48,7 +50,7 @@ const input = {
 
 function delegateTo(
   driver: string,
-  adapter: Partial<ProviderAdapter.ProviderAdapterV2["Service"]> = {},
+  adapter: Partial<ProviderAdapter.ProviderAdapter["Service"]> = {},
 ) {
   const dispatch = vi.fn<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>(
     () => Effect.succeed({ sequence: 1, storedEvents: [] }),
@@ -93,7 +95,7 @@ function delegateTo(
     Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
       get: () =>
         Effect.succeed(
-          ProviderAdapter.ProviderAdapterV2.of({
+          ProviderAdapter.ProviderAdapter.of({
             instanceId,
             driver: ProviderDriverKind.make(driver),
             getCapabilities: () => Effect.die("unused"),
@@ -108,8 +110,8 @@ function delegateTo(
       hasReceipt: () => Effect.succeed(dispatch.mock.calls.length > 0),
       dispatch,
     }),
-  ).pipe(Layer.provideMerge(NodeServices.layer));
-  return { dispatch, run: delegateSelectedSkills(input).pipe(Effect.provide(layer)) };
+  ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
+  return { dispatch, layer, run: delegateSelectedSkills(input).pipe(Effect.provide(layer)) };
 }
 
 // Adapters that declare no prefix keep the `/name` form every child received before.
@@ -147,6 +149,39 @@ it.effect.each([
       );
     }),
 );
+
+it.effect("copies the selected skill's file into the delegated thread once", () => {
+  const { dispatch, layer } = delegateTo("codex", { skillInvocationPrefix: Effect.succeed("$") });
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const attachment = ChatFileAttachment.make({
+      type: "file",
+      id: ChatAttachmentId.make(createAttachmentId(input.thread.id, "txt")!),
+      name: "review.txt",
+      mimeType: "text/plain",
+      sizeBytes: 3,
+    });
+    const path = resolveAttachmentPath({ attachmentsDir, attachment })!;
+    yield* fs.writeFileString(path, "abc");
+    const run = delegateSelectedSkills({
+      ...input,
+      message: { ...input.message, attachments: [attachment] },
+    });
+    yield* run;
+    yield* run;
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    const command = dispatch.mock.calls[0]![0];
+    if (command.type !== "delegated_task.request" || !("attachments" in command))
+      throw new Error("Missing delegated task");
+    const child = (yield* IdAllocator.IdAllocatorV2).derive.delegatedTaskThread(command);
+    expect(command.attachments).toEqual([{ ...attachment, id: expect.any(String) }]);
+    expect(parseThreadSegmentFromAttachmentId(command.attachments![0]!.id)).toBe(
+      toSafeThreadAttachmentSegment(child),
+    );
+    expect(yield* fs.readFileString(path)).toBe("abc");
+  }).pipe(Effect.provide(layer));
+});
 
 // OpenCode 1 would read `$name` as plain text, so its adapter reports no prefix.
 it.effect("rejects a skill on an instance that cannot run one in a child", () =>

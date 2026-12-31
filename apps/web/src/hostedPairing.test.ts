@@ -23,7 +23,7 @@ describe("hostedPairing", () => {
   });
 
   it("prefers hash tokens so generated hosted links do not put credentials in search params", () => {
-    vi.stubEnv("VITE_HOSTED_APP_URL", "https://preview.t3.codes");
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.fork.example");
 
     const url = new URL(
       buildHostedPairingUrl({
@@ -33,7 +33,7 @@ describe("hostedPairing", () => {
       }) ?? "",
     );
 
-    expect(url.origin).toBe("https://preview.t3.codes");
+    expect(url.origin).toBe("https://app.fork.example");
     expect(url.pathname).toBe("/pair");
     expect(url.searchParams.get("host")).toBe("https://backend.example.com:3773");
     expect(url.searchParams.get("label")).toBe("Workstation");
@@ -42,6 +42,8 @@ describe("hostedPairing", () => {
   });
 
   it("leaves pairing on the server when a fork has no hosted Web URL", () => {
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.t3.codes");
+    expect(buildHostedPairingUrl({ host: "https://host.example", token: "CODE" })).toBeNull();
     vi.stubEnv("VITE_HOSTED_APP_URL", "");
 
     expect(

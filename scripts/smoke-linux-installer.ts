@@ -1,5 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- The installer smoke test runs Linux tools and reports their results.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

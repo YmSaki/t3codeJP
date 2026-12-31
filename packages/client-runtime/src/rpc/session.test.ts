@@ -1,17 +1,16 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ThreadId,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
   ServerProvider,
-  WS_METHODS,
-  UsageLimitSourceId,
-  CALM_HOST_PRESSURE,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
 import { providerCheckDigest } from "@t3tools/shared/providerCheckStamps";
 import { describe, expect, it } from "@effect/vitest";
@@ -37,10 +36,10 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as Persistence from "../platform/persistence.ts";
+import { makeInMemoryStorage } from "../../testkit/FakePlatform.ts";
 import * as RpcSession from "./session.ts";
 import { toServerClock } from "../clock.ts";
-import { makeEnvironmentServerConfigState } from "../state/server.ts";
+import { makeEnvironmentServerConfigState } from "../state/environmentServers.ts";
 import { applyServerConfigProjection } from "../state/serverConfigProjection.ts";
 
 type SocketEventType = "open" | "message" | "close" | "error";
@@ -388,7 +387,7 @@ describe("RpcSessionFactory", () => {
       const readyFiber = yield* Effect.forkChild(session.ready);
       const socket = yield* awaitSocket(sockets);
 
-      expect(socket.url).toBe(`${PREPARED.socketUrl}&frameParts=1`);
+      expect(socket.url).toBe(`${PREPARED.socketUrl}&frameParts=1&ackWindow=4`);
       socket.open();
       yield* completeInitialConfig(socket);
       yield* Fiber.join(readyFiber);
@@ -833,7 +832,15 @@ describe("RpcSessionFactory", () => {
       expect((yield* Queue.take(observedByFastSubscriber)).type).toBe("snapshot");
       for (const event of allEvents) {
         yield* publishConfigEvents(socket, [event]);
-        expect(yield* Queue.take(observedByFastSubscriber)).toEqual(event);
+        expect(yield* Queue.take(observedByFastSubscriber)).toEqual(
+          event.type === "providerStatusDeltas"
+            ? {
+                version: 1,
+                type: "providerStatuses",
+                payload: { providers: [{ ...PROVIDER, ...event.payload.providers[0] }] },
+              }
+            : event,
+        );
       }
       yield* Deferred.succeed(releaseSlowSubscriber, undefined);
 
@@ -1001,25 +1008,11 @@ describe("RpcSessionFactory", () => {
           disconnect: Effect.void,
           retryNow: Effect.void,
         } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-        const cache = Persistence.EnvironmentCacheStore.of({
-          loadShell: () => Effect.succeedNone,
-          saveShell: () => Effect.void,
-          loadThread: () => Effect.succeedNone,
-          saveThread: () => Effect.void,
-          removeThread: () => Effect.void,
-          loadServerConfig: () => Effect.succeedNone,
-          saveServerConfig: () => Effect.void,
-          loadVcsRefs: () => Effect.succeedNone,
-          saveVcsRefs: () => Effect.void,
-          removeVcsRefs: () => Effect.void,
-          clearVcsRefs: () => Effect.void,
-          clear: () => Effect.void,
-        });
         const configState = yield* makeEnvironmentServerConfigState({
           environmentThemes: true,
         }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+          Effect.provide(makeInMemoryStorage().makeLayer()),
         );
         const awaitConfig = (predicate: (config: ServerConfigType) => boolean) =>
           SubscriptionRef.changes(configState).pipe(
@@ -1154,7 +1147,7 @@ describe("RpcSessionFactory", () => {
       const error = yield* Fiber.join(readyFiber);
       expect(error).toMatchObject({
         reason: "configuration",
-        message: "Connected environment environment-2 does not match environment-1.",
+        message: expect.stringMatching(/environment-2.*environment-1/),
       });
       expect((yield* Fiber.join(configFiber))._tag).toBe("RpcClientError");
       expect((yield* Fiber.join(customConfigFiber))._tag).toBe("RpcClientError");

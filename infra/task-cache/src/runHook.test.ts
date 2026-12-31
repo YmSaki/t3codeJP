@@ -1,12 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises the real native runner and local HTTP collector.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the real native runner and local HTTP collector.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { expect, it, vi } from "vite-plus/test";
 import startRunHook from "./runHook.ts";
+
+const fixtureHome = (home: string) => ({
+  HOME: home,
+  USERPROFILE: home,
+  VITE_PLUS_HOME: NodePath.join(home, ".vite-plus"),
+});
 
 it("sends telemetry from a detached flusher that the task runner does not wait for", async () => {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-flusher-"));
@@ -43,6 +50,9 @@ it("sends telemetry from a detached flusher that the task runner does not wait f
       JSON.stringify({ [endpoint]: { name: "maria", token: "secret" } }),
     );
     vi.stubEnv("HOME", root);
+    vi.stubEnv("USERPROFILE", root);
+    vi.stubEnv("VP_REMOTE_CACHE_URL", "");
+    expect(NodeOS.homedir()).toBe(root);
     vi.stubEnv("GITHUB_ACTIONS", undefined);
     vi.stubEnv("T3_TASK_CACHE_TELEMETRY", undefined);
     vi.stubEnv("VITE_CACHE_PATH", undefined);
@@ -90,7 +100,7 @@ it("rejects invalid setup credentials before installing anything and never print
         {
           env: {
             ...process.env,
-            HOME: home,
+            ...fixtureHome(home),
             T3_CACHE_SETUP_URL: `http://127.0.0.1:${address.port}/projects/test`,
             T3_CACHE_SETUP_NAME: "maria",
             T3_CACHE_SETUP_TOKEN: token,
@@ -138,7 +148,7 @@ it("does not start telemetry or create local state without cache credentials", a
         ],
         {
           cwd: root,
-          env: { ...process.env, HOME: root, VP_REMOTE_CACHE_URL: "" },
+          env: { ...process.env, ...fixtureHome(root), VP_REMOTE_CACHE_URL: "" },
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
@@ -167,7 +177,7 @@ it("installs without masking .profile and configures CI through bash", async () 
   const run = (args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string>((resolve, reject) => {
       const child = NodeChildProcess.spawn(args[0]!, args.slice(1), {
-        env: { ...process.env, ...env, HOME: home, NODE_OPTIONS: "" },
+        env: { ...process.env, ...env, ...fixtureHome(home), NODE_OPTIONS: "" },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let output = "";
@@ -255,7 +265,7 @@ it("installs without masking .profile and configures CI through bash", async () 
       [
         process.execPath,
         "--import",
-        NodePath.join(home, ".local/share/t3-task-cache/preload.mjs"),
+        NodeURL.pathToFileURL(NodePath.join(home, ".local/share/t3-task-cache/preload.mjs")).href,
         "-e",
         'console.log("node survives uninstall")',
       ],
@@ -316,7 +326,7 @@ it("does not send an old endpoint's token after changing the URL interactively",
         {
           env: {
             ...process.env,
-            HOME: root,
+            ...fixtureHome(root),
             NODE_OPTIONS: "",
             T3_CACHE_SETUP_URL: "https://old.example",
             T3_CACHE_SETUP_NAME: "maria",
@@ -366,7 +376,7 @@ it("rejects non-loopback HTTP before transmitting a setup credential", async () 
         {
           env: {
             ...process.env,
-            HOME: home,
+            ...fixtureHome(home),
             NODE_OPTIONS: "",
             T3_CACHE_SETUP_URL: "http://cache.invalid/projects/test",
             T3_CACHE_SETUP_NAME: "maria",

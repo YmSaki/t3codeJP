@@ -1,13 +1,8 @@
-import {
-  EnvironmentId,
-  NonNegativeInt,
-  type OrchestratorMcpThreadStatus,
-  PeerLinkError,
-  type PeerLinkSummary,
-  type PeerNodeHealthListResult,
-  type PeerNodeHealthSnapshot,
-  type ProviderDriverKind,
-} from "@t3tools/contracts";
+import { EnvironmentId, NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import type { OrchestratorMcpThreadStatus } from "@t3tools/contracts/orchestratorMcp";
+import { PeerLinkError, type PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { PeerNodeHealthListResult, PeerNodeHealthSnapshot } from "@t3tools/contracts/selfHost";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   compareNodeHealthAssessments,
   DEFAULT_NODE_HEALTH_THRESHOLDS,

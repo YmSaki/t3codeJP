@@ -1,13 +1,10 @@
 import { useAtomMount } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  ThreadId,
-  type DesktopConnectMachine,
-  type DeviceSummary,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type DesktopConnectMachine } from "@t3tools/contracts/environmentHttp";
+import { type DeviceSummary } from "@t3tools/contracts/device";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages } from "gt-react";
 import { Laptop, Smartphone, Play, ArrowUpRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -63,7 +60,7 @@ export function ConnectDeviceBoundary({
   return (
     <div className="flex flex-col items-center gap-2 p-4 text-sm text-muted-foreground">
       <span>
-        {remote.label} · {loading ? gt("Finding devices…") : gt("Not connected")}
+        {remote.label} · {loading ? gt`Finding devices…` : gt`Not connected`}
       </span>
       {!loading && (
         <Button size="sm" variant="outline" onClick={refresh}>
@@ -78,7 +75,7 @@ export function ConnectDevices({ threadRef }: { threadRef?: ScopedThreadRef }) {
   const { sources, failed, refresh, loading } = useSources(threadRef?.environmentId);
   const gt = useGT();
   if (loading)
-    return <p className="text-xs text-muted-foreground">T3 Connect · {gt("Finding devices…")}</p>;
+    return <p className="text-xs text-muted-foreground">T3 Connect · {gt`Finding devices…`}</p>;
   if (failed)
     return (
       <div className="flex items-center justify-between gap-2 p-3 text-xs">
@@ -108,6 +105,7 @@ function ConnectSource({
   const { environmentId } = machine;
   const { state, loaded, error, refresh } = useDeviceState(environmentId);
   const gt = useGT();
+  const m = useMessages();
   const [pending, setPending] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const open = useAtomCommand(deviceEnvironment.open);
@@ -142,7 +140,7 @@ function ConnectSource({
     });
     setPending(null);
     if (result._tag === "Failure") {
-      setFailure(formatEnvironmentQueryError(result.cause));
+      setFailure(formatEnvironmentQueryError(result.cause, m));
       return;
     }
     useRightPanelStore.getState().openDevice(threadRef, {
@@ -189,8 +187,8 @@ function ConnectSource({
                   <span className="text-xs">
                     {device.version} ·{" "}
                     {device.booted
-                      ? gt("Running", { $context: "device state" })
-                      : gt("Stopped", { $context: "device state" })}
+                      ? gt({ context: "device state" })`Running`
+                      : gt({ context: "device state" })`Stopped`}
                   </span>
                 </span>
                 <Button
@@ -200,16 +198,16 @@ function ConnectSource({
                   onClick={() => void select(device)}
                   aria-label={
                     device.booted
-                      ? gt("Open {name}", { name: machine.label + " · " + device.name })
-                      : gt("Start {name}", { name: machine.label + " · " + device.name })
+                      ? gt`Open ${{ name: machine.label + " · " + device.name }}`
+                      : gt`Start ${{ name: machine.label + " · " + device.name }}`
                   }
                 >
                   {device.booted ? <ArrowUpRight /> : <Play />}
                   {pending === device.id
-                    ? gt("Opening device…")
+                    ? gt`Opening device…`
                     : device.booted
-                      ? gt("Open", { $context: "verb, opens a running device" })
-                      : gt("Start", { $context: "verb, boots a device" })}
+                      ? gt({ context: "verb, opens a running device" })`Open`
+                      : gt({ context: "verb, boots a device" })`Start`}
                 </Button>
               </div>
             ))}
@@ -218,8 +216,8 @@ function ConnectSource({
           !error && (
             <p className="text-xs">
               {state.hostStatus === "ready"
-                ? gt("No simulators or emulators were found on this environment.")
-                : (state.hostStatusDetail ?? gt("Finding devices…"))}
+                ? gt`No simulators or emulators were found on this environment.`
+                : (state.hostStatusDetail ?? gt`Finding devices…`)}
             </p>
           )
         )

@@ -1,5 +1,7 @@
-import { AgentWorklogEntry, OrchestratorMcpFailure, WorklogFilter } from "@t3tools/contracts";
-import { Tool, Toolkit } from "effect/ai";
+import { AgentWorklogEntry, WorklogFilter } from "@t3tools/contracts/worklog";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Schema from "effect/Schema";
 
 import * as WorklogService from "../../../worklog/WorklogService.ts";

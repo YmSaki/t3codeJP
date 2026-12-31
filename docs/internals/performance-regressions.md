@@ -144,7 +144,7 @@ the report before interpreting the numbers.
 
 ## Server process metrics
 
-[`scripts/server-metrics.ts`](../../scripts/server-metrics.ts) benchmarks server CPU, wakeups, RSS,
+[`scripts/metrics/server/server-metrics.ts`](../../scripts/metrics/server/server-metrics.ts) benchmarks server CPU, wakeups, RSS,
 heap, and first-request latency against a fake Anthropic API and the real `claude` CLI:
 
 - Always compare refs with `ab <checkoutA> <checkoutB>` on the same machine rather than comparing

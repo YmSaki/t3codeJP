@@ -1,23 +1,24 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderOptionSelection,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
-import { useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
-
-import { render } from "../../../test/render";
-import {
-  ComposerEffortColumn,
-  ComposerQuickReasoningControl,
-  describeComposerEffort,
-} from "./ComposerModelEffort";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { expect, it } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+
+import { act, render } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { PortalContainerContext } from "../ui/portal-container";
+import {
+  ComposerQuickReasoningControl,
+  ComposerEffortColumn,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -129,15 +130,10 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+});
 
-  const translations = await getTranslationsSnapshot("ja");
-  // GTProvider persists its locale for later renders outside the provider.
-  using _cookie = vi.spyOn(document, "cookie", "set").mockImplementation(() => {});
-  await screen.rerender(
-    <GTProvider locale="ja" translations={translations}>
-      <Column />
-    </GTProvider>,
-  );
+it("localizes both the reasoning heading and level", async () => {
+  await using screen = await render(<Column />, { locale: "ja" });
   await expect.element(screen.getByText("推論レベル")).toBeVisible();
   const localized = screen.getByRole("radiogroup", { name: "推論レベル" });
   await expect
@@ -170,7 +166,7 @@ function QuickPicker() {
       lockedProvider={null}
       instanceEntries={[]}
       modelOptionsByInstance={new Map([[ProviderInstanceId.make("devin"), models]])}
-      triggerAriaLabel="Composer model"
+      triggerLabel="Composer model"
       onInstanceModelChange={() => {}}
       effortColumn={<ComposerEffortColumn traits={traits} />}
       quickSettings={<ComposerQuickReasoningControl input={traits} />}
@@ -202,4 +198,45 @@ it("changes reasoning from the quick panel before handing focus to model search"
   await expect
     .element(page.getByRole("radio", { name: /Medium/ }))
     .toHaveAttribute("aria-checked", "true");
+});
+
+it("moves between effort and option rows with arrow keys in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <Column />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+    { router: false },
+  );
+
+  const medium = popoutWindow.document.querySelector<HTMLButtonElement>(
+    '[role="radio"][aria-checked="true"]',
+  );
+  if (medium === null) throw new Error("expected checked Medium radio");
+  medium.focus();
+  expect(popoutWindow.document.activeElement).toBe(medium);
+
+  const press = (key: string) =>
+    act(async () => {
+      const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+      popoutWindow.document.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
+
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("Session Mode");
+
+  await press("ArrowUp");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 });

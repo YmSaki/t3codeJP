@@ -1,21 +1,21 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthMcpClientAccess,
-  EnvironmentId,
-  EventId,
   IssueTrackerKind,
   IssueUnavailableError,
   type IssueListEntry,
-  type OrchestrationV2ThreadShell,
-  OrchestratorMcpFailure,
-  type PeerLink,
-  ProjectId,
-  ProviderInstanceId,
+} from "@t3tools/contracts/issue";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PeerLink } from "@t3tools/contracts/peerLink";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type PullRequestListEntry,
   PullRequestUnavailableError,
-  SourceControlProviderKind,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -47,6 +47,7 @@ import * as MetaProjectService from "./MetaProjectService.ts";
 
 const sqliteProjections = ProjectionStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(NodeCrypto.layer),
 );
 
 const envLocal = EnvironmentId.make("env-laptop");
@@ -209,9 +210,10 @@ const wiringLayer = <E = never>(mocks: {
                   archivedThreads: [],
                 })),
           }),
-        Layer.mock(PullRequestService.PullRequestService)(
-          mocks.listPullRequests === undefined ? {} : { list: mocks.listPullRequests },
-        ),
+        Layer.mock(PullRequestService.PullRequestService)({
+          pollsChecks: () => false,
+          ...(mocks.listPullRequests === undefined ? {} : { list: mocks.listPullRequests }),
+        }),
         mocks.issues ??
           Layer.mock(IssueService.IssueService)(
             mocks.listIssues === undefined ? {} : { list: mocks.listIssues },

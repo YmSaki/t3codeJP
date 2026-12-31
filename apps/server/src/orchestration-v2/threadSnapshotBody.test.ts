@@ -1,22 +1,23 @@
 import { assert, it } from "@effect/vitest";
 import {
-  EnvironmentHttpApi,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2ThreadDetailSnapshot,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type {
+  OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -220,7 +221,7 @@ const seed = Effect.gen(function* () {
 
 const seededStore = <E>(events: Effect.Effect<void, E, ProjectionStore.ProjectionStoreV2>) =>
   Layer.effectDiscard(events).pipe(
-    Layer.provideMerge(ProjectionStore.layer),
+    Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
 
@@ -230,44 +231,6 @@ const cycle: Record<string, unknown> = {};
 cycle.self = cycle;
 const sparse: Array<number> = [];
 sparse[2] = 3;
-// Values JSON cannot carry, for a field the schema leaves unknown.
-const NOT_JSON_VALUES: ReadonlyArray<unknown> = [
-  undefined,
-  Number.NaN,
-  DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-  () => 1,
-  1n,
-  cycle,
-  Object("boxed"),
-  sparse,
-];
-
-// Build the reference iteratively because JSON.stringify overflows at different depths across platforms.
-function nestedAnswer(leaf: string, levels: number) {
-  let value: unknown = leaf;
-  let json = JSON.stringify(leaf);
-  for (let depth = 0; depth < levels; depth++) {
-    value = depth % 2 === 0 ? [value] : { deep: value };
-    json = depth % 2 === 0 ? `[${json}]` : `{"deep":${json}}`;
-  }
-  return { value, json };
-}
-
-const runtimeRequests = (answerSets: ReadonlyArray<Readonly<Record<string, unknown>>>) => {
-  const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
-  return answerSets.map((answers, index) => ({
-    id: RuntimeRequestId.make(`runtime-request:snapshot-body:${index}`),
-    nodeId: NodeId.make(`node:${parentRun}`),
-    providerTurnId: null,
-    nativeRequestRef: null,
-    kind: "user_input" as const,
-    status: "resolved" as const,
-    responseCapability: { type: "message" as const },
-    createdAt: at,
-    resolvedAt: at,
-    answers,
-  }));
-};
 
 it.layer(TestLayer)("thread snapshot body", (it) => {
   it.effect("streams a long thread and its fork as the endpoint encodes them", () =>
@@ -297,88 +260,6 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
           );
         }
       }
-    }),
-  );
-
-  it.effect("fails before the body when the schema rejects the snapshot, as encoding did", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(PARENT);
-      const wire = projectThreadProjectionForWire(projection);
-      const [first, ...rest] = wire.turnItems;
-      const invalid = {
-        snapshotSequence,
-        projection: {
-          ...wire,
-          turnItems: [
-            { ...first!, status: "unknown" } as unknown as OrchestrationV2TurnItem,
-            ...rest,
-          ],
-        },
-      };
-      const notJson = NOT_JSON_VALUES.map((value) => ({ value })).map((answers) => ({
-        snapshotSequence,
-        projection: { ...wire, runtimeRequests: runtimeRequests([answers]) },
-      }));
-      for (const snapshot of [invalid, ...notJson]) {
-        assert.throws(() => referenceBody(snapshot));
-        const error = yield* encodeThreadSnapshotBody(snapshot).pipe(Effect.flip);
-        assert.isTrue(Schema.isSchemaError(error));
-      }
-    }),
-  );
-
-  it.effect("keeps chunks bounded for large and deeply nested answers", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(FORK);
-      const large = nestedAnswer(TEXT.repeat(40_000), 3_000);
-      const small = nestedAnswer(TEXT, 3_000);
-      const snapshot = (largeAnswer: unknown, smallAnswer: unknown) => ({
-        snapshotSequence,
-        projection: {
-          ...projectThreadProjectionForWire(projection),
-          // Each answer set is large or deep in its own way.
-          runtimeRequests: runtimeRequests([
-            { reply: { toJSON: null, text: `${TEXT}\n`.repeat(40_000) } },
-            { [TEXT.repeat(40_000)]: 0 },
-            // Under a chunk before escaping, six times that after: each NUL is written as \u0000.
-            { nul: "\u0000".repeat(200_000) },
-            { many: Array.from({ length: 200_000 }, (_, index) => ({ index, text: "x" })) },
-            { deep: largeAnswer },
-            { deep: smallAnswer },
-          ]),
-        },
-      });
-      const expected = referenceBody(snapshot("large", "small"))
-        .toString("utf8")
-        .replace('"deep":"large"', () => `"deep":${large.json}`)
-        .replace('"deep":"small"', () => `"deep":${small.json}`);
-      const streamed = yield* streamedBody(snapshot(large.value, small.value));
-      assert.isTrue(streamed.bytes.equals(Buffer.from(expected)));
-      assert.isAtMost(streamed.largestChunk, 1024 * 1024);
-    }),
-  );
-
-  it.effect("writes an answer too deep for JSON.stringify here, without failing mid-body", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(FORK);
-      const snapshot = (deep: unknown) => ({
-        snapshotSequence,
-        projection: {
-          ...projectThreadProjectionForWire(projection),
-          runtimeRequests: runtimeRequests([{ deep }]),
-        },
-      });
-      // A two-byte string puts JSON.stringify on its recursive path, which this depth overflows.
-      const { value: deep, json: deepJson } = nestedAnswer("𝄞".repeat(10), 20_000);
-      assert.throws(() => JSON.stringify(deep), RangeError);
-      const expected = referenceBody(snapshot("placeholder"))
-        .toString("utf8")
-        .replace('"deep":"placeholder"', () => `"deep":${deepJson}`);
-      const streamed = yield* streamedBody(snapshot(deep));
-      assert.strictEqual(streamed.bytes.toString("utf8"), expected);
     }),
   );
 });

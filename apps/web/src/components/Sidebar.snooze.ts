@@ -1,8 +1,9 @@
 import { deadlineStore } from "@t3tools/client-runtime/clock";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg } from "gt-react";
 import * as React from "react";
+import { useDeadlinePassed } from "../hooks/useDeadline";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { mSource, msg } from "gt-react";
 import {
   pickSnoozePreset as pickSharedSnoozePreset,
   resolveSnoozePresets as resolveSharedSnoozePresets,
@@ -10,8 +11,8 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 
-import { useDeadlinePassed } from "../hooks/useDeadline";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
+import { getFormattingLocale } from "../i18n/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";
@@ -24,7 +25,7 @@ export function resolveSnoozePresets(
   now: Date,
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<SnoozePreset> {
   return resolveSharedSnoozePresets(now, snoozeOptions(timestampFormat, environmentId), resolve);
 }
@@ -35,7 +36,7 @@ export function pickSnoozePreset(
   id: string,
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SnoozePreset | undefined {
   const picked = pickSharedSnoozePreset({
     shown,
@@ -86,11 +87,13 @@ export function useSnoozeWakeClock(
 }
 
 function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
+  const locale = getFormattingLocale();
   const presets = appAtomRegistry.get(
     serverEnvironment.settingsValueAtom(environmentId),
   )?.snoozePresets;
   return {
     ...(presets ? { presets } : {}),
-    formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat),
+    formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat, locale),
+    locale,
   };
 }

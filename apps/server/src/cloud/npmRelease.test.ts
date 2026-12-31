@@ -1,9 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ServerNpmReleaseError,
-  type ExecutionEnvironmentCapabilities,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ServerNpmReleaseError } from "@t3tools/contracts/server";
+import { type ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -13,7 +11,8 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as NpmRelease from "./npmRelease.ts";
@@ -45,15 +44,19 @@ const makeService = (
     Effect.provide(
       Layer.mergeAll(
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getDescriptor: Effect.succeed({
-            environmentId: EnvironmentId.make("npm-release-environment"),
-            label: "Test environment",
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: version,
-            capabilities: { repositoryIdentity: true, ...capabilities },
+        Layer.succeed(
+          ServerEnvironment.ServerEnvironment,
+          ServerEnvironment.ServerEnvironment.of({
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("npm-release-environment")),
+            getDescriptor: Effect.succeed({
+              environmentId: EnvironmentId.make("npm-release-environment"),
+              label: "Test environment",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: version,
+              capabilities: { repositoryIdentity: true, ...capabilities },
+            }),
           }),
-        }),
+        ),
       ),
     ),
   );
@@ -317,6 +320,27 @@ it.effect.each([
       desktopLatestUrl,
       `https://github.com/YmSaki/t3codeJP/releases/download/v${version}/t3code-release.json`,
     ]);
+  }),
+);
+
+it.effect("retries a failed metadata read without caching the failure", () =>
+  Effect.gen(function* () {
+    let requests = 0;
+    const service = yield* makeService(
+      HttpClient.make((request) =>
+        Effect.sync(() =>
+          HttpClientResponse.fromWeb(
+            request,
+            ++requests === 1 ? new Response(null, { status: 503 }) : metadata(version, 205),
+          ),
+        ),
+      ),
+    );
+    const read = service.get({ spec: version });
+    expect(Result.isFailure(yield* Effect.result(read))).toBe(true);
+    expect(yield* read).toEqual({ version, databaseMigration: 205 });
+    expect(yield* read).toEqual({ version, databaseMigration: 205 });
+    expect(requests).toBe(2);
   }),
 );
 

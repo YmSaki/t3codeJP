@@ -3,13 +3,15 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  ProviderInstanceId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   RepoMonitorEventId,
   type RepoMonitorEventRecord,
   type RepoMonitorRule,
   RepoMonitorRuleId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/repoMonitor";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

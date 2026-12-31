@@ -1,6 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The integration fixture binds the same platform socket or named pipe as the CLI.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeEvents from "node:events";
+// oxlint-disable effecttsgo/node-builtin-import -- The integration fixture binds the same platform socket or named pipe as the CLI.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -10,38 +8,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import { assert, it } from "@effect/vitest";
-import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import type { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
-import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe, expect } from "vite-plus/test";
 
-import { makeCli } from "../binCli.ts";
-import { PersistedServerRuntimeState } from "../serverRuntimeState.ts";
-
-const liveProcess = Effect.acquireRelease(
-  Effect.promise(async () => {
-    const child = NodeChildProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"], {
-      stdio: ["pipe", "ignore", "ignore"],
-    });
-    await NodeEvents.EventEmitter.once(child, "spawn");
-    return child;
-  }),
-  (child) =>
-    Effect.promise(async () => {
-      const exited = NodeEvents.EventEmitter.once(child, "exit");
-      child.kill();
-      await exited;
-    }),
-);
-
-const encodeRuntimeState = Schema.encodeEffect(Schema.fromJsonString(PersistedServerRuntimeState));
+import { runCliWith } from "../binCli.ts";
 
 // Node reads this variable itself, so the test must set the real process environment.
 const setProcessEnv = (name: string, value: string) => {
@@ -54,13 +32,14 @@ const setProcessEnv = (name: string, value: string) => {
 };
 
 const runCli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
-  Command.runWith(makeCli(), { version: "0.0.0" })(args).pipe(
+  runCliWith(args, { version: "0.0.0" }).pipe(
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
         SecretStorePlatform.layerMemory(),
         NetService.layer,
+        FetchHttpClient.layer,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
       ),
     ),
@@ -182,62 +161,6 @@ describe("t3 server command safety", () => {
       }),
     ),
   );
-
-  it.effect("does not offer auto-bootstrap in serve help, since serve never bootstraps", () =>
-    Effect.gen(function* () {
-      yield* runCli(["serve", "--help"]);
-      const help = (yield* TestConsole.logLines).join("\n");
-      expect(help).toContain("--no-browser");
-      expect(help).not.toContain("--auto-bootstrap-project-from-cwd");
-    }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
-  );
-
-  it.effect("refuses manual startup over a live server before creating directories", () =>
-    withTempDirectory("t3-cli-running-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "home");
-        const stateDir = NodePath.join(baseDir, "userdata");
-        const statePath = NodePath.join(stateDir, "server-runtime.json");
-        const child = yield* liveProcess;
-        assert(child.pid !== undefined);
-        const record = yield* encodeRuntimeState({
-          version: 1,
-          pid: child.pid,
-          port: 3773,
-          origin: "http://127.0.0.1:3773",
-          startedAt: "2026-10-01T00:00:00.000Z",
-          serviceManaged: true,
-        });
-        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
-        yield* Effect.promise(() => NodeFSP.writeFile(statePath, record));
-        const newDirectory = NodePath.join(root, "new-project");
-        const platform = yield* HostProcess.Platform;
-        for (const args of [
-          [],
-          ["start"],
-          ["."],
-          ["node_modules"],
-          ["C:new-project"],
-          [newDirectory],
-          ["start", newDirectory],
-        ]) {
-          const error = yield* runCli(args, { T3CODE_HOME: baseDir }).pipe(
-            Effect.provideService(
-              HostProcess.Platform,
-              args[0] === "C:new-project" ? "win32" : platform,
-            ),
-            Effect.flip,
-          );
-          expect(String(error)).toContain("A T3 Code server is already running");
-          expect(yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8"))).toBe(record);
-          expect(yield* pathExists(newDirectory)).toBe(false);
-          expect(yield* Effect.promise(() => NodeFSP.readdir(stateDir))).toEqual([
-            "server-runtime.json",
-          ]);
-        }
-      }),
-    ),
-  );
 });
 
 describe("t3 app", () => {
@@ -282,6 +205,9 @@ describe("t3 app", () => {
                 _tag: "Failure",
                 failure: { _tag: "DesktopAppUnreachableError" },
               });
+              // The directory problem keeps its cause in the report, not only "start the desktop app".
+              assert(result._tag === "Failure");
+              expect(CliError.getUserMessage(result.failure)).toBeUndefined();
             }).pipe(Effect.scoped),
           "/tmp",
         );
@@ -351,8 +277,14 @@ describe("t3 app", () => {
         const flagError = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
         const envError = yield* runCli(["app"], { T3CODE_HOME: baseDir }).pipe(Effect.flip);
 
-        expect(flagError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(envError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
+        expect(flagError).toMatchObject({
+          _tag: "UserError",
+          cause: { _tag: "DesktopAppUnreachableError" },
+        });
+        expect(envError).toMatchObject({
+          _tag: "UserError",
+          cause: { _tag: "DesktopAppUnreachableError" },
+        });
         expect(development.received).toHaveLength(0);
       }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
     ),

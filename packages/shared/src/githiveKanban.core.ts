@@ -1,4 +1,4 @@
-import type { KanbanCard, KanbanColumn } from "@t3tools/contracts";
+import type { KanbanCard, KanbanColumn } from "@t3tools/contracts/kanban";
 import * as Schema from "effect/Schema";
 
 const Envelope = Schema.Struct({ ok: Schema.Literal(true), data: Schema.Unknown });

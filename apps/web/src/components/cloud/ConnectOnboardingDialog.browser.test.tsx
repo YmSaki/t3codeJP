@@ -1,5 +1,7 @@
-import { EnvironmentId, type EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import "~/index.css";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -166,6 +168,7 @@ const unlinkedState: EnvironmentCloudLinkStateResult = {
   relayUrl: null,
   relayIssuer: null,
   publishAgentActivity: false,
+  scopedActivityPublishing: true,
 };
 const linkedState: EnvironmentCloudLinkStateResult = {
   linked: true,
@@ -174,6 +177,7 @@ const linkedState: EnvironmentCloudLinkStateResult = {
   relayIssuer: "https://custom-relay.example.test",
   managedTunnelActive: true,
   publishAgentActivity: false,
+  scopedActivityPublishing: true,
 };
 
 function replacementPlan(previous: EnvironmentCloudLinkStateResult, mode: string) {

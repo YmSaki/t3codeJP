@@ -1,10 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- hashes retry identities without retaining the worker briefs in ids.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes retry identities without retaining the worker briefs in ids.
 import * as NodeCrypto from "node:crypto";
 
 import {
   CommandId,
   type EnvironmentId,
   type NodeId,
+  type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type PmBoardDelegatedTask,
   type PmBoardSnapshot,
   type PmBoardWorkerSummary,
@@ -16,14 +20,11 @@ import {
   PmThreadNotFoundError,
   type PmWorkerPolicy,
   type PmWorkerStatus,
-  type ProjectId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type RuntimeMode,
-  ThreadId,
   type ThreadRole,
   type WorkerContextBrief,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pm";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   buildPmContext,
   isActivePmWorkerStatus,
@@ -653,18 +654,16 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       });
     }
     // Selected again on every call, so a retry reaches only the tasks still running.
-    const delegations =
-      input.includeDelegatedTasks === true
-        ? yield* Effect.gen(function* () {
-            const canceller = serviceOptions?.cancelDelegatedTasks;
-            if (canceller === undefined) return yield* delegationsNotConfigured();
-            const { rows } = yield* readDelegatedTasks(input.pmThreadId, existingWorkers);
-            const taskIds = stoppableDelegatedTaskIds(rows);
-            return taskIds.length === 0
-              ? { cancelled: [], failed: [] }
-              : yield* canceller({ pmThreadId: input.pmThreadId, taskIds, reason });
-          })
-        : undefined;
+    const stopDelegations = Effect.fn("PmService.stopDelegations")(function* () {
+      const canceller = serviceOptions?.cancelDelegatedTasks;
+      if (canceller === undefined) return yield* delegationsNotConfigured();
+      const { rows } = yield* readDelegatedTasks(input.pmThreadId, existingWorkers);
+      const taskIds = stoppableDelegatedTaskIds(rows);
+      return taskIds.length === 0
+        ? { cancelled: [], failed: [] }
+        : yield* canceller({ pmThreadId: input.pmThreadId, taskIds, reason });
+    });
+    const delegations = input.includeDelegatedTasks === true ? yield* stopDelegations() : undefined;
     const failures: ReadonlyArray<{ readonly id: string; readonly cause: unknown }> = [
       ...unstopped.map((entry) => ({ id: entry.workerThreadId, cause: entry.cause })),
       ...(delegations?.failed ?? []).map((entry) => ({ id: entry.taskId, cause: entry.cause })),

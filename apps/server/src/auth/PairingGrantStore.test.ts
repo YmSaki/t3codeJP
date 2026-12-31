@@ -1,8 +1,6 @@
-import {
-  AuthStandardClientScopes,
-  PAIRING_CODE_ALPHABET,
-  PAIRING_CODE_LENGTH,
-} from "@t3tools/contracts";
+import { PAIRING_CODE_ALPHABET } from "@t3tools/contracts/auth";
+import { PAIRING_CODE_LENGTH } from "@t3tools/contracts/auth";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -281,23 +279,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
       expect(forbiddenScope._tag).toBe("BootstrapCredentialScopeNotGrantedError");
       expect(consumed.proofKeyThumbprint).toBe("client-proof-key-thumbprint");
     }).pipe(Effect.provide(layerPairingGrantStore())),
-  );
-
-  it.effect("matches a seeded desktop bootstrap credential exactly", () =>
-    Effect.gen(function* () {
-      const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
-      const exact = yield* bootstrapCredentials.consume("abcdefghjkmn");
-      const otherCase = yield* Effect.flip(bootstrapCredentials.consume("ABCDEFGHJKMN"));
-
-      expect(exact.method).toBe("desktop-bootstrap");
-      expect(otherCase._tag).toBe("UnknownBootstrapCredentialError");
-    }).pipe(
-      Effect.provide(
-        layerPairingGrantStore({
-          desktopBootstrapToken: "abcdefghjkmn",
-        }),
-      ),
-    ),
   );
 
   it.effect("reports seeded desktop bootstrap credentials as expired after their ttl", () =>

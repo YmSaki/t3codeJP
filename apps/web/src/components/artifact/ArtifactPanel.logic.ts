@@ -1,4 +1,4 @@
-import { ARTIFACT_PROMPT_TEXT_MAX_LENGTH } from "@t3tools/contracts";
+import { ARTIFACT_PROMPT_TEXT_MAX_LENGTH } from "@t3tools/contracts/artifact";
 import {
   buildMarkdownDocumentRevisionPrompt,
   buildMarkdownRevisionPrompt,

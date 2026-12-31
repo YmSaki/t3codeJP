@@ -1,12 +1,12 @@
+import { makeFakePlatform } from "../../testkit/FakePlatform.ts";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import {
-  type DesktopSshEnvironmentTarget,
-  EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -203,7 +203,8 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
       ],
     ]),
   );
-  const disconnectedSshTargets = yield* Ref.make<ReadonlyArray<DesktopSshEnvironmentTarget>>([]);
+  const platform = yield* makeFakePlatform();
+  const disconnectedSshTargets = platform.ssh.disconnectCalls;
 
   const storedDisabled = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(options?.initialDisabled ?? []),
@@ -214,6 +215,9 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   const targetStore = Persistence.ConnectionTargetStore.of({
     list: Ref.get(storedTargets),
     listDisabled: Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids])),
+    listLastConnectedRoutes: Effect.succeed(new Map()),
+    listRemoved: Effect.succeed([]),
+    listUnlisted: Effect.succeed([]),
     listPinned: Ref.get(storedPinned).pipe(Effect.map((ids) => [...ids])),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
@@ -289,6 +293,8 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         }
         return next;
       }),
+    setLastConnectedRoute: () => Effect.void,
+    forgetRemoved: Effect.void,
     setPinned: (environmentId, pinned) =>
       Ref.update(storedPinned, (current) => {
         const next = new Set(current);
@@ -312,6 +318,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         return next;
       }),
     loadThread: (_environmentId, _threadId) => Effect.succeedNone,
+    saveThreadIfNewer: () => Effect.succeed(true),
     saveThread: (_environmentId, _thread) => Effect.void,
     removeThread: (_environmentId, _threadId) => Effect.void,
     loadServerConfig: () => Effect.succeedNone,
@@ -399,11 +406,6 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         return next;
       }),
   });
-  const sshGateway = ClientCapabilities.SshEnvironmentGateway.of({
-    provision: () => Effect.die(new Error("SSH provisioning is not used.")),
-    prepare: () => Effect.die(new Error("SSH preparation is not used.")),
-    disconnect: (target) => Ref.update(disconnectedSshTargets, (current) => [...current, target]),
-  });
   const connectedRoutes = yield* Ref.make<ReadonlyArray<string>>([]);
   const checkRoute = (route: ConnectionRoute) =>
     Effect.succeed(options?.checkRoute?.(route) ?? "unchecked");
@@ -453,6 +455,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
                 })),
           ready: Effect.void,
           probe: Effect.void,
+          awaitingReply: Effect.succeed(false),
           inboundFrames: Effect.succeed(0),
           closed: Deferred.await(closed),
         } satisfies RpcSession.RpcSession),
@@ -488,7 +491,10 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         Layer.succeed(ConnectionProfileStore.ConnectionProfileStore, profileStore),
         Layer.succeed(ConnectionCredentialStore.ConnectionCredentialStore, credentialStore),
         Layer.succeed(TokenStore.RemoteDpopAccessTokenStore, tokenStore),
-        Layer.succeed(ClientCapabilities.SshEnvironmentGateway, sshGateway),
+        Layer.effect(
+          ClientCapabilities.SshEnvironmentGateway,
+          ClientCapabilities.SshEnvironmentGateway.pipe(Effect.provide(platform.makeLayer())),
+        ),
         Layer.succeed(Connectivity.Connectivity, connectivity),
         Layer.succeed(
           ConnectionWakeups.ConnectionWakeups,
@@ -1262,7 +1268,7 @@ describe("EnvironmentRegistry", () => {
           (state) => state.phase === "available",
         );
 
-        expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([SSH_TARGET]);
+        expect(harness.disconnectedSshTargets).toEqual([SSH_TARGET]);
         expect(hasRoutes(yield* Ref.get(harness.storedTargets), SSH_CONNECTION.environmentId)).toBe(
           true,
         );
@@ -2109,7 +2115,7 @@ describe("EnvironmentRegistry", () => {
         expect((yield* Ref.get(harness.storedRemoteTokens)).has(SSH_CONNECTION.environmentId)).toBe(
           false,
         );
-        expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([SSH_TARGET]);
+        expect(harness.disconnectedSshTargets).toEqual([SSH_TARGET]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

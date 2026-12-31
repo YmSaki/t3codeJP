@@ -6,12 +6,12 @@ import {
   PositiveInt,
   ProjectId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import Migration0109 from "../../../persistence/Migrations/109_RepoMonitors.ts";

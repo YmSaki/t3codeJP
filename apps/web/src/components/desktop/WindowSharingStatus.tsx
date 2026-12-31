@@ -1,4 +1,4 @@
-import type { DesktopWindowShare } from "@t3tools/contracts";
+import type { DesktopWindowShare } from "@t3tools/contracts/desktopWindowCapture";
 import { useGT } from "gt-react";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -78,7 +78,7 @@ function WindowSharingStatus({
   const inAppRoute = dialogSlot !== null && !inPalette;
   const panel = (
     <section
-      aria-label={gt("Window sharing")}
+      aria-label={gt`Window sharing`}
       className={
         inPalette
           ? "grid max-h-[min(12rem,28vh)] gap-2 overflow-auto border-t p-2"
@@ -92,44 +92,40 @@ function WindowSharingStatus({
         <div key={id} className="rounded-lg border bg-background p-3 text-sm shadow-lg">
           <p role="status" className="font-medium">
             {input === "active"
-              ? gt("Window shared for viewing and input")
+              ? gt`Window shared for viewing and input`
               : input === "pending"
-                ? gt("Window input request")
+                ? gt`Window input request`
                 : status === "active"
-                  ? gt("Window shared for viewing")
-                  : gt("Window viewing request")}
+                  ? gt`Window shared for viewing`
+                  : gt`Window viewing request`}
           </p>
           <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
-            {gt("{client} · {target}", { client: clientLabel, target: windowTitle })}
+            {gt`${{ client: clientLabel }} · ${{ target: windowTitle }}`}
           </p>
-          <p className="text-muted-foreground">
-            {gt("Connection code {code}", { code: approvalCode })}
-          </p>
+          <p className="text-muted-foreground">{gt`Connection code ${{ code: approvalCode }}`}</p>
           {input !== "idle" && (
             <p className="mt-1 text-muted-foreground">
-              {gt(
-                "Open and fill drafts, open and close the command palette, and scroll the thread list.",
-              )}
+              {gt`Open and fill drafts, open and close the command palette, and scroll the thread list.`}
             </p>
           )}
           <div className="mt-2 flex flex-wrap gap-2">
             {status === "pending" && (
               <Button size="sm" onClick={() => changeShare("approve", id)}>
-                {gt("Share this window")}
+                {gt`Share this window`}
               </Button>
             )}
             {input === "pending" && (
               <Button size="sm" onClick={() => changeShare("approveInput", id)}>
-                {gt("Allow window input")}
+                {gt`Allow window input`}
               </Button>
             )}
             <Button size="sm" variant="outline" onClick={() => changeShare("stop", id)}>
-              {status === "active" ? gt("Stop sharing") : gt("Decline")}
+              {status === "active" ? gt`Stop sharing` : gt`Decline`}
             </Button>
           </div>
         </div>
       ))}
-      {failed && <p role="alert">{gt("Could not update window sharing.")}</p>}
+      {failed && <p role="alert">{gt`Could not update window sharing.`}</p>}
     </section>
   );
   return dialogSlot ? createPortal(panel, dialogSlot) : panel;

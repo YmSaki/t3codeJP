@@ -1,4 +1,4 @@
-import { WebPushError } from "@t3tools/contracts";
+import { WebPushError } from "@t3tools/contracts/selfHost";
 import * as Effect from "effect/Effect";
 
 import { isLocalIpLiteral } from "../utils/publicAddresses.ts";

@@ -1,16 +1,16 @@
+import type { ApplicationProjectEvent } from "@t3tools/contracts/applicationEvent";
+import { IsoDateTime, NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ThreadEnvMode } from "@t3tools/contracts/environment";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
-  type ApplicationProjectEvent,
-  IsoDateTime,
-  ModelSelection,
-  type OrchestrationProjectShell,
   StoredProjectIcon,
-  ProjectId,
   ProjectScript,
   ProjectTrackedFolders,
-  ThreadEnvMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -49,6 +49,8 @@ export const ProjectRow = Schema.Struct({
   deletedAt: Schema.NullOr(IsoDateTime),
 });
 export type ProjectRow = typeof ProjectRow.Type;
+
+const ProjectPage = Schema.Struct({ cursor: NonNegativeInt, limit: NonNegativeInt });
 
 const ProjectDbRow = Schema.Struct({
   ...ProjectRow.fields,
@@ -94,6 +96,7 @@ export class ProjectStoreV2 extends Context.Service<
       readonly projectIds?: ReadonlyArray<ProjectId>;
       readonly workspaceRoots?: ReadonlyArray<string>;
       readonly includeDeleted?: boolean;
+      readonly page?: typeof ProjectPage.Type;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
     /** Workspace roots match by exact string; callers normalize before asking. */
     readonly findActiveByWorkspaceRoot: (
@@ -121,6 +124,7 @@ export const make = Effect.gen(function* () {
       workspaceRoot: Schema.optional(Schema.String),
       workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
       includeDeleted: Schema.Boolean,
+      page: Schema.optional(ProjectPage),
     }),
     Result: ProjectDbRow,
     execute: (request) => sql`
@@ -154,6 +158,7 @@ export const make = Effect.gen(function* () {
           : [sql.in("workspace_root", request.workspaceRoots)]),
       ])}
       ORDER BY created_at ASC, project_id ASC
+      ${request.page === undefined ? sql`` : sql`LIMIT ${request.page.limit} OFFSET ${request.page.cursor}`}
     `,
   });
 
@@ -239,14 +244,29 @@ export const make = Effect.gen(function* () {
       ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
       ...(options?.workspaceRoots === undefined ? {} : { workspaceRoots: options.workspaceRoots }),
       includeDeleted: options?.includeDeleted === true,
+      page: options?.page,
     }).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (
     workspaceRoot,
   ) =>
     selectRows({ workspaceRoot, includeDeleted: false }).pipe(
+      Effect.flatMap(([exact]) =>
+        exact !== undefined || !isWindowsAbsolutePath(workspaceRoot)
+          ? Effect.succeed(exact)
+          : // Windows paths are case-insensitive: another spelling of the folder is the same project.
+            selectRows({ includeDeleted: false }).pipe(
+              Effect.map((rows) =>
+                rows.find(
+                  (row) =>
+                    normalizeProjectPathForComparison(row.workspaceRoot) ===
+                    normalizeProjectPathForComparison(workspaceRoot),
+                ),
+              ),
+            ),
+      ),
       NodeSqliteClient.readOnly,
-      Effect.map((rows) => Option.fromUndefinedOr(rows[0])),
+      Effect.map(Option.fromUndefinedOr),
       mapError("findActiveByWorkspaceRoot"),
     );
 

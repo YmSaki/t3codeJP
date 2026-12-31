@@ -1,5 +1,8 @@
-import { CALM_HOST_PRESSURE, EnvironmentId, type ServerConfig } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import { environmentPresentations, environmentHostPressureAtom } from "./presentation";
@@ -24,6 +27,7 @@ vi.mock("../connection/catalog", async () => {
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
+    providersByEnvironmentIgnoringCheckedAtAtom: Atom.make(new Map()),
     serverEnvironment: { configValueAtom: () => config },
     environmentServerConfigsAtom: Atom.make((get) => {
       const value = get(config);

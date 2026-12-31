@@ -1,11 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import {
-  ARTIFACT_STATE_MAX_BYTES,
-  ArtifactInvalidStateError,
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ARTIFACT_STATE_MAX_BYTES, ArtifactInvalidStateError } from "@t3tools/contracts/artifact";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   buildArtifactBridgeSendActionRequest,
   buildArtifactBridgeSendMessageRequest,
@@ -15,7 +11,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import * as ArtifactService from "../../../artifact/ArtifactService.ts";
 import * as ArtifactStore from "../../../artifact/ArtifactStore.ts";

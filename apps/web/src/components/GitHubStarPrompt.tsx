@@ -1,12 +1,13 @@
-import { type EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, getMessages, type M } from "gt-react";
 import { StarIcon } from "lucide-react";
 
 import { APP_BASE_NAME } from "../branding";
-import { m } from "../i18n/messages";
+
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -41,7 +42,7 @@ function dismiss() {
 }
 
 // Every close path, including both buttons, runs `onClose`, which saves the dismissal.
-function showStarPrompt(environmentId: EnvironmentId, repository: string) {
+function showStarPrompt(environmentId: EnvironmentId, repository: string, m: M) {
   const close = () => toastManager.close(id);
   const openInBrowser = () => {
     close();
@@ -57,7 +58,7 @@ function showStarPrompt(environmentId: EnvironmentId, repository: string) {
       toastManager.update(id, {
         type: "success",
         title: m(msg("Thanks for the star!")),
-        description: m(msg("It really helps {appName} grow.", { appName: APP_BASE_NAME })),
+        description: m(msg`It really helps ${{ appName: APP_BASE_NAME }} grow.`),
         timeout: 5_000,
         actionProps: undefined,
         data: {},
@@ -73,8 +74,8 @@ function showStarPrompt(environmentId: EnvironmentId, repository: string) {
     });
   };
   const id = toastManager.add({
-    title: m(msg("Enjoying {appName}?", { appName: APP_BASE_NAME })),
-    description: m(msg("Give {repository} a star on GitHub to let us know!", { repository })),
+    title: m(msg`Enjoying ${{ appName: APP_BASE_NAME }}?`),
+    description: m(msg`Give ${{ repository }} a star on GitHub to let us know!`),
     timeout: 0,
     onClose: dismiss,
     actionProps: { children: m(msg("Star on GitHub")), onClick: () => void starInPlace() },
@@ -182,5 +183,5 @@ export async function recordPromptSent(environmentId: EnvironmentId): Promise<vo
   } catch {
     return;
   }
-  showStarPrompt(environmentId, repository);
+  showStarPrompt(environmentId, repository, await getMessages());
 }

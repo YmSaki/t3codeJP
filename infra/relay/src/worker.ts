@@ -21,8 +21,6 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiScalar from "effect/http-api/HttpApiScalar";
 
-import { RelayApi } from "@t3tools/contracts/relay";
-
 import {
   RELAY_HTTP_ROUTER_CONFIG,
   traceRelayHttpRequestWith,
@@ -534,10 +532,10 @@ export const layer = Api.make(
 
     const fetch = Layer.merge(
       Layer.mergeAll(
-        HttpApiBuilder.layer(RelayApi, { openapiPath: "/openapi.json" }).pipe(
+        HttpApiBuilder.layer(RelayHttpApi.RelayApi, { openapiPath: "/openapi.json" }).pipe(
           Layer.provide(layerApp),
         ),
-        HttpApiScalar.layer(RelayApi, { path: "/docs" }),
+        HttpApiScalar.layer(RelayHttpApi.RelayApi, { path: "/docs" }),
         RelayHttpApi.layerDocsRedirectRoute,
       ).pipe(
         Layer.provide([Etag.layerWeak, layerHttpPlatformNotSupported, RelayHttpApi.layerCors]),

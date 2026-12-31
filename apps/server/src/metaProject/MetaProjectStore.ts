@@ -1,6 +1,12 @@
 import {
   EnvironmentId,
   IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type MetaProject,
   MetaProjectAppearance,
   MetaProjectError,
@@ -9,11 +15,7 @@ import {
   MetaProjectRole,
   type MetaProjectThreadLink,
   MetaProjectThreadRole,
-  NonNegativeInt,
-  ProjectId,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/metaProject";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -4,7 +4,7 @@ import {
   UnifiedAgentSessionError,
   type AgentSessionImportDiagnostic,
   type ExtendedAgentSessionSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentSessions";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -115,12 +115,14 @@ const ROOT_RULE_CANDIDATES = [
 ] as const;
 
 /** Where each agent keeps its sessions on this machine, honoring the same overrides the agents read. */
-export function resolveDefaultScannerRoots(input: {
+export const resolveDefaultScannerRoots = Effect.fn(
+  "ExtendedAgentSessionScanner.resolveDefaultScannerRoots",
+)(function* (input: {
   readonly homeDir: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
   readonly path: Path.Path;
-}): ExtendedScannerRoots {
+}) {
   const { homeDir, environment, platform, path } = input;
   const configured = (name: string, fallback: string) => {
     const value = environment[name]?.trim();
@@ -143,7 +145,7 @@ export function resolveDefaultScannerRoots(input: {
     ),
     // The Codex home, not `sessions/`: the scan reads `session_index.jsonl` from this root.
     codexDir: configured("CODEX_HOME", path.join(homeDir, ".codex")),
-    piDir: resolvePiSessionsDir(environment, piHome(environment, homeDir, platform), path),
+    piDir: yield* resolvePiSessionsDir(environment, piHome(environment, homeDir, platform)),
     cursorWorkspaceStorageDir: path.join(cursorUserDir, "workspaceStorage"),
     opencodeStorageDir: path.join(
       absoluteOr("XDG_DATA_HOME", path.join(homeDir, ".local", "share")),
@@ -154,8 +156,8 @@ export function resolveDefaultScannerRoots(input: {
       configured("GEMINI_HOME", path.join(homeDir, ".gemini")),
       "antigravity",
     ),
-  };
-}
+  } satisfies ExtendedScannerRoots;
+});
 
 const CODEX_ROLLOUT_ID_PATTERN = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
@@ -307,12 +309,15 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
     // never also reads this user's real agent homes.
     const roots = Object.values(configuredRoots).some((root) => root !== undefined)
       ? configuredRoots
-      : resolveDefaultScannerRoots({
+      : yield* resolveDefaultScannerRoots({
           homeDir: yield* HostProcess.HomeDirectory,
           environment: yield* HostProcess.Environment,
           platform: yield* HostProcess.Platform,
           path,
-        });
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
     const enabledSources = options?.sources !== undefined ? new Set(options.sources) : null;
     const isSourceEnabled = (source: ExtendedAgentSessionSource): boolean =>
       enabledSources === null || enabledSources.has(source);

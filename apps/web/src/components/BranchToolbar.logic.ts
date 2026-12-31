@@ -1,32 +1,21 @@
-import {
-  GitCommandError,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type VcsRef,
-  type ProjectId,
-  type ThreadEnvMode,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import type { VcsRef } from "@t3tools/contracts/git";
+import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
-import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import type { ThreadEnvMode } from "@t3tools/contracts/environment";
+import { type M, mSource, msg } from "gt-react";
+import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { deriveCanInterruptRunningThread } from "../session-logic";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t3tools/shared/git";
 
-const isGitCommandError = Schema.is(GitCommandError);
-
-// A toast clamps to a few lines, so Git failures show their sanitized detail
-// rather than the message's operation and cwd prefix.
-export function toBranchActionErrorMessage(error: unknown): string {
-  if (isGitCommandError(error)) {
-    return error.reason === undefined ? error.detail : `${error.detail} (${error.reason})`;
-  }
-  return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
+export function toBranchActionErrorMessage(error: unknown, m: M): string {
+  return (
+    gitCommandErrorDetail(error) ?? thrownErrorMessage(error, m) ?? m(msg("An error occurred."))
+  );
 }
 
 export interface EnvironmentOption {
@@ -56,7 +45,7 @@ export function resolveEnvironmentOptionLabel(
     runtimeLabel?: string | null;
     savedLabel?: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const runtimeLabel = normalizeDisplayLabel(input.runtimeLabel);
   const savedLabel = normalizeDisplayLabel(input.savedLabel);
@@ -87,18 +76,29 @@ export function shouldShowEnvironmentIndicator(input: {
   );
 }
 
+/** Whether a new thread here may choose between Current checkout and New worktree. */
+export function offersWorkspaceModes(input: {
+  isScratchProject: boolean;
+  isGitRepo: boolean;
+  tracksGitRepositories: boolean;
+}): boolean {
+  // No project never has git, even while its status loads and isGitRepo still assumes it does.
+  return !input.isScratchProject && (input.isGitRepo || input.tracksGitRepositories);
+}
+
 export function shouldShowComposerContextStrip(input: {
   isDraftHeroState: boolean;
   persistInActiveThreads: boolean;
   hasActiveProject: boolean;
-  isGitRepo: boolean;
+  workspaceModesOffered: boolean;
   showEnvironmentIndicator: boolean;
 }): boolean {
   // A new thread always shows the strip, since it names the permissions the first send uses.
   return (
     input.hasActiveProject &&
     (input.isDraftHeroState ||
-      (input.persistInActiveThreads && (input.isGitRepo || input.showEnvironmentIndicator)))
+      (input.persistInActiveThreads &&
+        (input.workspaceModesOffered || input.showEnvironmentIndicator)))
   );
 }
 
@@ -115,7 +115,10 @@ export function resolveContextStripLabelsCompact(input: {
     : input.neededWidth > input.availableWidth;
 }
 
-export function resolveEnvModeLabel(mode: ThreadEnvMode, resolve: MessageResolver = m): string {
+export function resolveEnvModeLabel(
+  mode: ThreadEnvMode,
+  resolve: MessageResolver = mSource,
+): string {
   return mode === "worktree" ? resolve(msg("New worktree")) : resolve(msg("Current checkout"));
 }
 
@@ -127,7 +130,7 @@ export const WORKTREE_SUBMODULES_LABELS: Record<WorktreeSubmodules, string> = {
 
 export function resolveCurrentWorkspaceLabel(
   activeWorktreePath: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return activeWorktreePath
     ? resolve(msg("Current worktree"))
@@ -137,7 +140,7 @@ export function resolveCurrentWorkspaceLabel(
 export function resolveLockedWorkspaceLabel(
   activeWorktreePath: string | null,
   effectiveEnvMode: ThreadEnvMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (activeWorktreePath)
     return activeWorktreePath.split(/[\\/]/).findLast(Boolean) ?? resolve(msg("Worktree"));
@@ -186,10 +189,10 @@ export function resolvePreviousWorktreeSeed(input: {
 
 export function resolvePreviousWorktreeLabel(
   seed: PreviousWorktreeSeed,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return seed.branch
-    ? resolve(msg("Previous worktree ({branch})", { branch: seed.branch }))
+    ? resolve(msg`Previous worktree (${{ branch: seed.branch }})`)
     : resolve(msg("Previous worktree"));
 }
 
@@ -224,17 +227,29 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   return "local";
 }
 
+/** A remote base, or the default base each machine fills in for itself, resolves on any machine,
+ * so it keeps Auto balance. Any other branch exists only on this machine and pins it. */
+export function resolveEnvironmentSelectionAfterBranchChange(input: {
+  automatic: boolean;
+  remoteBase: boolean;
+  current: "auto" | "manual" | undefined;
+}): "auto" | "manual" {
+  const { automatic, remoteBase, current } = input;
+  return automatic || remoteBase ? (current ?? "auto") : "manual";
+}
+
 export function resolveBranchToolbarValue(input: {
   envMode: ThreadEnvMode;
   activeWorktreePath: string | null;
   activeThreadBranch: string | null;
+  /** From `resolveCheckoutBranch`: `null` when the checkout has a detached HEAD. */
   currentGitBranch: string | null;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
   if (envMode === "worktree" && !activeWorktreePath) {
     return activeThreadBranch ?? currentGitBranch;
   }
-  return currentGitBranch ?? activeThreadBranch;
+  return currentGitBranch;
 }
 
 export interface BranchHold {
@@ -242,7 +257,7 @@ export interface BranchHold {
   readonly environmentId: EnvironmentId;
   /**
    * Each checkout the thread can show before it catches up, with the branch its status reported
-   * before the switch. A move from a worktree to the project root lists both.
+   * before the switch. A draft's move from a worktree to the project root lists both.
    */
   readonly checkouts: ReadonlyArray<{ readonly cwd: string; readonly replaces: string | null }>;
 }
@@ -267,16 +282,6 @@ export function isBranchHoldCurrent(
   );
 }
 
-/**
- * The base a New worktree thread gets without the user picking one. Only a listed ref qualifies:
- * during a clone the status names an unborn HEAD that no ref backs.
- */
-export function resolveDefaultWorktreeBaseBranch(
-  refs: ReadonlyArray<Pick<VcsRef, "name" | "isDefault" | "current">>,
-): string | null {
-  return (refs.find((ref) => ref.isDefault) ?? refs.find((ref) => ref.current))?.name ?? null;
-}
-
 export function resolveBranchTriggerLabel(
   input: {
     activeWorktreePath: string | null;
@@ -285,7 +290,7 @@ export function resolveBranchTriggerLabel(
     resolvedActiveBranchIsRemote: boolean | null;
     startFromOrigin: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const {
     activeWorktreePath,
@@ -300,8 +305,8 @@ export function resolveBranchTriggerLabel(
   if (effectiveEnvMode === "worktree" && !activeWorktreePath) {
     // Only the server can determine a local branch's configured remote.
     return startFromOrigin && resolvedActiveBranchIsRemote === false
-      ? resolve(msg("From {branch} (remote)", { branch: resolvedActiveBranch }))
-      : resolve(msg("From {branch}", { branch: resolvedActiveBranch }));
+      ? resolve(msg`From ${{ branch: resolvedActiveBranch }} (remote)`)
+      : resolve(msg`From ${{ branch: resolvedActiveBranch }}`);
   }
   return resolvedActiveBranch;
 }
@@ -330,16 +335,20 @@ export function resolveLocalCheckoutBranchMismatch(input: {
 }
 
 /**
- * Keeps a picked ref's worktree claim only when a read in that worktree finds it checked out.
- * `freshRead` is `null` when the read failed.
+ * Keeps a picked ref's worktree claim only when a read in that worktree still finds it held
+ * there: checked out, or being rebased or bisected. `freshRead` is `null` when the read failed.
  */
 export function resolveConfirmedSelectedRef(
   listedRef: VcsRef,
   freshRead: { readonly refs: ReadonlyArray<VcsRef> } | null,
 ): VcsRef {
   const checkedOut =
-    freshRead?.refs.some((ref) => ref.name === listedRef.name && !ref.isRemote && ref.current) ??
-    false;
+    freshRead?.refs.some(
+      (ref) =>
+        ref.name === listedRef.name &&
+        !ref.isRemote &&
+        (ref.current || ref.worktreePath === listedRef.worktreePath),
+    ) ?? false;
   return checkedOut ? listedRef : { ...listedRef, worktreePath: null };
 }
 
@@ -414,8 +423,7 @@ export function shouldIncludeBranchPickerItem(input: {
     return true;
   }
 
-  const lowerItemValue = itemValue.toLowerCase();
-  if (lowerItemValue.includes(normalizedQuery)) {
+  if (refSearchMatches(itemValue, normalizedQuery)) {
     return true;
   }
 
@@ -423,6 +431,6 @@ export function shouldIncludeBranchPickerItem(input: {
   return (
     sanitizedQuery.length > 0 &&
     sanitizedQuery !== normalizedQuery &&
-    lowerItemValue.includes(sanitizedQuery)
+    refSearchMatches(itemValue, sanitizedQuery)
   );
 }

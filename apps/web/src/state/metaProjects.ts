@@ -3,12 +3,12 @@ import {
   type MetaProjectRollupData,
   type MetaProjectTreeResult,
 } from "@t3tools/client-runtime/state/metaProjects";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   MetaProject,
   MetaProjectId,
   MetaProjectListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/metaProject";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "./query";

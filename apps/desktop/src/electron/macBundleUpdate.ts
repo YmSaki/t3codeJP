@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs macOS tools outside Electron's updater.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs macOS tools outside Electron's updater.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -1,13 +1,17 @@
 import {
+  lastConnectedRoutesFromCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
+  forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
   removeCatalogValue,
   replaceCatalogValue,
   Persistence,
+  ThreadTriageOutboxStore,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
@@ -22,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
 import * as CatalogStore from "./catalog-store";
 
 function targetPersistenceError(
@@ -60,10 +65,21 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError((error) => targetPersistenceError("list-disabled-targets", error)),
       ),
-
+      listRemoved: catalog.read.pipe(
+        Effect.map((document) => document.removedEnvironmentIds ?? []),
+        Effect.mapError((error) => targetPersistenceError("list-targets", error)),
+      ),
+      listUnlisted: catalog.read.pipe(
+        Effect.map((document) => document.unlistedEnvironmentIds ?? []),
+        Effect.mapError((error) => targetPersistenceError("list-targets", error)),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError((error) => targetPersistenceError("list-pinned-targets", error)),
+      ),
+      listLastConnectedRoutes: catalog.read.pipe(
+        Effect.map(lastConnectedRoutesFromCatalog),
+        Effect.mapError((error) => targetPersistenceError("list-targets", error)),
       ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
@@ -95,7 +111,9 @@ export const layer = Layer.effectContext(
               Effect.mapError((error) => targetPersistenceError("set-connection-enabled", error)),
             ),
       ),
-
+      forgetRemoved: catalog
+        .update(forgetRemovedConnectionsInCatalog)
+        .pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         (environmentId, pinned) =>
           catalog
@@ -103,6 +121,13 @@ export const layer = Layer.effectContext(
             .pipe(
               Effect.mapError((error) => targetPersistenceError("set-connection-pinned", error)),
             ),
+      ),
+      setLastConnectedRoute: Effect.fn(
+        "Persistence.ConnectionRegistrationStore.setLastConnectedRoute",
+      )((environmentId, routeId) =>
+        catalog
+          .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
+          .pipe(Effect.mapError((error) => targetPersistenceError("set-connection-routes", error))),
       ),
     });
     const profileStore = ProfileStore.make({
@@ -182,6 +207,7 @@ export const layer = Layer.effectContext(
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, remoteTokenStore),
+      Context.add(ThreadTriageOutboxStore, mobileThreadTriageOutboxStore),
     );
   }),
 );

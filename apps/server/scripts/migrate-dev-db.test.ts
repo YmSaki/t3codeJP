@@ -1,3 +1,8 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Windows directory junctions require an explicit link type.
+import * as NodeFSP from "node:fs/promises";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Layer from "effect/Layer";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,7 +17,7 @@ import { vi } from "vite-plus/test";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as WorklogStore from "../src/worklog/WorklogStore.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { runMigrateDevDb } from "./migrate-dev-db.ts";
+import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
 
 const withDatabase = <A, E, R>(
   databasePath: string,
@@ -37,6 +42,8 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
     databasePath,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      // Fixture setup only. The seed and its activation still use normal durability.
+      yield* sql.unsafe("PRAGMA synchronous = OFF").unprepared;
       yield* runMigrations({ toMigrationInclusive });
 
       const scripts = JSON.stringify([
@@ -54,7 +61,8 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
         VALUES
         ('project-kept', 'Kept', '/tmp/kept', ${scripts}, '2026-08-01', '2026-08-01', NULL),
-        ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02')`;
+        ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02'),
+        ('project-forks', 'Forks', '/tmp/forks', '[]', '2026-08-01', '2026-08-01', NULL)`;
 
       const forkPayload =
         '{"lineage":{"parentThreadId":"stopped-thread","relationshipToParent":"fork","rootThreadId":"stopped-thread"}}';
@@ -107,6 +115,36 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         ["subagent-parent", "project-kept", "completed", "{}", "2026-08-05"],
         ["subagent-child", "project-kept", "completed", subagentPayload, "2026-08-05"],
         ["deleted-project-thread", "project-deleted", "completed", "{}", "2026-08-05"],
+        // A fork stays listed after its source is archived; a side chat never is.
+        [
+          "archived-root",
+          "project-forks",
+          "completed",
+          '{"archivedAt":"2026-08-01"}',
+          "2026-08-01",
+        ],
+        [
+          "listed-fork",
+          "project-forks",
+          "completed",
+          '{"lineage":{"parentThreadId":"archived-root","relationshipToParent":"fork","rootThreadId":"archived-root"}}',
+          "2026-08-02",
+        ],
+        [
+          "archived-chat-root",
+          "project-forks",
+          "completed",
+          '{"archivedAt":"2026-08-01"}',
+          "2026-08-01",
+        ],
+        [
+          "side-chat",
+          "project-forks",
+          "completed",
+          '{"lineage":{"parentThreadId":"archived-chat-root","relationshipToParent":"fork","rootThreadId":"archived-chat-root","sideChat":true}}',
+          "2026-08-02",
+        ],
+        // Finished, but startup recovery would deliver its unread steer and start a turn.
         ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
       ] as const;
       for (const [threadId, projectId, runStatus, payload, updatedAt] of threads) {
@@ -158,7 +196,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
   return databasePath;
 });
 
-it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-db", (it) => {
   it.effect("keeps stopped and settled thread families and clears pending work", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -268,11 +306,11 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       );
       assert.deepStrictEqual(
         kept.threads.map((row) => row.thread_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
       assert.deepStrictEqual(
         kept.events.map((row) => row.stream_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
       assert.deepStrictEqual(
         kept.sessions.map((row) => row.provider_session_id),
@@ -365,7 +403,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
               ? failFileOperation("rename", to)
               : fs.rename(from, to),
         });
-        const error = yield* Effect.gen(function* () {
+        const attempt = Effect.fn("test.attemptFailedSeed")(function* () {
           const prepare = NodeSqlite.DatabaseSync.prototype.prepare;
           using _prepare = vi
             .spyOn(NodeSqlite.DatabaseSync.prototype, "prepare")
@@ -380,6 +418,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             { sharedHome: sourceDir },
           ).pipe(Effect.provideService(FileSystem.FileSystem, failingFs), Effect.flip);
         });
+        const error = yield* attempt();
         assert.equal(error._tag, "MigrateDevDbPhaseError");
         assert.deepStrictEqual(yield* fs.readFile(source), sourceBefore);
         assert.deepStrictEqual(yield* fs.readFile(destination), destinationBefore);
@@ -410,7 +449,8 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
           }),
         );
         assert.deepStrictEqual(yield* fs.readFile(source), sourceBefore);
-        assert.deepStrictEqual(yield* fs.readDirectory(path.dirname(destination)), [
+        assert.deepStrictEqual((yield* fs.readDirectory(path.dirname(destination))).toSorted(), [
+          "migrate-dev-db-lock.sqlite",
           "statev2.sqlite",
         ]);
       }),
@@ -585,7 +625,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       );
       assert.deepStrictEqual(
         threads.map((row) => row.thread_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
     }),
   );
@@ -675,7 +715,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       );
       assert.deepStrictEqual(
         imported.threads.map((row) => row.thread_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
       assert.deepStrictEqual(
         imported.schema.map((row) => row.name),
@@ -726,6 +766,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
     "statev2.sqlite",
     "statev2.sqlite.migrate-dev-db-tmp",
     "statev2.sqlite.migrate-dev-db-compact",
+    "migrate-dev-db-lock.sqlite",
   ])("refuses a source that resolves to the rewritten path %s", (filename) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -742,6 +783,34 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       ).pipe(Effect.flip);
       assert.equal(error._tag, "MigrateDevDbSourceIsDestinationError");
       assert.equal(yield* fs.exists(leftoverSnapshot), true);
+    }),
+  );
+
+  it.effect("refuses to drop from the shared database through a symlink or a hard link", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-shared-" });
+      const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-link-" });
+      const live = yield* createFixtureSource(sharedHome);
+      const before = yield* fs.readFile(live);
+      const directory = path.join(elsewhere, "userdata");
+      const windows = (yield* HostProcess.Platform) === "win32";
+      const symlink = windows
+        ? path.join(directory, path.basename(live))
+        : path.join(elsewhere, "statev2.sqlite");
+      if (windows)
+        yield* Effect.promise(() => NodeFSP.symlink(path.dirname(live), directory, "junction"));
+      else yield* fs.symlink(live, symlink);
+      // A hard link has its own path; only the file's identity gives it away.
+      const hardLink = path.join(elsewhere, "copy.sqlite");
+      yield* fs.link(live, hardLink);
+
+      for (const link of [symlink, hardLink]) {
+        const refused = yield* Effect.flip(dropResumableFamilies(link, { sharedHome }));
+        assert.equal(refused._tag, "MigrateDevDbSharedHomeError", link);
+      }
+      assert.deepStrictEqual(yield* fs.readFile(live), before);
     }),
   );
 

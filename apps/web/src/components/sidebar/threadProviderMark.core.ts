@@ -2,7 +2,7 @@ import {
   type EnvironmentThreadShell,
   resolveThreadProviderStack,
 } from "@t3tools/client-runtime/state/models";
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 

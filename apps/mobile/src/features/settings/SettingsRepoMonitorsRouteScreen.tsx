@@ -2,14 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { buildRepoMonitorRuleToggleInput } from "@t3tools/client-runtime/state/repoMonitors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   RepoMonitorDryRunResult,
   RepoMonitorEventKind,
   RepoMonitorEventOutcome,
   RepoMonitorEventRecord,
   RepoMonitorRuleId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/repoMonitor";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -64,7 +64,7 @@ export function SettingsRepoMonitorsRouteScreen() {
     (environment) => environment.connection.phase === "connected",
   );
   return (
-    <SettingsScreen title={gt("Repo monitors")}>
+    <SettingsScreen title={gt`Repo monitors`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -74,8 +74,8 @@ export function SettingsRepoMonitorsRouteScreen() {
         {connected.length === 0 ? (
           <EmptyState
             variant="plain"
-            title={gt("No connected environments")}
-            detail={gt("Connect an environment to see its repo monitors.")}
+            title={gt`No connected environments`}
+            detail={gt`Connect an environment to see its repo monitors.`}
           />
         ) : (
           connected.map((environment) => (
@@ -106,7 +106,7 @@ function EnvironmentRules(props: {
       {rules.error ? <ErrorBanner message={rules.error} /> : null}
       {(rules.data?.rules ?? []).length === 0 && rules.error === null ? (
         <Text className="px-4 py-3 text-sm text-foreground-muted">
-          {rules.isPending ? gt("Loading…") : gt("No repo monitors.")}
+          {rules.isPending ? gt`Loading…` : gt`No repo monitors.`}
         </Text>
       ) : (
         rules.data?.rules.map((rule) => (
@@ -115,7 +115,7 @@ function EnvironmentRules(props: {
             icon="eye"
             label={rule.name}
             description={rule.eventKinds.map((kind) => m(EVENT_KIND_LABELS[kind])).join(", ")}
-            detail={rule.enabled ? gt("On") : gt("Off")}
+            detail={rule.enabled ? gt`On` : gt`Off`}
             onPress={() =>
               navigation.navigate("SettingsRepoMonitorRule", {
                 environmentId: props.environmentId,
@@ -158,7 +158,7 @@ export function SettingsRepoMonitorRuleRouteScreen({
     const failure = squashAtomCommandFailure(result);
     return failure instanceof Error && failure.message.trim() !== ""
       ? failure.message
-      : gt("The environment request failed.");
+      : gt`The environment request failed.`;
   };
 
   const toggle = async (enabled: boolean) => {
@@ -187,7 +187,7 @@ export function SettingsRepoMonitorRuleRouteScreen({
   };
 
   return (
-    <SettingsScreen title={rule?.name ?? gt("Repo monitor")}>
+    <SettingsScreen title={rule?.name ?? gt`Repo monitor`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -200,8 +200,8 @@ export function SettingsRepoMonitorRuleRouteScreen({
           rules.isPending ? null : (
             <EmptyState
               variant="plain"
-              title={gt("Repo monitor not found")}
-              detail={gt("It may have been deleted on another device.")}
+              title={gt`Repo monitor not found`}
+              detail={gt`It may have been deleted on another device.`}
             />
           )
         ) : (
@@ -209,17 +209,17 @@ export function SettingsRepoMonitorRuleRouteScreen({
             <SettingsSection footer={rule.description}>
               <ListToggleRow
                 icon="eye"
-                label={gt("Monitor")}
+                label={gt`Monitor`}
                 value={rule.enabled}
                 disabled={!canWrite || saving}
                 onValueChange={(value) => void toggle(value)}
               />
             </SettingsSection>
             <SettingsSection
-              title={gt("Dry run")}
+              title={gt`Dry run`}
               trailing={
                 <Button
-                  label={gt("Run")}
+                  label={gt`Run`}
                   size="compact"
                   loading={running}
                   disabled={!canDryRun}
@@ -239,7 +239,7 @@ export function SettingsRepoMonitorRuleRouteScreen({
                           key={result.ruleId}
                           className="px-4 py-3 text-sm text-foreground-muted"
                         >
-                          {gt("Nothing matches right now.")}
+                          {gt`Nothing matches right now.`}
                         </Text>,
                       ]
                     : result.matchedEvents.map((event) => (
@@ -259,11 +259,11 @@ export function SettingsRepoMonitorRuleRouteScreen({
                 )
               )}
             </SettingsSection>
-            <SettingsSection title={gt("Recent events")}>
+            <SettingsSection title={gt`Recent events`}>
               {events.error ? <ErrorBanner message={events.error} /> : null}
               {(events.data?.events ?? []).length === 0 && events.error === null ? (
                 <Text className="px-4 py-3 text-sm text-foreground-muted">
-                  {events.isPending ? gt("Loading…") : gt("No events yet.")}
+                  {events.isPending ? gt`Loading…` : gt`No events yet.`}
                 </Text>
               ) : (
                 events.data?.events.map((event) => (
@@ -330,7 +330,7 @@ function EventRow(props: {
           <View className="flex-row flex-wrap gap-2">
             {event.url ? (
               <Button
-                label={gt("Open link")}
+                label={gt`Open link`}
                 size="compact"
                 tone="secondary"
                 onPress={() => void tryOpenExternalUrl(event.url!)}
@@ -338,7 +338,7 @@ function EventRow(props: {
             ) : null}
             {event.dispatchedThreadId ? (
               <Button
-                label={gt("Open thread")}
+                label={gt`Open thread`}
                 size="compact"
                 tone="secondary"
                 onPress={() =>

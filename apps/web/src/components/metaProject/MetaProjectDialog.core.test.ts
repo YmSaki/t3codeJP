@@ -1,9 +1,9 @@
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
-  ExecutionEnvironmentDescriptor,
   MetaProjectCreateInput,
   MetaProjectId,
   MetaProjectUpdateInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/metaProject";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 

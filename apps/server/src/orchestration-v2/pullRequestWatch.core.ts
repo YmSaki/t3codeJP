@@ -1,11 +1,10 @@
+import type { PullRequestComment, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
-  PullRequestComment,
-  PullRequestDetail,
-  ServerSettings,
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
-} from "@t3tools/contracts";
-import { DateTime } from "effect";
+} from "@t3tools/contracts/threadPullRequest";
+import * as DateTime from "effect/DateTime";
 
 export type OwnPostsSince = NonNullable<ServerSettings["pullRequestWatchOwnPostsSince"]>;
 

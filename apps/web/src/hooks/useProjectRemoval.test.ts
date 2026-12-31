@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -7,24 +7,29 @@ import { useProjectRemoval } from "./useProjectRemoval";
 
 vi.mock("gt-react", async (original) => ({
   ...(await original<typeof import("gt-react")>()),
-  useGT: () => (text: string) => text,
+  useGT: () => (text: TemplateStringsArray) => text[0],
+  useMessages: () => (text: string) => text,
 }));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: async () => true } }),
 }));
 vi.mock("../lib/composerDraftUploads", () => ({ releaseProjectDraftUploads: () => {} }));
 vi.mock("../state/entities", () => ({
+  readShellSnapshotSequence: () => undefined,
   readThreadShells: () => [],
   waitForProjectRemoval: async () => {},
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => null }));
 vi.mock("../state/metaProjects", () => ({ metaProjectEnvironment: {} }));
-vi.mock("../state/olderSettledShelf", () => ({ readProjectThreadCount: () => 0 }));
+vi.mock("../state/olderSettledShelf", () => ({
+  readProjectThreadCount: () => ({ count: 0, complete: true }),
+}));
 vi.mock("../state/projects", () => ({ projectEnvironment: {} }));
 vi.mock("../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => async () => ({ _tag: "Success", value: undefined }),
 }));
 vi.mock("./useProjectGroupUpdate", () => ({
+  checkProjectConnection: () => null,
   checkProjectAccess: () => null,
   reportProjectFailure: () => {},
 }));
@@ -47,6 +52,13 @@ describe("useProjectRemoval", () => {
     ["a checkout draft with text", [["checkout", "auto", "typed text", onA]]],
     ["an empty checkout draft", [["checkout", "auto", "", onA]]],
     ["a folder draft with a picked branch", [["folder", "manual", "typed text", onB]]],
+    [
+      "a folder draft and a thread group draft",
+      [
+        ["folder", "auto", "first", onB],
+        ["group", "auto", "second", onB],
+      ],
+    ],
     ["a folder draft", [["folder", "auto", "typed text", onB]]],
     [
       "a checkout draft beside a folder draft",
@@ -74,7 +86,11 @@ describe("useProjectRemoval", () => {
       const draftId = DraftId.make(`draft-${index}`);
       const context = { threadId: ThreadId.make(`thread-${index}`), environmentSelection };
       if (kind === "checkout") store.setProjectDraftThreadId(projectRef, draftId, context);
-      else store.setLogicalProjectDraftThreadId("same-repo", projectRef, draftId, context);
+      else
+        store.setLogicalProjectDraftThreadId("same-repo", projectRef, draftId, {
+          ...context,
+          ...(kind === "group" ? { group: { id: "group", name: "Demo" } } : {}),
+        });
       store.setPrompt(draftId, prompt);
     }
 

@@ -1,7 +1,5 @@
-import {
-  AuthOrchestrationOperateScope,
-  type ExecutionEnvironmentPlatformOs,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { type ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import { cliArchiveFileName, type CliArchivePlatformKey } from "@t3tools/shared/cliRelease";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

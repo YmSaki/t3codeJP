@@ -1,4 +1,5 @@
-import type { OrchestrationV2ThreadShell, OrchestratorMcpThreadListItem } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpThreadListItem } from "@t3tools/contracts/orchestratorMcp";
 import { pendingRequestKindForUser, type RolledUpRequest } from "@t3tools/shared/agentAwareness";
 import {
   rollupThreadStatusFromListedThread,
@@ -9,7 +10,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 type ListedThreadStatus = OrchestratorMcpThreadListItem["status"];
 
 // Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
-export function threadStatus(
+function threadStatus(
   activeStatus: ListedThreadStatus | null | undefined,
   settledStatus: ListedThreadStatus,
   pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"],

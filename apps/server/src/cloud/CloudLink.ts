@@ -5,7 +5,7 @@ import {
   type EnvironmentCloudLinkStateResult,
   type EnvironmentCloudPreferencesRequest,
   type EnvironmentCloudRelayConfigResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import {
   RelayCloudEnvironmentHealthProofPayload,
   type RelayCloudEnvironmentHealthRequest,
@@ -64,7 +64,9 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServer from "effect/http/HttpServer";
 
@@ -149,6 +151,7 @@ const RELAY_CONFIG_FIELD_MESSAGES = {
 export class CloudLinkRelayConfigInvalidError extends Schema.TaggedError<CloudLinkRelayConfigInvalidError>()(
   "CloudLinkRelayConfigInvalidError",
   {
+    cause: Schema.optional(Schema.Defect()),
     field: Schema.Literals([
       "relayUrl",
       "relayIssuer",
@@ -364,7 +367,9 @@ function validateCloudMintPublicKey(
 ): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
   return Jwk.importSpki(publicKey.replace(/\\n/g, "\n"), "EdDSA").pipe(
     Effect.asVoid,
-    Effect.mapError(() => new CloudLinkRelayConfigInvalidError({ field: "cloudMintPublicKey" })),
+    Effect.mapError(
+      (cause) => new CloudLinkRelayConfigInvalidError({ field: "cloudMintPublicKey", cause }),
+    ),
   );
 }
 
@@ -546,7 +551,9 @@ export class CloudLink extends Context.Service<
   }
 >()("t3/cloud/CloudLink") {}
 
-const make = Effect.gen(function* () {
+const make = Effect.fn("CloudLink.make")(function* (
+  requestCatchUp: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["requestCatchUp"],
+) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
@@ -556,7 +563,6 @@ const make = Effect.gen(function* () {
   const cliTokenManager = yield* CliTokenManager.CloudCliTokenManager;
   const httpClient = yield* HttpClient.HttpClient;
   const httpServer = yield* HttpServer.HttpServer;
-  const awarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const signature = yield* Signature.Signature;
@@ -738,6 +744,7 @@ const make = Effect.gen(function* () {
     const activate = activateManagedTunnel(input);
     return retryRuntimeFailures
       ? activate.pipe(
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- Startup waits for a missing connector until the link changes or the service stops.
           Effect.retry({
             while: (error) =>
               error._tag === "CloudLinkEndpointUnavailableError" &&
@@ -906,7 +913,7 @@ const make = Effect.gen(function* () {
         ),
       );
       yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* awarenessRelay.requestCatchUp();
+      yield* requestCatchUp();
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
       }
@@ -1029,7 +1036,7 @@ const make = Effect.gen(function* () {
           stringToBytes(encodeActivityDestination({ relayUrl, cloudUserId: link.cloudUserId })),
         );
         yield* secrets.remove(CLOUD_CLI_PENDING_ACTIVITY_DESTINATION);
-        yield* awarenessRelay.requestCatchUp();
+        yield* requestCatchUp();
       }
       return mode;
     },
@@ -1391,7 +1398,6 @@ const make = Effect.gen(function* () {
       activityPublication,
       holdWebhooks,
       revoked,
-      latestReachability,
       link,
     ] = yield* Effect.all(
       [
@@ -1402,7 +1408,6 @@ const make = Effect.gen(function* () {
         readActivityPublication(secrets),
         secrets.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
         secrets.get(CLOUD_LINK_REVOKED),
-        reachability.latest,
         readLink,
       ],
       { concurrency: 9 },
@@ -1411,6 +1416,10 @@ const make = Effect.gen(function* () {
     const connector = Option.isSome(endpointRuntimeConfig)
       ? yield* endpointRuntime.inspectConnector
       : null;
+    const latestReachability = yield* reachability.latest({
+      configured: Option.isSome(endpointRuntimeConfig),
+      connectorPid: connector?.pid ?? null,
+    });
     // A not-linked check predates the stored tunnel config; the next check replaces it.
     const currentReachability = Option.filter(
       latestReachability,
@@ -1551,7 +1560,7 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      yield* awarenessRelay.requestCatchUp();
+      yield* requestCatchUp();
     },
     // Finish or roll back even if the client disconnects mid-update.
     Effect.uninterruptible,
@@ -1949,4 +1958,11 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(CloudLink, make);
+export const layerWithAwarenessCatchUp = (
+  requestCatchUp: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["requestCatchUp"],
+) => Layer.effect(CloudLink, make(requestCatchUp));
+export const layer = Layer.unwrap(
+  Effect.map(AgentAwarenessRelay.AgentAwarenessRelay, (relay) =>
+    layerWithAwarenessCatchUp(relay.requestCatchUp),
+  ),
+);

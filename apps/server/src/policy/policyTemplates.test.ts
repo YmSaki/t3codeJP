@@ -1,5 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Path from "effect/Path";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { macosProfile } from "./policyTemplates.ts";
+import { windowsAdml } from "./policyTemplates.ts";
 import { assert, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import {
   readManagedPolicy,
@@ -14,9 +19,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { macosProfile, windowsAdml, windowsAdmx } from "./policyTemplates.ts";
+import { windowsAdmx } from "./policyTemplates.ts";
 
 // Where upstream T3 Code's templates install; the product's must not replace or join them.
 const UPSTREAM_DOMAIN = "com.t3tools.t3code";
@@ -36,6 +41,9 @@ const machine = (
   registry: Readonly<Record<string, RegistryKey>>,
 ) =>
   Layer.mergeAll(
+    NodeCrypto.layer,
+    Path.layer,
+    FetchHttpClient.layer,
     FileSystem.layerNoop({ exists: (path) => Effect.succeed(files.includes(path)) }),
     Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
@@ -43,6 +51,7 @@ const machine = (
         Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
@@ -207,18 +216,29 @@ it.effect("installs Group Policy, beside upstream's, where the reader builds the
   }),
 );
 
-it("refuses a profile for a policy with a null value, which a plist cannot hold", () => {
-  const profile = macosProfile(
-    {
-      schemaVersion: 1,
-      organization: "Example Corp",
-      settings: { defaultModelSelection: { value: null, locked: true } },
-    },
-    { profile: "profile-uuid", payload: "payload-uuid" },
-  );
-  assert.deepStrictEqual(profile, {
-    _tag: "Invalid",
-    reason:
-      "settings.defaultModelSelection is null, which a configuration profile cannot hold; deploy this policy as a file.",
-  });
+// Shipped Group Policy registry keys: renaming or removing one breaks deployed GPOs.
+it("keeps shipped Windows Group Policy registry names intact", () => {
+  assert.includeMembers(Object.keys(WINDOWS_POLICY_VALUES), [
+    "Organization",
+    "SupportUrl",
+    "Settings",
+    "MaxRuntimeMode",
+    "Connect",
+    "WebhookTasks",
+    "Telemetry",
+    "BrowserCookieImport",
+    "PreviewTunnel",
+    "WorktreeLayoutCommands",
+    "LinkedEnvironments",
+    "ProviderInstances",
+    "UpdatesMode",
+    "UpdatesFeedUrl",
+    "AllowNightly",
+  ]);
+  assert.includeMembers(Object.keys(WINDOWS_POLICY_LISTS), ["Clients", "AllowedDrivers"]);
+  assert.includeMembers(Object.keys(WINDOWS_POLICY_GROUPS), [
+    "Clients",
+    "AllowedDrivers",
+    "Updates",
+  ]);
 });

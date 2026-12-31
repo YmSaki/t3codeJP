@@ -1,4 +1,5 @@
-import { type ManagedMcpServer, ProviderInstanceId } from "@t3tools/contracts";
+import type { ManagedMcpServer } from "@t3tools/contracts/managedMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, describe, it } from "@effect/vitest";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";

@@ -1,5 +1,6 @@
 import { isSameDialect, isValidLocale } from "@generaltranslation/format";
-import { hashMessage } from "gt-i18n/internal";
+import { msg } from "gt-i18n";
+import { hashStringMessage } from "gt-i18n/internal/string";
 import { expect, it, vi } from "vite-plus/test";
 
 it("reuses locale checks while following changes to custom codes and locale lists", () => {
@@ -22,14 +23,20 @@ it("reuses locale checks while following changes to custom codes and locale list
 });
 
 it("keeps distinct translation IDs for template boundaries, context and formatting options", () => {
-  const options = { $format: "ICU", $context: "title" } as const;
+  const options = { $context: "title" } as const;
   const template = "Open {file}";
-  const original = hashMessage(template, options);
-  expect(hashMessage(template, { ...options, file: "a" })).toBe(original);
-  expect(hashMessage(template, { ...options, $maxChars: 8 })).not.toBe(original);
-  expect(hashMessage(template, { ...options, $requiresReview: true })).not.toBe(original);
-  expect(hashMessage(template, { ...options, $format: "STRING" })).not.toBe(original);
-  expect(hashMessage("Open\0file", options)).not.toBe(
-    hashMessage("Open", { ...options, $context: "file\0title" }),
+  const original = hashStringMessage(template, options);
+  expect(hashStringMessage(template, { ...options, file: "a" })).toBe(original);
+  expect(hashStringMessage(template, { ...options, $maxChars: 8 })).not.toBe(original);
+  expect(hashStringMessage(template, { ...options, $requiresReview: true })).not.toBe(original);
+  const tagged = (file: string) => {
+    const translation = msg({ context: "title" })`Open ${{ file }}`;
+    if (typeof translation === "string") throw new Error("Expected a message with a placeholder");
+    return translation.$_hash;
+  };
+  expect(tagged("a")).toBe(tagged("b"));
+  expect(tagged("a")).not.toBe(original);
+  expect(hashStringMessage("Open\0file", options)).not.toBe(
+    hashStringMessage("Open", { ...options, $context: "file\0title" }),
   );
 });

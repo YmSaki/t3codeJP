@@ -1,4 +1,4 @@
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
   MANAGED_POLICY_LOCATIONS,
   WINDOWS_POLICY_GROUPS,
@@ -131,6 +131,24 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "PreviewTunnel",
   },
   {
+    id: "WorktreeLayoutCommands",
+    title: "Allow project worktree layout commands",
+    help: "Disabled stops T3 Code from running the worktreeLayout commands a project's t3.json declares, whether or not a user approved them. Such a project gets no new worktree threads; existing thread folders are restored and removed without the project's commands.",
+    toggle: "WorktreeLayoutCommands",
+  },
+  {
+    id: "LinkedEnvironments",
+    title: "Allow linked environments",
+    help: "Disabled stops this machine from linking to other environments and from accepting links. Existing links stop working but can still be unlinked.",
+    toggle: "LinkedEnvironments",
+  },
+  {
+    id: "McpGateway",
+    title: "Allow the MCP gateway",
+    help: "Disabled stops T3 Code from signing in to MCP servers and from starting its command servers on demand in Claude sessions. Agents sign in and start servers themselves.",
+    toggle: "McpGateway",
+  },
+  {
     id: "Telemetry",
     title: "Allow usage data",
     help: "Disabled stops T3 Code from sending product usage data and relay connection traces. Enabled cannot turn them on for a user who turned them off.",
@@ -193,7 +211,9 @@ const escapeXml = (text: string) =>
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    // XML parsers can normalize literal carriage returns before decoding text.
+    .replaceAll("\r", "&#13;");
 
 const elementId = (element: Element) =>
   element.kind === "checkbox" && element.list !== undefined

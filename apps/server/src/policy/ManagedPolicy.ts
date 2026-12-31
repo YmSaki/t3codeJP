@@ -11,11 +11,12 @@ import {
   ManagedPolicyDocument,
   type ManagedPolicyOrigin,
   type ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -28,6 +29,7 @@ import {
   layerWindowsRegistry,
   readManagedPolicy,
   readManagedPolicyFile,
+  resolveRemotePolicy,
 } from "@t3tools/shared/managedPolicyFile";
 
 import { telemetryChannel } from "../config.ts";
@@ -77,17 +79,42 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
  */
 export function deniedBy(
   policy: Pick<ManagedPolicy["Service"], "document">,
-  capability: "webhookTasks" | "telemetry" | "previewTunnel",
+  capability: "webhookTasks" | "telemetry" | "previewTunnel" | "worktreeLayoutCommands",
 ): string | undefined {
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
+// Honor locked switches as limits for clients that no longer expose the settings.
+const withLockedSwitchLimits = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
+  const {
+    linkedEnvironmentsEnabled: links,
+    mcpGatewayEnabled: gateway,
+    simlockDeviceHostsEnabled: simlock,
+  } = document.settings ?? {};
+  if (links === undefined && gateway === undefined && simlock === undefined) return document;
+  const lockedOff = (entry: typeof links) => entry?.locked === true && entry.value === false;
+  const limits = {
+    ...(lockedOff(links) ? { linkedEnvironments: false } : {}),
+    ...(lockedOff(gateway) ? { mcpGateway: false } : {}),
+    ...document.limits,
+  };
+  return {
+    ...document,
+    settings: {
+      ...document.settings,
+      ...(lockedOff(simlock) ? { simlockDeviceHosts: { value: [], locked: true } } : {}),
+    },
+    ...(Object.keys(limits).length === 0 ? {} : { limits }),
+  };
+};
+
 /** Build the service from a decoded document; fails when the document cannot be enforced. */
 export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   path: string,
-  document: ManagedPolicyDocument | undefined,
+  input: ManagedPolicyDocument | undefined,
   origin: ManagedPolicyOrigin = "product",
 ) {
+  const document = input === undefined ? undefined : withLockedSwitchLimits(input);
   if (document === undefined) {
     return ManagedPolicy.of({
       path,
@@ -149,6 +176,9 @@ function summarizeLimits(
     telemetry,
     browserCookieImport,
     previewTunnel,
+    worktreeLayoutCommands,
+    linkedEnvironments,
+    mcpGateway,
     providers,
     updates,
   } = document.limits ?? {};
@@ -161,6 +191,9 @@ function summarizeLimits(
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
     ...(previewTunnel === undefined ? {} : { previewTunnel }),
+    ...(worktreeLayoutCommands === undefined ? {} : { worktreeLayoutCommands }),
+    ...(linkedEnvironments === undefined ? {} : { linkedEnvironments }),
+    ...(mcpGateway === undefined ? {} : { mcpGateway }),
     ...(providers?.allowedDrivers === undefined && Object.keys(lockedInstanceFields).length === 0
       ? {}
       : {
@@ -182,9 +215,14 @@ function summarizeLimits(
   };
 }
 
+const checkRemote = (document: ManagedPolicyDocument) => fromDocument("remote", document);
+
 /** Read and validate the policy at `path`; a missing file means no policy. */
 export const load = Effect.fn("ManagedPolicy.load")(function* (path: string) {
-  return yield* fromDocument(path, yield* readManagedPolicyFile(path));
+  const document = yield* readManagedPolicyFile(path);
+  if (document === undefined) return yield* fromDocument(path, undefined);
+  const found = yield* resolveRemotePolicy({ source: path, document }, checkRemote, false);
+  return yield* fromDocument(found.source, found.document);
 });
 
 const make = Effect.gen(function* () {
@@ -202,7 +240,8 @@ const make = Effect.gen(function* () {
     onNone: () =>
       readManagedPolicy(
         platform,
-        ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
+        [...ManagedProviders.knownDriverLabels().map(({ driver }) => driver), "grok"],
+        checkRemote,
       ).pipe(
         Effect.flatMap((found) =>
           fromDocument(
@@ -229,9 +268,10 @@ const make = Effect.gen(function* () {
 const requireForFfi = NodeModule.createRequire(import.meta.url);
 
 export const layer = Layer.effect(ManagedPolicy, make).pipe(
-  Layer.provide(
+  Layer.provide([
     layerWindowsRegistry(async () => requireForFfi("ffi-rs") as typeof import("ffi-rs")),
-  ),
+    FetchHttpClient.layer,
+  ]),
 );
 
 /** A policy for tests; `undefined` means unmanaged. */

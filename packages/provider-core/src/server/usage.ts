@@ -1,10 +1,10 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  ProviderInstanceId,
   UsageProviderKind,
   UsageReadError,
   UsageSource,
   UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 
@@ -125,6 +125,8 @@ export type ProviderUsageReader<Config, R> =
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
       readonly format: TranscriptUsageFormat<unknown>;
+      /** The transcript's session id from the id T3 Code stores for its thread, when they differ. */
+      readonly sessionIdOf?: (nativeThreadId: string) => string | undefined;
       readonly resolveServiceTiers?: (
         records: readonly UsageRecord[],
       ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageSpeed>, never, R>;
@@ -135,6 +137,8 @@ export type ProviderUsageReader<Config, R> =
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly dir: string;
+          /** Transcript roots sharing the source identity in `dir`; the first is required. Defaults to `[dir]`. */
+          readonly transcriptDirs?: readonly string[];
           readonly fileName?: string;
           readonly refreshing?: true;
         }>,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - real SQLite exercises concurrent D1 claims and accounting.
+// oxlint-disable effecttsgo/node-builtin-import -- real SQLite exercises concurrent D1 claims and accounting.
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";

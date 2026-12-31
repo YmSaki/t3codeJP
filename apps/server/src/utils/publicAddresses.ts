@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node supplies the address block list, interface addresses and socket lookup.
 import type * as NodeDns from "node:dns";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
@@ -67,37 +66,44 @@ const embeddedIPv4 = (address: string) => {
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
 };
 
-const ownAddresses = () => {
+const ownAddresses = (networkInterfaces: typeof NodeOS.networkInterfaces) => {
   const own = new NodeNet.BlockList();
-  for (const entry of Object.values(NodeOS.networkInterfaces()).flat()) {
+  for (const entry of Object.values(networkInterfaces()).flat()) {
     if (entry) own.addAddress(entry.address, entry.family === "IPv6" ? "ipv6" : "ipv4");
   }
   return own;
 };
 
-const isLocal = (address: string, family: number): boolean => {
+const isLocal = (
+  address: string,
+  family: number,
+  networkInterfaces = NodeOS.networkInterfaces,
+): boolean => {
   const embedded = family === 6 ? embeddedIPv4(address) : undefined;
-  if (embedded !== undefined && isLocal(embedded, 4)) return true;
+  if (embedded !== undefined && isLocal(embedded, 4, networkInterfaces)) return true;
   const type = family === 6 ? "ipv6" : "ipv4";
-  return LOCAL_ADDRESSES.check(address, type) || ownAddresses().check(address, type);
+  return (
+    LOCAL_ADDRESSES.check(address, type) || ownAddresses(networkInterfaces).check(address, type)
+  );
 };
 
-export const isLocalIpLiteral = (address: string) => {
+export const isLocalIpLiteral = (address: string, networkInterfaces = NodeOS.networkInterfaces) => {
   const family = NodeNet.isIP(address);
-  return family !== 0 && isLocal(address, family);
+  return family !== 0 && isLocal(address, family, networkInterfaces);
 };
 
 export const resolvePublicLookup = async (
   host: string,
   onBlockedHostname?: (addresses: ReadonlyArray<NodeDns.LookupAddress>) => void,
+  networkInterfaces = NodeOS.networkInterfaces,
+  lookup: (hostname: string) => Promise<NodeDns.LookupAddress[]> = (hostname) =>
+    NodeDnsPromises.lookup(hostname, { all: true, verbatim: true }),
 ): Promise<NodeNet.LookupFunction | undefined> => {
   const family = NodeNet.isIP(host);
-  const addresses = family
-    ? [{ address: host, family }]
-    : await NodeDnsPromises.lookup(host, { all: true, verbatim: true }).catch(() => []);
+  const addresses = family ? [{ address: host, family }] : await lookup(host).catch(() => []);
   const first = addresses[0];
   if (!first) return undefined;
-  if (addresses.some(({ address, family }) => isLocal(address, family))) {
+  if (addresses.some(({ address, family }) => isLocal(address, family, networkInterfaces))) {
     if (!family) onBlockedHostname?.(addresses);
     return undefined;
   }

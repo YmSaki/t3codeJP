@@ -4,7 +4,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { MetaProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { MetaProjectId } from "@t3tools/contracts/metaProject";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 
@@ -37,7 +38,7 @@ function StartStandardThreadButton(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not change thread role"),
+          title: gt`Could not change thread role`,
           description: String(squashAtomCommandFailure(result)),
         }),
       );
@@ -51,7 +52,7 @@ function StartStandardThreadButton(props: {
       disabled={!canSetRole || busy || props.sendBusy}
       onClick={() => void startStandardThread()}
     >
-      {gt("Start a standard thread instead")}
+      {gt`Start a standard thread instead`}
     </Button>
   );
 }
@@ -81,36 +82,25 @@ export function usePmDraftSessionBanner(input: {
   if (session === null) return null;
 
   const project =
-    input.project === null
-      ? null
-      : input.project.isScratch
-        ? gt("No project")
-        : input.project.title;
+    input.project === null ? null : input.project.isScratch ? gt`No project` : input.project.title;
   const environment = input.environmentLabel;
   const description =
     project === null
       ? undefined
       : input.automaticEnvironment
         ? input.multipleModels
-          ? gt("Starts one PM session per model in {project} on the machine auto balance picks", {
-              project,
-            })
-          : gt("Starts in {project} on the machine auto balance picks", { project })
+          ? gt`Starts one PM session per model in ${{ project: project }} on the machine auto balance picks`
+          : gt`Starts in ${{ project: project }} on the machine auto balance picks`
         : environment === null
           ? undefined
           : input.multipleModels
-            ? gt("Starts one PM session per model in {project} on {environment}", {
-                project,
-                environment,
-              })
-            : gt("Starts in {project} on {environment}", { project, environment });
+            ? gt`Starts one PM session per model in ${{ project: project }} on ${{ environment: environment }}`
+            : gt`Starts in ${{ project: project }} on ${{ environment: environment }}`;
   return {
     id: "pm-draft-session",
     variant: "info",
     icon: <BotIcon />,
-    title: workspace
-      ? gt("PM session for {workspace}", { workspace: workspace.title })
-      : gt("PM session"),
+    title: workspace ? gt`PM session for ${{ workspace: workspace.title }}` : gt`PM session`,
     description,
     actions: (
       <StartStandardThreadButton

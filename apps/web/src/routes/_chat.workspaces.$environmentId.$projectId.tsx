@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { createFileRoute } from "@tanstack/react-router";
 import { WorkspaceProjectPage } from "../components/metaProject/WorkspaceProjectPage";
 

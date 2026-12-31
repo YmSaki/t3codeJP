@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ThreadId, type T3ProjectFile } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import { DraftId, retargetDraftProject, useComposerDraftStore } from "../composerDraftStore";
-import { readPendingWorkspaceDefault } from "../lib/pendingDraftWorkspace";
+import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { createNewThreadHandler } from "./useHandleNewThread";
 import { useProjectRemoval } from "./useProjectRemoval";
 
@@ -52,6 +53,7 @@ vi.mock("../state/entities", () => {
         : null;
     },
     readThreadShell: () => null,
+    readShellSnapshotSequence: () => undefined,
     readThreadShells: () => [],
     waitForProjectRemoval: async () => {},
   };
@@ -62,12 +64,13 @@ vi.mock("../state/projects", () => ({
 }));
 vi.mock("../state/olderSettledShelf", () => ({
   readUnloadedThreadCount: () => 0,
-  readProjectThreadCount: () => 0,
+  readProjectThreadCount: () => ({ count: 0, complete: true }),
 }));
 // Removal runs for real against the draft store; only its I/O is stubbed.
 vi.mock("gt-react", async (original) => ({
   ...(await original<typeof import("gt-react")>()),
-  useGT: () => (text: string) => text,
+  useGT: () => (text: TemplateStringsArray) => text[0],
+  useMessages: () => (text: string) => text,
 }));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: async () => true } }),
@@ -95,10 +98,12 @@ vi.mock("../state/use-orchestration-command", () => ({
   },
 }));
 vi.mock("./useProjectGroupUpdate", () => ({
+  checkProjectConnection: () => null,
   checkProjectAccess: () => null,
   reportProjectFailure: () => {},
 }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
+  peekT3ProjectFile: () => undefined,
   readT3ProjectFile: () => {
     state.reading.resolve();
     return state.delayed ? state.fileRead : Promise.resolve(null);
@@ -184,7 +189,8 @@ describe("manual new thread with composerDraftStore", () => {
       expect(pending).not.toBeNull();
       const mode = store.getDraftSession(draftId)!.envMode === "local" ? "worktree" : "local";
       store.setPrompt(draftId, "keep this text");
-      if (change === "branch") store.setDraftThreadContext(draftId, { branch: "release" });
+      if (change === "branch")
+        store.setDraftThreadContext(draftId, { branch: "release", workspaceExplicit: true });
       if (change === "worktree")
         store.setDraftThreadContext(draftId, {
           worktreePath: "/worktrees/release",

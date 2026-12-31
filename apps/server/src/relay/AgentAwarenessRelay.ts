@@ -1,12 +1,11 @@
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
   isListedThreadLineage,
-  type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
-  type Project,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type Project } from "@t3tools/contracts/project";
 import {
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
@@ -410,11 +409,21 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
 }
 
 /** @public */
-export const make = Effect.gen(function* () {
+export interface AgentAwarenessSource {
+  readonly threads: Pick<
+    ThreadManagement.ThreadManagementService["Service"],
+    "getAgentAwarenessSnapshot" | "streamDomainEvents" | "listActiveShellIndex"
+  >;
+  readonly projects: Pick<ProjectService.ProjectService["Service"], "getById" | "snapshot">;
+}
+
+/** @public */
+export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(function* ({
+  threads,
+  projects,
+}: AgentAwarenessSource) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const scope = yield* Effect.scope;
@@ -945,4 +954,9 @@ export const make = Effect.gen(function* () {
   });
 });
 
+const make = Effect.gen(function* () {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const projects = yield* ProjectService.ProjectService;
+  return yield* makeWithSource({ threads, projects });
+});
 export const layer = Layer.effect(AgentAwarenessRelay, make);

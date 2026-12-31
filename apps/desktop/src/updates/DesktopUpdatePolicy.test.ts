@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import type { ManagedPolicyOrigin } from "@t3tools/contracts";
+import type { ManagedPolicyOrigin } from "@t3tools/contracts/managedPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

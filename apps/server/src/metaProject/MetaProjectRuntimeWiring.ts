@@ -1,16 +1,18 @@
 import {
   type EnvironmentId,
   IsoDateTime,
-  type IssueListEntry,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { IssueListEntry } from "@t3tools/contracts/issue";
+import {
   isListedThreadLineage,
   isUnfinishedRunStatus,
   type OrchestrationV2ThreadShell,
-  type OrchestratorMcpFailure,
-  PULL_REQUEST_LIST_PROJECT_LIMIT,
-  type PeerLink,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PULL_REQUEST_LIST_PROJECT_LIMIT } from "@t3tools/contracts/pullRequest";
+import type { PeerLink } from "@t3tools/contracts/peerLink";
 import {
   type RollupIssueInput,
   type RollupPullRequestInput,

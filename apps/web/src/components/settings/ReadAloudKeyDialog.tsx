@@ -4,21 +4,18 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { getCloudSpeechKeys, setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { READ_ALOUD_LABELS, type CloudSpeechSynthesisProvider } from "@t3tools/contracts/readAloud";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  CloudSpeechApiKey,
-  CLOUD_SPEECH_PROVIDER_NAMES,
-  READ_ALOUD_LABELS,
   isSecretReference,
-  type CloudSpeechSynthesisProvider,
-  type SecretProviderId,
   type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
+import { CloudSpeechApiKey, CLOUD_SPEECH_PROVIDER_NAMES } from "@t3tools/contracts/speech";
 import { T, useGT, useMessages, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useId, useState } from "react";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import type { EnvironmentPresentation } from "../../state/environments";
@@ -103,7 +100,7 @@ export function ReadAloudKeyDialog({
       if (thenEnable) onEnable();
       close();
     } catch {
-      setError(gt("Couldn’t save this change. Check your connection and try again."));
+      setError(gt`Couldn’t save this change. Check your connection and try again.`);
     }
     setBusy(false);
   };
@@ -119,10 +116,10 @@ export function ReadAloudKeyDialog({
         <DialogHeader>
           <DialogTitle>
             {remove
-              ? gt("Remove the {company} key?", { company })
+              ? gt`Remove the ${{ company }} key?`
               : active
-                ? gt("Manage {company} key", { company })
-                : gt("Read replies aloud with {name}?", { name })}
+                ? gt`Manage ${{ company }} key`
+                : gt`Read replies aloud with ${{ name }}?`}
           </DialogTitle>
           <DialogDescription>
             {remove ? (
@@ -192,7 +189,7 @@ export function ReadAloudKeyDialog({
                       <SecretSourceSelect
                         value={sourceId}
                         sources={sources}
-                        label={gt("{company} API key", { company })}
+                        label={gt`${{ company }} API key`}
                         disabled={busy}
                         onValueChange={(next) => {
                           setSourceId(next);
@@ -206,7 +203,7 @@ export function ReadAloudKeyDialog({
                         <Input
                           key={sourceId}
                           id="read-aloud-cloud-key"
-                          aria-label={gt("{company} API key reference", { company })}
+                          aria-label={gt`${{ company }} API key reference`}
                           autoFocus
                           placeholder={source?.referencePlaceholder}
                           value={draft}
@@ -218,9 +215,9 @@ export function ReadAloudKeyDialog({
                       ) : (
                         <SecretInput
                           id="read-aloud-cloud-key"
-                          aria-label={gt("{company} API key", { company })}
+                          aria-label={gt`${{ company }} API key`}
                           autoFocus
-                          placeholder={gt("Enter API key")}
+                          placeholder={gt`Enter API key`}
                           value={draft}
                           configured={saved}
                           disabled={busy}
@@ -233,11 +230,11 @@ export function ReadAloudKeyDialog({
                   {draft.trim() && !credential ? (
                     <p className="text-sm text-muted-foreground">
                       {source?.invalidReferenceMessage ??
-                        gt("Enter an API key, not a URL or secret reference.")}
+                        gt`Enter an API key, not a URL or secret reference.`}
                     </p>
                   ) : active ? (
                     <p className="text-sm text-muted-foreground">
-                      {gt("Updating the key keeps read aloud on.")}
+                      {gt`Updating the key keeps read aloud on.`}
                     </p>
                   ) : null}
                 </form>
@@ -293,7 +290,7 @@ export function ReadAloudKeyDialog({
               </Button>
             ) : editingKey ? (
               <Button type="submit" form={formId} size="sm" disabled={busy || !credential}>
-                {active ? gt("Save key") : gt("Save and enable")}
+                {active ? gt`Save key` : gt`Save and enable`}
               </Button>
             ) : saved && !active ? (
               <Button

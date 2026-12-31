@@ -1,4 +1,7 @@
-import type { DesktopWindowShare, WindowShareConnection } from "@t3tools/contracts";
+import type {
+  DesktopWindowShare,
+  WindowShareConnection,
+} from "@t3tools/contracts/desktopWindowCapture";
 
 const SHARE_MILLIS = 5 * 60 * 1000;
 

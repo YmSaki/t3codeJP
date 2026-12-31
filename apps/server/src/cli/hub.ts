@@ -1,4 +1,5 @@
-import { EnvironmentId, type EnvironmentRole, type SelfHostHubConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentRole, SelfHostHubConfig } from "@t3tools/contracts/selfHost";
 import {
   evaluateSelfHostUiPolicy,
   type SelfHostUiPolicy,
@@ -10,7 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const DEFAULT_HUB_HOST = "127.0.0.1";

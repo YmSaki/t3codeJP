@@ -61,8 +61,7 @@ and removal must respect those leases instead of replacing executables under a r
 ## Setup must not happen as a health-check side effect
 
 Opening a provider session can start MCP servers, run hooks, or launch a login browser.
-[Grok probes](../../packages/provider-grok/src/server/status.ts) avoid authentication and
-session creation for this reason. Antigravity likewise reserves authenticated catalog sessions for
+Antigravity reserves authenticated catalog sessions for
 explicit setup or model refresh; background checks use initialization only.
 
 [Antigravity sign-in](../../apps/server/src/provider/AntigravityAuth.ts) belongs to the initiating
@@ -96,9 +95,8 @@ Native installer layouts and the global directories of pnpm, Bun, Yarn, and Vite
 either the resolved path or its real target, since those installers place real files or their own
 symlinks there. Volta is proven by the package's image directory plus either its `volta-shim` link
 or, on Windows, the exact cmd or bash forwarding script Volta generates; a custom script that merely
-calls `volta run` does not qualify. When nothing is proven, Pi's and Grok's own updaters
-(`pi update --self`, `grok update`) run instead, because each detects its installer itself; the
-runner's version check catches an updater that exits 0 without updating. Claude, Codex, and OpenCode updaters only act on their own native layout, so
+calls `volta run` does not qualify. When nothing is proven, Pi detects its installer during
+`pi update --self`. The runner's version check catches an updater that exits 0 without updating. Claude, Codex, and OpenCode updaters only act on their own native layout, so
 those providers stay manual-only unless that layout is proven. Mise is checked
 first, since a `mise x` wrapper can sit at a native installer's path, and `MISE_DATA_DIR` can put
 installs anywhere, so `mise which` is asked whenever mise is on `PATH`. Each driver names its fixed
@@ -108,8 +106,7 @@ path must be a shim or under the tool's `latest` link, which the upgrade repoint
 directory (including one `mise activate` put on `PATH`) would keep running the old binary until mise
 prunes it. Everything else mise touches (fixed version paths, pinned tools, wrappers, OpenCode 1.x,
 whose mise tool crosses into 2.x) stays manual-only, so T3 Code never edits mise config. Nix store installs stay manual-only too, since the store is read-only. `mise latest` supplies the version, because settings such as
-`minimum_release_age` can hold mise behind npm. A Grok cask whose Homebrew prefix
-cannot be verified also stays manual-only: `grok update` would install a second copy. npm updates pin `--prefix` because the
+`minimum_release_age` can hold mise behind npm. npm updates pin `--prefix` because the
 `npm` on `PATH` can belong to a different Node than the one that owns the provider. Homebrew
 compares against `brew info` since casks trail npm by hours; native installs share npm's version
 train, so the registry stays authoritative for them. A Chocolatey install of Claude stays
@@ -127,7 +124,7 @@ with a readable, current version.
 
 Codex async questions arrive as notifications and are answered with a new user message. There is
 no pending RPC response to send. The
-[adapter](../../apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts) persists them as
+[adapter](../../apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts) persists them as
 `user_input_request` turn items and runtime requests with `responseCapability: { type: "message" }`.
 Their execution nodes do not block the run. Web, desktop, and mobile use their normal question
 panels, and requests remain pending after a turn finishes, a provider exits, or the server restarts.
@@ -141,7 +138,7 @@ it is outside the recent history window.
 
 Native `/goal` state belongs to the provider and is mirrored on the provider thread. Codex starts
 the next goal turn on its own milliseconds after the last one completes, so the
-[adapter](../../apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts) keeps the run open
+[adapter](../../apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts) keeps the run open
 and adds that turn to it. One run can therefore own several native turns. `/goal` commands that
 start no Codex turn settle on a provider turn without a native ref, which native rollback must
 not count. Claude's SDK mode emits no goal events; its adapter reads goal state from the
@@ -180,5 +177,39 @@ Codex resumes with metadata-only reads when it needs a thread's identity and upd
 initialization capabilities opt out of `turn/diff/updated`: T3 derives diffs from checkpoints.
 The logger filters those notifications before traversal when an older provider still sends them.
 
-Model classification has its own [manifest constraints](./model-manifest.md). Assistant-reference
-handling is documented under [citations](./assistant-citations.md).
+## Choose the integration shape
+
+The generic ACP integration excludes per-agent branches, private vendor RPC or HTTP calls, and
+readers for a vendor CLI's credentials or history. A dedicated driver requires a maintainer's
+explicit decision to own that integration. Existing exceptions establish no precedent.
+
+Decline workarounds for agents that violate the ACP spec and ask the author to file an issue with
+the agent's maintainer, including a minimal protocol transcript and the relevant spec section.
+Missing portable capabilities belong upstream in ACP. Vendor-neutral primitives, including shared
+ACP text generation and user-hosted HTTP quota sources, are welcome.
+
+A misleading permission guarantee in T3 is a T3 bug. Correct the shared behavior so the capability
+and permission claims match what the protocol can enforce.
+
+## Honest capabilities and permissions
+
+- **Declare only what the provider actually supports.** Turn off fork, rollback, steering, or
+  subagent capabilities the provider lacks so orchestration degrades cleanly (for example, portable
+  context handoff for forks). A capability left enabled that fails at runtime is a bug.
+- **Never emulate missing permission modes.** Expose only modes the provider enforces natively; do
+  not fake a mode by auto-answering approvals in T3. Unoffered stored modes fall back to Supervised.
+  Pass native approval and question option IDs through unchanged, and ensure every request can be
+  declined.
+- **Hide plan mode unless it produces proposed-plan cards.**
+- **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
+  `startupPhase` on its provider session, and only when the protocol says so: a notification or an
+  awaited request with one meaning, never a timer. Clear it the moment the provider can be doing
+  something else. Clients show it until the run's first output. A session that serves several
+  threads names the one it describes with `startupPhaseThreadId`.
+  Before a turn opens, even before the server has the send, clients show "Starting" only when the
+  session is not live or reports a phase. A live session with no process reports `launch` while no
+  turn is open; an open turn, even one being stopped, would read it as starting.
+  Nothing an adapter emits during `openSession` is visible, because the session is not attached yet.
+  Turn start republishes `runtime.providerSession`, so a phase that spans it must be on that record.
+- **Reject conversation rollback before touching files** when the provider cannot roll back its
+  conversation (see [checkpoints](./overview.md#turn-completion-and-checkpoints)).

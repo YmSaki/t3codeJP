@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,7 +28,7 @@ export function ThreadArtifactsSheet({
   const artifacts = list.data?.artifacts ?? [];
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Artifacts")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Artifacts`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           className="flex-1"

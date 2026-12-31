@@ -1,4 +1,4 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 
 export function openRepository(ref: ScopedProjectRef, router: Pick<AnyRouter, "navigate">) {

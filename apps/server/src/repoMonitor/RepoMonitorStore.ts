@@ -1,10 +1,14 @@
 import {
   EnvironmentId,
   IsoDateTime,
-  ModelSelection,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   RepoMonitorActionKind,
   RepoMonitorCursor,
   RepoMonitorError,
@@ -15,10 +19,8 @@ import {
   RepoMonitorFilter,
   RepoMonitorRule,
   RepoMonitorRuleId,
-  RuntimeMode,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/repoMonitor";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

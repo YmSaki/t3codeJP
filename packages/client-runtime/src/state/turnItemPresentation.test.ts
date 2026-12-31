@@ -1,14 +1,10 @@
+import { NodeId, PlanId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
-  NodeId,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  PlanId,
-  RunId,
-  ThreadId,
-  TurnItemId,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -66,10 +62,11 @@ const worktree = { type: "worktree", baseRef: "main" } as const;
 function run(
   status: OrchestrationV2Run["status"],
   workspacePreparation?: typeof worktree,
-): Pick<OrchestrationV2Run, "id" | "status" | "workspacePreparation"> {
+): Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation"> {
   return {
     id: RunId.make("run-1"),
     status,
+    startedAt: null,
     ...(workspacePreparation === undefined ? {} : { workspacePreparation }),
   };
 }

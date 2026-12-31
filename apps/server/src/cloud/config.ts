@@ -1,5 +1,5 @@
-import type { EnvironmentCloudLinkSuspension } from "@t3tools/contracts";
-import type { EnvironmentCloudActivityDestination } from "@t3tools/contracts";
+import type { EnvironmentCloudLinkSuspension } from "@t3tools/contracts/environmentHttp";
+import type { EnvironmentCloudActivityDestination } from "@t3tools/contracts/environmentHttp";
 import {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
@@ -13,6 +13,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { relayLinkSuspension } from "./connectAuthority.core.ts";
 
 export const CLOUD_MINT_PUBLIC_KEY = "cloud-mint-ed25519-public-key";
+export const CLOUD_MINT_KEY_MANIFEST = "cloud-mint-key-manifest";
 export const CLOUD_ENDPOINT_RUNTIME_CONFIG = "cloud-endpoint-runtime-config";
 export const CLOUD_ENDPOINT_CONFIRMED_ORIGIN = "cloud-endpoint-confirmed-origin";
 export const CLOUD_LINKED_USER_ID = "cloud-linked-user-id";
@@ -20,6 +21,7 @@ export const RELAY_URL_SECRET = "cloud-relay-url";
 export const RELAY_ISSUER_SECRET = "cloud-relay-issuer";
 export const RELAY_ENVIRONMENT_CREDENTIAL_SECRET = "cloud-relay-environment-credential";
 export const PUBLISH_AGENT_ACTIVITY_SECRET = "cloud-publish-agent-activity";
+export const AGENT_ACTIVITY_PENDING_REMOVALS_SECRET = "cloud-agent-activity-pending-removals";
 export const HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET = "cloud-hold-webhooks-while-offline";
 export const CLOUD_LINK_REVOKED = "cloud-link-revoked";
 

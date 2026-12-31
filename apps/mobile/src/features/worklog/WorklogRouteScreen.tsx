@@ -31,7 +31,7 @@ export function WorklogRouteScreen() {
   );
 
   return (
-    <SettingsScreen title={gt("Worklog")}>
+    <SettingsScreen title={gt`Worklog`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -41,7 +41,7 @@ export function WorklogRouteScreen() {
         <View className="flex-row items-center gap-2">
           <IconButton
             icon="chevron.left"
-            accessibilityLabel={gt("Previous day")}
+            accessibilityLabel={gt`Previous day`}
             onPress={() => setAnchorMs((current) => shiftWorklogAnchorMs(current, -1, "day"))}
           />
           <Text className="min-w-0 flex-1 text-center font-t3-bold text-base text-foreground">
@@ -49,37 +49,32 @@ export function WorklogRouteScreen() {
           </Text>
           <IconButton
             icon="chevron.right"
-            accessibilityLabel={gt("Next day")}
+            accessibilityLabel={gt`Next day`}
             onPress={() => setAnchorMs((current) => shiftWorklogAnchorMs(current, 1, "day"))}
           />
         </View>
         <View className="flex-row items-center justify-center gap-2">
           <Button
-            label={gt("Today")}
+            label={gt`Today`}
             size="compact"
             tone="secondary"
             onPress={() => setAnchorMs(Date.now())}
           />
-          <IconButton icon="arrow.clockwise" accessibilityLabel={gt("Refresh")} onPress={refresh} />
+          <IconButton icon="arrow.clockwise" accessibilityLabel={gt`Refresh`} onPress={refresh} />
         </View>
         {failedEnvironmentIds.length > 0 ? (
           <Notice
             icon="exclamationmark.triangle"
-            message={gt("{count} environments could not load their worklog.", {
-              count: failedEnvironmentIds.length,
-            })}
+            message={gt`${{ count: failedEnvironmentIds.length }} environments could not load their worklog.`}
           />
         ) : null}
         <View className="flex-row gap-3">
+          <Stat label={gt`Working time`} value={formatDuration(summary?.unionDurationMs ?? 0, m)} />
           <Stat
-            label={gt("Working time")}
-            value={formatDuration(summary?.unionDurationMs ?? 0, m)}
-          />
-          <Stat
-            label={gt("Agent time")}
+            label={gt`Agent time`}
             value={formatDuration(summary?.parallelDurationMs ?? 0, m)}
           />
-          <Stat label={gt("Blocks")} value={String(summary?.sliceCount ?? 0)} />
+          <Stat label={gt`Blocks`} value={String(summary?.sliceCount ?? 0)} />
         </View>
         {layout.length === 0 ? (
           pending ? (

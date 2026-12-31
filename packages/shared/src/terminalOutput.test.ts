@@ -8,6 +8,7 @@ import {
   formatTerminalOutput,
   normalizeTerminalOutput,
   TERMINAL_PALETTES,
+  TerminalOutputBuffer,
   terminalOutputPlainText,
   terminalOutputResumeText,
   terminalOutputSpans,
@@ -331,5 +332,33 @@ describe("terminalOutputSpans", () => {
     const text = normalizeTerminalOutput("\u001b[42m PASS \u001b[1;37;41m FAIL ").text;
     const spans = terminalOutputSpans(text, TERMINAL_PALETTES.dark);
     expect(spans.map((span) => span.style?.color)).toEqual(["#1f2328", "#1f2328"]);
+  });
+});
+
+describe("TerminalOutputBuffer", () => {
+  it.each([
+    ["short lines", (i: number) => `line ${i}\n`],
+    ["a colour left open across lines", (i: number) => `\u001b[3${i % 8}mline ${i}\n`],
+    ["redraws and split escapes", (i: number) => ["10%", "\r\u001b[3", "1m20%", "\r\n"][i % 4]!],
+    ["lines longer than the tail", (i: number) => (i % 40 === 0 ? "z".repeat(300) : `${i}\n`)],
+    ["one oversized write", (i: number) => (i === 100 ? "big\n".repeat(500) : `${i}\n`)],
+  ])("keeps what appending each chunk would: %s", (_name, chunk) => {
+    const buffer = new TerminalOutputBuffer(200);
+    let state = EMPTY_TERMINAL_OUTPUT;
+    for (let index = 0; index < 400; index += 1) {
+      buffer.append(chunk(index));
+      state = appendTerminalOutput(state, chunk(index), 200);
+      expect(buffer.truncated).toBe(state.truncated);
+
+      if (index % 37 === 0) expect(buffer.read()).toEqual(state);
+    }
+    expect(buffer.read()).toEqual(state);
+  });
+});
+
+describe("terminalOutputPlainText", () => {
+  it("leaves latin-1 letters in the 8-bit control range alone", () => {
+    const series = "0 Bo\u009eena\n1 Anna\n2 c\u009cur\n3 x";
+    expect(terminalOutputPlainText(series)).toBe(series);
   });
 });

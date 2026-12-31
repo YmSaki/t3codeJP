@@ -1,4 +1,9 @@
-import type { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 
 const META_PROJECT_STANDARD_ROLES = [
   "frontend",

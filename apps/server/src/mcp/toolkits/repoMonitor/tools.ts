@@ -1,10 +1,15 @@
 import {
   clampedPositiveInt,
-  NonNegativeInt,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
+  NonNegativeInt,
   PositiveInt,
   ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   RepoMonitorActionKind,
   RepoMonitorDryRunResult,
   RepoMonitorEventKind,
@@ -12,10 +17,10 @@ import {
   RepoMonitorFilter,
   RepoMonitorRule,
   RepoMonitorRuleId,
-  RuntimeMode,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
-import { Tool, Toolkit } from "effect/ai";
+} from "@t3tools/contracts/repoMonitor";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Schema from "effect/Schema";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

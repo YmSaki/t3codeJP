@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- registration tests control DNS and the server's interfaces.
+// oxlint-disable effecttsgo/node-builtin-import -- registration tests control DNS and the server's interfaces.
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 
 import { expect, it } from "@effect/vitest";
-import { WebPushSubscriptionId } from "@t3tools/contracts";
+import { WebPushSubscriptionId } from "@t3tools/contracts/selfHost";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

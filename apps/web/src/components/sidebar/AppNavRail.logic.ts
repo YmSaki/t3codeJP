@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { displayLimitWindows, type LimitPool } from "@t3tools/shared/usageLimits";
 
 export type AppNavRailSection =

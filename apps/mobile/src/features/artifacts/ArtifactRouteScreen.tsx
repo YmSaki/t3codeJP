@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  TrimmedNonEmptyString,
-  type ArtifactId,
-  type ArtifactResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ArtifactId, ArtifactResult } from "@t3tools/contracts/artifact";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { markdownTaskMarkerOffset } from "@t3tools/shared/markdownTaskList";
 import { useGT } from "gt-react-native";
@@ -36,10 +32,10 @@ export function ArtifactRouteScreen({
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <AppBar
-        title={data?.artifact.title ?? gt("Artifact")}
-        subtitle={data ? gt("Version {version}", { version: data.version.version }) : null}
+        title={data?.artifact.title ?? gt`Artifact`}
+        subtitle={data ? gt`Version ${{ version: data.version.version }}` : null}
         onBack={() => navigation.goBack()}
-        refresh={{ accessibilityLabel: gt("Refresh"), onPress: result.refresh }}
+        refresh={{ accessibilityLabel: gt`Refresh`, onPress: result.refresh }}
       />
       <ScreenContent>
         {result.error ? (

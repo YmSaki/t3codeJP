@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixtures copy each workflow's checkout to a temp directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixtures copy each workflow's checkout to a temp directory.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -304,7 +304,7 @@ describe("workflow contracts", () => {
     ["failure", false, "false"],
   ] as const)(
     "collects and publishes a release whose quality result is %s: %s",
-    (quality, releases, runQuality = undefined) => {
+    (quality, releases, runQuality?: "false") => {
       const run = verify("fork-release.yml");
       const values = {
         ...Object.fromEntries(

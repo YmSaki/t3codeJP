@@ -15,6 +15,7 @@ const decodeSummary = Schema.decodeEffect(Schema.fromJsonString(Summary));
 export class CacheError extends Schema.TaggedError<CacheError>()("CacheError", {
   status: Schema.Number,
   reason: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export class Bindings extends Context.Service<
@@ -151,7 +152,9 @@ const make = Effect.gen(function* () {
                 yield* checkLimit(operation);
                 const bytes = yield* protocol(() => readBody(request.body, 256 * 1024, deadline));
                 const summary = yield* decodeSummary(new TextDecoder().decode(bytes)).pipe(
-                  Effect.mapError(() => new CacheError({ status: 400, reason: "invalid_summary" })),
+                  Effect.mapError(
+                    (cause) => new CacheError({ cause, status: 400, reason: "invalid_summary" }),
+                  ),
                 );
                 if (summary.tasks.length === 0) return new Response(null, { status: 204 });
                 const now = yield* Clock.currentTimeMillis;
@@ -161,7 +164,8 @@ const make = Effect.gen(function* () {
                   .record(summary, identity)
                   .pipe(
                     Effect.mapError(
-                      () => new CacheError({ status: 503, reason: "telemetry_unavailable" }),
+                      (cause) =>
+                        new CacheError({ cause, status: 503, reason: "telemetry_unavailable" }),
                     ),
                   );
                 yield* recordSummary(summary, identity);
@@ -169,7 +173,8 @@ const make = Effect.gen(function* () {
                   .emitTotals(identity, summary.host)
                   .pipe(
                     Effect.mapError(
-                      () => new CacheError({ status: 503, reason: "telemetry_unavailable" }),
+                      (cause) =>
+                        new CacheError({ cause, status: 503, reason: "telemetry_unavailable" }),
                     ),
                   );
                 return new Response(null, { status: 204 });

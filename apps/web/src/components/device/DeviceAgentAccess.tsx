@@ -1,4 +1,6 @@
-import type { ConnectDeviceExchange, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ConnectDeviceExchange } from "@t3tools/contracts/device";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useGT } from "gt-react";
 import { exchangeDeviceControl } from "~/cloud/linkEnvironmentAtoms";
@@ -91,7 +93,7 @@ function AgentGrant({ thread, session, rotation }: Props) {
           setGrant(grant ? null : randomUUID());
         }}
       >
-        {grant ? gt("Stop sharing") : failed ? gt("Retry") : gt("Allow agents to control devices")}
+        {grant ? gt`Stop sharing` : failed ? gt`Retry` : gt`Allow agents to control devices`}
       </Button>
     </div>
   );

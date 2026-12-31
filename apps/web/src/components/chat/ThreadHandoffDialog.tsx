@@ -1,11 +1,8 @@
-import {
-  CommandId,
-  ProviderInstanceId,
-  type ModelSelection,
-  type ScopedThreadRef,
-  type ThreadHandoffMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ThreadHandoffMode } from "@t3tools/contracts/threadHandoff";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -106,11 +103,8 @@ export function ThreadHandoffDialog({
       if (result._tag === "Success") {
         toastManager.add({
           type: "success",
-          title: gt("Thread handed off"),
-          description: gt("Started a new thread on {provider} ({model}).", {
-            provider: activeProviderEntry?.displayName ?? provider,
-            model: trimmedModel,
-          }),
+          title: gt`Thread handed off`,
+          description: gt`Started a new thread on ${{ provider: activeProviderEntry?.displayName ?? provider }} (${{ model: trimmedModel }}).`,
         });
         onOpenChange(false);
         onHandoffSuccess?.(result.value.threadId);
@@ -129,11 +123,9 @@ export function ThreadHandoffDialog({
       <DialogPopup className="max-w-md">
         <form onSubmit={(event) => void handleSubmit(event)}>
           <DialogHeader>
-            <DialogTitle>{gt("Hand off thread")}</DialogTitle>
+            <DialogTitle>{gt`Hand off thread`}</DialogTitle>
             <DialogDescription>
-              {gt(
-                "Continue this conversation in a new thread with a different model using the raw transcript.",
-              )}
+              {gt`Continue this conversation in a new thread with a different model using the raw transcript.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -143,7 +135,7 @@ export function ThreadHandoffDialog({
                   htmlFor="thread-handoff-provider"
                   className="block text-xs font-medium text-foreground"
                 >
-                  {gt("Target provider")}
+                  {gt`Target provider`}
                 </label>
                 <select
                   id="thread-handoff-provider"
@@ -167,7 +159,7 @@ export function ThreadHandoffDialog({
                   htmlFor="thread-handoff-model"
                   className="block text-xs font-medium text-foreground"
                 >
-                  {gt("Target model")}
+                  {gt`Target model`}
                 </label>
                 <Input
                   id="thread-handoff-model"
@@ -182,7 +174,7 @@ export function ThreadHandoffDialog({
                   htmlFor="thread-handoff-mode"
                   className="block text-xs font-medium text-foreground"
                 >
-                  {gt("Transcript mode")}
+                  {gt`Transcript mode`}
                 </label>
                 <select
                   id="thread-handoff-mode"
@@ -190,10 +182,8 @@ export function ThreadHandoffDialog({
                   onChange={(event) => setMode(event.target.value as ThreadHandoffMode)}
                   className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
-                  <option value="raw">{gt("Raw log (keep truncated tool outputs)")}</option>
-                  <option value="compact">
-                    {gt("Compact (messages only, drop tool outputs)")}
-                  </option>
+                  <option value="raw">{gt`Raw log (keep truncated tool outputs)`}</option>
+                  <option value="compact">{gt`Compact (messages only, drop tool outputs)`}</option>
                 </select>
               </div>
               {errorMessage ? (
@@ -210,10 +200,10 @@ export function ThreadHandoffDialog({
               onClick={() => onOpenChange(false)}
               disabled={submitting}
             >
-              {gt("Cancel")}
+              {gt`Cancel`}
             </Button>
             <Button type="submit" disabled={submitting || !provider || model.trim().length === 0}>
-              {submitting ? gt("Handing off...") : gt("Hand off")}
+              {submitting ? gt`Handing off...` : gt`Hand off`}
             </Button>
           </DialogFooter>
         </form>

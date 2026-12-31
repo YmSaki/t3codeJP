@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Effect's Digest hashes whole buffers; the ~180 MB archive is hashed as it streams.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's Digest hashes whole buffers; the ~180 MB archive is hashed as it streams.
 import * as NodeCrypto from "node:crypto";
 
 import { CLI_RELEASES_PAGE_URL, cliReleaseAssetUrl } from "@t3tools/shared/cliRelease";

@@ -1038,5 +1038,31 @@ export function terminalOutputSpans(
 const SGR_PATTERN = new RegExp(`${ESC}\\[[0-9;:]*m`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(SGR_PATTERN, "");
+  const plain = text.replace(SGR_PATTERN, "");
+  if (!plain.includes(ESC) && !plain.includes("\r") && !plain.includes("\b")) return plain;
+  return normalizeTerminalOutput(
+    text,
+    Math.max(TERMINAL_OUTPUT_TAIL_CHARS, text.length),
+  ).text.replace(SGR_PATTERN, "");
+}
+
+export class TerminalOutputBuffer {
+  private state = EMPTY_TERMINAL_OUTPUT_SCREEN;
+  private readonly maxChars: number;
+
+  constructor(maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS) {
+    this.maxChars = maxChars;
+  }
+
+  get truncated(): boolean {
+    return this.state.truncated;
+  }
+
+  append(chunk: string): void {
+    this.state = appendTerminalOutputScreen(this.state, chunk, this.maxChars);
+  }
+
+  read(): TerminalOutputState {
+    return formatTerminalOutput(this.state, this.maxChars);
+  }
 }

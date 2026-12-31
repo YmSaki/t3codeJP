@@ -63,7 +63,11 @@ export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
 export const PeerLinkRemoveInput = Schema.Struct({ environmentId: EnvironmentId });
 export type PeerLinkRemoveInput = typeof PeerLinkRemoveInput.Type;
 
-export const PeerLinkRemoveResult = Schema.Struct({ removed: Schema.Boolean });
+export const PeerLinkRemoveResult = Schema.Struct({
+  removed: Schema.Boolean,
+  // Whether the peer ended the link's session. Older servers never ask it to.
+  endedThere: Schema.optionalKey(Schema.Boolean),
+});
 export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 
 /** Why linking or calling a peer failed, in words a user can act on. */
@@ -121,6 +125,18 @@ export const PeerLinkSubscribeThreadInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
   /** The reader restores local turn items and repeated bodies from the same snapshot. */
   acceptCompactSnapshot: Schema.optionalKey(Schema.Boolean),
+  /** Omit for legacy clients, send null for a first read or the hash of a retained snapshot. */
+  ifSnapshotMatches: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  ),
+  /** Opt in to compact snapshots where local turn items appear once in `visibleTurnItems`. */
+  acceptCompactTurnItems: Schema.optional(Schema.Boolean),
+  /** Opt in to body deduplication within the initial bounded snapshot. */
+  acceptDedupedBodies: Schema.optional(Schema.Boolean),
+  /** Opt in to incremental `text-delta` items instead of the full text on each streaming tick. */
+  acceptTextDeltas: Schema.optional(Schema.Boolean),
+  /** Opt in to preview-only settled reasoning, subagent, and checkpoint bodies. */
+  acceptCompactItemBodies: Schema.optional(Schema.Boolean),
 });
 export type PeerLinkSubscribeThreadInput = typeof PeerLinkSubscribeThreadInput.Type;
 

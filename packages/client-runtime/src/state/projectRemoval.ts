@@ -1,10 +1,13 @@
-import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+
 import type { ProjectThreadCount } from "./olderSettledThreads.ts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export function planProjectRemoval<
-  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
+  Thread extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,
 >(
   options: {
     readonly members: ReadonlyArray<
@@ -14,63 +17,71 @@ export function planProjectRemoval<
     >;
     readonly groupMemberCount: number;
     readonly hasOtherMembers: boolean;
+    /** Every checkout of the project, `members` included; only `draftMoves` reads it. */
+    readonly checkouts: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId">>;
     readonly displayName: string;
     readonly threads: ReadonlyArray<Thread>;
-    readonly threadCount: ProjectThreadCount;
+    /** The listed total including older settled threads, when available. */
+    readonly threadCount?: ProjectThreadCount;
+    /** The shell sequence `threads` were read at, per environment. */
+    readonly snapshotSequence?: (environmentId: EnvironmentId) => number | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ) {
-  const { members, groupMemberCount, hasOtherMembers, displayName, threads, threadCount } = options;
+  const { members, groupMemberCount, hasOtherMembers, displayName, threads } = options;
   const memberKeys = new Set(members.map((member) => `${member.environmentId}:${member.id}`));
   const projectThreads = threads.filter((thread) =>
     memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
   );
+  // Side chats and subagents go with their parent but never show in thread lists.
+  const { count: threadCount, complete } = options.threadCount ?? {
+    count: projectThreads.filter((thread) => isListedThreadLineage(thread.lineage)).length,
+    complete: true,
+  };
   const isWholeGroup = members.length === groupMemberCount;
   const targetKind = hasOtherMembers || !isWholeGroup ? "checkout" : "project";
   const singleMember = members.length === 1 ? members[0]! : null;
   const targetLabel = singleMember?.title ?? displayName;
   const confirmationMessage = [
-    threadCount.complete && threadCount.count > 0
+    complete && threadCount > 0
       ? targetKind === "checkout"
         ? resolve(
-            msg(
-              '{count, plural, one {Remove checkout "{label}" and delete its {count} thread?} other {Remove checkout "{label}" and delete its {count} threads?}}',
-              { count: threadCount.count, label: targetLabel },
-            ),
+            msg`${plural(
+              { count: threadCount },
+              {
+                one: part`Remove checkout "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} thread?`,
+                other: part`Remove checkout "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} threads?`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              '{count, plural, one {Remove project "{label}" and delete its {count} thread?} other {Remove project "{label}" and delete its {count} threads?}}',
-              { count: threadCount.count, label: targetLabel },
-            ),
+            msg`${plural(
+              { count: threadCount },
+              {
+                one: part`Remove project "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} thread?`,
+                other: part`Remove project "${{ label: targetLabel }}" and delete its ${{ count: threadCount }} threads?`,
+              },
+            )}`,
           )
       : targetKind === "checkout"
-        ? resolve(msg('Remove checkout "{label}"?', { label: targetLabel }))
-        : resolve(msg('Remove project "{label}"?', { label: targetLabel })),
-    ...(threadCount.complete
+        ? resolve(msg`Remove checkout "${{ label: targetLabel }}"?`)
+        : resolve(msg`Remove project "${{ label: targetLabel }}"?`),
+    ...(complete
       ? []
       : [
           resolve(
-            msg("{count, plural, one {At least {count} thread} other {At least {count} threads}}", {
-              count: threadCount.count,
-            }),
+            msg`${plural({ count: threadCount }, { one: part`At least ${{ count: threadCount }} thread`, other: part`At least ${{ count: threadCount }} threads` })}`,
           ),
         ]),
     ...(singleMember
       ? [
-          resolve(msg("Path: {path}", { path: singleMember.workspaceRoot })),
+          resolve(msg`Path: ${{ path: singleMember.workspaceRoot }}`),
           ...(singleMember.environmentLabel
-            ? [
-                resolve(
-                  msg("Environment: {environment}", {
-                    environment: singleMember.environmentLabel,
-                  }),
-                ),
-              ]
+            ? [resolve(msg`Environment: ${{ environment: singleMember.environmentLabel }}`)]
             : []),
         ]
-      : [resolve(msg("This removes {count} grouped project entries.", { count: members.length }))]),
-    ...(threadCount.count > 0 || !threadCount.complete
+      : [resolve(msg`This removes ${{ count: members.length }} grouped project entries.`)]),
+    ...(!complete || threadCount > 0
       ? [
           resolve(
             msg(
@@ -89,5 +100,55 @@ export function planProjectRemoval<
     resolve(msg("This action cannot be undone.")),
   ].join("\n");
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage };
+  // Read now, with `threads`: a later sequence would vouch for threads this confirm never counted.
+  const sequences = new Map(
+    members.map((member) => [
+      member.environmentId,
+      options.snapshotSequence?.(member.environmentId),
+    ]),
+  );
+  /** What a member's delete sends so the server refuses threads this confirm did not count. */
+  const confirmedThreads = (member: Pick<EnvironmentProject, "id" | "environmentId">) => {
+    const snapshotSequence = sequences.get(member.environmentId);
+    return snapshotSequence === undefined
+      ? {}
+      : {
+          expectedThreadIds: projectThreads.flatMap((thread) =>
+            thread.environmentId === member.environmentId && thread.projectId === member.id
+              ? [thread.id]
+              : [],
+          ),
+          snapshotSequence,
+        };
+  };
+
+  /**
+   * Where each removed checkout's unsent work goes, `to` being undefined when none is left. Call
+   * once every delete has settled: a draft moved to a checkout that goes next would upload its
+   * files there, and one dropped before a later delete fails would be lost for nothing.
+   */
+  const draftMoves = <Checkout extends Pick<EnvironmentProject, "id" | "environmentId">>(
+    removed: ReadonlyArray<Checkout>,
+  ) => {
+    const left = options.checkouts.filter(
+      (checkout) =>
+        !removed.some(
+          (gone) => gone.environmentId === checkout.environmentId && gone.id === checkout.id,
+        ),
+    );
+    return removed.map((from) => ({
+      from,
+      // Uploads stay usable only on their own machine, so prefer another checkout there.
+      to: left.find((checkout) => checkout.environmentId === from.environmentId) ?? left[0],
+    }));
+  };
+
+  return {
+    projectThreads,
+    isWholeGroup,
+    targetKind,
+    confirmationMessage,
+    confirmedThreads,
+    draftMoves,
+  };
 }

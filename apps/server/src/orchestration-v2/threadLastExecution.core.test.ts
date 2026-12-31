@@ -1,4 +1,5 @@
-import { ProviderDriverKind, ProviderInstanceId, ProviderTurnId, RunId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

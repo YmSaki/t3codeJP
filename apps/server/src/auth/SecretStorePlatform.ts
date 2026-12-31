@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The OS key store, Windows ACLs and directory sync are reached through Node directly.
+// oxlint-disable effecttsgo/node-builtin-import -- The OS key store, Windows ACLs and directory sync are reached through Node directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";

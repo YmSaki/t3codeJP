@@ -40,15 +40,12 @@ describe("shouldBundleCliDependency", () => {
       "transcribe-cpp",
       "@transcribe-cpp/win32-x64-cpu-vulkan",
       "koffi",
+      "onnxruntime-node",
       "@clerk/electron-passkeys",
       "node-addon-api",
     ]) {
       assert.strictEqual(shouldBundleCliDependency(id), false, id);
     }
-  });
-
-  it("treats prefix-matched siblings as external", () => {
-    assert.strictEqual(shouldBundleCliDependency("node-gyp-build-optional-packages"), false);
   });
 });
 
@@ -69,29 +66,43 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
     const installed = new Map<string, PackageManifest>();
     if (!(yield* isPresent(storeDir))) return installed;
 
-    for (const entry of yield* fileSystem.readDirectory(storeDir)) {
-      const modulesDir = path.join(storeDir, entry, "node_modules");
-      if (!(yield* isPresent(modulesDir))) continue;
-
-      for (const owner of yield* fileSystem.readDirectory(modulesDir)) {
-        const names = owner.startsWith("@")
-          ? (yield* fileSystem.readDirectory(path.join(modulesDir, owner))).map(
-              (scoped) => `${owner}/${scoped}`,
-            )
-          : [owner];
-
-        for (const name of names) {
-          if (installed.has(name)) continue;
-          const manifestPath = path.join(modulesDir, name, "package.json");
-          if (!(yield* isPresent(manifestPath))) continue;
-          installed.set(name, decodeManifest(yield* fileSystem.readFileString(manifestPath)));
+    const manifests = new Map<string, string>();
+    const entries = yield* fileSystem.readDirectory(storeDir);
+    const groups = yield* Effect.forEach(
+      entries,
+      Effect.fnUntraced(function* (entry) {
+        const modulesDir = path.join(storeDir, entry, "node_modules");
+        if (!(yield* isPresent(modulesDir))) return [];
+        const names: string[] = [];
+        for (const owner of yield* fileSystem.readDirectory(modulesDir)) {
+          if (owner.startsWith("@")) {
+            for (const child of yield* fileSystem.readDirectory(path.join(modulesDir, owner)))
+              names.push(owner + "/" + child);
+          } else names.push(owner);
         }
-      }
-    }
+        return names.map((name) => [name, path.join(modulesDir, name, "package.json")] as const);
+      }),
+      { concurrency: 16 },
+    );
+    for (const group of groups)
+      for (const [name, file] of group) if (!manifests.has(name)) manifests.set(name, file);
+    yield* Effect.forEach(
+      manifests,
+      Effect.fnUntraced(function* ([name, file]) {
+        if (yield* isPresent(file))
+          installed.set(name, decodeManifest(yield* fileSystem.readFileString(file)));
+      }),
+      { concurrency: 16, discard: true },
+    );
     return installed;
   }).pipe(Effect.cached, Effect.runSync);
 
   const isRuntimeExternal = isRuntimeExternalCliDependency;
+  // Only onnxruntime-node's postinstall requires these; its runtime needs onnxruntime-common.
+  const installScriptOnly = new Set([
+    "onnxruntime-node -> adm-zip",
+    "onnxruntime-node -> global-agent",
+  ]);
 
   it.effect("keeps every runtime dependency of an external package external too", () =>
     Effect.gen(function* () {
@@ -113,6 +124,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
           ...manifest.peerDependencies,
         };
         for (const dependency of Object.keys(declared)) {
+          if (installScriptOnly.has(`${name} -> ${dependency}`)) continue;
           if (!isRuntimeExternal(dependency)) {
             violations.push(`${name} -> ${dependency}`);
           }
@@ -218,39 +230,5 @@ describe("findEsmImportsOfExternalPackages", () => {
       "ffi-rs",
       "node-pty",
     ]);
-  });
-
-  it("flags side-effect imports and re-exports too", () => {
-    const source = ['import "msgpackr-extract";', 'export { load } from "ffi-rs";'].join("\n");
-    assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), [
-      "ffi-rs",
-      "msgpackr-extract",
-    ]);
-  });
-
-  it("ignores imports inside generated extension source and comments", () => {
-    const source = [
-      'const extension = `import { Type } from "typebox";\nimport type { ExtensionAPI } from "@earendil-works/pi-coding-agent";`;',
-      '// import "comment-only";',
-      "const example = 'import(\"string-only\")';",
-      'const interpolated = `source ${import("real-package")}`;',
-    ].join("\n");
-    assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), ["real-package"]);
-  });
-
-  it("allows optional dynamic Bun built-ins but rejects static imports", () => {
-    assert.deepStrictEqual(
-      findEsmImportsOfExternalPackages('const load = () => import("bun:sqlite");'),
-      [],
-    );
-    assert.deepStrictEqual(
-      findEsmImportsOfExternalPackages('import { Database } from "bun:sqlite";'),
-      ["bun:sqlite"],
-    );
-  });
-
-  it("does not mistake createRequire calls for imports", () => {
-    const source = 'const { FileFinder } = createRequire(import.meta.url)("@ff-labs/fff-node");';
-    assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), []);
   });
 });

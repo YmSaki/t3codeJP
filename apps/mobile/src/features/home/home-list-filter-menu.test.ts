@@ -1,4 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { findAppBarMenuItem } from "../../components/ui/menuActionItems";
@@ -25,13 +26,16 @@ function environment(
 
 it("offers only switched-on environments, pinned first and then sorted by label", () => {
   expect(
-    homeListFilterEnvironments([
-      { ...environment("env-studio", "Studio", true), isPinned: true },
-      environment("env-office", "Office", true),
-      environment("env-laptop", "Laptop", false),
-      environment("env-desk", "Desk", true),
-    ]),
-  ).toEqual([
+    homeListFilterEnvironments(
+      [
+        { ...environment("env-studio", "Studio", true), isPinned: true },
+        environment("env-office", "Office", true),
+        environment("env-laptop", "Laptop", false),
+        environment("env-desk", "Desk", true),
+      ],
+      new Map(),
+    ),
+  ).toMatchObject([
     { environmentId: "env-studio", label: "Studio", connectionState: "connected", isPinned: true },
     { environmentId: "env-desk", label: "Desk", connectionState: "connected", isPinned: false },
     { environmentId: "env-office", label: "Office", connectionState: "connected", isPinned: false },
@@ -41,7 +45,9 @@ it("offers only switched-on environments, pinned first and then sorted by label"
 it("filters to an environment whose ID is all instead of resetting on Android", () => {
   const changes: (EnvironmentId | null)[] = [];
   const items = buildHomeListFilterMenuItems({
-    environments: [{ environmentId: "all" as EnvironmentId, label: "Alpha" }],
+    environments: [
+      { environmentId: "all" as EnvironmentId, label: "Alpha", icon: MACHINE_SYMBOLS.server },
+    ],
     projects: [],
     selectedEnvironmentId: null,
     selectedProjectKey: null,

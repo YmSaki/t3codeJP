@@ -1,20 +1,11 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 ETag computation for iCal feed responses
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 ETag computation for iCal feed responses
 import * as NodeCrypto from "node:crypto";
 
 import {
   type AgentWorklogEntry,
   DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
-  EnvironmentId,
   type IcalFeedId,
   type MergedWorklogBlock,
-  NonNegativeInt,
-  PositiveInt,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TrimmedNonEmptyString,
   WorklogDayKey,
   WorklogEntryId,
   type WorklogEntryStatus,
@@ -23,7 +14,17 @@ import {
   type WorklogRangeStats,
   type WorklogStatsSummary,
   type WorklogThreadRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worklog";
+import {
+  EnvironmentId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { generateWorklogIcalFeed } from "@t3tools/shared/icalGenerator.core";
 import {
   deduplicateWorklogEntries,

@@ -2,22 +2,18 @@ import {
   boundIssueTrackerScopes,
   issueTrackerBindInput,
   issueTrackerBindingFor,
-  issueTrackerBindings,
   issueTrackerScopeOptions,
-  issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  IssueTrackerConnection,
-  IssueTrackerConnectionList,
-  ProjectId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { useNavigation } from "@react-navigation/native";
+import {
+  type MatrixEnvironment,
+  writeToEnvironments,
+} from "@t3tools/client-runtime/environment-matrix";
+import { issueTrackerSaveFailure } from "@t3tools/client-runtime/issue-tracker-hosts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
@@ -25,103 +21,30 @@ import { withUniwind } from "uniwind";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import * as Dialog from "../../../components/ui/Dialog";
 import { Menu } from "../../../components/ui/Menu";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useProjects } from "../../../state/entities";
 import { issueTrackerEnvironment } from "../../../state/issueTrackers";
-import { useEnvironmentQuery } from "../../../state/query";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import type { SettingsTarget } from "../settings-environment-filter";
-import { SettingsProviderRow } from "./SettingsProviderRow";
+import { ConnectionFormField } from "../../connection/ConnectionFormField";
 import { SettingsRow } from "./SettingsRow";
-import { SettingsSection } from "./SettingsSection";
 
 const UNBOUND = "";
 const ThemedSvg = withUniwind(Svg);
-const ICON_SIZE = Platform.OS === "android" ? 20 : 18;
+const ICON_SIZE = 22;
 
 /** Art per tracker kind; the server supplies everything else about a tracker. */
-const TRACKER_MARKS: Partial<Record<string, string>> = {
-  linear:
-    "M1.225 61.523c-.222-.949.908-1.546 1.597-.857l36.512 36.512c.69.69.092 1.82-.857 1.597C20.15 94.612 5.388 79.85 1.225 61.523ZM.002 46.889a.99.99 0 0 0 .29.76l52.062 52.061a.99.99 0 0 0 .76.29c2.765-.169 5.47-.559 8.1-1.152.75-.169 1.014-1.084.47-1.63L2.784 38.32c-.545-.545-1.46-.28-1.63.47A50.229 50.229 0 0 0 .002 46.89ZM4.472 29.34a.99.99 0 0 0 .208 1.104l64.878 64.877a.99.99 0 0 0 1.104.208 50.293 50.293 0 0 0 5.807-3.132.99.99 0 0 0 .154-1.53L9.135 23.38a.99.99 0 0 0-1.53.154 50.29 50.29 0 0 0-3.132 5.807ZM12.293 18.229c-.309-.309-.334-.803-.045-1.13C21.376 6.626 34.637 0 49.45 0 76.869 0 99.1 22.231 99.1 49.65c0 14.813-6.626 28.074-17.099 37.202-.327.29-.821.264-1.13-.045L12.293 18.23Z",
+const TRACKER_MARKS: Partial<Record<string, { readonly box: number; readonly path: string }>> = {
+  jira: {
+    box: 24,
+    path: "M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z",
+  },
+  linear: {
+    box: 100,
+    path: "M1.225 61.523c-.222-.949.908-1.546 1.597-.857l36.512 36.512c.69.69.092 1.82-.857 1.597C20.15 94.612 5.388 79.85 1.225 61.523ZM.002 46.889a.99.99 0 0 0 .29.76l52.062 52.061a.99.99 0 0 0 .76.29c2.765-.169 5.47-.559 8.1-1.152.75-.169 1.014-1.084.47-1.63L2.784 38.32c-.545-.545-1.46-.28-1.63.47A50.229 50.229 0 0 0 .002 46.89ZM4.472 29.34a.99.99 0 0 0 .208 1.104l64.878 64.877a.99.99 0 0 0 1.104.208 50.293 50.293 0 0 0 5.807-3.132.99.99 0 0 0 .154-1.53L9.135 23.38a.99.99 0 0 0-1.53.154 50.29 50.29 0 0 0-3.132 5.807ZM12.293 18.229c-.309-.309-.334-.803-.045-1.13C21.376 6.626 34.637 0 49.45 0 76.869 0 99.1 22.231 99.1 49.65c0 14.813-6.626 28.074-17.099 37.202-.327.29-.821.264-1.13-.045L12.293 18.23Z",
+  },
 };
-
-/**
- * Standalone issue trackers, such as Linear, for each selected environment: connect one with a
- * credential, then pick which of its scopes each project lists beside its repository's issues.
- */
-export function IssueTrackerSection(props: { readonly environments: readonly SettingsTarget[] }) {
-  const gt = useGT();
-  return (
-    <>
-      {props.environments.map((environment) =>
-        environment.serverConfig.environment.capabilities.issues === true ? (
-          <EnvironmentTrackers
-            key={environment.environmentId}
-            environment={environment}
-            title={
-              props.environments.length > 1
-                ? gt("Issue trackers · {environment}", { environment: environment.label })
-                : gt("Issue trackers")
-            }
-          />
-        ) : null,
-      )}
-    </>
-  );
-}
-
-function EnvironmentTrackers(props: {
-  readonly environment: SettingsTarget;
-  readonly title: string;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const navigation = useNavigation();
-  const { environmentId } = props.environment;
-  const query = useEnvironmentQuery(
-    issueTrackerEnvironment.connections({ environmentId, input: {} }),
-  );
-  const firstAccounts = query.data?.trackers ?? [];
-  const trackers = firstAccounts.flatMap((tracker) => [
-    tracker,
-    ...(query.data?.accounts ?? []).filter((account) => account.tracker === tracker.tracker),
-  ]);
-  if (trackers.length === 0) {
-    return query.error ? (
-      <SettingsSection title={props.title} footer={query.error}>
-        <View className="p-4">
-          <Button label={gt("Try again")} tone="secondary" onPress={query.refresh} />
-        </View>
-      </SettingsSection>
-    ) : null;
-  }
-  return (
-    <SettingsSection title={props.title}>
-      {trackers.map((tracker, index) => (
-        <SettingsProviderRow
-          key={`${tracker.tracker}-${tracker.accountId ?? ""}`}
-          icon={<IssueTrackerMark tracker={tracker.tracker} />}
-          label={
-            tracker.workspace
-              ? `${tracker.displayName} · ${tracker.workspace}`
-              : tracker.displayName
-          }
-          description={issueTrackerSummary(tracker, issueTrackerBindings(query.data), messages)}
-          ready={tracker.connected && tracker.account !== null}
-          separated={index > 0}
-          onPress={() =>
-            navigation.navigate("SettingsIssueTracker", {
-              environmentId,
-              tracker: tracker.tracker,
-              ...(tracker.accountId === undefined ? {} : { accountId: tracker.accountId }),
-            })
-          }
-        />
-      ))}
-    </SettingsSection>
-  );
-}
 
 export function IssueTrackerMark(props: { readonly tracker: string }) {
   const mark = TRACKER_MARKS[props.tracker];
@@ -129,56 +52,96 @@ export function IssueTrackerMark(props: { readonly tracker: string }) {
     <ThemedSvg
       width={ICON_SIZE}
       height={ICON_SIZE}
-      viewBox="0 0 100 100"
+      viewBox={`0 0 ${mark.box} ${mark.box}`}
       colorClassName="accent-icon"
     >
-      <Path fill="currentColor" d={mark} />
+      <Path fill="currentColor" d={mark.path} />
     </ThemedSvg>
   ) : (
     <SymbolView name="circle.dashed" size={ICON_SIZE} tintColorClassName="accent-icon" />
   );
 }
 
-/** The credential field for one tracker, with what replaces, removes or creates it. */
+/**
+ * The credential field for one tracker, with what replaces, removes or creates it. It is saved on
+ * every environment given; only a tracker that isn't connected takes more than one.
+ */
 export function IssueTrackerCredentialForm(props: {
-  readonly environmentId: EnvironmentId;
+  readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly tracker: IssueTrackerConnection;
   readonly disabled: boolean;
   /** Saves the credential as a new account instead of replacing this one's. */
   readonly addAccount?: boolean;
 }) {
   const gt = useGT();
-  const { environmentId, tracker } = props;
+  const m = useMessages();
+  const { environments, tracker } = props;
   const connect = useAtomCommand(issueTrackerEnvironment.connect, { reportFailure: false });
   const [draft, setDraft] = useState("");
+  const fields = tracker.credential.fields ?? [];
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(
+    props.addAccount ? {} : (tracker.fields ?? {}),
+  );
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const complete = fields.every((field) => drafts[field.key]?.trim());
   const submit = async (token: string | null) => {
+    if (token !== null && !complete) return;
     setBusy(true);
     setFailure(null);
-    const result = await connect({
-      environmentId,
-      input: props.addAccount
-        ? { tracker: tracker.tracker, token, addAccount: true }
-        : { tracker: tracker.tracker, accountId: tracker.accountId, token },
-    });
+    const outcome = await writeToEnvironments(environments, ({ environmentId }) =>
+      connect({
+        environmentId,
+        input: {
+          tracker: tracker.tracker,
+          token,
+          ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
+          ...(token === null || fields.length === 0
+            ? {}
+            : {
+                fields: Object.fromEntries(
+                  fields.map((field) => [field.key, drafts[field.key]!.trim()]),
+                ),
+              }),
+        },
+      }),
+    );
     setBusy(false);
-    if (!AsyncResult.isFailure(result)) {
-      setDraft("");
-      return;
-    }
-    const error = squashAtomCommandFailure(result);
-    setFailure(error instanceof Error ? error.message : gt("The request failed."));
+    const reason = issueTrackerSaveFailure(outcome, m);
+    setFailure(reason);
+    if (reason !== null) return;
+    setDraft("");
+    if (props.addAccount) setDrafts({});
   };
+  const disconnect = () =>
+    Dialog.confirm({
+      title: gt`Disconnect ${{ tracker: tracker.displayName }}?`,
+      message: gt`This removes the credential and its project links from ${{ environment: environments[0]!.label }}.`,
+      confirmText: gt`Disconnect`,
+      destructive: true,
+      onConfirm: () => void submit(null),
+    });
   const helpUrl = tracker.credential.helpUrl;
   const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
   return (
     <View className="gap-3 p-4">
+      {fields.map((field) => (
+        <ConnectionFormField
+          key={field.key}
+          label={field.label}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder={field.placeholder ?? field.label}
+          editable={!locked}
+          value={drafts[field.key] ?? ""}
+          onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
+        />
+      ))}
       <SecretTextInput
         accessibilityLabel={tracker.credential.label}
         placeholder={
-          replacing ? gt("Saved. Enter a new value to replace it") : tracker.credential.label
+          replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
         }
         value={draft}
         onChangeText={setDraft}
@@ -195,7 +158,7 @@ export function IssueTrackerCredentialForm(props: {
       <View className="flex-row flex-wrap justify-end gap-2">
         {helpUrl ? (
           <Button
-            label={gt("Create one")}
+            label={gt`Create one`}
             tone="text"
             size="compact"
             onPress={() => void tryOpenExternalUrl(helpUrl)}
@@ -203,23 +166,23 @@ export function IssueTrackerCredentialForm(props: {
         ) : null}
         {replacing ? (
           <Button
-            label={gt("Disconnect")}
+            label={gt`Disconnect`}
             tone="secondary"
             size="compact"
             disabled={locked}
-            onPress={() => void submit(null)}
+            onPress={disconnect}
           />
         ) : null}
         <Button
           label={
             replacing
-              ? gt("Replace", { $context: "verb, replaces a saved credential" })
-              : gt("Connect", { $context: "verb, connects an issue tracker" })
+              ? gt({ context: "verb, replaces a saved credential" })`Replace`
+              : gt({ context: "verb, connects an issue tracker" })`Connect`
           }
           tone="primary"
           size="compact"
           loading={busy}
-          disabled={locked || !draft.trim()}
+          disabled={locked || !draft.trim() || !complete}
           onPress={() => void submit(draft.trim())}
         />
       </View>
@@ -279,15 +242,11 @@ export function IssueTrackerProjectRows(props: {
     return (
       <Menu
         key={project.id}
-        title={gt("{tracker} {scope} for {project}", {
-          tracker: tracker.displayName,
-          scope: tracker.scopeNoun,
-          project: project.title,
-        })}
+        title={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
         actions={[
           {
             id: UNBOUND,
-            title: gt("Not bound"),
+            title: gt`Not bound`,
             state: value.length === 0 ? "on" : "off",
             attributes: { disabled: locked },
           },
@@ -306,7 +265,7 @@ export function IssueTrackerProjectRows(props: {
           valuePosition="trailing"
           value={
             value.length === 0
-              ? gt("Not bound")
+              ? gt`Not bound`
               : value
                   .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
                   .join(", ")

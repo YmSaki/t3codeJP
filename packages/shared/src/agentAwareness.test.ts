@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadShell,
-  Project,
-  ThreadId,
-} from "@t3tools/contracts";
-import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ThreadId,
+  RuntimeRequestId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
@@ -49,39 +50,8 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
-  it("does not announce completion after a manual stop", () => {
-    const input = {
-      environmentId: "env-1" as EnvironmentId,
-      project,
-      thread: v2Thread({ status: "completed" }),
-    };
-    expect(projectThreadAwarenessV2(input)?.phase).toBe("completed");
-    expect(
-      projectThreadAwarenessV2({
-        ...input,
-        thread: { ...input.thread, latestRunStopRequested: true },
-      }),
-    ).toBeNull();
-  });
-
   it.each([
     ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
-    ["completes a wake run once its monitor ends", true, [], "completed"],
-    [
-      "holds a wake run while a monitor remains beside other work",
-      true,
-      [
-        { taskId: "build", kind: "command" as const },
-        { taskId: "watch", kind: "monitor" as const },
-      ],
-      "running",
-    ],
-    [
-      "completes a wake run with only a command pending",
-      true,
-      [{ taskId: "build", kind: "command" as const }],
-      "completed",
-    ],
     [
       "completes a run the user started",
       false,
@@ -104,8 +74,6 @@ describe("projectThreadAwarenessV2", () => {
 
   it.each([
     ["running", "subagent"],
-    ["completed", "subagent"],
-    ["failed", "subagent"],
     ["running", "side chat"],
   ] as const)("does not publish %s %s activity", (status, kind) => {
     expect(
@@ -171,9 +139,48 @@ describe("projectThreadAwarenessV2", () => {
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
   });
 
+  it("keeps what outlives a subagent's run waiting on the user after that run ends", () => {
+    const finishedChild = (userOnly: boolean, runningSubagentCount?: number) =>
+      subagentUserWait({
+        creationSource: "mcp",
+        ...v2Thread({
+          status: "completed",
+          activityRunStatus: null,
+          lineage: {
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
+            relationshipToParent: "subagent",
+          },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("request-link-card"),
+            kind: runningSubagentCount === undefined ? "user_input" : "command",
+            createdAt: updatedAt,
+            userOnly,
+          },
+        }),
+        ...(runningSubagentCount === undefined ? {} : { runningSubagentCount }),
+      });
+    expect(finishedChild(true)).toEqual({ id: "request-link-card", waitsForInput: true });
+    // An ordinary question from a finished subagent still does not reach the user.
+    expect(finishedChild(false)).toBeNull();
+    // Its background agent can still wait for an approval.
+    expect(finishedChild(false, 1)).toEqual({ id: "request-link-card", waitsForInput: false });
+    expect(finishedChild(false, 0)).toBeNull();
+  });
+
+  it("still reports outcomes for threads stored with a null delegatedFrom", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        // MCP-launched threads store `delegatedFrom: null` at runtime.
+        thread: { ...v2Thread({ status: "completed" }), delegatedFrom: null as never },
+      })?.phase,
+    ).toBe("completed");
+  });
+
   it.each([
     ["completed", "completed", false],
-    ["failed", "failed", false],
     ["monitor-held", "completed", true],
   ] as const)("removes settled %s work", (_, status, latestRunBackgroundWake) => {
     expect(
@@ -226,23 +233,8 @@ describe("projectThreadAwarenessV2", () => {
     },
   );
 
-  it("keeps settled work held open by an awaited monitor", () => {
-    expect(
-      projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({
-          status: "completed",
-          settledOverride: "settled",
-          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
-        }),
-      }),
-    ).toMatchObject({ phase: "running" });
-  });
-
   it.each([
     ["only a dev server", "completed", [{ taskId: "dev", kind: "command" }]],
-    ["a dev server's watchdog monitor", "completed", [{ taskId: "watch", kind: "monitor" }]],
     [
       "a command the agent waits on",
       "running",

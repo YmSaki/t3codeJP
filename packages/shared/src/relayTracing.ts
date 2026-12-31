@@ -6,9 +6,12 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import type { HttpBody } from "effect/http/HttpBody";
-import { OtlpSerialization, OtlpTracer } from "effect/observability";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import type * as HttpBody from "effect/http/HttpBody";
+import * as OtlpSerialization from "effect/observability/OtlpSerialization";
+import * as OtlpTracer from "effect/observability/OtlpTracer";
 
 import { allowsRelayTraceDestination } from "./productConfig.ts";
 
@@ -217,7 +220,7 @@ export function layer(
       const serialization = yield* OtlpSerialization.OtlpSerialization;
       // Keep attribution with the batch through retries, without exporting internal IDs or
       // retaining a separate span-ID registry after the exporter drops a batch.
-      const batches = new WeakMap<HttpBody, OtlpTracer.TraceData>();
+      const batches = new WeakMap<HttpBody.HttpBody, OtlpTracer.TraceData>();
       const guardedClient = client.pipe(
         HttpClient.transform((response, request) =>
           Effect.suspend(() => {

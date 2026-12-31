@@ -1,10 +1,7 @@
-import {
-  MetaProjectId,
-  PmDispatchError,
-  type ProjectId,
-  ProviderDriverKind,
-  ThreadId,
-} from "@t3tools/contracts";
+import { MetaProjectId } from "@t3tools/contracts/metaProject";
+import { PmDispatchError } from "@t3tools/contracts/pm";
+import { type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { APP_CONTEXT_DRIVERS } from "@t3tools/provider-core/server/ProviderAdapter";
 import { PM_CONTEXT_TAG, PM_HANDBOOK_TAG } from "@t3tools/shared/pmContextBuilder.core";
 import * as Cause from "effect/Cause";

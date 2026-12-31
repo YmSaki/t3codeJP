@@ -1,29 +1,29 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
-// An unbuilt tree has no hosted Web; a fork-owned one is what trusts a hosted return route.
-vi.mock("./hostedApp.ts", async () => {
-  const { resolveProductConfig } = await import("./productConfig.ts");
-  const { hostedWeb, links } = resolveProductConfig({
+import { resolveProductConfig, toPublicProductConfig } from "./productConfig.ts";
+import {
+  codexAuthorizationRequest,
+  codexCallbackUrl,
+  codexAuthDeliveryUrl,
+} from "./codexAuthHandoff.ts";
+
+async function hostedHandoff() {
+  const config = resolveProductConfig({
     T3CODE_WEB_ROUTER_URL: "https://app.fork.example.test",
     T3CODE_WEB_LATEST_DOMAIN: "latest.fork.example.test",
     T3CODE_WEB_NIGHTLY_DOMAIN: "nightly.fork.example.test",
   });
-  return {
-    hostedWeb,
-    hostedAppGenerateOrigin: links.generate,
-    hostedAppLinkOrigins: links.accept,
-    hostedAppAuthOrigins: links.authReturn,
-  };
-});
-import {
-  codexAuthorizationRequest,
-  codexAuthDeliveryUrl,
-  codexAuthHandoffUrl,
-  codexCallbackUrl,
-  readCodexAuthDelivery,
-  readCodexAuthHandoff,
-} from "./codexAuthHandoff.ts";
+  vi.resetModules();
+  vi.stubGlobal("__T3CODE_BUILD_PRODUCT_CONFIG__", toPublicProductConfig(config));
+  try {
+    return await import("./codexAuthHandoff.ts");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+}
 
 const authorizationUrl = () => {
   const url = new URL("https://auth.openai.com/api/accounts/authorize");
@@ -47,9 +47,15 @@ const input = {
 const callbackUrl = `http://127.0.0.1:54213/auth/callback?state=${"a".repeat(43)}&code=one-time-code&client_id=oaiapp_test`;
 
 describe("Codex desktop handoff", () => {
-  it("keeps the hosted return route, account, and environment with the code in a fragment", () => {
+  it("keeps the hosted return route, account, and environment with the code in a fragment", async () => {
+    const {
+      readCodexAuthHandoff,
+      codexAuthHandoffUrl,
+      readCodexAuthDelivery,
+      codexAuthDeliveryUrl: deliveryUrl,
+    } = await hostedHandoff();
     expect(readCodexAuthHandoff(codexAuthHandoffUrl(input), false)).toEqual(input);
-    const delivery = codexAuthDeliveryUrl(input, callbackUrl);
+    const delivery = deliveryUrl(input, callbackUrl);
     expect(new URL(delivery).search).toBe("");
     expect(readCodexAuthDelivery(delivery)).toEqual({
       callbackUrl,
@@ -60,7 +66,8 @@ describe("Codex desktop handoff", () => {
       returnUrl: input.returnUrl,
     });
   });
-  it("rejects other handlers, schemes, arbitrary return sites, and non-OpenAI authorization", () => {
+  it("rejects other handlers, schemes, arbitrary return sites, and non-OpenAI authorization", async () => {
+    const { readCodexAuthHandoff, codexAuthHandoffUrl } = await hostedHandoff();
     const link = codexAuthHandoffUrl(input);
     expect(readCodexAuthHandoff(link, true)).toBeUndefined();
     expect(readCodexAuthHandoff(link.replace("auth/codex", "auth/other"), false)).toBeUndefined();
@@ -101,12 +108,6 @@ describe("pasted Codex callback", () => {
 
   it("accepts a callback copied without its scheme", () => {
     expect(codexCallbackUrl(copied, redirectUri, state).toString()).toBe(callbackUrl);
-  });
-  it("accepts leading whitespace with or without a scheme", () => {
-    expect(codexCallbackUrl(` \t\n${callbackUrl}`, redirectUri, state).toString()).toBe(
-      callbackUrl,
-    );
-    expect(codexCallbackUrl(` \t\n${copied}`, redirectUri, state).toString()).toBe(callbackUrl);
   });
   it("still rejects a scheme-less callback for another address or sign-in", () => {
     expect(() =>

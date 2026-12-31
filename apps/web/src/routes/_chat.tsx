@@ -60,7 +60,7 @@ function MobileWebBottomNav() {
 
   return (
     <nav
-      aria-label={gt("Main navigation")}
+      aria-label={gt`Main navigation`}
       className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t bg-background pb-safe md:hidden"
     >
       {MOBILE_WEB_NAV_TABS.map((tab) => {

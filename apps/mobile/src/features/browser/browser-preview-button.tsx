@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { Select, T, useGT, Var, plural, part } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -14,13 +14,14 @@ export function BrowserPreviewButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt(
-        "{count, plural, =1 {View browser} other {View {count} browser tabs}}",
+      accessibilityLabel={gt`${plural(
+        { count: props.count },
         {
-          count: props.count,
+          "=1": "View browser",
+          other: part`View ${{ count: props.count }} browser tabs`,
         },
-      )}
-      accessibilityHint={gt("Watch and control browser tabs open in this thread")}
+      )}`}
+      accessibilityHint={gt`Watch and control browser tabs open in this thread`}
       onPress={props.onPress}
       className={
         compact
@@ -31,9 +32,11 @@ export function BrowserPreviewButton(props: {
       <SymbolView name="globe" size={20} tintColorClassName="accent-icon" type="monochrome" />
       {!compact ? (
         <AppText className="font-t3-medium text-xs text-foreground">
-          {gt("{count, plural, one {One tab open} other {{count} tabs open}}", {
-            count: props.count,
-          })}
+          <T>
+            <Select value={props.count === 1 ? "singular" : "other"} singular="One tab open">
+              <Var>{props.count}</Var> tabs open
+            </Select>
+          </T>
         </AppText>
       ) : props.count > 1 ? (
         <View className="absolute right-1.5 top-1.5 min-w-4 items-center rounded-full bg-primary px-1">

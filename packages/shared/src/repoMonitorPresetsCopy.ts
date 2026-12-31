@@ -1,5 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { type M, mSource, msg } from "gt-i18n";
 
 interface PresetCopy {
   readonly id: string;
@@ -11,10 +10,7 @@ interface PresetCopy {
  * A built-in preset's name in the UI language. The server sends presets in English; one this
  * client does not know keeps the text it came with.
  */
-export function repoMonitorPresetName(
-  preset: PresetCopy,
-  resolve: MFunctionType = mFallback,
-): string {
+export function repoMonitorPresetName(preset: PresetCopy, resolve: M = mSource): string {
   switch (preset.id) {
     case "pr_review_comment_autofix":
       return resolve(msg("Respond to pull request comments"));
@@ -29,10 +25,7 @@ export function repoMonitorPresetName(
   }
 }
 
-export function repoMonitorPresetDescription(
-  preset: PresetCopy,
-  resolve: MFunctionType = mFallback,
-): string {
+export function repoMonitorPresetDescription(preset: PresetCopy, resolve: M = mSource): string {
   switch (preset.id) {
     case "pr_review_comment_autofix":
       return resolve(

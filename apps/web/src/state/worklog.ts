@@ -6,19 +6,15 @@ import {
   resolveWorklogEnvironmentSelection,
   type MergedWorklogViewModel,
 } from "@t3tools/client-runtime/state/worklog";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type AgentWorklogEntry,
-  type EnvironmentId,
-  type IcalFeedId,
-  type WorklogFilter,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { AgentWorklogEntry, IcalFeedId, WorklogFilter } from "@t3tools/contracts/worklog";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { msg, useMessages } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { m } from "../i18n/messages";
+
 import { useEnvironmentHttpBaseUrl } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { useEnvironmentQuery } from "./query";
@@ -43,11 +39,14 @@ interface MultiEnvironmentWorklogAtomKey {
   readonly timeZone: string;
 }
 
+type WorklogQueryStatus = Omit<EnvironmentWorklogStatus, "error"> & {
+  readonly error: string | null;
+};
 const worklogByWindowAtom = Atom.family((windowKey: string) =>
-  Atom.make((get): ReadonlyArray<EnvironmentWorklogStatus> => {
+  Atom.make((get): ReadonlyArray<WorklogQueryStatus> => {
     const parsed = JSON.parse(windowKey) as MultiEnvironmentWorklogAtomKey;
     const presentations = get(environmentPresentations.presentationsAtom);
-    const statuses: Array<EnvironmentWorklogStatus> = [];
+    const statuses: Array<WorklogQueryStatus> = [];
 
     for (const [environmentId, presentation] of presentations) {
       const isConnected = presentation.connection.phase === "connected";
@@ -90,8 +89,7 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
         isConnected,
         canOperate,
         isPending: result.waiting,
-        error:
-          result._tag === "Failure" ? m(msg("Failed to load worklog from environment.")) : null,
+        error: result._tag === "Failure" ? msg("Failed to load worklog from environment.") : null,
         entries: data?.entries ?? [],
       });
     }
@@ -125,7 +123,11 @@ export function useMultiEnvironmentWorklog(params: {
     timeZone: params.timeZone,
   });
   const atom = worklogByWindowAtom(windowKey);
-  const environmentStatuses = useAtomValue(atom);
+  const m = useMessages();
+  const environmentStatuses = useAtomValue(atom).map((status) => ({
+    ...status,
+    error: status.error === null ? null : m(status.error),
+  }));
   const refresh = useAtomRefresh(atom);
 
   const selection = resolveWorklogEnvironmentSelection(

@@ -1,5 +1,5 @@
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
-import { isCloudLinkForAccount } from "../../cloud/t3ConnectState";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import { isCloudLinkForAccount } from "@t3tools/client-runtime/t3-connect-state";
 
 export interface ConnectOnboardingSelection {
   readonly exposeEnvironment: boolean;

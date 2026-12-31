@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Owns the driver child and its stdio protocol outside any Effect fiber.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Owns the driver child and its stdio protocol outside any Effect fiber.
 // Speaks MCP over the stdio of one `cua-driver mcp --embedded --direct` child; no socket or pipe other processes could reach.
 import * as NodeChildProcess from "node:child_process";
 

@@ -18,13 +18,15 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import {
-  RelayApi,
+  RelayApi as SharedRelayApi,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
   RelayClientAuth,
@@ -427,6 +429,49 @@ function readHttpAuthorizationCredential(credential: Redacted.Redacted<string>):
   return Redacted.value(credential).trimStart();
 }
 
+// Keep the fork worker and its OpenAPI document limited to the endpoints it serves.
+const groups = SharedRelayApi.groups;
+export const RelayApi = HttpApi.make("RelayApi")
+  .add(
+    groups.health,
+    HttpApiGroup.make("metadata")
+      .add(
+        groups.metadata.endpoints.authorizationServer,
+        groups.metadata.endpoints.protectedResource,
+      )
+      .annotateMerge(groups.metadata.annotations),
+    groups.mobile,
+    HttpApiGroup.make("client")
+      .add(
+        groups.client.endpoints.listEnvironments,
+        groups.client.endpoints.listDevices,
+        groups.client.endpoints.listDevicesV2,
+        groups.client.endpoints.linkEnvironment,
+        groups.client.endpoints.createEnvironmentLinkChallenge,
+        groups.client.endpoints.unlinkEnvironment,
+        groups.client.endpoints.releaseEnvironmentTunnel,
+        groups.client.endpoints.getT3ChatLink,
+        groups.client.endpoints.createT3ChatLinkRequest,
+        groups.client.endpoints.unlinkT3Chat,
+      )
+      .annotateMerge(groups.client.annotations),
+    groups.token,
+    groups.dpopClient,
+    HttpApiGroup.make("server")
+      .add(
+        groups.server.endpoints.publishAgentActivity,
+        groups.server.endpoints.registerManagedEndpointRecovery,
+        groups.server.endpoints.recoverManagedEndpoint,
+        groups.server.endpoints.updateLinkPreferences,
+        groups.server.endpoints.updateLiveActivityPreference,
+        groups.server.endpoints.wakeHeldHooks,
+      )
+      .annotateMerge(groups.server.annotations),
+    groups.hooks,
+    groups.mobileTelemetry,
+  )
+  .annotateMerge(SharedRelayApi.annotations);
+
 export const layerMetadataApi = HttpApiBuilder.group(
   RelayApi,
   "metadata",
@@ -590,7 +635,10 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     typ: RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
     issuer: `t3-env:${input.environmentId}`,
     audience: normalizeRelayIssuer(config.relayIssuer),
-  }).pipe(Effect.mapError(() => new HttpApiError.Unauthorized({})));
+  }).pipe(
+    // oxlint-disable-next-line t3code/require-error-cause -- the HTTP response must not reveal why the proof was rejected
+    Effect.mapError(() => new HttpApiError.Unauthorized({})),
+  );
 
   if (
     verified.environmentId !== input.environmentId ||
@@ -1639,7 +1687,7 @@ function mapErrorTags<
   return <A, R>(
     self: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, Exclude<E, { readonly _tag: keyof Cases }> | MappedTagError<Cases>, R> =>
-    // @effect-diagnostics-next-line unsafeEffectTypeAssertion:off
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- catchTags cannot infer the mapped error union from the case table
     Effect.catchTags(self, catchCases) as Effect.Effect<
       A,
       Exclude<E, { readonly _tag: keyof Cases }> | MappedTagError<Cases>,

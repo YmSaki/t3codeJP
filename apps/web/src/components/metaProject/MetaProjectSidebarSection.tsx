@@ -1,11 +1,7 @@
 import { useDraggable, useDroppable, type DragEndEvent } from "@dnd-kit/core";
-import type {
-  EnvironmentId,
-  MetaProjectId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MetaProjectId } from "@t3tools/contracts/metaProject";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   MetaProjectHierarchyTree,
   MetaProjectRepositoryNode,
@@ -13,7 +9,7 @@ import type {
   MetaProjectTreeNode,
   UncategorizedRepositoryNode,
 } from "@t3tools/shared/metaProjectTree.core";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import {
   BotIcon,
   ChevronDownIcon,
@@ -141,8 +137,8 @@ function SidebarMetaProjectThreadRow(props: {
 }) {
   const gt = useGT();
   const envLabel = formatEnvironmentBadgeLabel(props.thread.environmentBadge, {
-    localLabel: gt("Local"),
-    offlineSuffix: gt("offline"),
+    localLabel: gt`Local`,
+    offlineSuffix: gt`offline`,
   });
 
   return (
@@ -170,7 +166,7 @@ function SidebarMetaProjectThreadRow(props: {
         {props.thread.title}
       </span>
       <Badge variant={props.thread.role === "pm" ? "info" : "secondary"} size="sm">
-        {props.thread.role === "pm" ? gt("PM") : gt("Cross")}
+        {props.thread.role === "pm" ? gt`PM` : gt`Cross`}
       </Badge>
       <span className="max-w-16 shrink-0 truncate text-xs text-muted-foreground">{envLabel}</span>
     </button>
@@ -202,8 +198,8 @@ function DraggableRepositoryRow(props: {
   });
 
   const envLabel = formatEnvironmentBadgeLabel(props.environmentBadge, {
-    localLabel: gt("Local"),
-    offlineSuffix: gt("offline"),
+    localLabel: gt`Local`,
+    offlineSuffix: gt`offline`,
   });
   const [menuOpen, setMenuOpen] = useState(false);
   // Null anchors the menu to its "…" button; a right-click anchors it at the pointer.
@@ -255,7 +251,7 @@ function DraggableRepositoryRow(props: {
 
       {props.missing ? (
         <Badge variant="warning" size="sm">
-          {gt("Missing")}
+          {gt`Missing`}
         </Badge>
       ) : (
         <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
@@ -315,7 +311,7 @@ function RepositoryActionsMenu(props: {
             <Button
               size="icon-tiny"
               variant="ghost"
-              aria-label={gt("Actions for {name}", { name: props.title })}
+              aria-label={gt`Actions for ${{ name: props.title }}`}
               // The row is draggable; a press here opens the menu instead.
               onPointerDown={(event) => event.stopPropagation()}
             />
@@ -337,15 +333,8 @@ function RepositoryActionsMenu(props: {
           <span className="truncate font-medium text-foreground">{props.title}</span>
           <span className="text-muted-foreground">
             {threadCount === null || threadCount.complete
-              ? gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-                  count: threadCount?.count ?? 0,
-                })
-              : gt(
-                  "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
-                  {
-                    count: threadCount.count,
-                  },
-                )}
+              ? gt`${plural({ count: threadCount?.count ?? 0 }, { one: part`${{ count: threadCount?.count ?? 0 }} thread`, other: part`${{ count: threadCount?.count ?? 0 }} threads` })}`
+              : gt`${plural({ count: threadCount.count }, { one: part`At least ${{ count: threadCount.count }} thread`, other: part`At least ${{ count: threadCount.count }} threads` })}`}
             {" · "}
             {props.environmentLabel}
           </span>
@@ -415,7 +404,7 @@ function MetaProjectNewThreadMenu(props: {
           <Button
             size="icon-tiny"
             variant="ghost"
-            aria-label={gt("New thread in {project}", { project: props.title })}
+            aria-label={gt`New thread in ${{ project: props.title }}`}
           />
         }
       >
@@ -433,10 +422,10 @@ function MetaProjectNewThreadMenu(props: {
                 <span className="min-w-0 flex-1 truncate">{member.title}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {availability === "missing"
-                    ? gt("Missing")
+                    ? gt`Missing`
                     : formatEnvironmentBadgeLabel(
                         { ...member.environmentBadge, online: availability === "ready" },
-                        { localLabel: gt("Local"), offlineSuffix: gt("offline") },
+                        { localLabel: gt`Local`, offlineSuffix: gt`offline` },
                       )}
                 </span>
               </MenuItem>
@@ -512,7 +501,7 @@ function MetaProjectNodeRow(props: {
         <Button
           size="icon-tiny"
           variant="ghost"
-          aria-label={props.expanded ? gt("Collapse workspace") : gt("Expand workspace")}
+          aria-label={props.expanded ? gt`Collapse workspace` : gt`Expand workspace`}
           onClick={props.onToggle}
         >
           {props.expanded ? (
@@ -553,7 +542,7 @@ function MetaProjectNodeRow(props: {
             <Button
               size="icon-tiny"
               variant="ghost"
-              aria-label={gt("Manage {name}", { name: props.node.title })}
+              aria-label={gt`Manage ${{ name: props.node.title }}`}
               onClick={() => props.onManageMetaProject?.(metaId)}
             >
               <SettingsIcon className="size-3" />
@@ -563,7 +552,7 @@ function MetaProjectNodeRow(props: {
             <Button
               size="icon-tiny"
               variant="ghost"
-              aria-label={gt("Edit Meta-Project")}
+              aria-label={gt`Edit Meta-Project`}
               onClick={() => props.onEditMetaProject?.(metaId)}
             >
               <PencilIcon className="size-3" />
@@ -625,7 +614,7 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
   const counts = summarizeMetaProjectCounts(visibleTree);
 
   return (
-    <section aria-label={gt("Meta-Projects")} className="space-y-2">
+    <section aria-label={gt`Meta-Projects`} className="space-y-2">
       <div className="flex items-center justify-between px-2">
         <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           <T>Workspaces</T>
@@ -633,7 +622,7 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
         <Button
           size="icon-tiny"
           variant="ghost"
-          aria-label={gt("Create Meta-Project")}
+          aria-label={gt`Create Meta-Project`}
           onClick={props.onCreateMetaProject}
         >
           <PlusIcon className="size-3.5" />

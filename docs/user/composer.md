@@ -44,7 +44,9 @@ A folder reference gives the agent its path on the machine running the thread.
 
 Attach up to 100 files per message. Each image can be up to 10 MiB, with at most
 80 MiB of images in one message. Other files, including videos, can be up to
-50 MiB each, subject to the environment's upload support and limit. The agent
+50 MiB each, subject to the environment's upload support and limit. On web and
+desktop, the limit for these files rises to 2 GiB on this computer or over a direct
+LAN or Tailscale connection. The agent
 receives them on the environment's machine. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
 the agent a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments)
@@ -225,6 +227,16 @@ stash menu when there are several.
 Stashes containing uploaded files must be restored in their original environment.
 Those files are retained for 24 hours. After an upload expires, restore the prompt
 and use **Attach again** or remove the missing file before sending.
+
+## Read replies aloud
+
+Choose a speech provider in **Settings → Voice → Read aloud**. Select **Read aloud**
+beside a completed reply and use the player above the composer to pause, stop or adjust
+the speed. Select text and choose **Read from here** to resume at a specific passage.
+
+System voices run on this device. **Local model** downloads a model to the selected
+environment. Grok TTS, OpenRouter and ElevenLabs send the reply text through that
+environment to the provider and can incur API charges.
 
 ## Voice input on web and desktop
 
@@ -446,6 +458,13 @@ other document formats such as Word or Pages open in the device's own viewer whe
 If nothing on the device can show a format, save or share it to open it elsewhere. A ZIP up to
 50 MB opens as a folder list on every surface; on mobile, select a file inside it to preview,
 save, or add it to chat.
+
+When a preview asks for a file password, enter it and select **Unlock**. T3 Code uses the password on your device. Web and desktop can unlock supported PDF, ZIP, Office, and OpenDocument files. The mobile app can unlock ZIP attachments, and Android can unlock PDFs. Ebooks protected by DRM need a compatible reader.
+
+On web and desktop, choose **Add to chat** in a file preview to add the file to
+your draft. If the file exceeds the attachment limit and a path is available, the
+draft can reference that path. Check that the agent can access it before sending.
+In an EPUB preview, use **Read aloud** to listen to the book.
 
 ## Images and videos in messages
 

@@ -1,14 +1,8 @@
-import * as NetAddress from "effect/net/NetAddress";
-import { HttpClient, HttpServer } from "effect/http";
+import { layerTestLink } from "../cloud/CloudLink.testkit.ts";
+import * as HttpClient from "effect/http/HttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import * as CloudLink from "../cloud/CloudLink.ts";
-import * as ConnectReachability from "../cloud/ConnectReachability.ts";
-import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
@@ -16,16 +10,18 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -53,8 +49,6 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -216,15 +210,20 @@ const makeTestRelay = Effect.fnUntraced(function* (
     create: (name, value) => Effect.sync(() => void values.set(name, value)),
     set: (name, value) => Effect.sync(() => void values.set(name, value)),
     remove: (name) => Effect.sync(() => void values.delete(name)),
-    getOrCreateRandom: unused,
+    getOrCreateRandom: (name, bytes) =>
+      Effect.sync(() => {
+        let value = values.get(name);
+        if (value === undefined) {
+          value = crypto.getRandomValues(new Uint8Array(bytes));
+          values.set(name, value);
+        }
+        return value;
+      }),
   });
   const currentShell = yield* Ref.make<OrchestrationV2ThreadShell | null>(shell());
   const shellReads: ThreadId[] = [];
   const catchUp = { activitySnapshotReads: 0 };
-  const threads = ThreadManagementService.ThreadManagementService.of({
-    getAcceptedSend: unused,
-    getThreadShell: unused,
-    getShellSnapshot: unused,
+  const threads: AgentAwarenessRelay.AgentAwarenessSource["threads"] = {
     getAgentAwarenessSnapshot: (threadId) =>
       threadId === undefined
         ? Effect.sync(() => {
@@ -235,58 +234,9 @@ const makeTestRelay = Effect.fnUntraced(function* (
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
             Effect.map((thread) => ({ threads: thread === null ? [] : [thread] })),
           ),
-    listActiveSubagentThreadIds: unused,
-    listAppOwnedChildThreadIds: unused,
-    listDirectAppOwnedTasks: unused,
-    countThreads: unused,
     listActiveShellIndex: () => Effect.succeed([]),
-    listOlderSettledThreads: unused,
-    listRecentDelegatedParents: unused,
-    listRecentDelegatedThreadIds: unused,
-    readShellSnapshot: unused,
-    getThreadTitles: unused,
-    getThreadLinkMetadata: unused,
-    ensureLegacyTranscript: unused,
-    dispatch: unused,
-    searchThread: () => Effect.die("unused"),
-    searchThreadStream: () => Stream.empty,
-    getThreadHistoryPage: () => Effect.die("unused"),
-    getTimelinePage: () => Effect.die("Unused timeline read"),
-    getMessageCount: () => Effect.die("unused message count"),
-    getRunCount: () => Effect.die("unused run count"),
-    getMessagesById: () => Effect.die("unused messages by id"),
-    getTurnItem: () => Effect.die("unused turn item read"),
-    getThreadRecords: () => Effect.die("unused record read"),
-    getThreadProjection: unused,
-    getCheckpointContext: unused,
-    getThreadSnapshot: unused,
-    getThreadTranscript: unused,
-    getThreadSnapshotWindow: unused,
-    getProjectThreadRecords: () => Effect.die("unused project record read"),
-    listProjectThreads: unused,
-    sendToThread: unused,
-    submitRunOutput: unused,
-    askDelegator: unused,
-    assertProviderInstanceEnabled: unused,
-    isProviderInstanceEnabledForProject: unused,
-    hasReceipt: unused,
-    waitForThread: unused,
-    settleAfterRun: unused,
-    settleThread: unused,
-    interruptThread: unused,
-    stopWorkflow: () => Effect.die("unused stopWorkflow"),
-    forceStopThread: () => Effect.die("unused forceStopThread"),
-    awaitBackgroundTasks: unused,
-    stopDelegatedTasks: unused,
-    cancelDelegatedTasks: unused,
-    getThreadEventSequence: unused,
-    recoverDelegatedTask: unused,
-    cancelDelegatedTask: unused,
-    delegatedTaskResultPending: unused,
-    streamStoredEvents: Stream.empty,
-    streamStoredEventsFrom: () => Stream.empty,
     streamDomainEvents: options.domainEvents ?? Stream.empty,
-  });
+  };
   const publications: Array<{
     readonly url: string;
     readonly authorization: string | null;
@@ -331,34 +281,32 @@ const makeTestRelay = Effect.fnUntraced(function* (
     updatedAt: NOW,
     deletedAt: null,
   };
-  const relay = yield* AgentAwarenessRelay.make.pipe(
+  const relay = yield* AgentAwarenessRelay.makeWithSource({
+    threads,
+    projects: {
+      snapshot: Effect.succeed({ projects: [project], updatedAt: NOW }),
+      getById: () => Effect.succeedSome(project),
+    },
+  }).pipe(
     Effect.provide(EnvironmentKeys.layer),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
-    Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
     Effect.provideService(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("relay-environment")),
-      getDescriptor: unused(),
-    }),
-    Effect.provideService(ProjectService.ProjectService, {
-      create: unused,
-      bootstrap: unused,
-      update: unused,
-      delete: unused,
-      getByWorkspaceRoot: unused,
-      workspaceScanDirectory: unused,
-      snapshot: Effect.succeed({ projects: [project], updatedAt: NOW }),
-      listPage: unused,
-      getShell: unused,
-      listShells: unused,
-      getById: () => Effect.succeedSome(project),
+      getDescriptor: Effect.succeed({
+        environmentId: EnvironmentId.make("relay-environment"),
+        platform: { os: "linux", arch: "x64" },
+        label: "relay",
+        serverVersion: "0.0.0",
+        capabilities: { repositoryIdentity: false },
+      }),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(
       Layer.mergeAll(
         NodeCrypto.layer,
-        Layer.mock(ServerConfig.ServerConfig)({
-          officialConnectEnabled: false,
-        } as ServerConfig.ServerConfig["Service"]),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-relay-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
         ConfigProvider.layer(
           ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
         ),
@@ -1308,7 +1256,12 @@ describe("AgentAwarenessRelay", () => {
       );
     }).pipe(
       Effect.scoped,
-      Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+      Effect.provide(
+        ProjectionStore.layer.pipe(
+          Layer.provide(SqlitePersistence.layerMemory),
+          Layer.provide(NodeCrypto.layer),
+        ),
+      ),
     ),
   );
 });
@@ -1365,9 +1318,10 @@ it.effect.each(["direct", "after unlink"] as const)(
       const { relay, secrets, publications } = yield* makeTestRelay({ catchUpThreads: [shell()] });
       yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user-123"));
       let failSave = false;
-      const dependencies = Layer.mergeAll(
-        ServerSettings.ServerSettingsService.layerTest(),
-        Layer.succeed(ServerSecretStore.ServerSecretStore, {
+      const linkLayer = layerTestLink({
+        requestCatchUp: relay.requestCatchUp,
+        http: HttpClient.make(unused),
+        secrets: {
           ...secrets,
           set: (name, value) =>
             failSave && name === PUBLISH_AGENT_ACTIVITY_SECRET
@@ -1378,27 +1332,8 @@ it.effect.each(["direct", "after unlink"] as const)(
                   }),
                 )
               : secrets.set(name, value),
-        }),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("relay-environment")),
-        }),
-        Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, relay),
-        Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-          withLinkStateLock: (effect) => effect,
-          applyConfig: () => Effect.succeed({ status: "disabled" }),
-        }),
-        ManagedPolicy.layerTest(),
-        Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-        Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-        Layer.mock(HttpServer.HttpServer)({
-          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-        }),
-        Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
-        Layer.succeed(HttpClient.HttpClient, HttpClient.make(unused)),
-        NodeServices.layer,
-        NodeCrypto.layer,
-      );
+        },
+      });
       yield* Effect.gen(function* () {
         const link = yield* CloudLink.CloudLink;
         const relink = (relayUrl: string) =>
@@ -1438,9 +1373,7 @@ it.effect.each(["direct", "after unlink"] as const)(
         assert.equal(publications.length, 1);
       }).pipe(
         Effect.provide(
-          CloudLink.layer.pipe(
-            Layer.provide(EnvironmentKeys.layer),
-            Layer.provide(dependencies),
+          linkLayer.pipe(
             Layer.provide(
               ConfigProvider.layer(
                 ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://other.example.test" } }),

@@ -1,27 +1,8 @@
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
+// oxlint-disable effecttsgo/node-builtin-import -- Vite bundles this config helper before workspace dependencies can resolve.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
-
-const existingTestFiles = Effect.fn("cliTestFiles.existingTestFiles")(function* (
-  filter: ReadonlyArray<string>,
-  cwd: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const repoRoot = path.resolve(import.meta.dirname, "../..");
-  const files: string[] = [];
-  for (const arg of filter) {
-    const file = path.resolve(cwd, arg.replace(/:\d+$/, ""));
-    if (!TEST_FILE.test(file)) return undefined;
-    const info = yield* fs.stat(file).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "File") return undefined;
-    files.push(path.relative(repoRoot, file).replaceAll("\\", "/"));
-  }
-  return files;
-});
+const TEST_FILE = /\.(test|spec|story)\.[cm]?[jt]sx?$/;
 
 /**
  * Repo-relative paths of the test files a `vitest run` command line names, or undefined
@@ -31,12 +12,22 @@ const existingTestFiles = Effect.fn("cliTestFiles.existingTestFiles")(function* 
 export async function cliTestFiles(argv = process.argv, cwd = process.cwd()) {
   const vitest = argv.findIndex((arg) => /[\\/]vitest(\.mjs)?$/.test(arg));
   if (vitest === -1 || argv[vitest + 1] !== "run") return undefined;
-  // Loaded only for test runs so dev servers and builds skip them.
-  const [{ parseCLI }, NodeServices] = await Promise.all([
-    import("vite-plus/test/node"),
-    import("@effect/platform-node/NodeServices"),
-  ]);
+  // Loaded only for test runs so dev servers and builds skip it.
+  const { parseCLI } = await import("vite-plus/test/node");
   const { filter, options } = parseCLI(["vitest", ...argv.slice(vitest + 1)]);
   if (options.root !== undefined || filter.length === 0) return undefined;
-  return Effect.runPromise(existingTestFiles(filter, cwd).pipe(Effect.provide(NodeServices.layer)));
+  const repoRoot = NodePath.resolve(import.meta.dirname, "../..");
+  const files: string[] = [];
+  for (const arg of filter) {
+    const file = NodePath.resolve(cwd, arg.replace(/:\d+$/, ""));
+    if (!TEST_FILE.test(file)) return undefined;
+    files.push(file);
+  }
+  // Bound outstanding filesystem requests even when the entire suite is passed by name.
+  for (let index = 0; index < files.length; index += 16) {
+    const batch = files.slice(index, index + 16);
+    const stats = await Promise.all(batch.map((file) => NodeFSP.stat(file).catch(() => undefined)));
+    if (stats.some((info) => !info?.isFile())) return undefined;
+  }
+  return files.map((file) => NodePath.relative(repoRoot, file).replaceAll("\\", "/"));
 }

@@ -1,8 +1,11 @@
+import { EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   isDelegatedAppThread,
   isListedThreadLineage,
   isUnfinishedRunStatus,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type MetaProject,
   type MetaProjectAddMemberInput,
   type MetaProjectAddMemberResult,
@@ -28,10 +31,7 @@ import {
   type MetaProjectUnlinkThreadResult,
   type MetaProjectUpdateInput,
   type MetaProjectUpdateResult,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/metaProject";
 import { pendingSubagentRequestsByThread } from "@t3tools/shared/agentAwareness";
 import {
   formatMetaProjectAgentContext,

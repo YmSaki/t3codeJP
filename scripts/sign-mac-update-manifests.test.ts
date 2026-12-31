@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes release fixtures and checks real signatures.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes release fixtures and checks real signatures.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

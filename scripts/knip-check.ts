@@ -11,9 +11,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { git, ignoredCheckInputs } from "./check-changed.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -38,7 +39,7 @@ const EXPORT_WORKSPACES = [
   "packages/provider-opencode",
   "packages/provider-cursor",
   "packages/provider-fx",
-  "packages/provider-grok",
+  "packages/provider-copilot",
   "packages/provider-kiro",
   "packages/secret-provider-core",
   "packages/secret-provider-definitions",
@@ -48,6 +49,7 @@ const EXPORT_WORKSPACES = [
   "packages/source-control-definitions",
   "packages/source-control-azure-devops",
   "packages/source-control-bitbucket",
+  "packages/source-control-bitbucket-data-center",
   "packages/source-control-forgejo",
   "packages/source-control-gitcafe",
   "packages/source-control-github",

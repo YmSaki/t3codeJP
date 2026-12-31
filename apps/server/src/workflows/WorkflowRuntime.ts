@@ -1,9 +1,10 @@
+import * as SecureRandom from "effect/crypto/SecureRandom";
 // Workflows in the running server: every file in one folder defines some, and the folder can
 // change while the server runs. A file that loads replaces what it defined before; one that does
 // not keeps its last good version running. With no definitions there is no engine, unless runs
 // from before are kept: then one with nothing registered serves their history.
 import * as NodeAsyncHooks from "node:async_hooks";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the CommonJS cache is cleared in the same tick as the import.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the CommonJS cache is cleared in the same tick as the import.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
@@ -12,13 +13,13 @@ import type {
   WorkflowDefinitionChangeResult,
   WorkflowDefinitionFiles,
   WorkflowDefinitionProblem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -110,8 +111,10 @@ const required = NodeModule.createRequire(import.meta.url);
 // A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
 // Packages keep theirs: they do not change while the server runs.
 let reloadingImports: NodeModule.ModuleHooks | undefined;
+/** What an import got: the text Node loaded, `null` for no such file, `undefined` when Node gave no text. */
+type HelperSource = string | null | undefined;
 /** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
-const importsOf = new Map<string, Set<string>>();
+const importsOf = new Map<string, Map<string, HelperSource>>();
 const reloadImports = () => {
   reloadingImports ??= NodeModule.registerHooks({
     resolve(specifier, context, next) {
@@ -124,7 +127,9 @@ const reloadImports = () => {
       } catch (error) {
         // A local file not created yet: kept with the rest, so creating it reaches the rescan.
         if (load !== undefined && /^\.{0,2}\//.test(specifier)) {
-          importsOf.get(load)?.add(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)));
+          importsOf
+            .get(load)
+            ?.set(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)), null);
         }
         throw error;
       }
@@ -136,8 +141,23 @@ const reloadImports = () => {
       ) {
         return resolved;
       }
-      importsOf.get(load)?.add(NodeURL.fileURLToPath(resolved.url));
+      const imports = importsOf.get(load);
+      const file = NodeURL.fileURLToPath(resolved.url);
+      if (imports && !imports.has(file)) imports.set(file, undefined);
       return { ...resolved, url: resolved.url + load };
+    },
+    load(url, context, next) {
+      const loaded = next(url, context);
+      const key = url.startsWith("file:") ? /\?\d+$/.exec(url)?.[0] : undefined;
+      const imports = key === undefined ? undefined : importsOf.get(key);
+      if (!imports) return loaded;
+      const file = NodeURL.fileURLToPath(url);
+      // Kept from here, not read after the load: the file can change while the workflow still loads.
+      const source = loaded.source;
+      if (source != null && imports.has(file) && imports.get(file) === undefined) {
+        imports.set(file, typeof source === "string" ? source : new TextDecoder().decode(source));
+      }
+      return loaded;
     },
   });
 };
@@ -155,7 +175,7 @@ const forget = (file: string) => {
 const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
-    // @effect-diagnostics-next-line globalTimers:off -- an import runs on real time, not a test clock.
+    // oxlint-disable-next-line effecttsgo/global-timers -- an import runs on real time, not a test clock.
     timer = setTimeout(resolve, ms, undefined);
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
@@ -219,12 +239,12 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
  * The workflows a file defines: every `T3.workflow(…)` it calls, and any list it exports.
  * `load` tells one loading of a file from the next: Node keeps a module by its address, so the
  * same address would give back the file as it was the first time. `imports` collects the local
- * files it imported, including ones it could not find.
+ * files it imported with the text it got, including ones it could not find.
  */
 export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(function* (
   module: string,
   load = 0,
-  imports = new Set<string>(),
+  imports = new Map<string, HelperSource>(),
   deadlineMs = LOAD_DEADLINE_MS,
 ) {
   const path = yield* Path.Path;
@@ -268,9 +288,10 @@ const loadProblem = (
   const cause = error.cause;
   const stack = cause instanceof Error ? (cause.stack ?? "") : "";
   const name = loadedFrom.split(/[\\/]/).at(-1) ?? loadedFrom;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Node names the place as `file:///…/name.ts:12` or `…/name.ts:12:5`, with a `?n` when reloaded.
-  const at = stack.split(name).find((rest) => /^(\?\d+)?:\d+/.test(rest));
-  const line = at === undefined ? undefined : Number(/^(?:\?\d+)?:(\d+)/.exec(at)?.[1]);
+  const match = new RegExp(`(?:^|[\\\\/])${escaped}(?:\\?\\d+)?:(\\d+)`).exec(stack);
+  const line = match === null ? undefined : Number(match[1]);
   return { message: text(cause), file, ...(line === undefined ? {} : { line }) };
 };
 
@@ -353,16 +374,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let running: ReadonlyArray<WorkflowDefinition> = [];
   let imported = false;
   /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
-  const seen = new Map<string, string>();
-  /** The local files each file imported when it last loaded. */
-  const helpers = new Map<string, ReadonlyArray<string>>();
-  const snapshot = (source: string, files: ReadonlyArray<string>) =>
-    Effect.map(
-      Effect.forEach(files, (file) =>
-        fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
-      ),
-      (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
-    );
+  const seen = new Map<string, { source: string; helpers: ReadonlyMap<string, HelperSource> }>();
+  const readHelper = (file: string) =>
+    fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull));
+  // Untraced: it runs for every file on each rescan, inside the span of `reload`.
+  const unchanged = Effect.fnUntraced(function* (helpers: ReadonlyMap<string, HelperSource>) {
+    for (const [helper, source] of helpers) {
+      if ((yield* readHelper(helper)) !== source) return false;
+    }
+    return true;
+  });
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
@@ -477,12 +498,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
   const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
     const load = ++loads;
-    const imports = new Set<string>();
-    const definitions = yield* loadDefinitions(from, load, imports).pipe(
+    const helpers = new Map<string, HelperSource>();
+    const definitions = yield* loadDefinitions(from, load, helpers).pipe(
       Effect.provideContext(services),
       Effect.result,
     );
-    const helpers = [...imports].toSorted();
     if (definitions._tag === "Failure") {
       return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
     }
@@ -532,11 +552,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
+      const previous = seen.get(name);
+      if (previous?.source === source.value && (yield* unchanged(previous.helpers))) continue;
       changed = true;
       const loaded = yield* load(file, name);
-      helpers.set(name, loaded.helpers);
-      seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      // A failed load or a circular import may resolve a file without returning its source.
+      for (const [helper, got] of loaded.helpers) {
+        if (got === undefined) loaded.helpers.set(helper, yield* readHelper(helper));
+      }
+      seen.set(name, { source: source.value, helpers: loaded.helpers });
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);
@@ -548,7 +572,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
       seen.delete(name);
-      helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);
       changed = true;
@@ -976,6 +999,10 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const live = Effect.suspend(() => Deferred.await(ready));
   const current = Effect.map(live, Context.get(Workflows.Workflows));
   const definitions = Effect.map(live, Context.get(WorkflowDefinitions));
+  // A client that disconnects interrupts its request, which could leave a change recorded but its
+  // run not woken. The work goes on, and only a stopping server cuts it short.
+  const outliveCaller = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.forkIn(effect, outer).pipe(Effect.flatMap(Fiber.join));
   // A watcher outlives a turn: each one hands it the next service's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(turns).pipe(
@@ -986,19 +1013,19 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
       return yield* (yield* current).start(...input);
     }),
     signal: Effect.fn("Workflows.signal")(function* (...input) {
-      return yield* (yield* current).signal(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.signal(...input)));
     }),
     answer: Effect.fn("Workflows.answer")(function* (...input) {
-      return yield* (yield* current).answer(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.answer(...input)));
     }),
     resume: Effect.fn("Workflows.resume")(function* (...input) {
-      return yield* (yield* current).resume(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.resume(...input)));
     }),
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
-      return yield* (yield* current).cancel(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.cancel(...input)));
     }),
     withdraw: Effect.fn("Workflows.withdraw")(function* (...input) {
-      return yield* (yield* current).withdraw(...input);
+      return yield* outliveCaller(Effect.flatMap(current, (engine) => engine.withdraw(...input)));
     }),
     get: Effect.fn("Workflows.get")(function* (...input) {
       return yield* (yield* current).get(...input);

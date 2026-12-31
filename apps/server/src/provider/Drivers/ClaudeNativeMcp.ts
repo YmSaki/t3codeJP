@@ -1,4 +1,4 @@
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import type { NativeMcpServer } from "@t3tools/provider-core/server/driver";
 import * as Effect from "effect/Effect";

@@ -3,7 +3,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PmWorkerPolicy, ThreadId, ThreadRole } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PmWorkerPolicy, ThreadRole } from "@t3tools/contracts/pm";
 import { T, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { useState } from "react";
@@ -44,7 +45,7 @@ export function PmSessionLaunchButton(props: PmSessionLaunchButtonProps) {
       size="sm"
       variant="default"
       disabled={props.disabled || launching}
-      aria-label={gt("Start PM session for {name}", { name: props.metaProjectName })}
+      aria-label={gt`Start PM session for ${{ name: props.metaProjectName }}`}
       onClick={() => void handleClick()}
     >
       <BotIcon className="size-4" aria-hidden />
@@ -90,7 +91,7 @@ export function PmThreadRoleSwitch(props: PmThreadRoleSwitchProps) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not change thread role"),
+          title: gt`Could not change thread role`,
           description: String(squashAtomCommandFailure(result)),
         }),
       );
@@ -120,7 +121,7 @@ export function PmThreadRoleSwitch(props: PmThreadRoleSwitchProps) {
         size="sm"
         checked={isPm}
         disabled={!canSetRole || busy}
-        aria-label={gt("Toggle PM role for this thread")}
+        aria-label={gt`Toggle PM role for this thread`}
         onCheckedChange={(checked) => void handleToggle(checked)}
       />
     </label>

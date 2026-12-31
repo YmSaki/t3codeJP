@@ -1,10 +1,14 @@
 import { relayServers } from "./managedMcpSettings.ts";
 import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { ManagedMcpServer, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { ManagedMcpServer } from "@t3tools/contracts/managedMcp";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { McpClient, type McpClientError, McpProtocol, type McpSchema } from "effect/ai";
+import * as McpClient from "effect/ai/McpClient";
+import type * as McpClientError from "effect/ai/McpClientError";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import type * as McpSchema from "effect/ai/McpSchema";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -294,6 +298,7 @@ export const layer = Layer.effectDiscard(
                   reason: error._tag,
                 }),
           ),
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- keep the configured server connected until its scope closes or required variables are missing
           Effect.retry({
             while: (error) => error._tag !== "ManagedMcpUnsetVariablesError",
             schedule: CONNECT_RETRY,

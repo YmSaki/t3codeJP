@@ -173,7 +173,7 @@ export function WorklogCalendarGrid(props: WorklogCalendarGridProps) {
             {isSingleDay ? (
               <div className="flex items-center gap-0.5">
                 <Button
-                  aria-label={gt("Previous day")}
+                  aria-label={gt`Previous day`}
                   size="icon-xs"
                   variant="ghost"
                   onClick={() => props.onShiftRange(-1)}
@@ -181,7 +181,7 @@ export function WorklogCalendarGrid(props: WorklogCalendarGridProps) {
                   <ChevronLeftIcon className="size-3.5" />
                 </Button>
                 <Button
-                  aria-label={gt("Next day")}
+                  aria-label={gt`Next day`}
                   size="icon-xs"
                   variant="ghost"
                   onClick={() => props.onShiftRange(1)}

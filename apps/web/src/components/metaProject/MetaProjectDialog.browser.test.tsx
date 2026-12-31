@@ -1,4 +1,5 @@
-import { EnvironmentId, IsoDateTime, MetaProjectId, type MetaProject } from "@t3tools/contracts";
+import { EnvironmentId, IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { MetaProjectId, type MetaProject } from "@t3tools/contracts/metaProject";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

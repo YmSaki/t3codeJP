@@ -1,9 +1,9 @@
+import type { NodeId } from "@t3tools/contracts/baseSchemas";
 import type {
-  NodeId,
   OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 export function hasBoundDelegatedTaskRun(
   taskId: NodeId,

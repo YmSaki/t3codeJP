@@ -1,4 +1,5 @@
-import { OrchestratorMcpFailure, type WorklogError } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { WorklogError } from "@t3tools/contracts/worklog";
 import * as Effect from "effect/Effect";
 
 import * as WorklogService from "../../../worklog/WorklogService.ts";

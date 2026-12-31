@@ -1,169 +1,116 @@
 # Connection runtime
 
-Web, the desktop renderer, and mobile share one connection owner per environment
-in `packages/client-runtime`. Platform code supplies storage, credentials, network
-signals, and application lifecycle events. React views consume the runtime.
-Keeping retries and session lifetime here prevents competing reconnect loops when
-several views need the same environment.
+Web, desktop, and mobile share one connection owner per environment in `packages/client-runtime`.
+Platform code supplies storage, credentials, network signals, and lifecycle events; React views
+consume the runtime. Keeping retry and session ownership here prevents competing reconnect loops.
 
 ## One transport retry owner
 
-The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) owns
-transport retry policy; resolving an endpoint and opening an RPC session are single
-attempts. Transient failures retry with jittered exponential backoff, capped at
-five minutes, that resets only after a connection stays up. Without jitter, every
-client of a restarted server reconnects in the same second; with a short cap, a
-client that can never connect retries all day. Offline states and authentication
-failures wait for a wakeup instead of spending attempts on unchanged conditions.
+- The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
+  transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
+  failures use jittered, capped exponential backoff that a short-lived connection does not reset;
+  offline and auth failures wait for an explicit wakeup.
+- A better route connects beside the live session, which ends only once the new one is ready. That
+  is what makes it safe to reconnect over the last working route first, whatever the saved order:
+  otherwise a LAN address the device has left delays every reconnect.
+- Foregrounding, network changes, explicit retries, offline reports, and a request the socket
+  leaves unanswered probe the established session rather than blindly reconnecting (OS offline
+  reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
+  one exception: a socket that died during suspension can give no close event. On mobile resume
+  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
+  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
+  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
+  changes still give a busy host time to answer.
+- On phones, reconnects stop soon after the app goes to the background and resume when it is
+  opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
+  only costs battery and data. A move to a better route still goes through. Work that goes on in
+  the background and needs an environment, such as an unsent message or reading aloud, names it
+  with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
+- React Native stops JS timers on Android while the app is in the background, and iOS runs them
+  only until it suspends the app, which without background audio is after a short grace. Pings,
+  debounces, and periodic checks go quiet there, so anything that must reach a host as the app
+  backgrounds is sent from the AppState event, not behind a timer.
+- The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
+  environment. An involuntary disconnect keeps the registration and cached projections; explicit
+  removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
+  only to relay registrations and must never discard directly paired environments.
+- The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
+  compatible environment the T3 Connect account lists, so clients connect to all of them without
+  a manual step. It never adds a T3 Connect route to an environment saved over another route. The
+  catalog records each removal so a removed environment is not saved again; registering it by hand
+  or the sign-out cleanup forgets the record.
+- The same listing drops the T3 Connect route of every saved environment missing from it, and what
+  was learned through that route. Only a list that loaded with the signed-in account's own token
+  counts. This is not an explicit removal: other routes, caches and drafts stay, and a machine
+  linked again is saved again. The catalog remembers a dropped environment only so that sign-out
+  clears its data like that of the listed ones.
 
-Foregrounding, a network change, an explicit retry, and an offline report probe
-the established session. Offline reports can be wrong, especially for loopback.
-On mobile resume, a probe still pending after 150 ms starts a replacement
-alongside it. The first session to answer wins. A failed replacement leaves
-the existing probe and its deadlines in charge.
+## HTTP authorization vs. socket lifetime
 
-The OS can kill a suspended
-socket without a close event, so a probe still unanswered after 500 ms asks the
-host for its public descriptor over a fresh request, again each second until it
-answers. If the host answers while the socket delivers no frame, the socket is
-dead and is replaced, even while the network reports offline: at once on
-loopback and LAN, and 2.5 seconds after the check starts elsewhere, where one
-lost packet can stall a live socket. Without that evidence the probe deadline
-decides: 3 seconds on loopback and LAN routes and after a long mobile
-suspension, when the data on screen is stale; 15 seconds elsewhere, because a
-tailnet over DERP or a VPN can be slower than that on a live socket. A long
-suspension's probe that times out also replaces the socket regardless of the
-network report. The web and desktop foreground probe skips the fresh request,
-because a busy host can answer it before a queued probe. Foregrounding also
-wakes a pending retry immediately. A long suspension restarts an in-flight
-attempt; a short one leaves it alone.
-
-The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes
-connections by environment. An involuntary disconnect retains the registration
-and cached data. Explicit removal closes the scope and clears credentials,
-projections, and platform-owned state such as drafts. Cloud-account changes apply
-to relay registrations; they must not discard directly paired environments.
-
-## HTTP authorization
-
-RPC sessions authenticate at socket upgrade, while HTTP requests need current
-credentials from the
-[authorization service](../../packages/client-runtime/src/authorization/service.ts).
-Replacing a healthy socket for HTTP renewal would interrupt conversations and
-change the transport generation without a transport failure. Refresh failure
-belongs to the HTTP operation.
-
-The server closes a socket when its session is revoked or expires. T3 Connect
-access tokens last one hour, so the driver renews a live socket's token in its
-last minute. The server then moves the socket to the newer session for the same
-DPoP key, subject, and scopes
-([`SessionStore.awaitInvalidation`](../../apps/server/src/auth/SessionStore.ts)).
-If renewal fails, the socket closes at expiry and the supervisor reconnects.
-
-Session listings must retain unrevoked connected sessions after credential expiry
-so an open connection does not disappear from connection management. This does
-not extend the credential's lifetime. New HTTP requests and socket upgrades still
-require valid credentials.
+RPC sockets authenticate at upgrade, while HTTP requests pull current credentials from the
+[authorization service](../../packages/client-runtime/src/authorization/service.ts). Never tear down
+a healthy socket because an HTTP refresh failed—renewal failure belongs to the HTTP operation. Live
+sockets whose access token nears expiry renew in place on the same session so open conversations are
+not interrupted. Session listings retain unrevoked connected sessions after credential expiry so
+active connections stay manageable without extending the credential's lifetime.
 
 ## Transport health and data freshness are separate
 
-A socket opening is insufficient evidence that the environment is usable. The
-[RPC session](../../packages/client-runtime/src/rpc/session.ts) waits for the
-initial server configuration before becoming ready. Shell and thread data then
-have their own synchronization state. A failed shell subscription can coexist
-with a healthy connection; labeling that state "reconnecting" promises a
-transport retry that will never happen.
+- An open socket does not mean the environment is usable. The RPC session waits for initial server
+  configuration, and shell and thread subscriptions maintain their own sync state. Never label a
+  failed subscription "reconnecting" when the transport is healthy.
+- Cached projections stay readable offline, but must never imply a live connection or overwrite
+  newer live data on reconnect.
+- **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
+  settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
+  missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
+  on absence must verify with the family or server first. A `thread.removed` item proves it only
+  when marked `deleted`: archiving a thread sends one too. Clients commit a cursor after each
+  delta, so the shell stream sends a live child row only after every row its walk to a listed
+  ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
+  client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
+  authoritative snapshot in place of the child. A resumed stream trusts only the root.
 
-Cached projections remain readable offline. They must neither imply a live
-connection nor overwrite newer live data during a reconnect. Loading and
-resuming snapshots belongs to the shared state services, so every view agrees
-on which data is current.
+## Machines that are often offline
 
-The shell snapshot loads over HTTP, which needs only the prepared connection, so
-the [shell state](../../packages/client-runtime/src/state/shell.ts) can ask for
-it before the socket and the config are ready. Two constraints follow. The live
-config stays the authority: rows loaded early for a build or with omissions that
-it does not confirm are replaced, never resumed. And an HTTP answer must never
-land on rows the socket has moved on: the subscription waits for the answer, and
-when held rows can resume, it ends the request 3 seconds after the socket is
-ready. A proxy that drops `/api` without an answer then does not hold the
-connect for the HTTP timeout.
+- A server measures its own uptime and sets
+  [`alwaysOn`](../../packages/contracts/src/environment.ts) on its descriptor. `false` marks a
+  machine that is often offline, such as a laptop. Clients read it from the cached server
+  configuration, because the answer matters most while the machine does not answer.
+- Code that waits for every environment, or reports one that fails to connect, must skip an
+  `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
+  connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
+  version), a device that is offline itself, and environments the user opened stay as they are.
+- Automatic update downloads do the opposite with an absent value: they run only on `true`,
+  because a wrong guess spends a traveler's data.
 
-Each environment synchronizes at its own time, so a thread list that follows every
-snapshot moves once per environment on each cold start and resume. Mobile lists read
-[steady shells](../../packages/client-runtime/src/state/steadyShells.ts): an
-environment's rows stay as shown until its connection's server snapshot arrives,
-it is synchronized, or it disconnects, and environments that get there within two
-seconds of each other show together. Only an environment that is connected or on
-its first attempt, and still owes its snapshot, is waited for; a retry can take
-minutes. A move in a list is refused while its rows wait, because its plan would
-use order keys the server may have replaced. Every other row action looks up the
-live row before it reads thread state, so an undo plan or a guard never uses a held
-row. The hold stops only changes the user
-did not cause: a command that moves or removes a row (settle, snooze, pin, archive,
-delete, and their reverses) makes that environment's rows follow the live snapshot
-until it is live. Point reads (a
-thread's own shell, route checks) keep the live snapshot, where a row the server just
-sent must not look missing. The decision reads the snapshot's own sequence: a second
-atom derived from the same shell state can be one update behind the rows. The mobile
-splash screen also waits, for a bounded time, until every enabled environment has
-read its cached shell and Home's list has laid out those rows, so the first frame
-holds all cached rows.
+## Subscriptions, caching, and mutations
 
-Shell snapshots can leave rows out when the client asks. Servers that advertise
-`shellThreadFamilies` leave out idle subagent branches. A child with a live or
-queued run, a pending request, background work, or a task in a linked environment
-stays with its ancestors. Clients commit the cursor after each update. If a
-child wakes and the server cannot establish that the client holds its parent
-chain, a fresh snapshot replaces that update. Servers that also
-advertise `shellOlderSettled` keep only the 25 newest settled top-level threads
-(and any tied with the 25th, pinned, snoozed, live, or above a kept child); the
-snapshot's `olderSettled` names that cut and counts the rest per project. Left-out
-rows load on demand and merge behind shell rows
-([thread families](../../packages/client-runtime/src/state/threadFamilies.ts)):
-the family a thread view or a queued message mounts holds every active thread
-sharing the thread's root, so it also brings back an old settled thread opened by
-link; the Settled shelf reads pages below the cut; searches return the rows of
-older matches. A missing shell row therefore does not prove a thread is gone:
-code that deletes data or a worktree on absence must check the family or the
-server first.
-
-The Settled count is local Settled rows, minus local rows below the cut, plus the
-server's counts
-([older settled threads](../../packages/client-runtime/src/state/olderSettledThreads.ts)).
-The counts are re-read when a removal or an old row's arrival or change could
-move them, so archiving any thread costs one small read. A shelf lists an older
-row only above the highest page frontier of the environments that can still
-load, so the merged list stays a correct prefix while a page loads. An
-environment with no snapshot this session, or a failed page, holds no one back.
-On-demand reads wait for the session's first authoritative snapshot
-(`generation > 0`), and each is keyed by generation. A resume that skips that
-snapshot must still bump `generation` once verified, and may reuse a cached
-snapshot only when its omissions match what the session asks for.
-
-[Thread detail](../../packages/client-runtime/src/state/threads.ts) separates
-subscription lifetime from cache lifetime. Mounted consumers share one live
-stream, which stops when the last consumer unmounts; hidden mounted routes still
-count. A registry-local cache retains state and its replay cursor for five idle
-minutes so back navigation can resume without another snapshot download.
-
-The desktop app adds one consumer: a
-[keep-alive](../../apps/web/src/state/threads.ts) mounts every thread whose
-session is starting or running, in each enabled environment. Opening a running
-thread then needs no replay. The shell and detail streams are independent, so
-the shell can report a stop before the detail loads or catches up. A stopped
-thread stays mounted until its own stream is live and shows the stop, and the
-stream then closes and saves the settled state.
-Web and mobile do not keep threads alive.
-
-Retain state and cursor together only after an update finishes. Cancellation must
-not advance the cached cursor beyond the applied data, and an old scope must not
-overwrite its successor's cache. Preserve pagination data on reuse, but clear
-canceled loading state.
-
-The [RPC boundary](../../packages/client-runtime/src/rpc/client.ts) resolves
-requests against the current session at execution time. Durable subscriptions
-follow replacement sessions. After a transport failure they wait for the
-supervisor; an expected domain failure may resubscribe on the same healthy
-session. Reconnection does not automatically replay mutations, whose retry and
-idempotency rules belong to the operation.
+- [Thread detail](../../packages/client-runtime/src/state/threads.ts) separates subscription
+  lifetime from cache lifetime: mounted consumers share one live stream (stopping when the last
+  unmounts), while a short-lived cache retains state and its replay cursor for fast back navigation.
+- Commit cached state and replay cursor together only after an update completes. Cancellation must
+  not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
+  cache.
+- A replay cursor is a sequence number plus the `eventLogId` it came with. A database restored from
+  a backup hands out the same numbers again, so a number alone can name a history the server no
+  longer has. Keep, save and send the two together; the server answers a pair it does not hold
+  with a snapshot.
+- Loading a thread nobody is reading must not subscribe to it. The server counts each thread
+  subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
+  load fetches the bounded snapshot over HTTP
+  ([`saveLatestPage`](../../packages/client-runtime/src/state/environmentThreads.ts)).
+- A background load skips a thread that has a reader: the reader saves its own state without a
+  sequence check when it leaves, so the page could be written over a newer copy or be overwritten.
+  Leaving a thread is not enough reason to skip it. A turn often finishes just after the user
+  leaves, even while that last save is still running, and nothing fetches that page later, so the
+  load waits for the save instead. The page also replaces an older resume snapshot, which otherwise
+  seeds the next open with the unfinished turn, but not when the user loaded earlier turns that the
+  page would drop. The store replaces only an absent or older copy, or one with another
+  `eventLogId`, checked at the write, because another tab can save in between. The resume
+  snapshot then moves up to that tab's copy, never to the refused page, which the store may lack.
+- Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
+  on a link that drops often, an upload that starts over each time never finishes. Only its start
+  needs the connection.
+- Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
+  mutations—retry and idempotency belong to each operation.

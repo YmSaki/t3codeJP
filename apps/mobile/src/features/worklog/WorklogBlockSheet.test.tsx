@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { mergeEnvironmentWorklogs } from "@t3tools/client-runtime/state/worklog";
-import { EnvironmentId, type AgentWorklogEntry } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AgentWorklogEntry } from "@t3tools/contracts/worklog";
 
 const state = vi.hoisted(() => ({
   view: null as ReturnType<typeof mergeEnvironmentWorklogs> | null,

@@ -1,11 +1,10 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
-  type EnvironmentId,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
-  type Project,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -57,6 +56,21 @@ export function pendingRequestKindForUser(
 }
 
 /**
+ * A link card still asks the user after the run that posted it ends. So does a background agent
+ * that waits for an approval.
+ */
+export function requestOutlivesRun(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest" | "runningSubagentCount">,
+): boolean {
+  const request = thread.pendingRuntimeRequest;
+  if (request === null) return false;
+  return (
+    request.userOnly === true ||
+    (request.kind !== "user_input" && (thread.runningSubagentCount ?? 0) > 0)
+  );
+}
+
+/**
  * What a T3 subagent or side chat waits on the user for, keyed so each wait alerts once. The
  * coordinator answers child questions, but not user-only cards. A wait only the user can end
  * has no card and outlives the run, so it skips the live-run gate; it is all a side chat sends.
@@ -69,6 +83,7 @@ export function subagentUserWait(
     | "lineage"
     | "pendingBackgroundTasks"
     | "pendingRuntimeRequest"
+    | "runningSubagentCount"
   >,
 ): { readonly id: string; readonly waitsForInput: boolean } | null {
   const subagent =
@@ -81,7 +96,7 @@ export function subagentUserWait(
     request.kind !== "auth_refresh" &&
     (request.kind !== "user_input" || request.userOnly === true) &&
     // The activity run stays set when a follow-up is queued behind a blocked run.
-    thread.activityRunStatus != null
+    (thread.activityRunStatus != null || requestOutlivesRun(thread))
   ) {
     return { id: request.id, waitsForInput: request.kind === "user_input" };
   }
@@ -128,9 +143,11 @@ export interface ProjectThreadAwarenessV2Input {
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
+    | "delegatedFrom"
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
     | "pendingBackgroundTasks"
@@ -148,13 +165,26 @@ export function projectThreadAwarenessV2(
   input: ProjectThreadAwarenessV2Input,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
-  if (!isListedThreadLineage(thread.lineage)) return null;
+  const sideChat = thread.lineage.sideChat === true;
+  if (!sideChat && !isListedThreadLineage(thread.lineage)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
   const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
   if (phase === null) {
     return null;
   }
-  if (phase === "completed" && thread.latestRunStopRequested === true) return null;
+  // A side chat only announces its result; its waits reach the user through its parent.
+  if (sideChat && phase !== "completed" && phase !== "failed") return null;
+  // A stopped run, or a scheduled check that said nothing, has no result to announce.
+  if (
+    phase === "completed" &&
+    (thread.latestRunStopRequested === true || thread.latestRunQuiet === true)
+  ) {
+    return null;
+  }
+  // Like a local subagent's, a linked environment's task outcome reaches the user through its parent.
+  if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {
+    return null;
+  }
   // Resolve the phase first so live or waiting work stays visible after settlement.
   const runStatus = thread.activityRunStatus ?? thread.status;
   if (
@@ -199,6 +229,9 @@ function resolveThreadAwarenessPhaseV2(
   const requestKind = pendingRequestKindForUser(thread);
   if (requestKind !== null) {
     return requestKind === "user_input" ? "waiting_for_input" : "waiting_for_approval";
+  }
+  if (backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])) {
+    return "waiting_for_input";
   }
   if (backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])) {
     return "waiting_for_input";
@@ -256,9 +289,7 @@ const EMPTY_SUBAGENT_REQUESTS: ReadonlyMap<ThreadId, never> = new Map<ThreadId, 
 // parent is no longer waiting on the answer, so it stops counting as input.
 // The activity run stays set when a follow-up is queued behind a blocked run;
 // older servers omit it, so fall back to the latest run's status.
-const isChildRunLive = (
-  thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
-) =>
+const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">) =>
   thread.activityRunStatus !== undefined
     ? thread.activityRunStatus !== null
     : thread.status === "preparing" ||
@@ -268,9 +299,7 @@ const isChildRunLive = (
 
 /** Provider-native
     subagents ask on their parent, so they are skipped. */
-export function subagentRequest(
-  thread: OrchestrationV2ThreadShell,
-): "approval" | "user_input" | null {
+function subagentRequest(thread: OrchestrationV2ThreadShell): "approval" | "user_input" | null {
   const kind = thread.pendingRuntimeRequest?.kind;
   if (
     (thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom === undefined) ||
@@ -286,7 +315,7 @@ export function subagentRequest(
 /** A user-only card keeps its mark through roll-ups; clients see it as user_input. */
 export type RolledUpRequest = "approval" | "user_input" | "user_only_input";
 
-export const rolledUpRequest = (
+const rolledUpRequest = (
   thread: OrchestrationV2ThreadShell,
   request: "approval" | "user_input" | null,
 ): RolledUpRequest | null =>
@@ -297,9 +326,7 @@ export const rolledUpRequest = (
     : request;
 
 /** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */
-export function sideChatRequest(
-  thread: OrchestrationV2ThreadShell,
-): "approval" | "user_input" | null {
+function sideChatRequest(thread: OrchestrationV2ThreadShell): "approval" | "user_input" | null {
   const kind = thread.pendingRuntimeRequest?.kind;
   if (thread.lineage.sideChat !== true) return null;
   if (kind === undefined || kind === "auth_refresh") {

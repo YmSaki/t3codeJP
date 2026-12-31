@@ -1,10 +1,7 @@
 import { connectionRoutes, routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
-import {
-  LOCAL_DEVICE_HOST_ID,
-  type DesktopConnectMachine,
-  type DeviceServiceState,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { LOCAL_DEVICE_HOST_ID, type DeviceServiceState } from "@t3tools/contracts/device";
+import { type DesktopConnectMachine } from "@t3tools/contracts/environmentHttp";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import type { EnvironmentPresentation } from "~/state/environments";
 

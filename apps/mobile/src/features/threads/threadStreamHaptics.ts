@@ -1,20 +1,14 @@
-// @effect-diagnostics globalDate:off - The tracker runs in an atom subscription, outside an Effect runtime.
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentThreadDetails } from "../../state/threads";
 
-export interface StreamingMessageMark {
-  readonly id: string;
-  readonly textLength: number;
-}
-
-const STREAM_HAPTIC_THROTTLE_MS = 320;
-
+import { shouldTickStreamHaptic, type StreamingMessageMark } from "./threadStreamHaptics.logic";
 function latestStreamingAssistantMessage(
   thread: EnvironmentThread | null,
 ): StreamingMessageMark | null {
@@ -26,25 +20,6 @@ function latestStreamingAssistantMessage(
     }
   }
   return null;
-}
-
-/**
- * A new stream always ticks; growth of the same stream ticks at most once per
- * throttle window, so a fast stream reads as texture rather than a buzz.
- */
-export function shouldTickStreamHaptic(input: {
-  readonly enabled: boolean;
-  readonly previous: StreamingMessageMark | null;
-  readonly latest: StreamingMessageMark | null;
-  readonly lastTickAt: number;
-  readonly now: number;
-}): boolean {
-  if (!input.enabled) return false;
-  const { previous, latest } = input;
-  if (latest === null) return false;
-  if (previous?.id !== latest.id) return true;
-  if (latest.textLength <= previous.textLength) return false;
-  return input.now - input.lastTickAt >= STREAM_HAPTIC_THROTTLE_MS;
 }
 
 const streamHapticsFamily = Atom.family((key: string) => {

@@ -2,7 +2,7 @@
 
 > For maintainers. Using T3 Code? See [docs/user](../user/).
 
-Decision logic is a pure function of its inputs. I/O, time, randomness, and environment access live at the edge, in Effect services. Pure code is tested with plain values and no layers, and a service stays a thin shell that gathers inputs, calls the core, and applies the result. Read [Effect services](effect-services.md) for the service side; this page draws the line between the two.
+Decision logic is a pure function of its inputs. I/O, time, randomness, and environment access live at the edge, in Effect services. Pure code is tested with plain values and no layers, and a service stays a thin shell that gathers inputs, calls the core, and applies the result. Read [Effect services](02_effect-services.md) for the service side; this page draws the line between the two.
 
 ## The boundary
 

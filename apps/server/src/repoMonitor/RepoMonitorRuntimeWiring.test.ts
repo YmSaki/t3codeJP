@@ -1,25 +1,27 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Node's HMAC signs deliveries the way GitHub does.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node's HMAC signs deliveries the way GitHub does.
 import * as NodeCrypto from "node:crypto";
 
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  MetaProjectId,
-  type ModelSelection,
-  type RuntimeMode,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { MetaProjectId } from "@t3tools/contracts/metaProject";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import {
   RepoMonitorError,
   type RepoMonitorRule,
   RepoMonitorRuleId,
-  type ServerProvider,
-  ThreadId,
-  type ThreadPullRequestLink,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/repoMonitor";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   buildPushNotificationDedupeKey,

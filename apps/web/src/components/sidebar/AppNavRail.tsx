@@ -104,7 +104,7 @@ function UsageLimitsRailItem({ active }: { readonly active: boolean }) {
   // Fixed at mount like the Usage page, so the rail never repaints on a timer.
   const [now] = useState(() => Date.now());
   const lowest = lowestRemainingLimit(collectLimitPools(collectLimitAccounts(presentations), now));
-  const label = gt("Usage limits");
+  const label = gt`Usage limits`;
   const provider = lowest
     ? (providerClients.get(lowest.driver)?.label ?? String(lowest.driver))
     : null;
@@ -114,19 +114,14 @@ function UsageLimitsRailItem({ active }: { readonly active: boolean }) {
       icon={lowest ? <RemainingRing percent={lowest.percent} /> : <ChartNoAxesColumnIcon />}
       label={
         lowest && provider
-          ? gt("Usage limits: {percent}% left on {provider}", {
-              percent: lowest.percent,
-              provider,
-            })
+          ? gt`Usage limits: ${{ percent: lowest.percent }}% left on ${{ provider: provider }}`
           : label
       }
       tooltip={
         lowest && provider ? (
           <span className="flex flex-col">
             <span className="font-medium">{label}</span>
-            <span>
-              {gt("{percent}% left on {provider}", { percent: lowest.percent, provider })}
-            </span>
+            <span>{gt`${{ percent: lowest.percent }}% left on ${{ provider: provider }}`}</span>
           </span>
         ) : (
           label
@@ -150,7 +145,7 @@ function HomeRailItem({ active }: { readonly active: boolean }) {
     <RailItem
       active={active}
       icon={<HouseIcon />}
-      label={gt("Home")}
+      label={gt`Home`}
       onClick={() => {
         const clickedPath = router.state.location.pathname;
         // The open thread or draft project, else the last used one.
@@ -193,7 +188,7 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
 
   return (
     <nav
-      aria-label={gt("App navigation")}
+      aria-label={gt`App navigation`}
       className="relative z-10 hidden w-(--app-nav-rail-width) shrink-0 flex-col items-center border-r border-sidebar-border pb-2 md:flex"
       data-app-nav-rail=""
     >
@@ -209,28 +204,28 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
         <RailItem
           active={section === "worklog"}
           icon={<CalendarDaysIcon />}
-          label={gt("Worklog")}
+          label={gt`Worklog`}
           onClick={() => void navigate({ to: "/worklog" })}
         />
         {workflowsReachable ? (
           <RailItem
             active={section === "workflows"}
             icon={<WorkflowIcon />}
-            label={gt("Workflows")}
+            label={gt`Workflows`}
             onClick={() => void navigate({ to: "/workflows" })}
           />
         ) : null}
         <RailItem
           active={section === "plugins"}
           icon={<PuzzleIcon />}
-          label={gt("Plugins")}
+          label={gt`Plugins`}
           onClick={() => void navigate({ to: "/plugins" })}
         />
         {issuesSupported ? (
           <RailItem
             active={section === "issues"}
             icon={<IssueGlyph.issue />}
-            label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+            label={gt({ context: "sidebar link to the list of issues" })`Issues`}
             onClick={() => void navigate({ to: "/issues", search: readIssueListPreferences() })}
           />
         ) : null}
@@ -238,7 +233,7 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
           <RailItem
             active={section === "pullRequests"}
             icon={<PullRequestGlyph.pullRequest />}
-            label={gt("Pull requests")}
+            label={gt`Pull requests`}
             onClick={() =>
               void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() })
             }
@@ -250,7 +245,7 @@ export function AppNavRail({ isElectron }: { readonly isElectron: boolean }) {
         <RailItem
           active={section === "settings"}
           icon={<SettingsIcon />}
-          label={gt("Settings")}
+          label={gt`Settings`}
           onClick={() => void navigate({ to: "/settings" })}
         />
       </SidebarMenu>

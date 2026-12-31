@@ -1,15 +1,15 @@
-import {
-  type EnvironmentId,
-  isOrchestrationV2WorkActive,
-  type PmBoardDelegatedTask,
-  type PmBoardWorkerSummary,
-  type PmWorkerPolicy,
-  type ThreadId,
-  type ThreadRole,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import type {
+  PmBoardDelegatedTask,
+  PmBoardWorkerSummary,
+  PmWorkerPolicy,
+  ThreadRole,
+} from "@t3tools/contracts/pm";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";

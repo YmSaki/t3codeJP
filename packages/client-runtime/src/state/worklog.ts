@@ -1,9 +1,6 @@
-import {
-  type AgentWorklogEntry,
-  type EnvironmentId,
-  type WorklogFilter,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { AgentWorklogEntry, WorklogFilter } from "@t3tools/contracts/worklog";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   deduplicateWorklogEntries,
   getDayBoundsForLocalDate,
@@ -22,7 +19,8 @@ import {
 } from "@t3tools/shared/worklogStats.core";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";

@@ -1,16 +1,17 @@
 import {
   CommandId,
   type EnvironmentId,
-  isProviderAvailable,
   MessageId,
   type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import {
   RepoMonitorError,
   type RepoMonitorEventKind,
   type RepoMonitorEventRecord,
-  type ServerProvider,
-  type ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/repoMonitor";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import type {
   RepoMonitorBranchSnapshot,
   RepoMonitorCandidateEvent,

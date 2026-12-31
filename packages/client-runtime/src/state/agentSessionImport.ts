@@ -1,22 +1,22 @@
-import {
-  type AgentSessionImportDiagnostic,
-  type AgentSessionImportDiagnosticsSummary,
-  type AgentSessionProjectCandidateExtended,
-  type AgentSessionSelectiveImportInput,
-  type EnvironmentId,
-  type ExtendedAgentSessionSource,
-  type ImportedSessionThreadReference,
-  type ImportedSessionThreadSummary,
-  type ThreadId,
-  type UnifiedAgentSessionImportResult,
-  type UnifiedAgentSessionScanResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type {
+  AgentSessionImportDiagnostic,
+  AgentSessionImportDiagnosticsSummary,
+  AgentSessionProjectCandidateExtended,
+  AgentSessionSelectiveImportInput,
+  ExtendedAgentSessionSource,
+  ImportedSessionThreadReference,
+  ImportedSessionThreadSummary,
+  UnifiedAgentSessionImportResult,
+  UnifiedAgentSessionScanResult,
+} from "@t3tools/contracts/agentSessions";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { isSameImportDirectory } from "@t3tools/shared/importNormalizer.core";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";

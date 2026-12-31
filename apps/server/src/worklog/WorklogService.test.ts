@@ -2,14 +2,14 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
   ProjectId,
-  ProviderDriverKind,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
-  WorklogEntryId,
   NonNegativeInt,
   PositiveInt,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { WorklogEntryId } from "@t3tools/contracts/worklog";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

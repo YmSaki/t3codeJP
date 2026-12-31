@@ -5,13 +5,12 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { BellIcon, BellRingIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
@@ -129,8 +128,8 @@ export function WebPushSettingsSection({
           environmentId,
           message:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
-              : m(msg("Could not unsubscribe from Web Push.")),
+              ? (thrownErrorMessage(error, resolve) ?? error.message)
+              : resolve(msg("Could not unsubscribe from Web Push.")),
         });
       }
       setBusy(false);
@@ -140,7 +139,7 @@ export function WebPushSettingsSection({
     if (!vapidKey) {
       setStatusError({
         environmentId,
-        message: gt("VAPID public key is not available from this server yet."),
+        message: gt`VAPID public key is not available from this server yet.`,
       });
       return;
     }
@@ -150,12 +149,10 @@ export function WebPushSettingsSection({
     if (pushResult._tag === "Failure") {
       const pushError = squashAtomCommandFailure(pushResult);
       const message = isWebPushVapidKeyMismatchError(pushError)
-        ? gt(
-            "This browser already has a Web Push subscription for another environment with a different VAPID key. Enabling it here would replace that subscription and stop its notifications.",
-          )
+        ? gt`This browser already has a Web Push subscription for another environment with a different VAPID key. Enabling it here would replace that subscription and stop its notifications.`
         : pushError instanceof Error
           ? pushError.message
-          : gt("Could not enable browser push notifications.");
+          : gt`Could not enable browser push notifications.`;
       setStatusError({ environmentId, message });
       setSupportStatus(getWebPushSupportStatus());
       setBusy(false);
@@ -182,8 +179,8 @@ export function WebPushSettingsSection({
           environmentId,
           message:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
-              : m(msg("Could not register Web Push subscription on the server.")),
+              ? (thrownErrorMessage(error, resolve) ?? error.message)
+              : resolve(msg("Could not register Web Push subscription on the server.")),
         });
       }
       return;
@@ -196,7 +193,7 @@ export function WebPushSettingsSection({
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: gt("Web Push enabled on this device"),
+        title: gt`Web Push enabled on this device`,
       }),
     );
   };
@@ -206,8 +203,8 @@ export function WebPushSettingsSection({
     setBusy(true);
     const testResult = await settlePromise(() =>
       sendLocalTestPushNotification(
-        gt("T3 Code test notification"),
-        gt("Web Push notifications are active on this device."),
+        gt`T3 Code test notification`,
+        gt`Web Push notifications are active on this device.`,
       ),
     );
     setSupportStatus(getWebPushSupportStatus());
@@ -220,52 +217,48 @@ export function WebPushSettingsSection({
         message:
           testError instanceof Error
             ? testError.message
-            : gt("Could not display a test notification."),
+            : gt`Could not display a test notification.`,
       });
       return;
     }
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: gt("Test notification sent"),
+        title: gt`Test notification sent`,
       }),
     );
   };
 
   return (
-    <SettingsSection id="web-push" title={gt("Web Push notifications")} icon={<BellIcon />}>
+    <SettingsSection id="web-push" title={gt`Web Push notifications`} icon={<BellIcon />}>
       {iosStatus.needsHomeScreenInstall ? (
         <Alert variant="info">
-          <AlertTitle>{gt("Add to Home Screen required on iOS Safari")}</AlertTitle>
+          <AlertTitle>{gt`Add to Home Screen required on iOS Safari`}</AlertTitle>
           <AlertDescription>
-            {gt(
-              "To receive Web Push notifications on iOS, tap Share in Safari, choose Add to Home Screen, and open T3 Code from the home screen icon.",
-            )}
+            {gt`To receive Web Push notifications on iOS, tap Share in Safari, choose Add to Home Screen, and open T3 Code from the home screen icon.`}
           </AlertDescription>
         </Alert>
       ) : null}
 
       {!supportStatus.supported && !iosStatus.needsHomeScreenInstall ? (
         <Alert variant="warning">
-          <AlertTitle>{gt("Web Push is unavailable in this browser context")}</AlertTitle>
+          <AlertTitle>{gt`Web Push is unavailable in this browser context`}</AlertTitle>
           <AlertDescription>
-            {gt("Web Push requires HTTPS (such as Tailscale Serve) and Service Worker support.")}
+            {gt`Web Push requires HTTPS (such as Tailscale Serve) and Service Worker support.`}
           </AlertDescription>
         </Alert>
       ) : null}
 
       {error !== null ? (
         <Alert variant="error">
-          <AlertTitle>{gt("Web Push error")}</AlertTitle>
+          <AlertTitle>{gt`Web Push error`}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
 
       <SettingsRow
-        title={gt("Push notifications on this device")}
-        description={gt(
-          "Receive agent approval requests, questions, and completion alerts directly in this browser or installed PWA.",
-        )}
+        title={gt`Push notifications on this device`}
+        description={gt`Receive agent approval requests, questions, and completion alerts directly in this browser or installed PWA.`}
         control={
           <Switch
             checked={isSubscribed}
@@ -286,14 +279,14 @@ export function WebPushSettingsSection({
       />
 
       <SettingsRow
-        title={gt("Device label")}
-        description={gt("Optional name shown in your push subscription list.")}
+        title={gt`Device label`}
+        description={gt`Optional name shown in your push subscription list.`}
         control={
           <div className="flex items-center gap-2">
             <Input
               className="w-44"
               value={deviceLabel}
-              placeholder={gt("e.g. Pixel or iPhone")}
+              placeholder={gt`e.g. Pixel or iPhone`}
               disabled={busy}
               onChange={(event) => {
                 setDeviceLabel(event.target.value);
@@ -308,7 +301,7 @@ export function WebPushSettingsSection({
               }}
             >
               <BellRingIcon />
-              {gt("Test")}
+              {gt`Test`}
             </Button>
           </div>
         }
@@ -320,10 +313,10 @@ export function WebPushSettingsSection({
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate text-sm font-medium text-foreground">
-                  {sub.deviceLabel ?? gt("Browser device")}
+                  {sub.deviceLabel ?? gt`Browser device`}
                 </span>
                 <Badge variant={sub.enabled ? "success" : "secondary"} size="sm">
-                  {sub.enabled ? gt("Active") : gt("Paused")}
+                  {sub.enabled ? gt`Active` : gt`Paused`}
                 </Badge>
               </div>
               <Button
@@ -338,7 +331,7 @@ export function WebPushSettingsSection({
                 }}
               >
                 <Trash2Icon />
-                {gt("Remove")}
+                {gt`Remove`}
               </Button>
             </div>
             <p className="mt-1 truncate text-xs text-muted-foreground">

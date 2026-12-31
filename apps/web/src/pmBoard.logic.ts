@@ -3,9 +3,9 @@ import type {
   PmBoardWorkerSummary,
   PmWorkerPolicy,
   PmWorkerStatus,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pm";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export type PmWorkerBucket = "running" | "waiting" | "completed" | "failed";
 

@@ -2,7 +2,8 @@ import type {
   OtlpEndpointCheckInput,
   OtlpEndpointCheckResult,
   OtlpSignal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import { allowsTelemetryDestination } from "@t3tools/shared/productConfig";
 import * as Clock from "effect/Clock";
@@ -10,11 +11,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpClient } from "effect/http";
-import { OtlpSerialization } from "effect/observability";
+import { telemetryHttpClient } from "./TelemetryHttpClient.ts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "../config.ts";
-import { telemetryHttpClient } from "./TelemetryHttpClient.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const CHECK_TIMEOUT = "5 seconds";
 
@@ -42,12 +44,18 @@ const emptyExport = (
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const httpClient = yield* telemetryHttpClient;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
 
   const running = {
     traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
     metrics: { url: config.otlpMetricsUrl, export: config.otlpMetricsExport },
     logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport },
   } satisfies Record<OtlpSignal, unknown>;
+  const savedKey = {
+    traces: "otlpTracesUrl",
+    metrics: "otlpMetricsUrl",
+    logs: "otlpLogsUrl",
+  } as const satisfies Record<OtlpSignal, string>;
 
   const check = Effect.fn("OtlpEndpointCheck.check")(function* ({
     signal,
@@ -55,7 +63,25 @@ const make = Effect.gen(function* () {
   }: OtlpEndpointCheckInput) {
     if (!allowsTelemetryDestination(url)) return { _tag: "Unreachable", timedOut: false } as const;
     const { url: runningUrl, export: signalExport } = running[signal];
-    const headers = url === runningUrl ? signalExport.headers : undefined;
+    const saved =
+      runningUrl !== undefined && url === runningUrl
+        ? undefined
+        : yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.observability[savedKey[signal]]),
+            Effect.orElseSucceed(() => undefined),
+          );
+    // Clients see saved and running endpoints redacted. A saved endpoint whose credentials changed
+    // since startup can share the running one's redacted form; the saved one is what is shown, so
+    // it is checked, without running headers, as at startup.
+    const isSaved = saved !== undefined && url === redactConfiguredUrl(saved);
+    const isRunning =
+      runningUrl !== undefined &&
+      (url === runningUrl ||
+        (isSaved ? saved === runningUrl : url === redactConfiguredUrl(runningUrl)));
+    const target = isRunning ? runningUrl : isSaved ? saved : url;
+    if (!allowsTelemetryDestination(target))
+      return { _tag: "Unreachable", timedOut: false } as const;
+    const headers = isRunning ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;
       return emptyExport(serialization, signal);
@@ -63,7 +89,7 @@ const make = Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     // Close after reading status so open bodies cannot hang; disable tracing to keep URLs and credentials out of spans.
     const response = yield* HttpClient.withScope(httpClient)
-      .post(url, { body, headers })
+      .post(target, { body, headers })
       .pipe(
         Effect.map(({ status }) => ({ status })),
         Effect.scoped,

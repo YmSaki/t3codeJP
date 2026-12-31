@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export function resolveWorklogEnvironmentSelection<
   T extends { readonly environmentId: EnvironmentId },

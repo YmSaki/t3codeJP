@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { MetaProjectHierarchyTree } from "@t3tools/shared/metaProjectTree.core";
 import { describe, expect, it } from "vite-plus/test";
 

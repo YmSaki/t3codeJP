@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - real SQLite verifies the D1 transaction's deduplication.
+// oxlint-disable effecttsgo/node-builtin-import -- real SQLite verifies the D1 transaction's deduplication.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";

@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { providerReportsPlugins } from "@t3tools/client-runtime/providerSkills";
-import type { EnvironmentId, ProjectId, ProviderDriverKind } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { useGT } from "gt-react";
 import { PuzzleIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
@@ -58,10 +59,10 @@ export function PluginsPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-        <h1 className="truncate text-sm font-semibold">{gt("Plugins")}</h1>
+        <h1 className="truncate text-sm font-semibold">{gt`Plugins`}</h1>
         {workspace ? (
           <Select value={workspaceKey(workspace)} onValueChange={(value) => setChosenKey(value)}>
-            <SelectTrigger size="sm" aria-label={gt("Workspace")} className="ms-auto w-auto">
+            <SelectTrigger size="sm" aria-label={gt`Workspace`} className="ms-auto w-auto">
               <SelectValue>{workspace.title}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -81,7 +82,7 @@ export function PluginsPage() {
           cwd={workspace.cwd}
         />
       ) : (
-        <PluginsEmpty title={gt("No projects.")} />
+        <PluginsEmpty title={gt`No projects.`} />
       )}
     </SidebarInset>
   );
@@ -114,22 +115,22 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
     providersLoaded: loadedProviders !== null,
     scanning,
   });
-  if (view.kind === "loading") return <PluginsEmpty title={gt("Loading plugins…")} />;
+  if (view.kind === "loading") return <PluginsEmpty title={gt`Loading plugins…`} />;
   if (view.kind === "unsupported") {
-    return <PluginsEmpty title={gt("No provider in this environment reports plugins.")} />;
+    return <PluginsEmpty title={gt`No provider in this environment reports plugins.`} />;
   }
   if (view.kind === "failed") {
-    return <PluginsEmpty title={gt("Couldn't load plugins for this workspace.")} />;
+    return <PluginsEmpty title={gt`Couldn't load plugins for this workspace.`} />;
   }
   if (view.kind === "empty") {
-    return <PluginsEmpty title={gt("No enabled plugins in this workspace.")} />;
+    return <PluginsEmpty title={gt`No enabled plugins in this workspace.`} />;
   }
   const missingProviders = view.missing.map(providerLabel).join(", ");
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <aside className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-3 md:flex">
-        <h2 className="px-2 pb-1 text-sm font-semibold">{gt("Enabled")}</h2>
+        <h2 className="px-2 pb-1 text-sm font-semibold">{gt`Enabled`}</h2>
         {catalog.entries.map((entry) => {
           const selected = entry.key === pluginKey;
           return (
@@ -156,22 +157,20 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
           <Alert variant="warning">
             <TriangleAlertIcon />
             <AlertTitle>
-              {gt("Couldn't load plugins from {providers}. This list is incomplete.", {
-                providers: missingProviders,
-              })}
+              {gt`Couldn't load plugins from ${{ providers: missingProviders }}. This list is incomplete.`}
             </AlertTitle>
           </Alert>
         ) : null}
         <Input
-          aria-label={gt("Search plugins")}
-          placeholder={gt("Search plugins")}
+          aria-label={gt`Search plugins`}
+          placeholder={gt`Search plugins`}
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
         {marketplaces.length > 1 ? (
           <ToggleGroup
-            aria-label={gt("Marketplace")}
+            aria-label={gt`Marketplace`}
             value={marketplace === null ? [] : [marketplace]}
             onValueChange={(values) => {
               setMarketplace(values[0] ?? null);
@@ -186,7 +185,7 @@ function WorkspacePlugins(props: { environmentId: EnvironmentId; cwd: string }) 
           </ToggleGroup>
         ) : null}
         {entries.length === 0 ? (
-          <PluginsEmpty title={gt("No plugins found.")} />
+          <PluginsEmpty title={gt`No plugins found.`} />
         ) : (
           <ul className="grid gap-3 lg:grid-cols-2">
             {entries.map((entry) => (

@@ -1,10 +1,10 @@
 import type {
   EnvironmentId,
   IsoDateTime,
-  MetaProjectAppearance,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { MetaProjectAppearance } from "@t3tools/contracts/metaProject";
 
 export type MetaProjectThreadRole = "pm" | "cross_cutting" | "standard";
 

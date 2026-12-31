@@ -1,34 +1,25 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+import { layerTestLink } from "./CloudLink.testkit.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as DesktopDeviceAccess from "./DesktopDeviceAccess.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Semaphore from "effect/Semaphore";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
-import * as NetAddress from "effect/net/NetAddress";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 
-import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
-import * as ConnectReachability from "./ConnectReachability.ts";
-import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -39,8 +30,6 @@ import {
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettings from "../serverSettings.ts";
 
 const encode = (value: string) => new TextEncoder().encode(value);
 const storedActivityConsent = encodeActivityDestination({
@@ -55,6 +44,8 @@ const cloudMintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
 
 const withService = <A, E>(
   options: {
+    readonly policy?: import("@t3tools/contracts/managedPolicy").ManagedPolicyDocument;
+    readonly appliedConfigs?: Array<unknown>;
     readonly officialConnectEnabled?: boolean;
     readonly discover?: () => Response;
     readonly storedRelay?: string;
@@ -110,84 +101,65 @@ const withService = <A, E>(
       },
       { preconnect: () => {} },
     );
-    const linkStateLock = yield* Semaphore.make(1);
-    const layerDependencies = Layer.mergeAll(
-      ServerSettings.ServerSettingsService.layerTest(),
-      Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: (name) =>
-          (options.failActivityRead && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
-          (options.failHoldRead && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)
-            ? Effect.fail(
-                new ServerSecretStore.SecretStoreReadError({
-                  resource: name,
-                  cause: new Error("busy"),
-                }),
-              )
-            : Effect.succeed(Option.fromNullishOr(stored.get(name))),
-        set: (name, value) =>
-          (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
-          (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET)
-            ? Effect.fail(
-                new ServerSecretStore.SecretStorePersistError({
-                  resource: name,
-                  cause: new Error("read-only"),
-                }),
-              )
-            : Effect.sync(() => void stored.set(name, value)),
-        remove: (name) => Effect.sync(() => void stored.delete(name)),
-        create: (name, value) => Effect.sync(() => void stored.set(name, value)),
+    const secrets = ServerSecretStore.ServerSecretStore.of({
+      getOrCreateRandom: (name, bytes) =>
+        Effect.sync(() => {
+          let value = stored.get(name);
+          if (value === undefined) {
+            value = crypto.getRandomValues(new Uint8Array(bytes));
+            stored.set(name, value);
+          }
+          return value;
+        }),
+      get: (name) =>
+        (options.failActivityRead && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
+        (options.failHoldRead && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)
+          ? Effect.fail(
+              new ServerSecretStore.SecretStoreReadError({
+                resource: name,
+                cause: new Error("busy"),
+              }),
+            )
+          : Effect.succeed(Option.fromNullishOr(stored.get(name))),
+      set: (name, value) =>
+        (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
+        (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET)
+          ? Effect.fail(
+              new ServerSecretStore.SecretStorePersistError({
+                resource: name,
+                cause: new Error("read-only"),
+              }),
+            )
+          : Effect.sync(() => void stored.set(name, value)),
+      remove: (name) => Effect.sync(() => void stored.delete(name)),
+      create: (name, value) => Effect.sync(() => void stored.set(name, value)),
+    });
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        assert.equal(request.method, "GET");
+        assert.equal(request.url, "https://relay.t3.codes/v1/environments");
+        assert.equal(request.headers.authorization, "Bearer device-access");
+        if (!options.discover) throw new Error("unexpected discovery");
+        return HttpClientResponse.fromWeb(request, options.discover());
       }),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
-      }),
-      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-        withLinkStateLock: linkStateLock.withPermits(1),
-        applyConfig: () => Effect.succeed({ status: "disabled" as const }),
-      }),
-      ManagedPolicy.layerTest(),
-      Layer.mock(ConnectReachability.ConnectReachability)({
-        latest: Effect.succeedNone,
-      }),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-        issueConnectCredential: (input) =>
-          Effect.sync(() => {
-            connectCredentialRequests.push(input);
-            return { credential: "pairing-credential", expiresAt: DateTime.makeUnsafe(120_000) };
-          }),
-      }),
-      Layer.mock(CliTokenManager.CloudCliTokenManager)({
-        getExistingForRelay: (relayOrigin) =>
-          Effect.succeedSome({
-            relayOrigin,
-            token: {
-              accessToken: "device-access",
-              refreshToken: "refresh",
-              expiresAtEpochMs: 300000,
-            },
-          }),
-      }),
-      Layer.mock(HttpServer.HttpServer)({
-        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-      }),
-      Layer.mock(ServerConfig.ServerConfig)({
-        officialConnectEnabled: options.officialConnectEnabled === true,
-      } as ServerConfig.ServerConfig["Service"]),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.sync(() => {
-            assert.equal(request.method, "GET");
-            assert.equal(request.url, "https://relay.t3.codes/v1/environments");
-            assert.equal(request.headers.authorization, "Bearer device-access");
-            if (!options.discover) throw new Error("unexpected discovery");
-            return HttpClientResponse.fromWeb(request, options.discover());
-          }),
-        ),
-      ),
-      NodeServices.layer,
-      NodePlatformCrypto.layer,
     );
+    const layer = layerTestLink({
+      secrets,
+      http,
+      officialConnectEnabled: options.officialConnectEnabled === true,
+      appliedConfigs: options.appliedConfigs ?? [],
+      ...(options.policy ? { policy: options.policy } : {}),
+      credentialRequests: connectCredentialRequests,
+      account: (relayOrigin) =>
+        Effect.succeedSome({
+          relayOrigin,
+          token: {
+            accessToken: "device-access",
+            refreshToken: "refresh",
+            expiresAtEpochMs: 300000,
+          },
+        }),
+    });
     return yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       return yield* body({
@@ -200,18 +172,7 @@ const withService = <A, E>(
         connectCredentialRequests,
       });
     }).pipe(
-      Effect.provide(
-        CloudLink.layer.pipe(
-          // The mocked secret store cannot create a key pair, and no test reads the signature.
-          Layer.provide(
-            Layer.mock(EnvironmentKeys.EnvironmentSigningKey)({
-              publicKey: "",
-              sign: () => Effect.succeed("environment-signed-proof"),
-            }),
-          ),
-          Layer.provide(layerDependencies),
-        ),
-      ),
+      Effect.provide(layer),
       Effect.provideService(FetchHttpClient.Fetch, fetch),
       Effect.provide(
         ConfigProvider.layer(
@@ -429,7 +390,9 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
       assert.deepEqual(connectCredentialRequests, [
         { proofKeyThumbprint: "client-jkt", requireApproval: false },
       ]);
-      const markers = [...stored.keys()].filter((name) => !before.has(name)).toSorted();
+      const markers = [...stored.keys()]
+        .filter((name) => name.startsWith("cloud-mint-") && !before.has(name))
+        .toSorted();
       assert.lengthOf(markers, 2);
       assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
       assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
@@ -552,68 +515,25 @@ it.effect("keeps an opted-in link across restarts and rejects a mixed issuer", (
 
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>
   Effect.gen(function* () {
-    const stored = new Map<string, Uint8Array>([
-      [CLOUD_LINKED_USER_ID, encode("user-1")],
-      [RELAY_URL_SECRET, encode("https://relay.test")],
-    ]);
     const appliedConfigs: Array<unknown> = [];
-    const layerDependencies = Layer.mergeAll(
-      ServerSettings.ServerSettingsService.layerTest(),
-      Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: (name) => Effect.succeed(Option.fromNullishOr(stored.get(name))),
-        set: (name, value) => Effect.sync(() => void stored.set(name, value)),
-        remove: (name) => Effect.sync(() => void stored.delete(name)),
-      }),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-        withLinkStateLock: (effect) => effect,
-        applyConfig: (config) =>
-          Effect.sync(() => {
-            appliedConfigs.push(config);
-            return { status: "disabled" as const };
-          }),
-      }),
-      ManagedPolicy.layerTest({
-        schemaVersion: 1,
-        organization: "Example Corp",
-        limits: { connect: false },
-      }),
-      Layer.mock(ConnectReachability.ConnectReachability)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-      Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-      Layer.mock(HttpServer.HttpServer)({
-        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-      }),
-      Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("unused")),
-      ),
-      NodeServices.layer,
-      NodePlatformCrypto.layer,
-    );
-    yield* Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
-      assert.deepEqual(appliedConfigs, [null]);
+    yield* withService(
+      {
+        appliedConfigs,
+        policy: { schemaVersion: 1, organization: "Example Corp", limits: { connect: false } },
+      },
+      ({ stored, link }) =>
+        Effect.gen(function* () {
+          assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
+          assert.deepEqual(appliedConfigs, [null]);
 
-      const applyError = yield* link.applyRelayConfig({} as never).pipe(Effect.flip);
-      const mintError = yield* link.mintCredential({} as never).pipe(Effect.flip);
-      assert.equal(applyError.message, "Example Corp's policy does not allow T3 Connect.");
-      assert.equal(mintError._tag, "ManagedPolicyRefusedError");
-    }).pipe(
-      Effect.provide(
-        CloudLink.layer.pipe(
-          // These tests never sign proofs; the mocked secret store cannot create a key pair.
-          Layer.provide(Layer.mock(EnvironmentKeys.EnvironmentSigningKey)({ publicKey: "" })),
-          Layer.provide(layerDependencies),
-        ),
-      ),
+          const applyError = yield* link.applyRelayConfig({} as never).pipe(Effect.flip);
+          const mintError = yield* link.mintCredential({} as never).pipe(Effect.flip);
+          assert.equal(applyError.message, "Example Corp's policy does not allow T3 Connect.");
+          assert.equal(mintError._tag, "ManagedPolicyRefusedError");
+        }),
     );
   }),
 );
-
 it.effect("requires device approval, cancels a pending grant and retries failed removal", () =>
   Effect.scoped(
     Effect.gen(function* () {

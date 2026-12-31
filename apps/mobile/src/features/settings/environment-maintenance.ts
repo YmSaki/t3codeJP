@@ -1,11 +1,11 @@
+import type { ExecutionEnvironmentPlatform } from "@t3tools/contracts/environment";
 import {
   AuthEnvironmentMaintainScope,
   sessionGrantsScope,
   type AuthSessionState,
-  type ExecutionEnvironmentCapabilities,
-  type ExecutionEnvironmentPlatform,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   CLI_RELEASES_PAGE_URL,
   cliArchivePlatformKey,
@@ -17,10 +17,8 @@ import {
   type ReleaseUpdateTarget,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import * as Schema from "effect/Schema";
-
-import { m } from "../../i18n/messages";
 
 export function canMaintainEnvironment(session: AuthSessionState | null, connected: boolean) {
   return (
@@ -66,7 +64,9 @@ async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
   const response = await fetch(url, { signal, headers: { Accept: accept } });
   if (!response.ok) {
     throw new Error(
-      m(msg("Could not check releases ({status}). Try again.", { status: response.status })),
+      (await getMessages())(
+        msg`Could not check releases (${{ status: response.status }}). Try again.`,
+      ),
     );
   }
   return response;
@@ -84,7 +84,9 @@ export async function findEnvironmentUpdate(
   const platform = os === "windows" ? "win32" : os;
   const archive = platform === "unknown" ? undefined : cliArchivePlatformKey(platform, arch);
   if (archive === undefined) {
-    throw new Error(m(msg("Updates are not published for this machine's platform.")));
+    throw new Error(
+      (await getMessages())(msg("Updates are not published for this machine's platform.")),
+    );
   }
   const installer = releaseUpdateInstaller(capabilities);
   if (installer === "disabled") return null;
@@ -133,6 +135,6 @@ export async function findEnvironmentUpdate(
   }
 
   if (version === undefined)
-    throw new Error(m(msg("No {channel} release was found.", { channel })));
+    throw new Error((await getMessages())(msg`No ${{ channel }} release was found.`));
   return compareSemverVersions(version, currentVersion) > 0 ? version : null;
 }

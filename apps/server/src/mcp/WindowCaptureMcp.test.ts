@@ -1,10 +1,10 @@
 import { expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   MAX_WINDOW_DRAFT_TEXT_LENGTH,
   MAX_WINDOW_IMAGE_COORDINATE,
   MAX_WINDOW_SCROLL_PIXELS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopWindowCapture";
 import { Ajv } from "ajv";
 import * as Effect from "effect/Effect";
 

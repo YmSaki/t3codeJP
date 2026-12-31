@@ -13,6 +13,16 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@transcribe-cpp/",
   "koffi",
   "@koromix/",
+  // The dictation cleanup worker requires it from disk and it loads per-platform binaries.
+  "onnxruntime-node",
+  "onnxruntime-common",
+  // The local speech worker imports it from disk to encode MP3 off the server's thread.
+  "@breezystack/lamejs",
+  // Speech Rule Engine reads its rule files from beside its module, and requires these.
+  "speech-rule-engine",
+  "@xmldom/xmldom",
+  "commander",
+  "wicked-good-xpath",
   "@napi-rs/keyring",
   "@clerk/electron-passkeys",
   "node-gyp-build",
@@ -60,25 +70,28 @@ export function selectCliRuntimeExternalDependencies(
 }
 
 /** moduleCount distinguishes a clean bundle from a scan that saw no modules. */
-export function findInlinedExternalPackages(modulePaths: ReadonlyArray<string>): {
+export function findInlinedExternalPackages(modulePaths: Iterable<string>): {
   readonly moduleCount: number;
   readonly inlined: ReadonlyArray<string>;
   readonly inlinedPackages: ReadonlyArray<string>;
 } {
   const packagePattern = /node_modules\/((?:@[^/\s]+\/)?[^/\s]+)\//g;
+
+  let moduleCount = 0;
   const inlined = new Set<string>();
   const inlinedPackages = new Set<string>();
   for (const modulePath of modulePaths) {
+    moduleCount += 1;
     for (const candidate of modulePath.replaceAll("\\", "/").matchAll(packagePattern)) {
       const name = candidate[1];
-      if (name === undefined || name === ".pnpm") continue;
+      if (name === undefined || name === ".pnpm" || inlinedPackages.has(name)) continue;
       inlinedPackages.add(name);
       if (isExternalCliDependency(name)) inlined.add(name);
     }
   }
 
   return {
-    moduleCount: modulePaths.length,
+    moduleCount,
     inlined: [...inlined].sort(),
     inlinedPackages: [...inlinedPackages].sort(),
   };

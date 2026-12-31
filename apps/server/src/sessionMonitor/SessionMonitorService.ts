@@ -1,15 +1,15 @@
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
   SessionMonitorError,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
   type SessionMonitorFinding,
   type SessionMonitorSetInput,
   type SessionMonitorTarget,
   type SessionMonitorThreadState,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sessionMonitor";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";

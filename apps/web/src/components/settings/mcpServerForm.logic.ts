@@ -3,7 +3,7 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
 import * as Schema from "effect/Schema";
 
 /** An environment variable or header being edited. */
@@ -42,13 +42,6 @@ export interface McpOAuthDraft {
   readonly tokenEndpoint: string;
 }
 
-export const newVariableDraft = (variables: readonly McpVariableDraft[]): McpVariableDraft => ({
-  id: (variables.at(-1)?.id ?? -1) + 1,
-  name: "",
-  value: "",
-  sensitive: true,
-});
-
 export function draftOf(name: string, transport?: McpServerTransport): McpServerDraft {
   const variables = (
     transport === undefined ? [] : transport.type === "stdio" ? transport.env : transport.headers
@@ -86,7 +79,7 @@ function oauthDraftOf(
 }
 
 /** A saved secret the user hasn't replaced: the server keeps it when it comes back empty. */
-export const keepsSavedValue = (variable: McpVariableDraft) =>
+const keepsSavedValue = (variable: McpVariableDraft) =>
   variable.savedAs !== undefined && variable.value.length === 0;
 
 export type McpServerDraftProblem =

@@ -3,10 +3,12 @@ import * as NodeOS from "node:os";
 
 import { defaultInclude, defineConfig } from "vite-plus";
 import { resolveProductConfig, toPublicProductConfig } from "@t3tools/shared/productConfig";
+import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import serverPackageJson from "../server/package.json" with { type: "json" };
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
 
 const repoEnv = loadRepoEnv();
 const domTests = ["src/preview/PickPreload.test.ts"];
@@ -33,6 +35,39 @@ const publicConfigDefine = {
 const serverPackageDefine = {
   __T3CODE_SERVER_NODE_ENGINE_RANGE__: JSON.stringify(serverPackageJson.engines.node),
 };
+
+// vp pack uses Rolldown directly, without Vite's ?raw loader.
+const rawAssets: Rolldown.Plugin = {
+  name: "t3code:raw-assets",
+  async load(id) {
+    if (!id.endsWith("?raw")) return null;
+    const file = id.slice(0, -4);
+    this.addWatchFile(file);
+    return { code: await this.fs.readFile(file, { encoding: "utf8" }), moduleType: "text" };
+  },
+};
+
+const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
+
+/**
+ * The preview preload passes `installPageWorld` to `contextBridge.executeInMainWorld`, which runs
+ * the function's source text in the page. Inline the module's imports into the function body so
+ * that text is complete on its own.
+ */
+const pageWorldFunction = (): Rolldown.Plugin => ({
+  name: "t3code:preview-page-world",
+  async load(id) {
+    if (!PAGE_WORLD_MODULE.test(id)) return null;
+    const bundle = await Rolldown.rolldown({ input: id, platform: "browser" });
+    try {
+      const { output } = await bundle.generate({ format: "iife", name: "pageWorld" });
+      for (const file of await bundle.watchFiles) this.addWatchFile(file);
+      return `export function installPageWorld(host) {\n${output[0].code}\nreturn pageWorld.installPageWorld(host);\n}\n`;
+    } finally {
+      await bundle.close();
+    }
+  },
+});
 
 export default defineConfig({
   // Tests load the main-process sources unbundled, so they need the same build-time values.
@@ -67,10 +102,14 @@ export default defineConfig({
         dependsOn: ["t3#build"],
         cache: false,
       },
-      // A local tsbuildinfo is leftover build state, not a typecheck input.
-      typecheck: {
-        command: "effect-tsgo tsrs --noEmit",
-        cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
+      test: {
+        command: "vp test run --passWithNoTests",
+        cache: {
+          // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+          input: [{ auto: true }, "!**/node_modules/.vite/**", "!**/node_modules/.vitest-cache/**"],
+          output: [],
+          untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+        },
       },
     },
   },
@@ -96,6 +135,7 @@ export default defineConfig({
       },
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
+      plugins: [rawAssets],
       clean: true,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
@@ -112,6 +152,8 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
       define: publicConfigDefine,
       entry: [
+        "src/app/DesktopWaylandOutputWorker.ts",
+        "src/backend/DesktopBackendRecoveryWorker.ts",
         "src/electron/WindowsForegroundFocusWorker.ts",
         "src/snapShot/GlobalShiftShortcutWorker.ts",
         "src/snapShot/RegionSnapShotWorker.ts",
@@ -134,7 +176,7 @@ export default defineConfig({
       entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
       clean: false,
       deps: {
-        alwaysBundle: ["@t3tools/shared/productIdentity"],
+        alwaysBundle: ["@t3tools/shared/productIdentity", "@t3tools/shared/compileCache"],
         neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
       },
     },
@@ -158,11 +200,9 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
+      plugins: [pageWorldFunction()],
       deps: {
-        alwaysBundle: (id) =>
-          id === "react-grab" ||
-          id.startsWith("react-grab/") ||
-          id === "@t3tools/shared/keybindingMatching",
+        alwaysBundle: (id) => id === "@t3tools/shared/keybindingMatching",
       },
     },
     {
@@ -184,6 +224,7 @@ export default defineConfig({
     },
   ],
   test: {
+    ...testWorkerLimit(),
     // The Windows lane runs workspace suites concurrently; filesystem-heavy
     // desktop integration tests can exceed Vitest's 5 second default there.
     testTimeout: 15_000,

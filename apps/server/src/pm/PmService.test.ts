@@ -5,17 +5,21 @@ import {
   NodeId,
   EventId,
   RuntimeRequestId,
-  type OrchestrationV2ThreadShell,
   RunId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   PmDispatchError,
   type PmWorkerPolicy,
-  ProjectId,
-  ProviderDriverKind,
-  ThreadId,
   type WorkerContextBrief,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pm";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";

@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectId, RuntimeMode, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import { utf8ByteLength } from "./String.ts";
 

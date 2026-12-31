@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- The SSH smoke test drives local subprocesses and prints their output.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { buildRemoteT3RunnerScript } from "@t3tools/ssh/tunnel";
 import * as NodeAssert from "node:assert/strict";

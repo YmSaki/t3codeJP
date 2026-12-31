@@ -15,11 +15,11 @@ import {
 } from "@t3tools/client-runtime/state/agentSessionImport";
 import type {
   AgentSessionProjectCandidateExtended,
-  EnvironmentId,
   ExtendedAgentSessionSource,
-  MetaProjectId,
   UnifiedAgentSessionImportResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentSessions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MetaProjectId } from "@t3tools/contracts/metaProject";
 import { T, useGT, Var } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -72,17 +72,17 @@ function sourceDisplayLabel(
 ): string {
   switch (source) {
     case "claudeAgent":
-      return gt("Claude Code");
+      return gt`Claude Code`;
     case "codex":
-      return gt("Codex");
+      return gt`Codex`;
     case "pi":
-      return gt("Pi");
+      return gt`Pi`;
     case "cursor":
-      return gt("Cursor");
+      return gt`Cursor`;
     case "opencode":
-      return gt("OpenCode");
+      return gt`OpenCode`;
     case "antigravity":
-      return gt("Antigravity");
+      return gt`Antigravity`;
   }
 }
 
@@ -190,7 +190,7 @@ export function UnifiedImportWizard({
       if (outcome._tag === "Success") {
         collectedResults.push(outcome.value);
       } else {
-        failedDetail = gt("One or more session import requests failed.");
+        failedDetail = gt`One or more session import requests failed.`;
       }
       setImportProgress({ completed: idx + 1, total: payloads.length });
     }
@@ -234,10 +234,10 @@ export function UnifiedImportWizard({
                   }
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt("Target environment")}>
+                <SelectTrigger size="sm" aria-label={gt`Target environment`}>
                   <SelectValue>
                     {connectedEnvironments.find((env) => env.environmentId === activeEnvironmentId)
-                      ?.label ?? gt("Choose environment")}
+                      ?.label ?? gt`Choose environment`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -275,7 +275,7 @@ export function UnifiedImportWizard({
         </div>
 
         <div className="flex flex-col gap-3 border-t border-border/60 pt-3 md:flex-row md:items-center md:justify-between">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={gt("AI sources")}>
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={gt`AI sources`}>
             <Button
               size="xs"
               variant={activeSourceTab === "all" ? "default" : "outline"}
@@ -364,7 +364,7 @@ export function UnifiedImportWizard({
                   )
                 }
               >
-                {allSelected ? gt("Clear selection") : gt("Select all")}
+                {allSelected ? gt`Clear selection` : gt`Select all`}
               </Button>
             </div>
           </div>
@@ -381,8 +381,8 @@ export function UnifiedImportWizard({
                   <FolderGit2Icon className="size-6 opacity-60" />
                   <p>
                     {activeEnvironmentId === null
-                      ? gt("Connect to an environment to scan local AI sessions.")
-                      : gt("No matching projects found for the current source and time window.")}
+                      ? gt`Connect to an environment to scan local AI sessions.`
+                      : gt`No matching projects found for the current source and time window.`}
                   </p>
                 </div>
               ) : (
@@ -529,11 +529,11 @@ export function UnifiedImportWizard({
                     })
                   }
                 >
-                  <SelectTrigger size="sm" aria-label={gt("Target MetaProject")}>
+                  <SelectTrigger size="sm" aria-label={gt`Target MetaProject`}>
                     <SelectValue>
                       {availableMetaProjects.find(
                         (mp) => mp.id === selectionState.targetMetaProjectId,
-                      )?.title ?? gt("Standalone (no MetaProject)")}
+                      )?.title ?? gt`Standalone (no MetaProject)`}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -557,8 +557,8 @@ export function UnifiedImportWizard({
               <Input
                 value={sessionIdsDraft}
                 onChange={(event) => setSessionIdsDraft(event.target.value)}
-                placeholder={gt("Comma-separated IDs or leave blank for all")}
-                aria-label={gt("Specific session IDs")}
+                placeholder={gt`Comma-separated IDs or leave blank for all`}
+                aria-label={gt`Specific session IDs`}
               />
             </div>
           </div>

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vitest shard sequencer runs in Node outside any Effect runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vitest shard sequencer runs in Node outside any Effect runtime.
 import * as NodePath from "node:path";
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 import browserShardWeights from "./browserShardWeights.json" with { type: "json" };

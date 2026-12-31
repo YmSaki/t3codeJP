@@ -890,7 +890,7 @@ test("MAIN_CI_EQUIVALENCE_CONTRACT aligns with real .github/workflows/ci.yml che
   assert.equal(MAIN_CI_EQUIVALENCE_CONTRACT.workflowId, "ci.yml");
   assert.ok(ciWorkflow.includes("name: Changes"));
   assert.ok(ciWorkflow.includes("name: Lint"));
-  assert.ok(ciWorkflow.includes("vp check"));
+  assert.ok(ciWorkflow.includes("vp exec effect-tsgo vp check"));
   assert.ok(ciWorkflow.includes("name: Build and Typecheck"));
   assert.ok(ciWorkflow.includes("vpr typecheck"));
   assert.ok(ciWorkflow.includes("verify-built-boot.ts"));

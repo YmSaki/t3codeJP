@@ -2,19 +2,18 @@ import {
   createPmBoardEnvironmentAtoms,
   type PmPolicyUpdateTarget,
 } from "@t3tools/client-runtime/state/pmBoard";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PmBoardWorkerSummary,
   PmDispatchBatchInput,
   PmWorkerPolicy,
-  ScopedThreadRef,
-  ThreadId,
   ThreadRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pm";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";

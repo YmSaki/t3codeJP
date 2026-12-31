@@ -1,4 +1,4 @@
-import type { MetaProjectAppearance } from "@t3tools/contracts";
+import type { MetaProjectAppearance } from "@t3tools/contracts/metaProject";
 
 export function metaProjectAppearancePatch(
   supported: boolean,

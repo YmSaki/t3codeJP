@@ -1,9 +1,9 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- ECDH, HKDF-style HMAC and AES-GCM for RFC 8291, ES256 for RFC 8292
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- ECDH, HKDF-style HMAC and AES-GCM for RFC 8291, ES256 for RFC 8292
 import * as NodeCrypto from "node:crypto";
 import type * as NodeNet from "node:net";
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import { WebPushError } from "@t3tools/contracts";
+import { WebPushError } from "@t3tools/contracts/selfHost";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

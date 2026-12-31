@@ -1,11 +1,11 @@
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
 import {
-  AuthMcpClientAccess,
-  ENVIRONMENT_NAME_MAX_LENGTH,
-  EnvironmentId,
   PeerLinkError,
   peerLinkFailureKind,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,7 +21,6 @@ import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -31,7 +30,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-
+import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   authLocationFlags,
@@ -60,7 +59,7 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
     ),
     Effect.provide(
       PeerLinks.layer.pipe(
-        Layer.provide(Layer.merge(ServerSecretStore.layer, FetchHttpClient.layer)),
+        Layer.provide(ServerSecretStore.layer),
         Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         Layer.provide(
           ServerSettings.layer.pipe(
@@ -103,6 +102,10 @@ export class EnvironmentLinkUsageError extends Schema.TaggedError<EnvironmentLin
   override get message(): string {
     return this.detail;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class EnvironmentLinkBatchError extends Schema.TaggedError<EnvironmentLinkBatchError>()(
@@ -111,6 +114,10 @@ export class EnvironmentLinkBatchError extends Schema.TaggedError<EnvironmentLin
 ) {
   override get message(): string {
     return `${this.failed} of ${this.total} environments were not linked.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -200,7 +207,7 @@ const readLinkBatch = Effect.fn("environment.readLinkBatch")(function* (from: st
     );
   }
   const fs = yield* FileSystem.FileSystem;
-  return yield* fs.readFileString(from);
+  return yield* fs.readFileString(yield* expandHomePath(from));
 });
 
 const environmentLinkCommand = Command.make("link", {
@@ -212,7 +219,9 @@ const environmentLinkCommand = Command.make("link", {
     Argument.optional,
   ),
   alternateUrl: Flag.String("url").pipe(
-    Flag.withDescription("Another address for the same environment, tried after the first."),
+    Flag.withDescription(
+      "Another address for the same environment. An encrypted one is used instead of a plain http LAN address.",
+    ),
     Flag.atLeast(0),
   ),
   pairingCode: Flag.String("pairing-code").pipe(
@@ -233,12 +242,16 @@ const environmentLinkCommand = Command.make("link", {
   ),
 }).pipe(
   Command.withDescription(
-    "Link another T3 Code environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
+    "Link another T3 Code environment, so agents here can work there. It shows up there under Clients in Settings → Sharing & access, where it can be revoked.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       if (Option.isSome(flags.from)) {
-        if (Option.isSome(flags.url) || Option.isSome(flags.pairingCode)) {
+        if (
+          Option.isSome(flags.url) ||
+          Option.isSome(flags.pairingCode) ||
+          flags.alternateUrl.length > 0
+        ) {
           return yield* new EnvironmentLinkUsageError({
             detail: "--from takes its addresses and pairing codes from the file.",
           });
@@ -289,19 +302,22 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ...authLocationFlags,
   environmentId: Argument.String("environment-id").pipe(
     Argument.withDescription("The linked environment's id, from `t3 environment list`."),
+    Argument.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
   ),
 }).pipe(
   Command.withDescription(
-    "Forget a linked environment here. Revoke it in that environment's Sharing & access to end its session there too.",
+    "Forget a linked environment here, and end its session there when that environment answers.",
   ),
   Command.withHandler((flags) =>
     runWithPeerLinks(flags, (links) =>
       Effect.gen(function* () {
-        const removed = yield* links.unlink(EnvironmentId.make(flags.environmentId));
+        const { removed, endedThere } = yield* links.unlink(flags.environmentId);
         yield* Console.log(
-          removed
-            ? `Forgot ${flags.environmentId}. Revoke it in that environment's Sharing & access to end its session there.\n`
-            : `No linked environment ${flags.environmentId}.\n`,
+          !removed
+            ? `No linked environment ${flags.environmentId}.\n`
+            : endedThere
+              ? `Forgot ${flags.environmentId} and ended its session there.\n`
+              : `Forgot ${flags.environmentId}. It did not answer, so revoke it in that environment's Sharing & access to end its session there.\n`,
         );
       }),
     ),
@@ -314,6 +330,10 @@ export class EnvironmentNameUsageError extends Schema.TaggedError<EnvironmentNam
 ) {
   override get message(): string {
     return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

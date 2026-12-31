@@ -9,12 +9,13 @@ import {
   ArtifactStateVersion,
   ArtifactTitle,
   ArtifactVersionNumber,
-  OrchestratorMcpFailure,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/artifact";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ArtifactService from "../../../artifact/ArtifactService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

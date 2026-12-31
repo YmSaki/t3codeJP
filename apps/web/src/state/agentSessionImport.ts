@@ -5,9 +5,9 @@ import {
   filterImportProjectCandidates,
   toScanAllRpcInput,
 } from "@t3tools/client-runtime/state/agentSessionImport";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";

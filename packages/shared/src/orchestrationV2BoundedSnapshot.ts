@@ -2,7 +2,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Base64Url from "effect/encoding/Base64Url";
 

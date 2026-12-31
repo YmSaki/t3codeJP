@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the test decrypts and verifies with the receiver's keys.
+// oxlint-disable effecttsgo/node-builtin-import -- the test decrypts and verifies with the receiver's keys.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeDns from "node:dns";
 import * as NodeHttp from "node:http";
@@ -6,7 +6,7 @@ import type * as NodeNet from "node:net";
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { expect, it } from "@effect/vitest";
-import { WebPushSubscriptionId } from "@t3tools/contracts";
+import { WebPushSubscriptionId } from "@t3tools/contracts/selfHost";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";

@@ -150,7 +150,7 @@ export function allowsTelemetryDestination(value: string): boolean {
   );
 }
 
-function isUpstreamHost(hostname: string): boolean {
+export function isUpstreamHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   return host === "t3.codes" || host.endsWith(".t3.codes");
 }
@@ -216,6 +216,15 @@ export function parseForkOwnedOrigin(name: string, input: string): string {
     throw new Error(`${name} must be an HTTPS domain origin.`);
   }
   return url.origin;
+}
+
+export function hostedPairingOrigin(input: string | null | undefined): string | null {
+  if (!input) return null;
+  try {
+    return parseForkOwnedOrigin("hostedAppUrl", input);
+  } catch {
+    return null;
+  }
 }
 
 /**

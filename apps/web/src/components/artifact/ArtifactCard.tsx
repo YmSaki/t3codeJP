@@ -6,9 +6,8 @@ import {
   ArtifactStateConflictError,
   type Artifact,
   type ArtifactId,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/artifact";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildMarkdownDocumentRevisionPrompt,
   listTaskCheckboxes,
@@ -61,7 +60,7 @@ export function ArtifactCard(props: ArtifactCardProps) {
         artifactId: artifact.id,
         content: toggled.markdown,
         author: "user",
-        summary: gt("Toggled task #{number}", { number: index + 1 }),
+        summary: gt`Toggled task #${{ number: index + 1 }}`,
         expectedVersion: version.version,
       },
     });
@@ -71,8 +70,8 @@ export function ArtifactCard(props: ArtifactCardProps) {
       if (isArtifactStateConflict(err)) artifactQuery.refresh();
       toastManager.add({
         type: "error",
-        title: gt("Could not update checkbox"),
-        description: err instanceof Error ? err.message : gt("Failed to revise artifact."),
+        title: gt`Could not update checkbox`,
+        description: err instanceof Error ? err.message : gt`Failed to revise artifact.`,
       });
     }
   };
@@ -106,13 +105,13 @@ export function ArtifactCard(props: ArtifactCardProps) {
         }
         toastManager.add({
           type: "success",
-          title: gt("Revision request sent"),
+          title: gt`Revision request sent`,
         });
       } else {
         toastManager.add({
           type: "warning",
-          title: gt("Revision request was not sent"),
-          description: gt("No active turn could be started for this thread."),
+          title: gt`Revision request was not sent`,
+          description: gt`No active turn could be started for this thread.`,
         });
       }
       return;
@@ -121,8 +120,8 @@ export function ArtifactCard(props: ArtifactCardProps) {
       const err = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not send revision request"),
-        description: err instanceof Error ? err.message : gt("Request failed."),
+        title: gt`Could not send revision request`,
+        description: err instanceof Error ? err.message : gt`Request failed.`,
       });
     }
   };
@@ -140,9 +139,7 @@ export function ArtifactCard(props: ArtifactCardProps) {
             <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
           )}
           <span className="truncate text-sm font-medium text-foreground">{artifact.title}</span>
-          <Badge variant="secondary">
-            {artifact.kind === "html" ? gt("HTML") : gt("Markdown")}
-          </Badge>
+          <Badge variant="secondary">{artifact.kind === "html" ? gt`HTML` : gt`Markdown`}</Badge>
           <Badge variant="outline">
             <T>
               v<Var>{artifact.currentVersion}</Var>
@@ -152,7 +149,7 @@ export function ArtifactCard(props: ArtifactCardProps) {
         {props.onOpenPanel !== undefined ? (
           <Button size="sm" variant="outline" onClick={() => props.onOpenPanel?.(artifact.id)}>
             <PanelRightOpenIcon />
-            <span>{gt("Open panel")}</span>
+            <span>{gt`Open panel`}</span>
           </Button>
         ) : null}
       </div>
@@ -191,7 +188,7 @@ export function ArtifactCard(props: ArtifactCardProps) {
           <Input
             size="compact"
             className="flex-1"
-            placeholder={gt("Request a quick revision...")}
+            placeholder={gt`Request a quick revision...`}
             value={quickComment}
             onChange={(event) => setQuickComment(event.target.value)}
           />
@@ -204,7 +201,7 @@ export function ArtifactCard(props: ArtifactCardProps) {
             }}
           >
             <SendIcon />
-            <span>{gt("Send")}</span>
+            <span>{gt`Send`}</span>
           </Button>
         </div>
       ) : null}

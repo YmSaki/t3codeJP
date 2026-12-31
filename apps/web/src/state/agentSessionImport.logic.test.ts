@@ -1,6 +1,6 @@
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { filterImportProjectCandidates } from "@t3tools/client-runtime/state/agentSessionImport";
-import type { AgentSessionProjectCandidateExtended } from "@t3tools/contracts";
+import type { AgentSessionProjectCandidateExtended } from "@t3tools/contracts/agentSessions";
 import { expect, it, vi } from "vite-plus/test";
 
 import { getNowMinuteMs } from "../hooks/useNowMinute";

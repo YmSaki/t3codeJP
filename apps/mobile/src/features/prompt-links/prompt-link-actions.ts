@@ -1,27 +1,33 @@
+import { mobilePromptShareUrl } from "../../lib/hostedApp";
 import * as Dialog from "../../components/ui/Dialog";
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg, type M } from "gt-react-native";
 
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { mobilePromptShareUrl } from "../../lib/hostedApp";
+import { appAtomRegistry } from "../../state/atom-registry";
 import {
   getComposerDraftSnapshot,
+  replaceComposerDraftAttachments,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
-import { linkedThreadDraftAction } from "./prompt-link-model";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
+import { linkedThreadDraftAction, promptLinkNotice } from "./prompt-link-model";
 
-export function showPromptLinkNotice(notice: string): void {
+export function showPromptLinkNotice(m: M, notice: string): void {
   Dialog.alert(m(msg("Prompt from a link")), notice);
+}
+
+function replaceDraftWithPrompt(draftKey: string, text: string): void {
+  replaceComposerDraftAttachments(draftKey, []);
+  setComposerDraftText(draftKey, text);
 }
 
 export async function applyLinkedPromptToThreadDraft(
   draftKey: string,
   prompt: LinkedPrompt,
-  notice: string,
 ): Promise<void> {
+  const m = await getMessages();
   try {
     await waitForComposerDraftsLoaded();
   } catch {
@@ -31,27 +37,31 @@ export async function applyLinkedPromptToThreadDraft(
     );
     return;
   }
-  const action = linkedThreadDraftAction(getComposerDraftSnapshot(draftKey).text, prompt.text);
+  const notice = promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }, m);
+  const draft = getComposerDraftSnapshot(draftKey);
+  const action = linkedThreadDraftAction(draft.text, prompt.text, draft.attachments.length > 0);
   if (action !== "ask") {
-    if (action === "fill") setComposerDraftText(draftKey, prompt.text);
-    showPromptLinkNotice(notice);
+    if (action === "fill") replaceDraftWithPrompt(draftKey, prompt.text);
+    showPromptLinkNotice(m, notice);
     return;
   }
   Dialog.alert(m(msg("Linked prompt ready. Replace draft?")), notice, [
     { text: m(msg("Keep mine")), style: "cancel" },
     {
-      text: m(msg("Replace", { $context: "verb, replaces the draft" })),
-      onPress: () => setComposerDraftText(draftKey, prompt.text),
+      text: m(msg({ context: "verb, replaces the draft" })`Replace`),
+      onPress: () => {
+        // A voice note belongs to the replaced draft; dictation still goes into the new text.
+        const { session } = appAtomRegistry.get(voiceInputAtom);
+        if (session.getSnapshot().rawAudio) session.cancel(draftKey);
+        replaceDraftWithPrompt(draftKey, prompt.text);
+      },
     },
   ]);
 }
 
 export async function copyPromptLink(prompt: string): Promise<void> {
-  if (
-    !(await tryCopyTextWithHaptic(mobilePromptShareUrl(prompt), {
-      target: "prompt link",
-    }))
-  ) {
+  const m = await getMessages();
+  if (!(await tryCopyTextWithHaptic(mobilePromptShareUrl(prompt), { target: "prompt link" }))) {
     Dialog.alert(m(msg("Could not copy")), m(msg("Try again.")));
   }
 }

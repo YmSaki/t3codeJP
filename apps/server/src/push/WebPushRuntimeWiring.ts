@@ -1,4 +1,4 @@
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -83,6 +83,7 @@ export const runWebPushNotifications = Effect.fn("WebPushRuntimeWiring.run")(fun
     Effect.tapError((error) =>
       Effect.logWarning("web push domain event stream failed; resubscribing", { error }),
     ),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- the event subscriber must reconnect after stream failures until its service scope closes
     Effect.retry(Schedule.spaced(STREAM_RETRY_DELAY)),
   );
 });

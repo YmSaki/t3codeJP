@@ -3,7 +3,7 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
-import type { ThreadEnvMode } from "@t3tools/contracts";
+import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 
 import {
   resolveCurrentWorkspaceLabel,
@@ -87,9 +87,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <FolderIcon className="size-3" />
         )}
         <ComposerContextLabel>
-          {forceNewWorktree
-            ? resolveEnvModeLabel("worktree", m)
-            : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)}
+          <bdi dir="ltr">
+            {forceNewWorktree
+              ? resolveEnvModeLabel("worktree", m)
+              : resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)}
+          </bdi>
         </ComposerContextLabel>
       </span>
     );
@@ -98,10 +100,13 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       <SharedTooltipTrigger
         render={lockedRow}
         label={
-          forceNewWorktree
-            ? gt("Each model starts in its own worktree.")
-            : (activeWorktreePath ??
-              resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m))
+          forceNewWorktree ? (
+            gt`Each model starts in its own worktree.`
+          ) : activeWorktreePath ? (
+            <bdi dir="ltr">{activeWorktreePath}</bdi>
+          ) : (
+            resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
+          )
         }
       />
     );
@@ -125,7 +130,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <ComposerSelectControl
             size="xs"
             className="min-w-0 shrink"
-            aria-label={gt("Workspace")}
+            aria-label={gt`Workspace`}
             data-composer-shortcut="composer.workspace"
             data-composer-context-control
             onMouseDownCapture={stopContextMenuMouseDown}

@@ -103,7 +103,7 @@ function spawn(args, env, log) {
   const handle = {
     kill: (s) => {
       try {
-        process.kill(-child.pid, s);
+        if (child.pid !== undefined && child.pid > 0) process.kill(-child.pid, s);
       } catch {}
     },
   };

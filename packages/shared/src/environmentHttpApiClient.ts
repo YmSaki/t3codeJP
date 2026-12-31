@@ -1,4 +1,4 @@
-import { EnvironmentHttpApi } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 export const environmentHttpApiBaseUrl = (httpBaseUrl: string): string => {

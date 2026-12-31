@@ -1,11 +1,12 @@
-import type { DesktopConnectAction, DesktopConnectState, EnvironmentId } from "@t3tools/contracts";
+import type { DesktopConnectAction, DesktopConnectState } from "@t3tools/contracts/environmentHttp";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { desktopDevice } from "~/cloud/linkEnvironmentAtoms";
 import { invalidateDesktopConnectDiscovery } from "./useDesktopConnectDiscovery";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { OFFICIAL_CONNECT } from "@t3tools/shared/productConfig";
 import { officialConnectPreference } from "~/cloud/publicConfig";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+import { useMessages } from "gt-react";
 import { T, useGT } from "gt-react";
 import { useState, useEffect, useEffectEvent, type ReactNode } from "react";
 
@@ -37,18 +38,14 @@ export function LocalEnvironmentSetting() {
       setEnabled={window.desktopBridge?.setLocalEnvironmentEnabled}
       description={
         enabled
-          ? gt(
-              "Run agents on this computer. Turn off to use T3 Code only with remote environments.",
-            )
-          : gt("Turned off. Agents only run in remote environments.")
+          ? gt`Run agents on this computer. Turn off to use T3 Code only with remote environments.`
+          : gt`Turned off. Agents only run in remote environments.`
       }
-      confirmTitle={enabled ? gt("Turn off local environment?") : gt("Turn on local environment?")}
+      confirmTitle={enabled ? gt`Turn off local environment?` : gt`Turn on local environment?`}
       confirmDescription={
         enabled
-          ? gt(
-              "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
-            )
-          : gt("T3 Code will restart and start running a server on this computer again.")
+          ? gt`T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.`
+          : gt`T3 Code will restart and start running a server on this computer again.`
       }
     />
   );
@@ -79,7 +76,7 @@ function LinkedConnectSetting({ environmentId }: { readonly environmentId: Envir
 
   const request = async (action: DesktopConnectAction) => {
     const result = await run({ target: { environmentId }, action });
-    if (result._tag === "Failure") throw new Error(gt("Could not update T3 Connect access."));
+    if (result._tag === "Failure") throw new Error(gt`Could not update T3 Connect access.`);
     return result.value;
   };
   const update = async (action: DesktopConnectAction) => {
@@ -89,7 +86,7 @@ function LinkedConnectSetting({ environmentId }: { readonly environmentId: Envir
     if (action === "disconnect" || next?.status === "linked") invalidateDesktopConnectDiscovery();
     setBusy(false);
     if (next) setState(next);
-    else setError(gt("Could not update T3 Connect access."));
+    else setError(gt`Could not update T3 Connect access.`);
     return next;
   };
 
@@ -128,17 +125,17 @@ function LinkedConnectSetting({ environmentId }: { readonly environmentId: Envir
         beforeDisable={async () => {
           const result = await update("disconnect");
           if (result?.status !== "idle" && result?.status !== "unavailable") {
-            throw new Error(gt("Could not update T3 Connect access."));
+            throw new Error(gt`Could not update T3 Connect access.`);
           }
         }}
       />
       <SettingsRow
-        title={gt("Share this computer")}
+        title={gt`Share this computer`}
         description={
           error ??
           (state?.status === "pending" ? (
             <span>
-              {gt("Enter this code on the official website to share this computer.")}{" "}
+              {gt`Enter this code on the official website to share this computer.`}{" "}
               <strong className="select-all font-mono">{state.userCode}</strong>{" "}
               <a
                 href={state.verificationUrl}
@@ -146,23 +143,23 @@ function LinkedConnectSetting({ environmentId }: { readonly environmentId: Envir
                 rel="noreferrer"
                 className="underline"
               >
-                {gt("Open verification page")}
+                {gt`Open verification page`}
               </a>
             </span>
           ) : status === "linked" ? (
-            gt("Linked. Sign in to the same account on your phone.")
+            gt`Linked. Sign in to the same account on your phone.`
           ) : status === "failed" ? (
-            gt("Sign-in failed, was denied or expired. Request a new code.")
+            gt`Sign-in failed, was denied or expired. Request a new code.`
           ) : status === "tunnel-failed" ? (
-            gt("Could not start the tunnel. Disconnect and try again.")
+            gt`Could not start the tunnel. Disconnect and try again.`
           ) : status === "unlink-failed" ? (
-            gt("Could not remove the account link. Try disconnecting again.")
+            gt`Could not remove the account link. Try disconnecting again.`
           ) : status === "unavailable" ? (
-            gt("Could not update T3 Connect access.")
+            gt`Could not update T3 Connect access.`
           ) : waiting || busy || !state ? (
-            gt("Connecting…")
+            gt`Connecting…`
           ) : (
-            gt("Only approve a code you requested on this computer.")
+            gt`Only approve a code you requested on this computer.`
           ))
         }
         control={
@@ -190,7 +187,7 @@ function LinkedConnectSetting({ environmentId }: { readonly environmentId: Envir
               disabled={busy || !state}
               onClick={() => void update(status === "unavailable" ? "status" : "start")}
             >
-              {status === "unavailable" ? gt("Retry") : gt("Get device code")}
+              {status === "unavailable" ? gt`Retry` : gt`Get device code`}
             </Button>
           )
         }
@@ -221,26 +218,20 @@ function OfficialConnectRow({
         await setEnabled(next);
       }}
       denial={enabled ? undefined : denial}
-      description={gt(
-        "After restarting, choose Share this computer and confirm the device code on the T3 Tools website.",
-      )}
-      confirmTitle={enabled ? gt("Disable official T3 Connect?") : gt("Allow official T3 Connect?")}
+      description={gt`After restarting, choose Share this computer and confirm the device code on the T3 Tools website.`}
+      confirmTitle={enabled ? gt`Disable official T3 Connect?` : gt`Allow official T3 Connect?`}
       confirmDescription={
         <>
           {enabled
-            ? gt(
-                "Restarting stops local agents and terminals and disconnects this computer from the official relay.",
-              )
-            : gt(
-                "Restarting stops local agents and terminals. T3CodeJP is an unofficial client. Using the service is subject to T3 Tools’ terms and privacy policy.",
-              )}{" "}
+            ? gt`Restarting stops local agents and terminals and disconnects this computer from the official relay.`
+            : gt`Restarting stops local agents and terminals. T3CodeJP is an unofficial client. Using the service is subject to T3 Tools’ terms and privacy policy.`}{" "}
           <a
             className="underline"
             href={OFFICIAL_CONNECT.termsUrl}
             target="_blank"
             rel="noreferrer"
           >
-            {gt("Terms of Service")}
+            {gt`Terms of Service`}
           </a>
           {" · "}
           <a
@@ -249,7 +240,7 @@ function OfficialConnectRow({
             target="_blank"
             rel="noreferrer"
           >
-            {gt("Privacy Policy")}
+            {gt`Privacy Policy`}
           </a>
         </>
       }
@@ -275,6 +266,7 @@ function RestartSetting({
   readonly denial?: string | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -289,7 +281,7 @@ function RestartSetting({
       setError(
         cause instanceof Error
           ? (thrownErrorMessage(cause, m) ?? cause.message)
-          : gt("Couldn't change this setting."),
+          : gt`Couldn't change this setting.`,
       );
       setIsUpdating(false);
     }
@@ -339,9 +331,9 @@ function RestartSetting({
                   <T>Restarting…</T>
                 </>
               ) : enabled ? (
-                gt("Restart and turn off")
+                gt`Restart and turn off`
               ) : (
-                gt("Restart and turn on")
+                gt`Restart and turn on`
               )}
             </Button>
           </AlertDialogFooter>

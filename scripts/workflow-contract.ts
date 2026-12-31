@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs workflow steps in child processes from copied checkouts.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs workflow steps in child processes from copied checkouts.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

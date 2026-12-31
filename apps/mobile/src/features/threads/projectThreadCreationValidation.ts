@@ -1,4 +1,4 @@
-import type { ThreadEnvMode } from "@t3tools/contracts";
+import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 export function resolveProjectThreadCreationBranch(input: {
   readonly workspaceMode: ThreadEnvMode;
   readonly selectedBranch: string | null;

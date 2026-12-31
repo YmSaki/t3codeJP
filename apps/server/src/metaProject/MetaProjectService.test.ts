@@ -1,5 +1,7 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, MetaProjectId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MetaProjectId } from "@t3tools/contracts/metaProject";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -347,6 +349,7 @@ it.effect("resolves local member-project threads from the projections", () =>
           Layer.mergeAll(MetaProjectStore.layer, ProjectStore.layer, ProjectionStoreV2.layer),
         ),
         Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provide(NodeCrypto.layer),
       ),
     ),
   ),

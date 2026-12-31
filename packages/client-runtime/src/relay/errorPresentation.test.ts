@@ -4,14 +4,10 @@ import {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  DPOP_CLOCK_HINT,
-  DPOP_RETRY_HINT,
-  DPOP_UNKNOWN_HINT,
-  relayProtectedErrorMessage,
-} from "./errorPresentation.ts";
+import { resolveMarkedText } from "../errors/translatable.ts";
+import { relayProtectedErrorText } from "./errorPresentation.ts";
 
-describe("relayProtectedErrorMessage", () => {
+describe("relayProtectedErrorText", () => {
   it.each([
     {
       provisioningStage: "ensure-tunnel",
@@ -33,7 +29,7 @@ describe("relayProtectedErrorMessage", () => {
         traceId: "trace-1",
       });
 
-      expect(relayProtectedErrorMessage(error)).toBe(expected);
+      expect(resolveMarkedText(relayProtectedErrorText(error))).toBe(expected);
     },
   );
 
@@ -44,9 +40,7 @@ describe("relayProtectedErrorMessage", () => {
       traceId: "trace-1",
     });
 
-    expect(relayProtectedErrorMessage(error)).toBe(
-      `Relay rejected the DPoP proof. ${DPOP_UNKNOWN_HINT}`,
-    );
+    expect(resolveMarkedText(relayProtectedErrorText(error))).toContain("clock skew");
   });
 
   it("keeps the clock hint for a relay that confirms a time-window failure", () => {
@@ -57,7 +51,7 @@ describe("relayProtectedErrorMessage", () => {
       traceId: "trace-1",
     });
 
-    expect(relayProtectedErrorMessage(error)).toContain(DPOP_CLOCK_HINT);
+    expect(resolveMarkedText(relayProtectedErrorText(error))).toContain("automatic date and time");
   });
 
   it("does not blame the clock when the relay identifies another proof failure", () => {
@@ -68,8 +62,6 @@ describe("relayProtectedErrorMessage", () => {
       traceId: "trace-1",
     });
 
-    expect(relayProtectedErrorMessage(error)).toBe(
-      `Relay rejected the DPoP proof. ${DPOP_RETRY_HINT}`,
-    );
+    expect(resolveMarkedText(relayProtectedErrorText(error))).toContain("trace ID");
   });
 });

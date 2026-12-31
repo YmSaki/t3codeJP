@@ -1,9 +1,7 @@
-import {
-  AuthSettingsWriteScope,
-  ENVIRONMENT_NAME_MAX_LENGTH,
-  type EnvironmentId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -43,11 +41,11 @@ function RenameEnvironmentForm({
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const blocked =
     serverConfig === null
-      ? gt("Connect to this environment to rename it.")
+      ? gt`Connect to this environment to rename it.`
       : serverConfig.environment.capabilities.environmentName !== true
-        ? gt("Update T3 Code on this environment to rename it.")
+        ? gt`Update T3CodeJP on this environment to rename it.`
         : !canWriteSettings
-          ? gt("Your session on this environment cannot change its settings.")
+          ? gt`Your session on this environment cannot change its settings.`
           : null;
   // Follows the live name until edited, so a rename from another device is not undone here.
   const [draft, setDraft] = useState<string | null>(null);
@@ -100,7 +98,7 @@ function RenameEnvironmentForm({
             onChange={(event) =>
               setDraft(event.target.value === target.label ? null : event.target.value)
             }
-            placeholder={gt("Machine name")}
+            placeholder={gt`Machine name`}
             maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
             disabled={saving || blocked !== null}
             autoFocus
@@ -113,7 +111,7 @@ function RenameEnvironmentForm({
           <T>Cancel</T>
         </DialogClose>
         <Button type="submit" disabled={!canSave}>
-          {saving ? gt("Saving…") : gt("Save")}
+          {saving ? gt`Saving…` : gt`Save`}
         </Button>
       </DialogFooter>
     </form>

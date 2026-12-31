@@ -1,13 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2RunStatus,
-  type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2RunStatus,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import type { SessionMonitorClassificationResult } from "@t3tools/provider-core/server/textGeneration";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -154,6 +152,7 @@ const makeHarness = (options: {
             ),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
+          pollsChecks: () => false,
           summary: () => Effect.succeed({ headSha: HEAD } as never),
         }),
         ServerSettings.layerTest(),

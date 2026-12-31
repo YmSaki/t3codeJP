@@ -6,6 +6,8 @@ import * as Jwk from "effect/jose/Jwk";
 import * as Jws from "effect/jose/Jws";
 import * as Jwt from "effect/jose/Jwt";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 
 export const RELAY_LINK_PROOF_TYP = "t3-env-link+jwt";
@@ -69,30 +71,63 @@ export const importRelayPrivateKey = (pem: string) =>
 /** Parses an SPKI PEM relay verification key once, for callers that verify repeatedly. */
 export const importRelayPublicKey = (pem: string) => Jwk.importSpki(normalizePem(pem), "EdDSA");
 
-// A parsed key carries its own algorithm; relay JWTs are EdDSA only.
-const requireEdDsa = <K extends Jwk.PrivateKey | Jwk.PublicKey>(key: K) =>
-  key.algorithm === "EdDSA"
+// A parsed key carries its own algorithm, and a token must name that same one. PEM keys are EdDSA.
+const requireRelayAlgorithm = <K extends Jwk.PrivateKey | Jwk.PublicKey>(key: K) =>
+  key.algorithm === "EdDSA" || key.algorithm === "ML-DSA-65"
     ? Effect.succeed(key)
     : Effect.fail(new JoseError.JoseError({ reason: new JoseError.AlgorithmNotAllowed() }));
+
+/** The RFC 7638 thumbprint relay JWTs carry as `kid`, so verifiers can pick from several keys. */
+export const relayKeyId = (publicKey: string | Jwk.PublicKey) =>
+  (typeof publicKey === "string"
+    ? importRelayPublicKey(publicKey)
+    : Effect.succeed(publicKey)
+  ).pipe(Effect.flatMap((key) => Jwk.thumbprint(key)));
+
+const decodeKeyIdHeader = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ kid: Schema.optional(Schema.String) })),
+);
+
+/**
+ * Reads the `kid` header without verifying the token. Never authorize on the result. Only the
+ * header segment is decoded, since the payload and signature are decoded again on verification.
+ */
+export const readRelayJwtKeyId = Effect.fn("relayJwt.readKeyId")(function* (
+  token: string,
+): Effect.fn.Return<string | undefined, RelayJwtError> {
+  const fail = (cause: unknown) => new RelayJwtError({ operation: "decode", cause });
+  const end = token.indexOf(".");
+  if (end < 1) return yield* fail("not a compact JWS");
+  const header = Base64Url.decodeString(token.slice(0, end));
+  if (Result.isFailure(header)) return yield* fail(header.failure);
+  const { kid } = yield* decodeKeyIdHeader(header.success).pipe(Effect.mapError(fail));
+  return kid;
+});
 
 export const signRelayJwt = Effect.fn("relayJwt.sign")(function* (input: {
   readonly privateKey: string | Jwk.PrivateKey;
   readonly typ: string;
+  readonly kid?: string | undefined;
   readonly payload: Readonly<Record<string, unknown>>;
 }): Effect.fn.Return<string, RelayJwtError, Signature.Signature> {
   const privateKey = input.privateKey;
   const token = yield* (
-    typeof privateKey === "string" ? importRelayPrivateKey(privateKey) : requireEdDsa(privateKey)
+    typeof privateKey === "string"
+      ? importRelayPrivateKey(privateKey)
+      : requireRelayAlgorithm(privateKey)
   ).pipe(
     Effect.flatMap((key) =>
-      Jws.sign(new TextEncoder().encode(JSON.stringify(input.payload)), key, { typ: input.typ }),
+      Jws.sign(new TextEncoder().encode(JSON.stringify(input.payload)), key, {
+        typ: input.typ,
+        ...(input.kid === undefined ? {} : { kid: input.kid }),
+      }),
     ),
     Effect.mapError((cause) => new RelayJwtError({ operation: "sign", typ: input.typ, cause })),
   );
   return Redacted.value(token);
 });
 
-/** Verifies an EdDSA relay JWT against the ambient `Clock` and decodes its claims. */
+/** Verifies a relay JWT against the ambient `Clock` and decodes its claims. */
 export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
   schema: Schema.ConstraintDecoder<A>,
   input: {
@@ -106,7 +141,9 @@ export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
 ): Effect.fn.Return<A, RelayJwtError, Signature.Signature> {
   const publicKey = input.publicKey;
   const verified = yield* (
-    typeof publicKey === "string" ? importRelayPublicKey(publicKey) : requireEdDsa(publicKey)
+    typeof publicKey === "string"
+      ? importRelayPublicKey(publicKey)
+      : requireRelayAlgorithm(publicKey)
   ).pipe(
     Effect.flatMap((key) =>
       Jwt.verify(schema, input.token, key, {

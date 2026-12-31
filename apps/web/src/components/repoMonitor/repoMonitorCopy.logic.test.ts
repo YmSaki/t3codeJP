@@ -1,8 +1,8 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { listRepoMonitorPresets } from "@t3tools/shared/repoMonitorPresets.core";
 import { describe, expect, it } from "vite-plus/test";
 
-import { m as english, type MessageResolver } from "../../i18n/messages";
+import { mSource as english, type M as MessageResolver } from "gt-react";
 import { repoMonitorPresetCopy, repoMonitorRuleCopy } from "./repoMonitorCopy";
 
 const japanese = ((message: string) => `日本語: ${english(message)}`) as MessageResolver;

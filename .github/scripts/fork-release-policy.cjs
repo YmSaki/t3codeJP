@@ -1,5 +1,4 @@
 // @ts-check
-// @effect-diagnostics globalDate:off - Runs in github-script before dependencies install.
 const { assertCommitOnDefaultBranch, assertReleaseSource } = require("./check-nightly-release.cjs");
 const { forkReleaseTargets } = require("./fork-release-targets.cjs");
 

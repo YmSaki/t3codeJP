@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createSessionMonitorEnvironmentAtoms } from "@t3tools/client-runtime/state/sessionMonitors";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SessionMonitorStatus,
   SessionMonitorThreadState,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/sessionMonitor";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useServerConfigs } from "./entities";

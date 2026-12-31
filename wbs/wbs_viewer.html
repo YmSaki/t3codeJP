@@ -3859,8 +3859,7 @@
           if (as) {
             actualEndEff = ae || TODAY;
             if (ae) progress = 100;
-            else if (mp != null)
-              progress = mp; // _progressがあれば時間ベースより優先（進行中のみ）
+            else if (mp != null) progress = mp; // _progressがあれば時間ベースより優先（進行中のみ）
             else if (ps && pe) {
               let dur = diff(ps, pe);
               if (!(dur >= 1)) dur = 1;
@@ -4154,8 +4153,7 @@
                     else
                       v = `<span class="clk" data-collapse="${esc(r.key)}">${sym(r)}<b>${esc(r.name)}</b></span>`;
                   } else if (col.key === "work") v = esc(fmtLoad(r.load));
-                  else if (col.key === "prog")
-                    v = progStep(r.prog, false, ""); // プロジェクト行=集計進捗（読み取り・連続値）
+                  else if (col.key === "prog") v = progStep(r.prog, false, ""); // プロジェクト行=集計進捗（読み取り・連続値）
                   else if (col.key === "stat") v = statusCell(r);
                   else if (col.key === "ps") v = esc(mdSlash(r.planStart));
                   else if (col.key === "pe") v = esc(mdSlash(r.planEnd));
@@ -4321,8 +4319,7 @@
                 const c = r.kind === "task" ? r.node._calc : r;
                 let px = xToday;
                 if (!c.allDone) {
-                  if (c.actualStart && c.planEnd && TODAY > c.planEnd)
-                    px = centerOf(c.planEnd); // 終了遅延：期限超過で未完了
+                  if (c.actualStart && c.planEnd && TODAY > c.planEnd) px = centerOf(c.planEnd); // 終了遅延：期限超過で未完了
                   else if (!c.actualStart && c.planStart && TODAY > c.planStart)
                     px = centerOf(c.planStart); // 着手遅延：未着手で予定開始超過
                   // 進行中（期限内）は本日線（着手ズレは表示しない）
@@ -5604,8 +5601,7 @@
           if (!moved) return; // 掴んだだけ（ダブルクリックの各クリック含む）は保存も再描画もしない
           saveColWidths();
           const a = document.activeElement; // 編集中の入力はまだ change 未発火（mousedownでpreventDefault=フォーカスが残る）。
-          if (a && a.tagName === "INPUT" && a.closest && a.closest("#leftRows"))
-            deferRender(); // ここで再描画すると入力値を捨ててしまうので、フォーカスが外れるまで待つ既存の遅延再描画に委ねる
+          if (a && a.tagName === "INPUT" && a.closest && a.closest("#leftRows")) deferRender(); // ここで再描画すると入力値を捨ててしまうので、フォーカスが外れるまで待つ既存の遅延再描画に委ねる
           else if (lastData) render(lastData);
         });
         $("leftHead").addEventListener("dblclick", (e) => {
@@ -5653,8 +5649,7 @@
         $("leftHead").addEventListener("click", (e) => {
           if (e.target.id !== "allCaret" || !lastData) return;
           collapseSnapshot = new Set(collapsed);
-          if (collapsed.size)
-            collapsed.clear(); // どこか閉じている → 全展開
+          if (collapsed.size) collapsed.clear(); // どこか閉じている → 全展開
           else normalizeProjects(lastData).forEach((p) => collapsed.add("P|" + nmOf(p.name))); // 全部開いている → 全たたみ
           render(lastData);
         });
@@ -9194,8 +9189,7 @@
           if (iso === null) return; // 解釈不能・範囲外は無視（ゴミを保存しない）
           const nx = { from: isDate(cur.from) ? cur.from : "", to: isDate(cur.to) ? cur.to : "" };
           nx[f] = iso;
-          if (!nx.from)
-            delete lastData.star; // 既定（直近7日）に戻す＝JSONに既定値を書かない
+          if (!nx.from) delete lastData.star; // 既定（直近7日）に戻す＝JSONに既定値を書かない
           else {
             const o = { from: nx.from };
             if (nx.to) o.to = nx.to;

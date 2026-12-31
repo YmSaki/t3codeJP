@@ -1,4 +1,4 @@
-import type { ComputerUseContent, ComputerUseToolResult } from "@t3tools/contracts";
+import type { ComputerUseContent, ComputerUseToolResult } from "@t3tools/contracts/desktopComputer";
 
 /**
  * Driver tools an agent may call. Left out: tools that front a window or move the real pointer

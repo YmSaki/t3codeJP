@@ -3,19 +3,19 @@ import type { useGT } from "gt-react";
 export function metaProjectRoleLabel(role: string, gt: ReturnType<typeof useGT>): string {
   switch (role) {
     case "frontend":
-      return gt("Frontend");
+      return gt`Frontend`;
     case "backend":
-      return gt("Backend");
+      return gt`Backend`;
     case "infra":
-      return gt("Infra");
+      return gt`Infra`;
     case "docs":
-      return gt("Docs");
+      return gt`Docs`;
     case "mobile":
-      return gt("Mobile");
+      return gt`Mobile`;
     case "shared":
-      return gt("Shared");
+      return gt`Shared`;
     case "other":
-      return gt("Other");
+      return gt`Other`;
     default:
       return role;
   }

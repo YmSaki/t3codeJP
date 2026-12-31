@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads workspace manifests and git-listed sources directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads workspace manifests and git-listed sources directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -32,7 +32,13 @@ interface Pkg {
 
 type DependencyField = "dependencies" | "devDependencies" | "peerDependencies";
 
-const DOMAINS = ["secret-provider", "source-control", "issue-tracker", "provider"] as const;
+const DOMAINS = [
+  "secret-provider",
+  "source-control",
+  "issue-tracker",
+  "provider",
+  "terminal",
+] as const;
 
 const classify = (dir: string): { readonly role: Role; readonly domain?: string } => {
   const base = NodePath.posix.basename(dir);
@@ -245,7 +251,7 @@ const packageNameOf = (specifier: string) =>
     .join("/");
 
 const TEST_FILE =
-  /(^|\/)(test|tests|__tests__|fixtures|testFixtures|testkit|integration)\/|\.(test|spec|testkit)\.[cm]?[jt]sx?$|\.test\.py$/;
+  /(^|\/)(test|tests|__tests__|fixtures|testFixtures|testkit|integration)\/|\.(test|spec|story|testkit)\.[cm]?[jt]sx?$|\.test\.py$/;
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|astro)$/;
 // Package-root configs and tool or Expo plugin directories; everything else in a package ships.
 const BUILD_FILE = /^[^/]+$|^(scripts|plugins)\//;
@@ -316,7 +322,9 @@ const resolveImport = (file: string, specifier: string) => {
     pkg && {
       pkg,
       serverOnly:
-        pkg.dir === "apps/server" || specifier.slice(name.length).split("/")[1] === "server",
+        pkg.dir === "apps/server" ||
+        (specifier !== "@t3tools/contracts/server" &&
+          specifier.slice(name.length).split("/")[1] === "server"),
     }
   );
 };
@@ -446,9 +454,9 @@ describe("rules", () => {
     ["packages/source-control-github", "packages/provider-core", "dependencies", true],
     ["packages/source-control-github", "packages/source-control-core", "dependencies", false],
     ["packages/issue-tracker-linear", "packages/source-control-core", "dependencies", false],
-    ["packages/provider-grok", "packages/provider-acp", "dependencies", false],
-    ["packages/provider-grok", "packages/provider-testing", "devDependencies", false],
-    ["packages/provider-grok", "packages/provider-testing", "dependencies", true],
+    ["packages/provider-acp-registry", "packages/provider-acp", "dependencies", false],
+    ["packages/provider-acp-registry", "packages/provider-testing", "devDependencies", false],
+    ["packages/provider-acp-registry", "packages/provider-testing", "dependencies", true],
     ["packages/client-runtime", "apps/web", "dependencies", true],
     ["packages/client-runtime", "packages/provider-cursor", "dependencies", false],
     ["infra/relay", "packages/client-runtime", "dependencies", true],
@@ -507,6 +515,7 @@ describe("rules", () => {
       "@t3tools/provider-core/server/randomUuid",
       "client code must not import server-only implementations",
     ],
+    ["apps/web/src/a.ts", "@t3tools/contracts/server", undefined],
     ["apps/web/src/a.ts", "t3/src/ws", "client code must not import server-only implementations"],
     [
       "apps/web/src/a.ts",
@@ -524,7 +533,7 @@ describe("rules", () => {
       "client-runtime must not depend on support packages outside devDependencies",
     ],
     [
-      "packages/provider-grok/src/a.ts",
+      "packages/provider-acp-registry/src/a.ts",
       "@t3tools/provider-testing",
       "adapter must not depend on support packages outside devDependencies",
     ],
@@ -543,7 +552,7 @@ describe("rules", () => {
       "@t3tools/source-control-core/server/IssueTracker",
       undefined,
     ],
-    ["packages/provider-grok/src/a.test.ts", "@t3tools/provider-testing", undefined],
+    ["packages/provider-acp-registry/src/a.test.ts", "@t3tools/provider-testing", undefined],
     ["apps/mobile/src/features/home/a.ts", "../../state/server", undefined],
     ["apps/mobile/src/a.ts", "@t3tools/client-runtime/state/server", undefined],
     ["apps/web/src/a.ts", "@t3tools/provider-core/client", undefined],

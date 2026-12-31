@@ -1,21 +1,22 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { NEW_THREAD_DESTINATION_SCENARIOS } from "../test-fixtures";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as commandPalette from "../commandPaletteBus";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import * as previewActions from "../components/preview/previewActionBus";
 import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
-import * as session from "../state/session";
-import { Atom } from "effect/reactivity";
-import { NEW_THREAD_DESTINATION_SCENARIOS } from "../test-fixtures";
-import type { Project } from "../types";
 import { useUiStateStore } from "../uiStateStore";
+import * as Atom from "effect/reactivity/Atom";
+import type { Project } from "../types";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
@@ -35,14 +36,13 @@ function project(id: string): Project {
 
 describe("new thread commands", () => {
   it.each([
-    { mode: "list", count: 2, command: "chat.new", picker: true },
-    { mode: "projects", count: 2, command: "chat.new", picker: true },
-    { mode: "projects", count: 1, command: "chat.new", picker: false },
-    { mode: "projects", count: 2, command: "chat.newLocal", picker: false },
+    { mode: "normal", count: 2, command: "chat.new", picker: true },
+    { mode: "boring", count: 1, command: "chat.new", picker: false },
+    { mode: "boring", count: 2, command: "chat.newLocal", picker: false },
   ] as const)("$mode sidebar, $count projects, $command: picker=$picker", (scenario) => {
     using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
       ...DEFAULT_CLIENT_SETTINGS,
-      sidebarLayout: scenario.mode,
+      sidebarLayout: scenario.mode === "boring" ? "projects" : "list",
     });
     using _projects = vi
       .spyOn(entities, "readProjects")
@@ -79,81 +79,100 @@ describe("new thread commands", () => {
     }
   });
 
-  it.each(NEW_THREAD_DESTINATION_SCENARIOS)("chat.new: $name", (scenario) => {
-    using stack = new DisposableStack();
-    const previousUiState = useUiStateStore.getState();
-    stack.defer(() => useUiStateStore.setState(previousUiState, true));
-    useUiStateStore.setState({
-      sidebarProjectScopeKeys: [...scenario.scopeKeys],
-      projectOrder: [...(scenario.manualProjectOrder ?? [])],
-    });
-    using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
-      ...DEFAULT_CLIENT_SETTINGS,
-      ...(scenario.manualProjectOrder ? { sidebarProjectSortOrder: "manual" as const } : {}),
-    });
-    using _projects = vi.spyOn(entities, "readProjects").mockReturnValue(scenario.projects);
-    using _shell = vi
-      .spyOn(entities, "readThreadShell")
-      .mockReturnValue(
-        scenario.viewed
-          ? ({ ...scenario.viewed, id: ThreadId.make("viewed") } as unknown as ReturnType<
-              typeof entities.readThreadShell
-            >)
-          : null,
-      );
-    using _storedProject = vi.spyOn(storage, "getLocalStorageItem").mockReturnValue(null);
+  it("starts in the project the sidebar is filtered to without opening the picker", () => {
+    using _settings = vi
+      .spyOn(settings, "getClientSettings")
+      .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
+    using _projects = vi
+      .spyOn(entities, "readProjects")
+      .mockReturnValue([project("active"), project("idle")]);
     using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
-    const startThread = vi.fn().mockResolvedValue(null);
-    using _handler = vi.spyOn(newThread, "createNewThreadHandler").mockReturnValue(startThread);
+    const handleNewThread = vi.fn(async () => {});
+    using _handler = vi
+      .spyOn(newThread, "createNewThreadHandler")
+      .mockReturnValue(handleNewThread as never);
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: {
-        matches: scenario.viewed
-          ? [{ params: { environmentId: scenario.viewed.environmentId, threadId: "viewed" } }]
-          : [],
-      },
-    } as unknown as AnyRouter;
+    const router = { state: { matches: [] } } as unknown as AnyRouter;
+    using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
+    const idleKey = buildSidebarProjectSnapshots({
+      projects: [project("idle")],
+      groupScratchProjects: true,
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      primaryEnvironmentId: null,
+      resolveEnvironmentLabel: () => null,
+    })[0]!.projectKey;
+    const previous = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previous, true));
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [idleKey] });
 
-    register.mock.calls[0]![0]["chat.new"]!(event);
+    const start = () =>
+      register.mock.calls[0]![0]["chat.new"]!({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as KeyboardEvent);
 
-    if (scenario.lands === "picker") {
-      expect(openPicker).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
-      expect(startThread).not.toHaveBeenCalled();
-    } else {
-      expect(openPicker).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(scenario.lands);
-    }
+    start();
+    expect(openPicker).not.toHaveBeenCalled();
+    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
+
+    const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
+    _projects.mockReturnValue([project("idle"), remote]);
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: [EnvironmentId.make("local")],
+    });
+    start();
+    expect(handleNewThread).toHaveBeenLastCalledWith({
+      environmentId: "studio",
+      projectId: "remote",
+    });
   });
 });
-
-describe("preview commands", () => {
-  it.each([
-    { command: "preview.find", action: "find" },
-    { command: "preview.refresh", action: "refresh" },
-    { command: "preview.focusUrl", action: "focus-url" },
-  ] as const)("$command reaches the right panel on a draft thread", ({ command, action }) => {
-    const draftId = DraftId.make("draft-1");
-    useComposerDraftStore
-      .getState()
-      .setProjectDraftThreadId(
-        { environmentId: EnvironmentId.make("local"), projectId: ProjectId.make("active") },
-        draftId,
-      );
-    using stack = new DisposableStack();
-    stack.defer(() => useComposerDraftStore.getState().clearDraftThread(draftId));
-    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
-    using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/draft/$draftId", params: { draftId } }] },
-    } as unknown as AnyRouter;
-    stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
-
-    register.mock.calls[0]![0][command]!(event);
-
-    expect(dispatch).toHaveBeenCalledWith(action);
+it.each(NEW_THREAD_DESTINATION_SCENARIOS)("chat.new: $name", (scenario) => {
+  using stack = new DisposableStack();
+  const previousUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(previousUiState, true));
+  useUiStateStore.setState({
+    sidebarProjectScopeKeys: [...scenario.scopeKeys],
+    projectOrder: [...(scenario.manualProjectOrder ?? [])],
   });
+  using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
+    ...DEFAULT_CLIENT_SETTINGS,
+    ...(scenario.manualProjectOrder ? { sidebarProjectSortOrder: "manual" as const } : {}),
+  });
+  using _projects = vi.spyOn(entities, "readProjects").mockReturnValue(scenario.projects);
+  using _shell = vi
+    .spyOn(entities, "readThreadShell")
+    .mockReturnValue(
+      scenario.viewed
+        ? ({ ...scenario.viewed, id: ThreadId.make("viewed") } as unknown as ReturnType<
+            typeof entities.readThreadShell
+          >)
+        : null,
+    );
+  using _storedProject = vi.spyOn(storage, "getLocalStorageItem").mockReturnValue(null);
+  using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+  const startThread = vi.fn().mockResolvedValue(null);
+  using _handler = vi.spyOn(newThread, "createNewThreadHandler").mockReturnValue(startThread);
+  using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+  const router = {
+    state: {
+      matches: scenario.viewed
+        ? [{ params: { environmentId: scenario.viewed.environmentId, threadId: "viewed" } }]
+        : [],
+    },
+  } as unknown as AnyRouter;
+  stack.defer(installChatRouteCommands(router));
+  const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
+
+  register.mock.calls[0]![0]["chat.new"]!(event);
+
+  if (scenario.lands === "picker") {
+    expect(openPicker).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
+    expect(startThread).not.toHaveBeenCalled();
+  } else {
+    expect(openPicker).not.toHaveBeenCalled();
+    expect(startThread).toHaveBeenCalledExactlyOnceWith(scenario.lands);
+  }
 });

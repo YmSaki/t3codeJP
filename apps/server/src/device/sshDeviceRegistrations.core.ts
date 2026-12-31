@@ -1,4 +1,7 @@
-import type { SshRegistrationBlockReason, SshRegistrationResolution } from "@t3tools/contracts";
+import type {
+  SshRegistrationBlockReason,
+  SshRegistrationResolution,
+} from "@t3tools/contracts/device";
 import * as Schema from "effect/Schema";
 
 /**

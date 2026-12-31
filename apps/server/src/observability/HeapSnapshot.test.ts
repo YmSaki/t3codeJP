@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - stands in for the synchronous v8 snapshot writer.
+// oxlint-disable effecttsgo/node-builtin-import -- stands in for the synchronous v8 snapshot writer.
 import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

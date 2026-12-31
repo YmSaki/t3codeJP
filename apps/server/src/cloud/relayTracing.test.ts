@@ -1,12 +1,13 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { FetchHttpClient, HttpServerRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { makeApplyDesktopShellEnvironmentSnapshot } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -63,6 +64,7 @@ it.effect.each(["allow", "shell opt-in", "deny", "revoke", "restore"])(
           type: "shellEnvironment",
           platform: "darwin",
           discovered: true,
+          profileKnown: true,
           environment: { T3CODE_TELEMETRY_ENABLED: "true", DO_NOT_TRACK: blocked ? "1" : null },
         });
       const trace = (name: string) =>

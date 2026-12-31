@@ -8,7 +8,7 @@ import {
 } from "./threadSidebarWidth";
 
 function renderedWidth(sidebarWidth: number, viewportWidth: number): number {
-  const minimumWidth = resolveThreadSidebarMinimumWidth(0);
+  const minimumWidth = resolveThreadSidebarMinimumWidth(0, 16);
   return clampThreadSidebarWidth(
     sidebarWidth,
     minimumWidth,
@@ -24,6 +24,7 @@ describe("thread sidebar width", () => {
   });
 
   it("restores the default width when the viewport widens after a narrow startup", () => {
+    expect(resolveThreadSidebarMinimumWidth(0, 20)).toBe(320);
     const sidebarWidth = resolveInitialThreadSidebarWidth(null);
     expect(renderedWidth(sidebarWidth, 840)).toBe(256);
     expect(renderedWidth(sidebarWidth, 1638)).toBe(304);

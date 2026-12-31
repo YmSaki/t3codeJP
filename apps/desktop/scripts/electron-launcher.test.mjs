@@ -1,10 +1,11 @@
+import { devAppPattern } from "./dev-app-cleanup.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
-import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
-
 import { assert, describe, it } from "vite-plus/test";
 
 import {
@@ -148,7 +149,10 @@ async function runDevElectronStartup({
       URL,
       ...makeFakeClock(),
       process: {
-        env: { VITE_DEV_SERVER_URL: "http://localhost:1234" },
+        env: {
+          T3CODE_DESKTOP_KEEP_OTHER_DEV_APPS: "1",
+          VITE_DEV_SERVER_URL: "http://localhost:1234",
+        },
         execPath: "node",
         ppid: 1,
         once: () => undefined,
@@ -156,18 +160,6 @@ async function runDevElectronStartup({
       ...context,
     },
   );
-}
-
-async function startupCleanupPattern(desktopDir) {
-  let pattern;
-  await runDevElectronStartup({
-    desktopDir,
-    spawnSync: (command, args) => {
-      if (command === "pkill" && args.includes("-f")) pattern = args.at(-1);
-    },
-  });
-  assert.isString(pattern);
-  return pattern;
 }
 
 function makeFakeClock() {
@@ -226,7 +218,10 @@ it("dev supervisor stops Electron and exits once its parent process goes away", 
       return app;
     },
     process: {
-      env: { VITE_DEV_SERVER_URL: "http://localhost:1234" },
+      env: {
+        T3CODE_DESKTOP_KEEP_OTHER_DEV_APPS: "1",
+        VITE_DEV_SERVER_URL: "http://localhost:1234",
+      },
       execPath: "node",
       pid: 4343,
       get ppid() {
@@ -261,7 +256,7 @@ it
     "/tmp/t3-feature.one/apps/desktop",
     "/tmp/t3-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
   ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
-  const pattern = await startupCleanupPattern(desktopDir);
+  const pattern = devAppPattern(desktopDir);
   const flag = `--t3code-dev-root=${desktopDir}`;
   const argvCases = [
     [flag],
@@ -309,4 +304,15 @@ it
       }),
     );
   }
+});
+
+it("dev environment script carries the desktop user data override into link cold starts", () => {
+  const script = makeDevelopmentEnvironmentScript({
+    VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
+    T3CODE_DESKTOP_USER_DATA_DIR: "/tmp/side-by-side-profile",
+  });
+  assert.include(
+    script,
+    `if [ -z "\${T3CODE_DESKTOP_USER_DATA_DIR:-}" ]; then export T3CODE_DESKTOP_USER_DATA_DIR='/tmp/side-by-side-profile'; fi`,
+  );
 });

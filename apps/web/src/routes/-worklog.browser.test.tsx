@@ -5,12 +5,12 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  ProviderDriverKind,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
-  WorklogEntryId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { WorklogEntryId } from "@t3tools/contracts/worklog";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 

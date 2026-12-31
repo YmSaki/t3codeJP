@@ -14,11 +14,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { HttpClient, HttpClientResponse, HttpServer, type HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServer from "effect/http/HttpServer";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { RELAY_LINK_PROOF_TYP, signRelayJwt, verifyRelayJwt } from "@t3tools/shared/relayJwt";
 import * as NetAddress from "effect/net/NetAddress";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -31,7 +34,6 @@ import {
   type ServiceUpdateRecord,
 } from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
@@ -73,13 +75,6 @@ const storeFailure = (tag: "AlreadyExists" | "PermissionDenied") =>
   });
 
 const unusedSecretStoreOperation = () => Effect.die("unused secret-store operation");
-
-const idleAwarenessRelay = AgentAwarenessRelay.AgentAwarenessRelay.of({
-  publishThread: () => Effect.void,
-  drain: Effect.void,
-  requestCatchUp: () => Effect.void,
-  start: () => Effect.void,
-});
 
 const idleHttpServer = HttpServer.HttpServer.of({
   address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
@@ -179,12 +174,23 @@ describe("releaseManagedTunnelOnShutdown", () => {
       );
     });
 
+  const notLinked = ConnectReachability.classifyReachability(
+    {
+      managedTunnelConfigured: false,
+      connector: null,
+      endpoint: null,
+      edgeReachable: null,
+      connectorStalled: false,
+      exitNode: null,
+    },
+    "2026-10-29T00:00:00.000Z",
+  );
   const provideReleaseHarness =
     (harness: ReleaseHarness) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
         Effect.provide(
-          CloudLink.layer.pipe(
+          CloudLink.layerWithAwarenessCatchUp(() => Effect.void).pipe(
             Layer.provide(EnvironmentKeys.layer),
             Layer.provide(ManagedPolicy.layerTest()),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
@@ -193,8 +199,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Effect.provideService(
           ConnectReachability.ConnectReachability,
           ConnectReachability.ConnectReachability.of({
-            check: Effect.die("unused"),
-            latest: harness.latestReachability ?? Effect.succeedNone,
+            check: Effect.succeed(notLinked),
+            tunnelChanges: Stream.empty,
+            latest: harness.latestReachability ?? (() => Effect.succeedNone),
           }),
         ),
         Effect.provideService(HttpServer.HttpServer, {
@@ -202,7 +209,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
           address: harness.address ?? idleHttpServer.address,
         }),
         Effect.provideService(ServerSecretStore.ServerSecretStore, harness.store),
-        Effect.provideService(AgentAwarenessRelay.AgentAwarenessRelay, idleAwarenessRelay),
         Effect.provideService(
           ServerEnvironment.ServerEnvironment,
           ServerEnvironment.ServerEnvironment.of({
@@ -236,6 +242,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
             requestRecovery: () => Effect.void,
             restartConnector: () => Effect.succeed(false),
             tunnelConnected: Stream.empty,
+            tunnelWanted: Stream.empty,
             inspectConnector: Effect.succeed(harness.connector ?? null),
             readinessChanged: Stream.empty,
             withLinkStateLock: (effect) => effect,
@@ -246,23 +253,23 @@ describe("releaseManagedTunnelOnShutdown", () => {
           EnvironmentAuth.EnvironmentAuth.of({} as EnvironmentAuth.EnvironmentAuth["Service"]),
         ),
         Effect.provide(
-          harness.realTokenManager
-            ? CliTokenManager.layer.pipe(
-                Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, harness.store)),
-                Layer.provide(Layer.mock(ExternalLauncher.ExternalLauncher)({})),
-              )
-            : Layer.succeed(
-                CliTokenManager.CloudCliTokenManager,
-                CliTokenManager.CloudCliTokenManager.of({
-                  get: unusedSecretStoreOperation(),
-                  getExisting: harness.getExisting ?? Effect.succeedSome(cliCredential),
-                  getExistingForRelay: () =>
-                    harness.getExisting ?? Effect.succeedSome(cliCredential),
-                  credentialStatus: unusedSecretStoreOperation(),
-                  loginHeadless: () => unusedSecretStoreOperation(),
-                  clear: unusedSecretStoreOperation(),
-                }),
-              ),
+          Layer.effect(
+            CliTokenManager.CloudCliTokenManager,
+            Effect.map(CliTokenManager.CloudCliTokenManager, (real) =>
+              harness.realTokenManager
+                ? real
+                : CliTokenManager.CloudCliTokenManager.of({
+                    ...real,
+                    getExisting: harness.getExisting ?? Effect.succeedSome(cliCredential),
+                    getExistingForRelay: () =>
+                      harness.getExisting ?? Effect.succeedSome(cliCredential),
+                  }),
+            ),
+          ).pipe(
+            Layer.provide(CliTokenManager.layer),
+            Layer.provide(ExternalLauncher.layer),
+            Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, harness.store)),
+          ),
         ),
         Effect.provideService(
           HttpClient.HttpClient,
@@ -1725,16 +1732,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
   it.effect("does not report a not-linked check once the managed tunnel config is stored", () => {
     const { store } = makeMemorySecretStore(managedLinkSecrets);
-    const notLinked = ConnectReachability.classifyReachability(
-      {
-        managedTunnelConfigured: false,
-        connector: null,
-        endpoint: null,
-        edgeReachable: null,
-        exitNode: null,
-      },
-      "2026-10-29T00:00:00.000Z",
-    );
 
     return Effect.gen(function* () {
       const state = yield* (yield* CloudLink.CloudLink).linkState();
@@ -1750,10 +1747,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
         store,
         applyConfigCalls: [],
         requests: [],
-        latestReachability: Effect.succeedSome(notLinked),
+        latestReachability: () => Effect.succeedSome(notLinked),
         connector: {
           pid: 123,
           readyConnections: 0,
+          connectedOrConfiguredAt: Effect.succeed(0),
           hostname: "prod-abc.t3coderelay.com",
           origin: null,
           protocol: null,
@@ -1780,7 +1778,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         store,
         applyConfigCalls: [],
         requests: [],
-        latestReachability: Effect.succeedSome(reachable),
+        latestReachability: () => Effect.succeedSome(reachable),
       }),
     );
   });

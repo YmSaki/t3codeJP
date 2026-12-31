@@ -1,7 +1,12 @@
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
-import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as React from "react";
 
+import {
+  isRecentThreadSwitcherOpen,
+  subscribeToRecentThreadSwitcherOpen,
+} from "./recentThreads/recentThreadVisitsStore";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { subscribeToModelPickerVisibility } from "../modelPickerVisibility";
@@ -54,6 +59,7 @@ function createModifierHoldStore(delayMs: number): ClockStore<boolean> {
 const threadJumpModifierHold = createModifierHoldStore(THREAD_JUMP_HINT_SHOW_DELAY_MS);
 
 function subscribeToThreadJumpHintInputs(listener: () => void): () => void {
+  const unsubscribeSwitcher = subscribeToRecentThreadSwitcherOpen(listener);
   const unsubscribeHold = threadJumpModifierHold.subscribe(listener);
   // The snapshot reads the modifiers; the hold stays silent when it is true across a change.
   const unsubscribeModifiers = shortcutModifierStore.subscribe(listener);
@@ -62,6 +68,7 @@ function subscribeToThreadJumpHintInputs(listener: () => void): () => void {
   const unsubscribeRightPanels = useRightPanelStore.subscribe(listener);
   const unsubscribeModelPicker = subscribeToModelPickerVisibility(listener);
   return () => {
+    unsubscribeSwitcher();
     unsubscribeHold();
     unsubscribeModifiers();
     unsubscribeFocus();
@@ -84,6 +91,7 @@ export function useThreadJumpHintsVisible(
     subscribeToThreadJumpHintInputs,
     () =>
       threadJumpModifierHold.getSnapshot() &&
+      !isRecentThreadSwitcherOpen() &&
       shouldShowThreadJumpHintsForModifiers(shortcutModifierStore.getSnapshot(), keybindings, {
         platform: navigator.platform,
         context: threadShortcutContext(routeThreadRef),

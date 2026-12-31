@@ -1,13 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  isListedThreadLineage,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type RepoMonitorActionKind,
-  type RepoMonitorEventKind,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RepoMonitorActionKind, RepoMonitorEventKind } from "@t3tools/contracts/repoMonitor";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
