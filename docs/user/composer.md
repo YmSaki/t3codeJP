@@ -336,6 +336,14 @@ skill in a child thread using its own provider and returns the result to the
 parent conversation. OpenCode skills can run this way only with OpenCode 2.x;
 sending an OpenCode 1.x skill this way shows an error and starts no child thread.
 
+To use a skill with every provider, put it in the `skills` folder of the T3 Code
+home on the machine running the environment, as `~/.t3codejp/skills/<name>/SKILL.md`
+by default. Keep `SKILL.md` at or below 1 MB. Choose the **Shared** skill or
+type `$name`. T3 Code sends the instructions and the skill's folder path
+to the selected provider so it can resolve relative paths. Other files stay in
+the folder and require the provider's usual read permissions. A provider's own
+skill with the same name takes precedence. Remove the folder to stop sharing it.
+
 The slash menu also includes skills unless you turn off **Settings → Chat →
 Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
 

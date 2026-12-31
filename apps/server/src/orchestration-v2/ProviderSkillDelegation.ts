@@ -6,11 +6,13 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  isUserSkillMessage,
   matchComposerDelegatedSkillMentions,
   selectedSkillMentions,
 } from "@t3tools/shared/composerTrigger";
 import {
   isDelegatableProviderSkill,
+  SHARED_SKILL_SCOPE,
   supportsProviderSkillDelegation,
 } from "@t3tools/shared/inlineSkills";
 import * as Effect from "effect/Effect";
@@ -20,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { inlineSharedSkills } from "../skills/SharedSkills.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { dispatchDelegatedTask } from "./ThreadMessageIntake.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -111,7 +114,7 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
             message: `Provider ${instanceId} has no available model.`,
           });
         }
-        const invocation = `${prefix}${skill.name}`;
+        const invocation = `${skill.scope === SHARED_SKILL_SCOPE ? "$" : prefix}${skill.name}`;
         const modelSelection = { instanceId, model };
         const runtimeMode = yield* resolveRuntimeMode(thread.runtimeMode, undefined, {
           modelSelection,
@@ -144,3 +147,30 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
     return `${text}\n\n[T3 Code has started the selected skills in child threads. Wait for their completion messages before continuing the requested work.]`;
   },
 );
+
+export const prepareSharedSkillPrompt = Effect.fn(
+  "ProviderSkillDelegation.prepareSharedSkillPrompt",
+)(function* (input: {
+  readonly message: Parameters<typeof selectedSkillMentions>[0];
+  readonly opensThread: boolean;
+  readonly instanceId: ProviderInstanceId;
+  readonly cwd: string | null;
+  readonly skip: boolean;
+}) {
+  const { message } = input;
+  const unchanged = { text: message.text, instructions: "" };
+  if (input.skip || !isUserSkillMessage(message) || !/\p{Sc}/u.test(message.text)) return unchanged;
+  // A delegated child receives the selected name on the first line and the parent's arguments below.
+  const child = message.senderThreadId !== undefined;
+  const text = child ? (message.text.split("\n", 1)[0] ?? "") : message.text;
+  if (child && (!input.opensThread || !/^\$[a-zA-Z0-9_-]+$/.test(text))) return unchanged;
+  const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  if (Option.isNone(registry)) return unchanged;
+  const provider = (yield* registry.value.getProviders).find(
+    (candidate) => candidate.instanceId === input.instanceId,
+  );
+  if (!provider) return unchanged;
+  const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
+  const expanded = yield* inlineSharedSkills(text, workspace?.skills ?? provider.skills);
+  return child ? { ...expanded, text: expanded.text + message.text.slice(text.length) } : expanded;
+});

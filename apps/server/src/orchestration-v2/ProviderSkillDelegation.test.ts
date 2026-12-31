@@ -51,6 +51,7 @@ const input = {
 function delegateTo(
   driver: string,
   adapter: Partial<ProviderAdapter.ProviderAdapter["Service"]> = {},
+  scope?: string,
 ) {
   const dispatch = vi.fn<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>(
     () => Effect.succeed({ sequence: 1, storedEvents: [] }),
@@ -80,6 +81,7 @@ function delegateTo(
             path: "/test/project/skill/SKILL.md",
             enabled: true,
             userInvocationOnly: true,
+            ...(scope ? { scope } : {}),
           },
         ],
       },
@@ -120,15 +122,17 @@ it.effect.each([
   { driver: "codex", declared: "$", prefix: "$" },
   { driver: "antigravity", declared: undefined, prefix: "/" },
   { driver: "cursor", declared: undefined, prefix: "/" },
+  { driver: "claudeAgent", declared: undefined, prefix: "$", scope: "t3" },
   { driver: "grok", declared: undefined, prefix: "/" },
   { driver: "opencode", declared: "$", prefix: "$" },
 ] as const)(
   "starts an explicit $driver skill in a child using the workspace catalog and inherited permissions",
-  ({ driver, declared, prefix }) =>
+  (row) =>
     Effect.gen(function* () {
       const { dispatch, run } = delegateTo(
-        driver,
-        declared === undefined ? {} : { skillInvocationPrefix: Effect.succeed(declared) },
+        row.driver,
+        row.declared === undefined ? {} : { skillInvocationPrefix: Effect.succeed(row.declared) },
+        "scope" in row ? row.scope : undefined,
       );
       const parent = yield* run;
       yield* run;
@@ -140,7 +144,7 @@ it.effect.each([
           parentThreadId: input.thread.id,
           parentRunId: input.run.id,
           parentNodeId: input.run.rootNodeId,
-          task: `${prefix}custom-review\nInspect the current diff`,
+          task: `${row.prefix}custom-review\nInspect the current diff`,
           modelSelection: { instanceId, model: "fixture-model" },
           runtimeMode: "approval-required",
           interactionMode: "plan",
