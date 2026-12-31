@@ -232,6 +232,26 @@ describe("workflow contracts", () => {
     },
   );
 
+  it("passes the hidden Vite manifest to the CLI and desktop builds", () => {
+    const release = parseWorkflow(readWorkflow("fork-release.yml"));
+    const upload = release.jobs.build_bundle?.steps?.find(
+      (step) =>
+        step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === "js-bundle",
+    );
+    assert.strictEqual(upload?.with?.["include-hidden-files"], true);
+    assert.deepStrictEqual(String(upload?.with?.path).trim().split("\n"), [
+      "apps/server/dist",
+      "apps/desktop/dist-electron",
+    ]);
+    for (const file of ["release-cli.yml", "release-desktop.yml"]) {
+      const download = parseWorkflow(readWorkflow(file)).jobs.build?.steps?.find(
+        (step) =>
+          step.uses?.startsWith("actions/download-artifact@") && step.with?.name === "js-bundle",
+      );
+      assert.strictEqual(download?.with?.path, "apps", file);
+    }
+  });
+
   it("passes the planned commit to the jobs that build and publish it", () => {
     assert.strictEqual(verify("fork-release.yml").jobOutputs?.ref, "a".repeat(40));
     const typo = verify("fork-release.yml", {
