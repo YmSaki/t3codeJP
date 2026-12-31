@@ -110,6 +110,24 @@ describe("SharedSkills", () => {
       ]) {
         assert.deepStrictEqual(yield* expand(literal), { text: literal, instructions: "" });
       }
+      const template = "Summarize this text:\n$ARGUMENTS";
+      const args = "first $& $$\nsecond $ARGUMENTS";
+      yield* write("deploy", template);
+      assert.include((yield* expand("$deploy note")).instructions, template);
+      const marker = "<!-- t3codejp:arguments -->";
+      yield* write("deploy", `${marker}\n${template}`);
+      const command = yield* expand(`$deploy ${args}`);
+      assert.strictEqual(command.text, "deploy");
+      assert.include(command.instructions, `Summarize this text:\n${args}\n</skill>`);
+      assert.notInclude(command.instructions, marker);
+      assert.notInclude((yield* expand("$deploy")).instructions, "$ARGUMENTS");
+      for (const mixed of ["Use $deploy note", "$deploy now $deploy", "$deploy now $review"]) {
+        const result = yield* expand(mixed, [native, ...skills]);
+        assert.include(result.instructions, template);
+        assert.include(result.text, "deploy");
+      }
+      yield* write("deploy", `${marker}\n\`\`\`\n$ARGUMENTS\n\`\`\``);
+      assert.include((yield* expand("$deploy note")).instructions, "$ARGUMENTS");
       const disabled = skills.map((skill) => ({ ...skill, userInvocable: false }));
       assert.strictEqual((yield* expand("$deploy", disabled)).instructions, "");
       yield* write("deploy", "---\nuser-invocable: false\n---\nUnavailable.");
@@ -160,6 +178,20 @@ describe("SharedSkills", () => {
         assert.strictEqual(child.text, "review\nUse $second as an example");
         assert.include(child.instructions, "Instructions for review");
         assert.notInclude(child.instructions, "Instructions for second");
+        yield* fs.writeFileString(
+          path.join(base, "skills", "review", "SKILL.md"),
+          "<!-- t3codejp:arguments -->\nReview:\n$ARGUMENTS",
+        );
+        const command = yield* prepareSharedSkillPrompt(request);
+        assert.strictEqual(command.text, "review");
+        assert.include(command.instructions, "Review:\nUse $second as an example");
+        assert.notInclude(command.instructions, "Instructions for second");
+        const cited = yield* prepareSharedSkillPrompt({
+          ...request,
+          message: { ...message, text: "$review\nSee [output](t3-context://v1/terminal/ctx_t)" },
+        });
+        assert.notInclude(cited.instructions, "t3-context://");
+        assert.include(cited.instructions, "ctx_t");
         for (const input of [
           { ...request, opensThread: false },
           { ...request, cwd: "/project" },

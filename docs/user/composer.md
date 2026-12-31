@@ -344,6 +344,24 @@ to the selected provider so it can resolve relative paths. Other files stay in
 the folder and require the provider's usual read permissions. A provider's own
 skill with the same name takes precedence. Remove the folder to stop sharing it.
 
+To use a shared skill as a prompt command, start its body after any front matter
+with `<!-- t3codejp:arguments -->` and put `$ARGUMENTS` on a line of its own
+outside code. For example, save this as `skills/summarize/SKILL.md`.
+
+```markdown
+<!-- t3codejp:arguments -->
+
+Summarize the following text in three sentences.
+$ARGUMENTS
+```
+
+Start a message with `$summarize` followed by the text. The rest of the message
+fills the slot once, including line breaks. An empty argument leaves it blank.
+There is no shell expansion. If you mention another skill in the same message,
+put the command in the middle, or provide multiple slots, the usual skill
+instructions apply without substitution. A delegated skill uses the text sent
+to the child as its argument.
+
 The slash menu also includes skills unless you turn off **Settings → Chat →
 Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
 
