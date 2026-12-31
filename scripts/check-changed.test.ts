@@ -105,7 +105,7 @@ describe("check:changed", () => {
       );
       // Empty means every package.
       assert.strictEqual(test_packages, "");
-      // The macOS lint runs only for native mobile sources, unless the diff is unreadable.
+      // The native lint runs only for native mobile sources, unless the diff is unreadable.
       assert.strictEqual(mobile_native, files === null);
     },
   );

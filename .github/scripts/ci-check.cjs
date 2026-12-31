@@ -20,7 +20,7 @@ const REQUIRED_JOBS = [
   "release_smoke",
 ];
 
-// Gates are keyed by job name, except merged Build, split Web suites, and the macOS lint.
+// Gates are keyed by job name, except merged Build, split Web suites, and the native lint.
 /** @type {Record<string, ReadonlyArray<string>>} */
 const GATES = {
   build: ["build", "typecheck", "desktop_launch"],
