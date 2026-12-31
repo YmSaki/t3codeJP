@@ -26,6 +26,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
+import { subagentGeneratedImages } from "./threadSubagents.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
@@ -354,20 +355,42 @@ describe("desktop-local media fallback", () => {
       ),
       Atom.make({ environmentId: local, httpBaseUrl: "https://media-local.test" }),
     );
-    const load = (source: string) => {
-      const media = resolveMediaSource(source, { threadId, workspaceRoot: "/tmp/repo" });
-      if (media?.access !== "environment") throw new Error(`${source} is not host media`);
+    const loadResource = (resource: AssetResource) => {
       calls.length = 0;
       return AtomRegistry.getResult(
         registry,
-        atoms.createUrl({ environmentId: remote, input: { resource: media.resource } }),
+        atoms.createUrl({ environmentId: remote, input: { resource } }),
       ).pipe(
         Effect.result,
         Effect.map((result) => ({ loaded: result._tag === "Success", calls: [...calls] })),
       );
     };
-    return { load };
+    const load = (source: string) => {
+      const media = resolveMediaSource(source, { threadId, workspaceRoot: "/tmp/repo" });
+      if (media?.access !== "environment") throw new Error(`${source} is not host media`);
+      return loadResource(media.resource);
+    };
+    return { load, loadResource };
   });
+
+  it.effect("never substitutes a local file for a missing delegated image", () =>
+    Effect.gen(function* () {
+      const { loadResource, load } = yield* makeFallback();
+      const path = "/tmp/repo/tree.png";
+      expect(yield* load(path)).toEqual({ loaded: true, calls: [remote, local] });
+      const [image] = subagentGeneratedImages(
+        local,
+        {
+          status: "completed",
+          childThreadId: null,
+          remoteChild: { environmentId: remote, threadId, label: "Remote" },
+          generatedImagePaths: [path],
+        },
+        true,
+      );
+      expect(yield* loadResource(image!.resource)).toEqual({ loaded: false, calls: [remote] });
+    }),
+  );
 
   it.effect("keeps a relative Markdown image on the thread's environment", () =>
     Effect.gen(function* () {

@@ -1815,21 +1815,29 @@ describe("buildThreadFeed", () => {
 
     const finished = present([subagent("item-done", "2026-06-20T00:00:03.000Z", 2, "completed")]);
     expect(finished.map((entry) => entry.type)).toEqual(["message", "run-fold", "message"]);
+    const imageChildren = [
+      {
+        ...subagent("item-image", "2026-06-20T00:00:03.000Z", 2, "completed"),
+        generatedImagePaths: ["/tmp/output.png"],
+      },
+    ];
+    expect(visibleSubagentIds(present(imageChildren))).toEqual(["item-image"]);
 
     const here = EnvironmentId.make("here");
     const there = EnvironmentId.make("there");
     const feed = buildThreadFeed([
       projected(userMessage(), 0),
-      projected(subagent("local", "2026-06-20T00:00:03.000Z", 1, "running"), 1),
+      projected(imageChildren[0]!, 1),
+      projected(subagent("local", "2026-06-20T00:00:03.000Z", 2, "running"), 2),
       projected(
         {
-          ...subagent("remote", "2026-06-20T00:00:04.000Z", 2, "running"),
+          ...subagent("remote", "2026-06-20T00:00:04.000Z", 3, "running"),
           childThreadId: null,
           remoteChild: { environmentId: there, threadId: sourceThreadId, label: "Remote" },
         },
-        2,
+        3,
       ),
-      projected(assistantMessage("2026-06-20T00:00:05.000Z"), 3),
+      projected(assistantMessage("2026-06-20T00:00:05.000Z"), 4),
     ]);
     for (const [environmentId, expected] of [
       [here, "local"],
@@ -1851,7 +1859,7 @@ describe("buildThreadFeed", () => {
           revealedMessageId: null,
         },
       );
-      expect(visibleSubagentIds(collapsed)).toEqual([expected]);
+      expect(visibleSubagentIds(collapsed)).toEqual(["item-image", expected]);
     }
   });
 

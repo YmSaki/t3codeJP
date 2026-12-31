@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
@@ -8,6 +8,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import * as DateTime from "effect/DateTime";
 
 import {
+  subagentGeneratedImages,
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
@@ -44,6 +45,39 @@ function subagent(
     ...rest,
   };
 }
+
+it("resolves saved images only in the originating child on a direct connection", () => {
+  const here = EnvironmentId.make("here");
+  const there = EnvironmentId.make("there");
+  const child = ThreadId.make("child");
+  const task = subagent({
+    id: "worker",
+    childThreadId: child,
+    status: "completed",
+    result: "![](/other.png)",
+  });
+  expect(subagentGeneratedImages(here, task, true)).toEqual([]);
+  const saved = {
+    ...task,
+    generatedImagePaths: [
+      "/output/a.png",
+      "/output/a.png",
+      "https://example.org/a.png",
+      "data:image/png;base64,AA",
+      "//example.org/a.png",
+      "relative.png",
+      "\\\\host\\folder\\a.png",
+    ],
+  };
+  const resource = { _tag: "media-file", threadId: child, path: "/output/a.png", hostOnly: true };
+  expect(subagentGeneratedImages(here, saved, false)).toEqual([{ environmentId: here, resource }]);
+  const remoteChild = { environmentId: there, threadId: child, label: "Remote" };
+  const remote = { ...saved, childThreadId: null, remoteChild };
+  expect(subagentGeneratedImages(here, remote, false)).toEqual([]);
+  expect(subagentGeneratedImages(here, remote, true)).toEqual([{ environmentId: there, resource }]);
+  expect(subagentGeneratedImages(here, { ...saved, remoteChild }, true)).toEqual([]);
+  expect(subagentGeneratedImages(here, { ...saved, status: "failed" }, true)).toEqual([]);
+});
 
 const run = (
   id: string,

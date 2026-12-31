@@ -109,6 +109,7 @@ interface TimelineEntry {
   readonly runId: RunId;
   readonly text: string;
   readonly type: "assistant_message" | "error";
+  readonly generatedImagePaths?: ReadonlyArray<string>;
 }
 
 interface BoxThread {
@@ -559,7 +560,10 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                 .slice(0, pageSize)
             : visible.filter((entry) => entry.position < beforePosition).slice(-pageSize);
         return {
-          items: matching.map(({ id, runId: itemRunId, text, position, type }) => {
+          items: matching.map((entry) => {
+            const { id, runId: itemRunId, text, position, type } = entry;
+            const generatedImagePaths =
+              "generatedImagePaths" in entry ? entry.generatedImagePaths : undefined;
             const baseItem = {
               id,
               threadId,
@@ -592,6 +596,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                     ...baseItem,
                     type: "assistant_message",
                     messageId: MessageId.make(`message:${id}`),
+                    ...(generatedImagePaths === undefined ? {} : { generatedImagePaths }),
                     text,
                     streaming: false,
                   };
@@ -1643,7 +1648,22 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
 
       // A reply longer than one read, then a later run's reply on the same thread.
       const long = "x".repeat(45_000);
-      yield* Ref.set(thread.reply, long);
+      yield* Ref.set(thread.timeline, [
+        {
+          id: TurnItemId.make("item:reply"),
+          runId: boxRunId,
+          type: "assistant_message",
+          text: long,
+          generatedImagePaths: ["/tmp/first.png"],
+        },
+        {
+          id: TurnItemId.make("item:later-reply"),
+          runId: boxLaterRunId,
+          type: "assistant_message",
+          text: "Someone else asked a follow-up.",
+          generatedImagePaths: ["/tmp/later.png"],
+        },
+      ]);
       yield* Ref.set(thread.laterReply, "Someone else asked a follow-up.");
       yield* Ref.set(thread.executedModel, "gpt-5.4-mini");
       yield* Ref.set(thread.status, "completed");
@@ -1658,6 +1678,7 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
         status: "completed",
         executedModel: "gpt-5.4-mini",
       });
+      expect(task?.generatedImagePaths).toEqual(["/tmp/first.png"]);
       // Every wait was for the run the launch started.
       const waits = yield* Ref.get(thread.waitedFor);
       expect(waits.length).toBeGreaterThan(0);

@@ -2194,6 +2194,7 @@ export function deriveMessagesTimelineRows(
       if (
         item.status === "failed" ||
         item.status === "waiting" ||
+        (item.status === "completed" && item.generatedImagePaths?.length) ||
         (item.childThreadId && input.subagentRequests?.has(item.childThreadId))
       ) {
         collapsedEntryIds.delete(entry.id);

@@ -4136,6 +4136,13 @@ describe("live subagents after their parent turn settles", () => {
     },
   );
 
+  it("keeps a completed child's generated image visible when the parent turn folds", () => {
+    const completed = child("image", 3, "completed");
+    if (completed.type !== "subagent") throw new Error("Expected a subagent");
+    const rows = rowsFor([{ ...completed, generatedImagePaths: ["/tmp/output.png"] }]);
+    expect(rows.map((row) => row.id)).toEqual(["user", `turn-fold:${runId}`, "image", "assistant"]);
+  });
+
   it("keeps a launch batch visible while any member is still running", () => {
     const rows = rowsFor([child("done", 3, "completed"), child("live", 4, "running")]);
     expect(rows.map((row) => row.id)).toEqual(["user", `turn-fold:${runId}`, "done", "assistant"]);

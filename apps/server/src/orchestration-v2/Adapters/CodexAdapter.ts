@@ -3253,7 +3253,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             >;
             readonly saved: Map<string, string>;
             pending: boolean;
-            answer?: { readonly id: string; readonly text: string; readonly interrupted?: boolean };
+            answer?: {
+              readonly id: string;
+              readonly text: string;
+              readonly interrupted?: boolean;
+              readonly generatedImagePaths?: readonly string[];
+            };
           }
         >();
         const imageTurn = (nativeTurnId: string) => {
@@ -8604,7 +8609,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (state === undefined || firstImageItemId === undefined) return;
           const finalAnswer = state.answer;
           const text = appendGeneratedImageEmbeds(finalAnswer?.text ?? "", state.saved.values());
-          if (text === (finalAnswer?.text ?? "")) {
+          const generatedImagePaths = Array.from(
+            new Set([...(finalAnswer?.generatedImagePaths ?? []), ...state.saved.values()]),
+          );
+          if (
+            text === finalAnswer?.text &&
+            generatedImagePaths.length === finalAnswer.generatedImagePaths?.length
+          ) {
             state.saved.clear();
             return;
           }
@@ -8612,6 +8623,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             id: finalAnswer?.id ?? `generated-image-message:${firstImageItemId}`,
             text,
             interrupted: finalAnswer?.interrupted === true,
+            generatedImagePaths,
           };
           state.answer = message;
           const artifacts = yield* buildAgentMessageArtifacts(context, message, true);
@@ -8628,7 +8640,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CODEX_PROVIDER,
-            turnItem: artifacts.turnItem,
+            turnItem: { ...artifacts.turnItem, generatedImagePaths },
           });
           state.saved.clear();
         });

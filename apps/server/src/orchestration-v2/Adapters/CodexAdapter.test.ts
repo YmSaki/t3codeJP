@@ -5600,6 +5600,12 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       expected: "Done.\n\n![](</tmp/a.png>)",
     },
     {
+      name: "only saved images are marked when the answer already embeds one",
+      reply: "![](</tmp/a.png>) ![](</tmp/other.png>)",
+      images: [{ savedPath: "/tmp/a.png" }],
+      expected: "![](</tmp/a.png>) ![](</tmp/other.png>)",
+    },
+    {
       name: "an image-only result becomes the reply",
       reply: null,
       images: [{ savedPath: "/tmp/a.png" }],
@@ -5661,6 +5667,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         ),
       );
       assert.equal(assistantMessages(harness).at(-1)?.message.text, expected);
+      const answer = harness.turnItems().findLast((item) => item.type === "assistant_message");
+      assert.deepEqual(answer?.generatedImagePaths, ["/tmp/a.png"]);
       assert.notInclude(encodeUnknownJson(harness.events()), secretBytes);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -5725,6 +5733,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       yield* Deferred.succeed(completeSecond, undefined);
       yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
       assert.isFalse(yield* hasPendingBackgroundWork);
+      const answer = harness.turnItems().findLast((item) => item.type === "assistant_message");
+      assert.deepEqual(answer?.generatedImagePaths, ["/tmp/first.png", "/tmp/second.png"]);
       assert.equal(
         assistantMessages(harness).at(-1)?.message.text,
         "Done.\n\n![](</tmp/first.png>)\n\n![](</tmp/second.png>)",
