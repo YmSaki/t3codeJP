@@ -9,6 +9,8 @@ import * as Option from "effect/Option";
  */
 const WORKLOG_SYNC_LOOKBACK_MS = 60_000;
 
+export const WORKLOG_SYNC_PAGE_LIMIT = 500;
+
 /** Where a sync starts reading a peer's change feed, given the cursor it saved last time. */
 export function worklogSyncStartCursor(
   saved: WorklogChangeCursor | null,

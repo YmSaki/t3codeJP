@@ -17,6 +17,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
+  WORKLOG_SYNC_PAGE_LIMIT,
   laterWorklogCursor,
   planWorklogPeerSync,
   worklogCursorAdvances,
@@ -104,7 +105,6 @@ const changesRefusal =
 const WORKLOG_SYNC_INTERVAL = Duration.minutes(5);
 /** How often the loop rereads links, so a new link syncs promptly and an unlinked one drops. */
 const LINK_POLL_INTERVAL = Duration.seconds(30);
-export const WORKLOG_SYNC_PAGE_LIMIT = 500;
 
 /** Copies one linked environment's new and changed entries into the local cache. */
 const syncPeerWorklog = Effect.fn("WorklogRuntimeWiring.syncPeerWorklog")(function* (

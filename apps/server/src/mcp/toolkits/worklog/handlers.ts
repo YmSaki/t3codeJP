@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { WorklogError } from "@t3tools/contracts/worklog";
 import * as Effect from "effect/Effect";
 
+import { WORKLOG_SYNC_PAGE_LIMIT } from "../../../worklog/worklogPeerSync.core.ts";
 import * as WorklogService from "../../../worklog/WorklogService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { WorklogToolkit } from "./tools.ts";
@@ -13,8 +14,6 @@ function toMcpFailure(error: WorklogError): OrchestratorMcpFailure {
   });
 }
 
-const MAX_CHANGES_PAGE = 500;
-
 export const layer = McpToolAccess.toLayer(WorklogToolkit, {
   worklog_query_local: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
@@ -23,7 +22,7 @@ export const layer = McpToolAccess.toLayer(WorklogToolkit, {
         return yield* worklog
           .listLocalChanges(
             input.changes.after ?? null,
-            Math.min(input.changes.limit ?? MAX_CHANGES_PAGE, MAX_CHANGES_PAGE),
+            Math.min(input.changes.limit ?? WORKLOG_SYNC_PAGE_LIMIT, WORKLOG_SYNC_PAGE_LIMIT),
           )
           .pipe(Effect.mapError(toMcpFailure));
       }

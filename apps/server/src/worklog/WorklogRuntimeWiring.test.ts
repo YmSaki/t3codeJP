@@ -36,6 +36,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
 import WorklogPeerSync from "../persistence/Migrations/206_WorklogPeerSync.ts";
+import { WORKLOG_SYNC_PAGE_LIMIT } from "./worklogPeerSync.core.ts";
 import * as WorklogRuntimeWiring from "./WorklogRuntimeWiring.ts";
 import { WorklogService, layer as worklogServiceLayer } from "./WorklogService.ts";
 import {
@@ -615,13 +616,13 @@ describe("WorklogRuntimeWiring", () => {
         );
 
       // More than one page, and the connection drops before the second page arrives.
-      for (let index = 0; index <= WorklogRuntimeWiring.WORKLOG_SYNC_PAGE_LIMIT; index += 1) {
+      for (let index = 0; index <= WORKLOG_SYNC_PAGE_LIMIT; index += 1) {
         yield* record(`run-${String(index).padStart(4, "0")}`, "2026-12-06T10:00:00.000Z");
       }
       failNextSecondPage = true;
       yield* tick();
       const afterDrop = yield* cached();
-      assert.strictEqual(afterDrop.entries.length, WorklogRuntimeWiring.WORKLOG_SYNC_PAGE_LIMIT);
+      assert.strictEqual(afterDrop.entries.length, WORKLOG_SYNC_PAGE_LIMIT);
       assert.deepStrictEqual(afterDrop.peerSync, ["env-mac|failed", "env-old|unsupported"]);
       const store = yield* WorklogStore;
       const macState = store.listPeerSyncStates.pipe(
@@ -644,7 +645,7 @@ describe("WorklogRuntimeWiring", () => {
       yield* TestClock.adjust(Duration.seconds(299));
       yield* tick();
       const resumed = yield* cached();
-      assert.strictEqual(resumed.entries.length, WorklogRuntimeWiring.WORKLOG_SYNC_PAGE_LIMIT + 1);
+      assert.strictEqual(resumed.entries.length, WORKLOG_SYNC_PAGE_LIMIT + 1);
       assert.include(resumed.entries, "env-mac|wl-run-run-0000|completed");
       assert.notInclude(resumed.entries.join(","), "env-mac-self");
       assert.notInclude(resumed.entries.join(","), "old-1");
