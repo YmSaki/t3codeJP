@@ -1,6 +1,11 @@
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts/server";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { composerSkillTextRanges } from "@t3tools/shared/composerTrigger";
+import {
+  composerSkillTextRanges,
+  matchComposerDelegatedSkillMentions,
+} from "@t3tools/shared/composerTrigger";
 import { matchInlineSkills, SHARED_SKILL_SCOPE } from "@t3tools/shared/inlineSkills";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
@@ -103,30 +108,80 @@ const readSkill = Effect.fn("SharedSkills.readSkill")(
   Effect.orElseSucceed(() => undefined),
 );
 
+const ARGUMENT_MARKER = /^<!-- t3codejp:arguments -->\r?\n/;
+
+function renderCommand(
+  instructions: string,
+  args: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+) {
+  const template = instructions.replace(ARGUMENT_MARKER, "");
+  const [slot, extra] = template.matchAll(/^\$ARGUMENTS(?=\r?$)/gm);
+  if (!slot || extra) return undefined;
+  const end = slot.index + slot[0].length;
+  if (
+    !composerSkillTextRanges(template).some(
+      (range) => range.start <= slot.index && end <= range.end,
+    )
+  )
+    return undefined;
+  const argument = projectComposerContextForProvider({ text: args.trimStart(), records });
+  return template.slice(0, slot.index) + argument + template.slice(end);
+}
+
 export const inlineSharedSkills = Effect.fn("SharedSkills.inlineSharedSkills")(function* (
   text: string,
   available: ReadonlyArray<ServerProviderSkill>,
+  options?: {
+    readonly delegatedTail: string;
+    readonly records: ReadonlyArray<ComposerContextRecord>;
+  },
 ) {
-  const shared = available.filter(
-    (skill) => skill.scope === SHARED_SKILL_SCOPE && skill.enabled && skill.userInvocable !== false,
+  const delegatedTail = options?.delegatedTail ?? "";
+  const unchanged = { text: text + delegatedTail, instructions: "" };
+  const shared = new Set(
+    available.filter(
+      (skill) =>
+        skill.scope === SHARED_SKILL_SCOPE && skill.enabled && skill.userInvocable !== false,
+    ),
   );
-  if (!shared.length) return { text, instructions: "" };
-  const candidates = Array.from(matchInlineSkills(text, shared));
-  if (!candidates.length) return { text, instructions: "" };
+  if (!shared.size) return unchanged;
+  const candidates = Array.from(matchInlineSkills(text, available));
+  if (!candidates.some(({ skill }) => shared.has(skill))) return unchanged;
   const ranges = composerSkillTextRanges(text);
-  const mentions = candidates.filter(({ start, end }) =>
+  const selected = candidates.filter(({ start, end }) =>
     ranges.some((range) => range.start <= start && range.end >= end),
   );
-  if (!mentions.length) return { text, instructions: "" };
+  const mentions = selected.filter(({ skill }) => shared.has(skill));
+  if (!mentions.length) return unchanged;
   const blocks = new Map<string, string>();
-  for (const { skill } of mentions) {
+  let command: string | undefined;
+  for (const { skill, start, end } of mentions) {
     if (blocks.has(skill.name)) continue;
     const loaded = yield* readSkill(skill.name);
     if (!loaded || loaded.skill.path !== skill.path)
       return yield* new SharedSkillUnavailable({ skillName: skill.name });
+    let instructions = loaded.instructions;
+    if (
+      ARGUMENT_MARKER.test(instructions) &&
+      start === 0 &&
+      (end === text.length || /\s/.test(text.charAt(end))) &&
+      selected.length === 1 &&
+      matchComposerDelegatedSkillMentions(text).next().done
+    ) {
+      const rendered = renderCommand(
+        instructions,
+        text.slice(end) + delegatedTail,
+        options?.records ?? [],
+      );
+      if (rendered !== undefined) {
+        instructions = rendered;
+        command = skill.name;
+      }
+    }
     blocks.set(
       skill.name,
-      `<skill name="${skill.name}">\nBase directory for relative paths: ${loaded.directory}\n${loaded.instructions}\n</skill>`,
+      `<skill name="${skill.name}">\nBase directory for relative paths: ${loaded.directory}\n${instructions}\n</skill>`,
     );
   }
   const plain = mentions.reduceRight(
@@ -135,7 +190,7 @@ export const inlineSharedSkills = Effect.fn("SharedSkills.inlineSharedSkills")(f
     text,
   );
   return {
-    text: plain,
+    text: command ?? plain + delegatedTail,
     instructions: `\n\nThe user invoked these skills. Follow their instructions:\n\n${Array.from(blocks.values()).join("\n\n")}`,
   };
 });
