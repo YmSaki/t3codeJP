@@ -26,17 +26,6 @@ import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-function useChromeExtensionStatus() {
-  const environmentId = usePrimaryEnvironment()?.environmentId ?? null;
-  const statusQuery = useEnvironmentQuery(
-    environmentId === null
-      ? null
-      : serverEnvironment.chromeExtensionStatus({ environmentId, input: {} }),
-    useMessages(),
-  );
-  return { environmentId, status: statusQuery.data };
-}
-
 function useStatusLabel(status: ChromeExtensionStatus | null) {
   const gt = useGT();
   if (status === null) return { badge: null, description: gt`Checking the connection…` };
@@ -60,9 +49,20 @@ function useStatusLabel(status: ChromeExtensionStatus | null) {
 }
 
 export function ChromeExtensionSetting() {
+  const primary = usePrimaryEnvironment();
+  if (!primary?.serverConfig?.environment.capabilities.chromeExtensionPairing) return null;
+  return (
+    <ChromeExtensionStatusRow key={primary.environmentId} environmentId={primary.environmentId} />
+  );
+}
+
+function ChromeExtensionStatusRow({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const { environmentId, status } = useChromeExtensionStatus();
+  const { data: status } = useEnvironmentQuery(
+    serverEnvironment.chromeExtensionStatus({ environmentId, input: {} }),
+    useMessages(),
+  );
   const { badge, description } = useStatusLabel(status);
   const connectedAt = status?.state === "connected" ? status.connectedAt : null;
   return (
@@ -77,13 +77,7 @@ export function ChromeExtensionSetting() {
       description={description}
       control={
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {environmentId ? (
-            <ConnectionCodeButton
-              key={environmentId}
-              environmentId={environmentId}
-              connectedAt={connectedAt}
-            />
-          ) : null}
+          <ConnectionCodeButton environmentId={environmentId} connectedAt={connectedAt} />
         </div>
       }
     />
@@ -127,7 +121,11 @@ function ConnectionCodeButton({
     setCreating(true);
     const result = await createPairingCredential({
       environmentId,
-      input: { label: CHROME_EXTENSION_PAIRING_LABEL, scopes: [AuthPreviewOperateScope] },
+      input: {
+        purpose: "chrome-extension",
+        label: CHROME_EXTENSION_PAIRING_LABEL,
+        scopes: [AuthPreviewOperateScope],
+      },
     });
     setCreating(false);
     if (result._tag !== "Success") {

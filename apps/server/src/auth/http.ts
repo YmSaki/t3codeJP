@@ -463,7 +463,7 @@ export const layer = HttpApiBuilder.group(
               }),
               proof
                 ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
-                : undefined,
+                : { request },
             );
           },
           traceRelayRequest,
@@ -552,6 +552,7 @@ export const layer = HttpApiBuilder.group(
               args.payload,
               bindToSessionKey ? session.proofKeyThumbprint : undefined,
               session.sessionId,
+              yield* HttpServerRequest.HttpServerRequest,
             );
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>

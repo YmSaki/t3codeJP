@@ -252,7 +252,7 @@ describe("searchSettings", () => {
     );
   });
 
-  it("finds the Welcome page only where a primary computer can open it", () => {
+  it("only finds setup actions supported by the primary computer", () => {
     const availability = {
       hasCloudPublicConfig: true,
       hasEnvironment: true,
@@ -269,6 +269,14 @@ describe("searchSettings", () => {
     // Hosted web reaches remote computers but has no primary one to set up.
     expect(ids(false)).not.toContain("welcome-page");
     expect(ids(true)).toContain("welcome-page");
+    const chrome = (hasChromeExtensionPairing: boolean) =>
+      filterAvailableSettingsSearchItems({
+        ...availability,
+        hasPrimaryEnvironment: true,
+        hasChromeExtensionPairing,
+      }).some((item) => item.id === "chrome-extension");
+    expect(chrome(false)).toBe(false);
+    expect(chrome(true)).toBe(true);
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

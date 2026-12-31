@@ -27,6 +27,7 @@ import * as Socket from "effect/socket/Socket";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
+import { CHROME_EXTENSION_SUBJECT } from "../persistence/AuthPairingLinks.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 
 const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ChromeExtensionMessage));
@@ -138,6 +139,8 @@ const handler = Effect.fnUntraced(function* (channel: ChromeExtensionChannel["Se
   if (request.headers.upgrade?.toLowerCase() !== "websocket")
     return HttpServerResponse.text("Not Found", { status: 404 });
   const session = yield* authenticateMediaRequest(AuthPreviewOperateScope);
+  if (session.subject !== CHROME_EXTENSION_SUBJECT)
+    return HttpServerResponse.empty({ status: 403 });
   const sessions = yield* SessionStore.SessionStore;
   const socket = yield* request.upgrade;
   return yield* Effect.raceFirst(

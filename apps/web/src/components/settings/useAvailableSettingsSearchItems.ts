@@ -108,6 +108,11 @@ export function useAvailableSettingsSearchItems() {
     hasDeleteOldToolCallsEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
+    hasChromeExtensionPairing: environments.some(
+      (environment) =>
+        environment.environmentId === primaryEnvironmentId &&
+        environment.serverConfig?.environment.capabilities.chromeExtensionPairing === true,
+    ),
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
   });
