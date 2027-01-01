@@ -1510,11 +1510,14 @@ export default function ChatView(props: ChatViewProps) {
       connection: activeEnvironment.connection,
     };
   })() as EnvironmentUnavailableState | null;
-  const missingDraftProjectReason =
-    isLocalDraftThread &&
+  const chosenDraft =
+    draftId !== null &&
     draftThread != null &&
     isCheckoutDraft(draftThread) &&
-    draftThread.promotedTo == null &&
+    draftThread.promotedTo == null;
+  const missingDraftProjectReason =
+    isLocalDraftThread &&
+    chosenDraft &&
     activeEnvironment?.connection.phase === "connected" &&
     activeEnvironmentBootstrapComplete &&
     activeProject === null
@@ -1540,11 +1543,7 @@ export default function ChatView(props: ChatViewProps) {
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
     canPickEnvironment: hasMultipleEnvironments,
-    chosenDraft:
-      draftId !== null &&
-      draftThread != null &&
-      isCheckoutDraft(draftThread) &&
-      draftThread.promotedTo == null,
+    chosenDraft,
     knownEnvironmentCount: environments.length,
   });
 
