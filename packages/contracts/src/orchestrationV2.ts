@@ -1008,7 +1008,11 @@ const ExistingWorkspaceLaunchStrategies = [
 ] as const;
 export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
   ...ExistingWorkspaceLaunchStrategies,
-  WorktreeLaunchStrategy,
+  WorktreeLaunchStrategy.mapFields((fields) => ({
+    ...fields,
+    // A launch fixed this commit. Preparation must fail if the commit is gone.
+    pinned: Schema.optional(Schema.Boolean),
+  })),
 ]);
 export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
   typeof OrchestrationV2ThreadLaunchWorkspaceStrategy.Type;
