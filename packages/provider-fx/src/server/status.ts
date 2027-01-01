@@ -29,7 +29,6 @@ import {
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
-  type CommandResult,
   isCommandMissingCause,
   nonEmptyTrimmed,
   parseCliVersionResult,
@@ -38,8 +37,8 @@ import {
   type ServerProviderDraft,
   providerProbeEnvironment,
   resolveProviderProbeTimeoutMs,
-  spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { type CommandResult, spawnAndCollect } from "@t3tools/shared/spawnAndCollect";
 
 const fxPresentation = (fullAccess: boolean) => ({
   displayName: "fx",

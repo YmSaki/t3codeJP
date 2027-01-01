@@ -177,12 +177,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "infra/relay/src/monitoring.ts",
-    refs: { "relay.t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#77"],
-  },
-  {
     file: "infra/task-cache/scripts/install-ci.ts",
     refs: { "pingdotgg/t3code": 1 },
     reason: REPOSITORY,

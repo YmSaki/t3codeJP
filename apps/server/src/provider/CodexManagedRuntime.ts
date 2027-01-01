@@ -2,7 +2,7 @@ import { resolveManagedCodexHomeLayout } from "./CodexManagedHome.ts";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { CodexSettings } from "@t3tools/contracts/settings";
-import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
+import { spawnAndCollect } from "@t3tools/shared/spawnAndCollect";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Arr from "effect/Array";
